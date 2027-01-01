@@ -71,6 +71,7 @@ namespace Waffle.Windows
         }
         internal object StageAsset(string owner, string type, Stream selected)
         {
+            RequireWritable();
             owner = FolderFormat.Id(owner); AssetExtensions(type);
             lock (gate)
             {
@@ -134,6 +135,7 @@ namespace Waffle.Windows
             lock (gate)
             {
                 CheckOpen();
+                RequireWritable();
                 var scope = DraftScope ?? throw FolderFormat.Invalid("private draft root");
                 string owner = FolderFormat.Id(FolderFormat.Text(r,"ownerId"));
                 var reference = FolderFormat.Get(r,"assetRef") as Map ?? throw FolderFormat.Invalid("private attachment");
@@ -189,16 +191,69 @@ namespace Waffle.Windows
                     FolderFormat.Get(asset,"byteLength") != null && FolderFormat.Number(asset["byteLength"],FolderFormat.MaxFile) == length &&
                     FolderFormat.Text(asset,"mediaType") == type);
         }
-        void ValidateAssetOwners(List<object> plan, FolderFormat.Descriptor d, Dictionary<string, byte[]> desired)
+        sealed class RecordRefScanner : Stream
+        {
+            readonly MemoryStream line = new MemoryStream(4096);
+            readonly string hash, type;
+            readonly long length;
+            internal bool Matched;
+            internal RecordRefScanner(string hash, string type, long length) { this.hash = hash; this.type = type; this.length = length; }
+            public override bool CanRead => false;
+            public override bool CanSeek => false;
+            public override bool CanWrite => true;
+            public override long Length => 0;
+            public override long Position { get => 0; set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            void CheckLine()
+            {
+                if (Matched) { line.SetLength(0); return; }
+                int len = (int)line.Length;
+                if (len > 0 && line.GetBuffer()[len - 1] == (byte)'\r') len--;
+                string text = FolderFormat.Utf8.GetString(line.GetBuffer(), 0, len);
+                line.SetLength(0);
+                if (!(Json.ParseStrict(text) is Map record)) throw FolderFormat.Invalid("record");
+                if (HasRef(record, hash, type, length)) Matched = true;
+            }
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                if (Matched) return;
+                int end = offset + count;
+                while (offset < end)
+                {
+                    int nl = Array.IndexOf(buffer, (byte)10, offset, end - offset);
+                    if (nl < 0) { line.Write(buffer, offset, end - offset); return; }
+                    if (nl > offset) line.Write(buffer, offset, nl - offset);
+                    CheckLine();
+                    if (Matched) return;
+                    offset = nl + 1;
+                }
+            }
+            internal bool Finish() { if (!Matched && line.Length > 0) CheckLine(); return Matched; }
+            protected override void Dispose(bool disposing) { if (disposing) line.Dispose(); base.Dispose(disposing); }
+        }
+        static bool TargetHasRef(StagedTarget target, string hash, string type, long length)
+        {
+            if (target == null) return false;
+            if (target.SmallBytes != null) return FolderFormat.Records(target.SmallBytes).Any(r => HasRef(r, hash, type, length));
+            using (var scanner = new RecordRefScanner(hash, type, length))
+            {
+                target.WriteTo(scanner);
+                return scanner.Finish();
+            }
+        }
+        void ValidateAssetOwners(List<object> plan, FolderFormat.Descriptor d, Dictionary<string, StagedTarget> targets)
         {
             for (int i = 0; i < plan.Count; i++)
             {
                 string key = FolderFormat.Text((Map)plan[i], "assetToken"); if (key == null) continue;
                 var a = assets[key];
-                if (!d.Plan.Skip(i + 1).Where(e => e.Desired != null && desired.ContainsKey(e.Path)).Any(e =>
-                    e.Path == Manifest ? ManifestHasPdf(desired[e.Path],a.Owner,a.Digest,a.Type,a.Length) :
-                    !Auxiliary(e.Path) && FolderFormat.Text(First(desired[e.Path]) ?? new Map(), "id") == a.Owner &&
-                    FolderFormat.Records(desired[e.Path]).Any(r => HasRef(r, a.Digest, a.Type, a.Length))))
+                if (!d.Plan.Skip(i + 1).Where(e => e.Desired != null && targets.ContainsKey(e.Path)).Any(e =>
+                    e.Path == Manifest ? ManifestHasPdf(targets[e.Path]?.SmallBytes, a.Owner, a.Digest, a.Type, a.Length) :
+                    !Auxiliary(e.Path) && FolderFormat.Text(targets[e.Path]?.Header ?? new Map(), "id") == a.Owner &&
+                    TargetHasRef(targets[e.Path], a.Digest, a.Type, a.Length)))
                     throw FolderFormat.Invalid("attachment owner in this save");
             }
         }
@@ -208,7 +263,7 @@ namespace Waffle.Windows
         }
         internal bool DropAsset(string key)
         {
-            lock (gate) { if (key != null && assets.TryGetValue(key, out var a)) { assets.Remove(key); a.Dispose(); } return true; }
+            lock (gate) { RequireWritable(); if (key != null && assets.TryGetValue(key, out var a)) { assets.Remove(key); a.Dispose(); } return true; }
         }
         void ReleaseMedia(string lease)
         {
@@ -234,6 +289,7 @@ namespace Waffle.Windows
             lock (gate)
             {
                 CheckOpen();
+                RequireWritable();
                 var owner = FolderFormat.Id(FolderFormat.Text(r, "ownerId"));
                 if (!(FolderFormat.Get(r, "assetRef") is Map reference)) throw FolderFormat.Invalid("attachment reference");
                 string hash = FolderFormat.Text(reference, "sha256"), type = FolderFormat.Text(reference, "mediaType"); AssetExtensions(type);
@@ -291,6 +347,7 @@ namespace Waffle.Windows
             lock (gate)
             {
                 CheckOpen();
+                RequireWritable();
                 var p = ".waffle/local/workspace-v1.json"; const int cap = 1024 * 1024;
                 var value = FolderFormat.Get(r, "state") ?? FolderFormat.Get(r, "localState");
                 if (value == null)

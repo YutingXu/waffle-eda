@@ -10,7 +10,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const {nativeCAD} = require("../support/native-cad.cjs");
-for (const m of ["model", "parts", "sch-objects", "hierarchy", "altium-rules", "pcb-draw", "component-classes", "rules", "project-rules", "revision-review"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "sch-objects", "hierarchy", "altium-rules", "pcb-draw", "component-classes", "rules", "project-rules", "revision-review", "faults"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 // diff.js finds diff-worker.js beside its own script; the fake Worker stands in for it.
 globalThis.document = {currentScript: {src: "file:///atrium/app/packages/history-diff-merge/diff.js"}};
 require("../../app/packages/history-diff-merge/diff.js");
@@ -115,7 +115,7 @@ require("../support/async-suite.cjs")(async () => {
     // A worker resolves its imports against its own folder.
     const entryDir = path.dirname(require.resolve("../../app/" + entry));
     entry = path.basename(entry);
-    const scope = vm.createContext({TextDecoder, TextEncoder});
+    const scope = vm.createContext({TextDecoder, TextEncoder, setTimeout() {}}); // no warm-up after an answer
     scope.self = scope;
     scope.importScripts = (...names) => {
       for (const name of names) {
@@ -178,6 +178,20 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(said, newViolations(D.compare(one, two, {drc: true})));
   }
 
+  // The worker has every file that the import of a revision needs, whatever the format.
+  for (const file of ["altium/pidp11-io-expander/PiDP11IOExpander.PcbDoc", "altium/pidp11-io-expander/PiDP11IOExpander.SchDoc", "import/demo.kicad_pcb",
+    "import/child.kicad_sch", "import/demo-eagle.brd", "import/demo-easyeda-pcb.json", "import/demo-easyeda.epro", "orcad/cutiepi/CutiePi_V2.3-20210409.DSN"]) {
+    const reader = coldWorker("packages/history-diff-merge/diff-worker.js"), data = fs.readFileSync(path.join(__dirname, "../fixtures", file)).toString("base64");
+    const side = digit => ({blob: digit.repeat(64), files: [{name: path.basename(file), data}]});
+    let reply; reader.postMessage = m => { reply = m; };
+    await reader.onmessage({data: {history: true, sources: true, before: side("1"), after: side("2")}});
+    assert.ok(reply?.result, file + ": " + reply?.error);
+    if (/\.PcbDoc$/.test(file)) {   // and the same worker can still check boards of several stacks
+      await reader.onmessage({data: {before: split, after: split, opts: {drc: true}}});
+      assert.ok(reply?.result && reader.WaffleMaskOpenings, reply?.error || "the stack readers are loaded after an import");
+    }
+  }
+
   const route = coldWorker("packages/pcb-routing/route-suggest-worker.js");
   let routeReply;
   route.postMessage = reply => { routeReply = reply; };
@@ -189,6 +203,28 @@ require("../support/async-suite.cjs")(async () => {
   const names = Array.from(queryModules, ([name]) => name);
   assert.equal(JSON.stringify(route.WaffleDesignQueryWorkerModules), JSON.stringify(queryModules));
   assert.ok(names.every(name => cold[name] && route[name]), "DRC and route suggestions load every query global");
+
+  // Cold diff worker with notebook markup notes loads NOTEBOOK_READERS.markup.files (mentions-parse before review-comments).
+  {
+    const markupWorker = coldWorker("packages/history-diff-merge/diff-worker.js");
+    const loadedOrder = [];
+    const origImport = markupWorker.importScripts;
+    markupWorker.importScripts = (...files) => {
+      for (const f of files) loadedOrder.push(f);
+      return origImport(...files);
+    };
+    const mBefore = Waffle.clone(base), mAfter = Waffle.clone(base);
+    mBefore.documents[0].items.push({id: "stk1", kind: "textframe", x: 10, y: 10, w: 20, h: 15, sticky: true, text: "Check @alice"});
+    mAfter.documents[0].items.push({id: "stk1", kind: "textframe", x: 10, y: 10, w: 20, h: 15, sticky: true, text: "Check @bob"});
+    let mReply;
+    markupWorker.postMessage = reply => { if (!reply.progress) mReply = reply; };
+    await markupWorker.onmessage({data: {before: mBefore, after: mAfter, opts: {validate: false}}});
+    assert.ok(mReply?.result, mReply?.error || "cold worker compares markup notes without error");
+    const idxMentions = loadedOrder.findIndex(f => /mentions-parse\.js$/.test(f));
+    const idxReview = loadedOrder.findIndex(f => /review-comments\.js$/.test(f));
+    assert.ok(idxMentions >= 0 && idxReview > idxMentions, "NOTEBOOK_READERS.markup loads mentions-parse before review-comments");
+    assert.ok(markupWorker.WaffleMentionsParse && markupWorker.WaffleReviewComments, "mentions-parse and review-comments globals loaded in cold worker");
+  }
 
   // The native Git worker reads one verified folder per revision.
   const fixtures = path.join(__dirname, "../fixtures"), manifest = "Sensor Board.waffle";

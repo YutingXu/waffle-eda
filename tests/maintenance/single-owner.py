@@ -29,6 +29,7 @@ G03 = {
     "app/packages/mcad-dxf/dxf.js": "arcSamples",
     "app/packages/fab-outputs/fab-outputs.js": "",
     "app/packages/import-export-eagle-easyeda/import-easyeda.js": "",
+    "app/packages/import-export-eagle-easyeda/import-easyeda-pro.js": "",
     "app/packages/import-export-kicad/import-kicad.js": "",
     "app/packages/mcad-dxf/mcad-idf.js": "",
     "app/packages/mcad-dxf/mcad-idx.js": "",
@@ -140,7 +141,7 @@ ADAPTER_SCOPES = {
     ("PF02", RELEASE): ("previewAsync", "releaseAsync"),
     ("LA02", LIBRARY_PANEL_UI): ("openLibraryFile", "reloadLibraryFile"),
     ("LA03", LIBRARY_PANEL): ("libraryFile", "saveToLibrary"),
-    ("LA03", "app/packages/library/library-sources.js"): ("saveReviewed",),
+    ("LA03", "app/packages/library/library-sources.js"): ("saveOne",),
     ("LA03", "app/packages/group-library/group-library.js"): ("propose",),
     ("LA03", "app/packages/translator-worker/translator-exports.js"): ("exportLibrary",),
 }
@@ -306,7 +307,7 @@ ADAPTERS.update({
     "MH03": adapter_sites("appendMarkerInterior(", r'\bctx\.arc\(at\[0\], at\[1\], r, 0|const inner = st\.sev',
         "app/packages/drc/drc-markers.js"),
     "UI02": adapter_sites(("WaffleShell.openDialog(", "WaffleShell.dialog("), r'\bd\.showModal\s*\(',
-        """app/shell/workbench/about.js app/packages/import-export-altium/altium-project-export.js app/packages/fab-outputs/fab-presets.js app/packages/fab-outputs/fab-profiles.js
+        """app/shell/workbench/about.js app/packages/import-export-altium/altium-project-export.js app/packages/fab-outputs/fab-profiles-ui.js
            app/packages/mcad-dxf/mcad-panel.js app/packages/history-diff-merge/diff-view.js app/packages/history-diff-merge/git-picker.js app/packages/history-diff-merge/merge-ui.js"""),
     "UI04": {
         **adapter_sites("WaffleUIKit.analysisTable(", r'colspan:\s*String\(cols\.length\)',
@@ -488,6 +489,7 @@ ENFORCED["G03"] = (
     "app/packages/mcad-dxf/dxf.js",
     FAB,
     "app/packages/import-export-eagle-easyeda/import-easyeda.js",
+    "app/packages/import-export-eagle-easyeda/import-easyeda-pro.js",
     KICAD,
     "app/packages/mcad-dxf/mcad-idf.js",
     "app/packages/mcad-dxf/mcad-idx.js",
@@ -529,7 +531,7 @@ KIT_FAMILIES = {
         "packages/si/si.js": 2, "packages/translator-worker/board-shape-sources.js": 2, "shared/geometry-graphics/geometry.js": 2,
     }),
     "KIT04": ("FNV constants", "WaffleGeometry.fnv1a / fnvDjb2 / textDigest", re.compile(r'(?i)\b(?:16777619|0x0?1000193|2166136261|0x811c9dc5)\b'), {
-        "kernel/model/signals.js": 1, "kernel/journal/journal.js": 5, "packages/bom/bom-optimiser.js": 2,
+        "kernel/model/signals.js": 1, "kernel/journal/journal.js": 2, "packages/bom/bom-optimiser.js": 2,
         "packages/collab-ui/collab-lock.js": 2, "packages/connectivity/connectivity-live.js": 2, "packages/drawings/drawing.js": 2,
         "packages/drc/rules.js": 2, "packages/eco-netlist/eco.js": 2, "packages/fab-outputs/fab-presets.js": 3, "packages/fab-outputs/ipc2581.js": 2,
         "packages/history-diff-merge/history-view.js": 2, "kernel/model/revision-store.js": 2,
@@ -551,7 +553,7 @@ KIT_FAMILIES = {
               re.compile(r'Math\.(?:max\(\s*0\s*,\s*Math\.min\(\s*1|min\(\s*1\s*,\s*Math\.max\(\s*0)\s*,[^;]{0,24}?\*[^;]{0,40}?\+[^;]{0,40}?\*[^;]{0,30}?\)\s*/'), {
         "kernel/geometry/board-shape-core.js": 1, "kernel/model/model.js": 1, "kernel/runtime/atrium-api.js": 1, "packages/drc/creepage.js": 1,
         "packages/drc/drc-fixes.js": 2, "packages/drc/drc-pours.js": 1, "packages/fab-outputs/gerber-parse.js": 1,
-        "packages/history-diff-merge/diff.js": 2, "packages/impedance/field-solver.js": 1, "packages/import-export-eagle-easyeda/import-eagle.js": 1,
+        "packages/history-diff-merge/diff.js": 2, "packages/impedance/field-solver.js": 1,
         "packages/insights/insights.js": 1, "packages/notebook-authoring/sch-note-markup.js": 1, "packages/pcb-pours/polygon-pour.js": 1,
         "packages/pcb-routing/length-tuning.js": 3, "packages/pcb-routing/route-feel.js": 1, "packages/pcb-routing/router.js": 1,
         "packages/pdn/pdn-view.js": 1, "packages/schematic-authoring/wire-edit.js": 2, "packages/si/si.js": 1,
@@ -1030,6 +1032,7 @@ PLACED_OWNER = re.compile(r"\bplacedFootprint\s*\(")
 # Definition editors: they read or rewrite the definition itself, not one placed part's footprint.
 PLACED_DEFINITION_READS = {
     "app/packages/pcb-stackup/stackup.js": ("if (def?.footprint && !seen.has(def))",),  # layer remap rewrites the library definitions
+    "app/packages/library/library-harvest.js": ("if (!def?.footprint) continue;", "drawn(placed.def).footprint"),  # takes the definition itself as a component
     "app/packages/library/component-swap.js": ("isDefault=itemDef?.footprint",),  # is the target the definition's own default?
     "app/packages/pcb-placement/layout-transplant.js": (
         "collectBlobs(origDef.footprint)",  # copies the definition into the block
@@ -1502,7 +1505,7 @@ def controls():
     restored = preview.replace("return", "J().settle?.(p, set, o); return")
     if list(finds("PF02", RELEASE, preview + package)) or not list(finds("PF02", RELEASE, restored + package)):
         raise SystemExit("single-owner PF02 release lifecycle control failed")
-    save = "function saveReviewed(lib, def, project) { const ref = def.libraryRef; return Lib().portableDefinition(project, def); }"
+    save = "function saveOne(lib, def, project) { const ref = def.libraryRef; return Lib().portableDefinition(project, def); }"
     path = "app/packages/library/library-sources.js"
     restored = save.replace("const ref", "const old = Store().inflate(project, def); const ref")
     if list(finds("LA03", path, save)) or not list(finds("LA03", path, restored)):

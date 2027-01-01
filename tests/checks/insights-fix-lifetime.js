@@ -1,6 +1,7 @@
 "use strict";
 // Keep the engine and its real findings alive while collecting old analysis generations.
-// Run with node --expose-gc tests/checks/insights-fix-lifetime.js.
+// Run with node --expose-gc --no-concurrent-recompilation tests/checks/insights-fix-lifetime.js: a function that is
+// still being compiled in the background holds the context of its last call until the compiler is done with it.
 const assert = require("node:assert/strict");
 for (const file of ["model", "parts", "sch-objects", "hierarchy", "multichannel", "net-intent",
   "net-intent-index", "signals", "insights", "insights-sch", "insights-intent", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
@@ -76,6 +77,7 @@ function exerciseActions() {
 
 require("../support/async-suite.cjs")(async () => {
   assert.equal(typeof global.gc, "function", "run Node with --expose-gc");
+  assert.ok(process.execArgv.includes("--no-concurrent-recompilation"), "run Node with --no-concurrent-recompilation");
   populate();
   for (let i = 0; i < 4; i++) { await new Promise(r => setImmediate(r)); global.gc(); }
   const held = refs => refs.filter(r => r.deref()).length;

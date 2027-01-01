@@ -24,6 +24,9 @@ async function walk(browser, profile, shots) {
     const ids = await page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "track").slice(0, 6).map(i => i.id));
     // Links has graduated: a fresh profile shows the section without setting butter.links.
     assert.equal(await page.evaluate(() => WafflePrefs.changed()["butter.links"]), undefined);
+    // Before the feature loads, its head is the one it will have, like every other fold of Properties.
+    await page.locator("#inspector > .intel-links > summary").waitFor();
+    assert.deepEqual(await page.locator("#inspector > details > summary:not(.ui-disclosure-marker)").allTextContents(), [], "folds without the library's marker");
     await page.evaluate(() => WaffleLazy.need("WaffleButterEditor"));
     await select([ids[0]]);
     await links.waitFor();
@@ -36,7 +39,7 @@ async function walk(browser, profile, shots) {
     await page.locator("dialog[open]").getByRole("searchbox").fill("VDD");
     await shot(page, "2-picker", "dialog[open]");
     await page.locator("dialog[open]").getByRole("searchbox").fill("");
-    await pickFirst(await page.evaluate(id => { const i = WaffleNavHost.doc().items.find(x => x.id === id); return "Track · " + i.net; }, ids[1]));
+    await pickFirst(await page.evaluate(id => { const i = WaffleNavHost.doc().items.find(x => x.id === id); return i.net + " Track"; }, ids[1]));
     await page.waitForFunction(() => Object.keys(WaffleNavHost.project().links ?? {}).length === 1);
     await page.evaluate(() => WaffleNavHost.act("undo"));
     assert.equal(await count(), 0, "one Undo removes the new link");
@@ -58,7 +61,7 @@ async function walk(browser, profile, shots) {
     await shot(page, "4-broken-dialog", "dialog[open]");
     await page.locator("dialog[open]").getByRole("button", {name:"Choose replacement…"}).click();
     await page.getByRole("dialog", {name:"Rebind link to", exact:true}).waitFor();
-    await pickFirst(await page.evaluate(id => "Track · " + WaffleNavHost.doc().items.find(x => x.id === id).net, ids[3]));
+    await pickFirst(await page.evaluate(id => WaffleNavHost.doc().items.find(x => x.id === id).net + " Track", ids[3]));
     await links.locator(".ui-row[data-state=broken]").waitFor({state:"detached"});
     await page.evaluate(() => WaffleNavHost.act("undo"));
     await links.locator(".ui-row[data-state=broken]").waitFor();

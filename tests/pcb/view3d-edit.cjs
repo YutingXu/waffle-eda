@@ -9,7 +9,7 @@ for (const m of [
   "model", "parts", "pcb-appearance", "canvas", "pcb-pours", "stackup", "board-shape",
   "rigid-flex", "zip", "bom", "variants", "fab-outputs", "step-export", "step-import",
   "undo-store", "nav-common", "pcb-edit", "collision-3d", "mcad-xml", "mcad", "mcad-idx",
-  "mcad-step", "view3d", "view3d-edit"
+  "mcad-step", "view3d", "view3d-edit", "view3d-draft"
 ]) require(appFile(m + ".js"));
 require("../support/3d-geometry.cjs");
 
@@ -552,6 +552,83 @@ function buildWorldScene(project, doc) {
   near(botSeated.centroid[2], boardBot.centroid[2], 1e-3, "bottom tilted STEP model sits flush on board bottom");
 }
 
+// ---- 9b. What a face snap says is what it did --------------------------------------------
+// Snaps a face of U1 (given by its normal) to the board top. Afterwards: the plan, and how far the scene's U1 stands off.
+// faces(face, top, U1's world box) puts other faces in their place.
+function snapU1(set, axis, sign, faces = (face, top) => [face, top], options = {}) {
+  const {project, doc, ctx} = makeBoardFixture(), item = doc.items.find(i => i.ref === "U1"), def = ctx.defsOf().get(item.def);
+  Object.assign(item, {x: 30, y: 10, angle: 0});
+  delete item.model3d; delete def.model3d; delete def.footprint.model3d; delete def.footprint.bodies3d;
+  set(item, def, doc); J.record(project);
+  const before = JSON.stringify(item), built = buildWorldScene(project, doc), at = b => b.scene.parts.filter(p => p.id === item.id);
+  const top = E.extractPlanarFaces(built.scene.batches.find(b => b.kind === "board").instances[0]).find(f => f.normal[2] > 0.999);
+  const face = E.extractPlanarFaces(at(built)[0]).find(f => f.normal[axis] * sign > 0.9);
+  const plan = E.computeFaceSnapTransform(...faces(face, top, at(built)[0].box), {doc, project, defs: ctx.defsOf(), item, def, thickness: built.scene.thickness, seatingZ: at(built)[0].matrix[14]}, {mode: "mate", ...options});
+  if (plan.ok) E.applyFaceSnap(ctx, plan, {moved() {}, ended() {}});
+  const {batch: {positions: P}, matrix: M} = at(buildWorldScene(project, doc))[0], z = [];
+  for (let i = 0; i < P.length; i += 3) z.push(M[2] * P[i] + M[6] * P[i + 1] + M[10] * P[i + 2] + M[14] - top.centroid[2]);
+  return {plan, moved: JSON.stringify(item) !== before, z: z.sort((a, b) => a - b)};
+}
+{
+  const extruded = {type: "extruded", side: "Top", ownerSide: "Top", sourceRecord: "b0", identifier: "B", minZ: 0, maxZ: 2, angle: 0, at: [0, 0], rings: [[[-1.5, -.8], [2, -.8], [2, .8], [-1.5, .8]]]};
+  const step = {type: "step", modelId: "m", side: "Top", ownerSide: "Top", sourceRecord: "b1", at: [0, 0], angle: 0, rotation: [0, 0, 0], dz: 0};
+  const bodies = (...list) => (item, def) => { def.footprint.bodies3d = JSON.parse(JSON.stringify(list)); def.footprint.bodyModels = [{id: "m", stepText: boxStep(-1, -1, 0, 1, 1, 3, "Both")}]; };
+  // An extruded body stands upright, alone or beside a STEP body. Its bottom can be seated; its wall cannot be laid down.
+  for (const list of [[extruded], [extruded, step], [step, extruded]]) {
+    const wall = snapU1(bodies(...list), 0, 1);
+    assert.equal(wall.plan.ok, false, "a wall of an extruded body is refused");
+    assert.match(wall.plan.message, /^U1 has an extruded 3D body, which cannot be tilted\./);
+    assert.equal(wall.moved, false);
+  }
+  const seated = snapU1(bodies({...extruded, minZ: .6, maxZ: 2.6}), 2, -1);
+  assert.equal(seated.plan.ok, true); near(seated.z[0], 0, 1e-4, "its bottom is seated");
+  // A model that leans by less than a degree is levelled, not only lowered: 0.3 degrees are 0.2 mm over 40 mm.
+  for (const tilt of [0.02, 0.3, 0.8, 0.9]) {
+    const {plan, z} = snapU1(item => { item.model3d = {stepText: boxStep(-20, -2, 0, 20, 2, 3, "Long"), offset: [0, 0, 1], rotation: [0, tilt, 0]}; }, 2, -1);
+    assert.equal(plan.ok, true);
+    near(z[0], 0, 1e-3, tilt + " degrees, lowest corner"); near(z[z.length / 2 - 1], 0, 1e-3, tilt + " degrees, highest corner of the bottom");
+  }
+  // A face from corners in order. One corner of a long, thin one is 0.4 µm off, as in the meshes of real STEP files: its
+  // normal is 0.1 degrees off, and yet it is flat.
+  const quad = (...corners) => E.extractPlanarFaces({positions: Float32Array.from(corners.flat()), indices: Uint32Array.from([0, 1, 2, 0, 2, 3])})[0];
+  const N = 4e-4, W = 0.2, offLevel = n => Math.acos(Math.min(1, Math.abs(n))) * 180 / Math.PI;
+  const strip = (x, y, z) => quad([x, y, z], [x + 12, y, z], [x + 12, y + W, z + N], [x, y + W, z + N]);
+  assert.ok(offLevel(strip(0, 0, 1).normal[2]) > 0.1);
+  const seatOn = snapU1(bodies(extruded), 2, -1, face => [face, strip(25, -10, 1.6)]);
+  assert.equal(seatOn.plan.ok, true, "an extruded body is seated on it: " + seatOn.plan.message);
+  assert.equal(seatOn.plan.kind, "z-standoff");
+  const wide = item => { item.model3d = {stepText: boxStep(-7, -4, 0, 7, 4, 3, "Wide"), offset: [0, 0, 1], rotation: [0, 0, 0]}; };
+  const {plan: level, z: corners} = snapU1(wide, 2, -1, (_, top, box) => [quad([24, -10, box[2]], [24, -10 + W, box[2] + N], [36, -10 + W, box[2] + N], [36, -10, box[2]]), top]);
+  assert.equal(level.ok, true); assert.deepEqual(level.model3d.rotation, [0, 0, 0], "a STEP part is not turned by it");
+  near(corners[0], 0, 1e-3); near(corners[corners.length / 2 - 1], 0, 1e-3, "all of its bottom is on the board");
+  // The same for upright faces: a wall of the extruded body goes against a wall.
+  const wall = quad([40, -16, 5], [40, -4, 5], [40 + N, -4, 5 + W], [40 + N, -16, 5 + W]);
+  assert.ok(wall.normal[0] * wall.normal[2] !== 0);
+  const against = snapU1(bodies(extruded), 0, -Math.sign(wall.normal[0]), face => [face, wall]);
+  assert.equal(against.plan.ok, true, against.plan.message); assert.equal(against.plan.kind, "board-plane");
+  // A face that slopes by 4 µm over 10 mm rises by less than 2 µm under the body.
+  const gentle = snapU1(bodies(extruded), 2, -1, face => [face, quad([25, -14, 1.6], [35, -14, 1.604], [35, -6, 1.604], [25, -6, 1.6])]);
+  assert.equal(gentle.plan.ok, true, gentle.plan.message);
+  // A face that does slope, by 0.01 mm over 1.4 mm, is no seat for a body that stands upright.
+  const slope = snapU1(bodies(extruded), 2, -1, face => [face, quad([29, -11, 1.6], [30.4, -11, 1.61], [30.4, -9, 1.61], [29, -9, 1.6])]);
+  assert.match(slope.plan.message, /cannot be tilted\. Choose a face that is parallel/); assert.equal(slope.moved, false);
+  // The top of an extruded body is parallel to the board's, but would have to be turned over. In Flush it needs no turning.
+  const over = snapU1(bodies(extruded), 2, 1);
+  assert.equal(over.plan.ok, false); assert.equal(over.moved, false);
+  assert.equal(over.plan.message, "U1 has an extruded 3D body, which cannot be turned over, and this face points the wrong way. Choose the opposite face, or switch to Flush.");
+  // A part without a body or model moves on the board alone, and is told what is left.
+  const flatPart = snapU1(() => {}, 2, -1, face => [face, quad([40, -20, 1.6], [40, 0, 1.6], [36, 0, 4.6], [36, -20, 4.6])]);
+  assert.equal(flatPart.plan.kind, "board-plane-fallback");
+  assert.match(flatPart.plan.summary, /^Aligned U1 to .* on the board only: the faces are still 36\.87° and \d+\.\d\d mm apart$/);
+  // The same where it goes to the other side: turned over, its top is still as far from the face as that one slopes.
+  const turned = snapU1(() => {}, 2, 1, face => [face, quad([40, -20, 1.6], [40, 0, 1.6], [36, 0, 2.3], [36, -20, 2.3])], {allowSideFlip: true});
+  assert.equal(turned.plan.kind, "side-flip"); near(turned.plan.residualAngleDeg, 9.9262, 1e-3);
+  // A part with bodies is drawn with those, not with its model: a snap does not set the model nobody sees.
+  const both = snapU1((item, def, doc) => { bodies(step)(item, def); item.model3d = {stepText: boxStep(-9, -9, 0, 9, 9, 9, "Unseen"), offset: [0, 0, 0], rotation: [0, 0, 0]}; }, 0, 1);
+  assert.equal(both.plan.ok, true); assert.ok(both.plan.bodies3d && !both.plan.model3d);
+  near(both.z[0], 0, 1e-3, "the drawn body lies on its side");
+}
+
 // ---- 10. Interactive controller state machine smoke test (headless mock) -----------------
 {
   const {project, doc, ctx} = makeBoardFixture();
@@ -894,16 +971,11 @@ function buildWorldScene(project, doc) {
   assert.ok(modelLegacy.parts.find(p => p.id === u1.id)?.model?.data,
     "legacy non-KiCad file field on part.model3d does not block def.model3d payload inheritance");
 
-  // External KiCad library path on part.model3d IS treated as ownPayload (resolves via resolveModel):
-  let resolvedExternal = null;
+  // External KiCad library path on part.model3d IS treated as ownPayload: the file is asked for by that path.
   u1.model3d.file = "${KICAD8_3DMODEL_DIR}/Package_SO.3dshapes/SOIC-8.step";
-  const modelExt = S.model(project, doc, {
-    copper: false, silk: false,
-    resolveModel(m3) { resolvedExternal = m3.file; return replacedStep; }
-  });
-  assert.equal(resolvedExternal, "${KICAD8_3DMODEL_DIR}/Package_SO.3dshapes/SOIC-8.step",
+  const modelExt = S.model(project, doc, {copper: false, silk: false, deferBodyModels: true, deferNativeModels: true});
+  assert.equal(modelExt.parts.find(p => p.id === u1.id)?.model?.asset?.link, "${KICAD8_3DMODEL_DIR}/Package_SO.3dshapes/SOIC-8.step",
     "external KiCad 3D model path on part.model3d is treated as ownPayload");
-  assert.ok(modelExt.parts.find(p => p.id === u1.id)?.model?.data);
 
   // Restore native defU1.model3d and check view3d-edit reads inherited offset/flip from defM3 when part.model3d is partial:
   u1.model3d = {rotation: [0, 0, 90]};
@@ -974,4 +1046,170 @@ function buildWorldScene(project, doc) {
   }
 }
 
-console.log("PASS view3d-edit: ray-plane move, grid snap, rotate, flip, STEP face extraction, face mating, Format 2 safety, and guards.");
+// ---- 17. Regression: switchable alternate footprints, colliding bodyModels, same-project Cut & Paste, and BodyModels.placed defaults ----
+{
+  const {project, doc, ctx} = makeBoardFixture();
+  const altStepA = boxStep(-1, -1, 0, 1, 1, 2, "AltA");
+  const altStepB = boxStep(-2, -2, 0, 2, 2, 4, "AltB");
+  const defSw = {
+    id: "def-sw", name: "Switchable", prefix: "U",
+    footprint: {name: "FP_A", pads: [], shapes: [], bodies3d: [{type: "step", side: "Top", ownerSide: "Top", layer: "Mechanical 13", identifier: "A", sourceRecord: "", modelId: "m1", at: [0, 0], angle: 0, dz: 0, minZ: 0, maxZ: 2, rotation: [0, 0, 0], rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]}], bodyModels: [{id: "m1", file: "a.step", stepText: altStepA}]},
+    footprints: [
+      {name: "FP_A", pads: [], shapes: [], bodies3d: [{type: "step", side: "Top", ownerSide: "Top", layer: "Mechanical 13", identifier: "A", sourceRecord: "", modelId: "m1", at: [0, 0], angle: 0, dz: 0, minZ: 0, maxZ: 2, rotation: [0, 0, 0], rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]}], bodyModels: [{id: "m1", file: "a.step", stepText: altStepA}]},
+      {name: "FP_B", pads: [], shapes: [], bodies3d: [{type: "step", side: "Top", ownerSide: "Top", layer: "Mechanical 13", identifier: "B", sourceRecord: "", modelId: "m1-alias", at: [0, 0], angle: 0, dz: 0.5, minZ: 0.5, maxZ: 4.5, rotation: [0, 0, 0], rings: [[[-2, -2], [2, -2], [2, 2], [-2, 2]]]}], bodyModels: [{id: "m1", file: "b.step", stepText: altStepB}, {id: "m1-alias", file: "b.step", assetId: "m1"}]}
+    ]
+  };
+  project.library.push(defSw);
+  const defs = new Map(project.library.map(d => [d.id, d]));
+  // Pre-seed doc.bodyModels with a DIFFERENT asset under colliding id "m1".
+  doc.bodyModels = [{id: "m1", file: "existing.step", stepText: altStepA}];
+  const uSw = {id: "p-sw", kind: "part", def: defSw.id, footprintName: "FP_B", ref: "U9", value: "SW", x: 10, y: 10, angle: 0, layer: "Top"};
+  doc.items.push(uSw);
+  J.record(project);
+
+  // readPartStandoff must read FP_B's dz (0.5), not FP_A's (0).
+  near(E.readPartStandoff(uSw, defSw, defs), 0.5, 1e-6, "readPartStandoff uses resolved alternate footprint");
+  const rSw = E.setPartStandoff(ctx, [uSw.id], 1.5);
+  assert.equal(rSw.ok, true);
+  assert.equal(uSw.bodies3d[0].identifier, "B", "ensureOwnBodies3d clones alternate footprint FP_B, not default FP_A");
+  near(uSw.bodies3d[0].dz, 1.5, 1e-6);
+  // Colliding id "m1" must be renamed (e.g. "m1:2") and assetId on "m1-alias" must follow it without overwriting existing "m1".
+  assert.equal(doc.bodyModels.find(a => a.id === "m1").file, "existing.step", "existing doc.bodyModels entry preserved");
+  const alias = doc.bodyModels.find(a => a.id === uSw.bodies3d[0].modelId);
+  assert.ok(alias?.assetId && alias.assetId !== "m1", "colliding asset renamed and alias updated");
+  assert.equal(doc.bodyModels.find(a => a.id === alias.assetId)?.stepText, altStepB, "renamed target holds FP_B STEP");
+
+  // Same-project Cut & Paste must preserve Format-2 STEP reference even when the cut part was its sole owner.
+  const BM = globalThis.WaffleBodyModels || require("../../app/kernel/model/body-models.js");
+  const P2 = A.project("cut-paste-f2"), d2 = P2.documents.find(d => d.kind === "pcb");
+  const refObj = {mediaType: "model/step", sha256: "a".repeat(64), byteLength: 123};
+  const clipSame = {kind: "pcb", doc: d2.id, cut: true, origin: [0, 0], modelProject: BM.projectToken(P2),
+    items: [{id: "cut1", kind: "part", def: "d-cut", ref: "R1", value: "", x: 0, y: 0, angle: 0, layer: "Top", model3d: {file: "r0603.step", model: refObj}}],
+    library: [{id: "d-cut", name: "R", prefix: "R", footprint: {name: "0603", pads: [], shapes: []}}]};
+  const arrivedSame = BM.arriving(clipSame, P2);
+  assert.equal(arrivedSame.left, "", "same-project Cut & Paste keeps Format-2 model reference");
+  assert.deepEqual(arrivedSame.source.items[0].model3d.model, refObj);
+  const P3 = A.project("other-proj");
+  const arrivedOther = BM.arriving(clipSame, P3);
+  assert.match(arrivedOther.left, /r0603\.step/, "cross-project paste still strips foreign Format-2 model ref");
+  assert.equal(arrivedOther.source.items[0].model3d.model, undefined);
+
+  // WaffleBodyModels.placed handles Top bodies missing at/angle/rings without throwing.
+  const placedTop = BM.placed([{type: "step", side: "Top", ownerSide: "Top", modelId: "m1"}], {x: 5, y: 6, angle: 90, layer: "Top"});
+  assert.deepEqual(placedTop[0].at, [5, 6]);
+  assert.equal(placedTop[0].angle, -90);
+  assert.equal(placedTop[0].rings, undefined);
+}
+
+// ---- 18. Regression: Format-2 fp.bodyModels ID collision with doc.bodyModels must not shadow footprint asset ----
+{
+  const {project, doc, ctx} = makeBoardFixture();
+  const BM = globalThis.WaffleBodyModels;
+  const PB = globalThis.WafflePartBody;
+  const docStep = boxStep(-1, -1, 0, 1, 1, 1, "UnrelatedDoc");
+  const fpInlineStep = boxStep(-2, -2, 0, 2, 2, 3, "FpInline");
+  const fpRef = {mediaType: "model/step", sha256: "f".repeat(64), byteLength: 4321};
+  const fpRefMix = {mediaType: "model/step", sha256: "e".repeat(64), byteLength: 4322};
+  const bodyRec = (id, modelId) => ({
+    type: "step", side: "Top", ownerSide: "Top", layer: "Mechanical 13",
+    identifier: id, sourceRecord: "sr-" + id, modelId,
+    at: [0, 0], angle: 0, dz: 0, minZ: 0, maxZ: 2, rotation: [0, 0, 0],
+    rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]
+  });
+  // Board already has unrelated doc.bodyModels entries under colliding ids "m1" and "m2".
+  doc.bodyModels = [
+    {id: "m1", file: "unrelated-board-model.step", stepText: docStep},
+    {id: "m2", file: "unrelated-board-m2.step", stepText: docStep}
+  ];
+  // Pure Format-2 footprint with colliding id "m1".
+  const defF2 = {
+    id: "def-f2-col", name: "F2Col", prefix: "U",
+    footprint: {
+      name: "FP_F2", pads: [], shapes: [],
+      bodies3d: [bodyRec("Native", "m1")],
+      bodyModels: [{id: "m1", file: "fp-native.step", model: fpRef}]
+    }
+  };
+  // Mixed footprint with BOTH colliding Format-2 native "m1" and colliding inline "m2".
+  const defMix = {
+    id: "def-f2-mix", name: "F2Mix", prefix: "U",
+    footprint: {
+      name: "FP_MIX", pads: [], shapes: [],
+      bodies3d: [bodyRec("MixNative", "m1"), bodyRec("MixInline", "m2")],
+      bodyModels: [
+        {id: "m1", file: "fp-native-mix.step", model: fpRefMix},
+        {id: "m2", file: "fp-inline-mix.step", stepText: fpInlineStep}
+      ]
+    }
+  };
+  project.library.push(defF2, defMix);
+  const uF2 = {id: "p-f2", kind: "part", def: defF2.id, ref: "U20", value: "", x: 12, y: 12, angle: 0, layer: "Top"};
+  const uMix = {id: "p-mix", kind: "part", def: defMix.id, ref: "U21", value: "", x: 24, y: 12, angle: 0, layer: "Top"};
+  doc.items.push(uF2, uMix);
+  J.record(project);
+
+  // Pure Format-2 standoff edit: doc.bodyModels["m1"] must NOT shadow fp.bodyModels["m1"].
+  const rF2 = E.setPartStandoff(ctx, [uF2.id], 0.9);
+  assert.equal(rF2.ok, true);
+  assert.equal(uF2.bodies3d[0].footprintModel, true, "Format-2 footprint body record is marked footprintModel");
+  assert.equal(doc.bodyModels.find(a => a.id === "m1").file, "unrelated-board-model.step", "doc.bodyModels preserved");
+  assert.deepEqual(BM.of([uF2], doc), [], "WaffleBodyModels.of ignores footprintModel records on doc");
+
+  const defs = new Map(project.library.map(d => [d.id, d]));
+  const files = PB.catalogues();
+  const srcF2 = PB.bodySource(project, doc, uF2, defs);
+  assert.equal(PB.bodyAsset(srcF2.owners.map(files), uF2.bodies3d[0].modelId)?.asset?.file, "fp-native.step",
+    "WafflePartBody.bodyAsset with string modelId resolves fp-native.step (not unrelated doc.bodyModels)");
+  assert.equal(PB.bodyAsset(srcF2.owners.map(files), uF2.bodies3d[0])?.asset?.file, "fp-native.step",
+    "WafflePartBody.bodyAsset with body record resolves fp-native.step");
+
+  // Second standoff edit preserves footprintModel tag.
+  const rF2b = E.setPartStandoff(ctx, [uF2.id], 1.25);
+  assert.equal(rF2b.ok, true);
+  assert.equal(uF2.bodies3d[0].footprintModel, true, "subsequent standoff edit preserves footprintModel");
+
+  // Mixed footprint standoff edit: inline "m2" renamed onto doc.bodyModels, native "m1" stays on fp.bodyModels unshadowed.
+  const rMix = E.setPartStandoff(ctx, [uMix.id], 1.1);
+  assert.equal(rMix.ok, true);
+  assert.equal(uMix.bodies3d[0].footprintModel, true);
+  assert.equal(uMix.bodies3d[1].footprintModel, undefined);
+  assert.notEqual(uMix.bodies3d[1].modelId, "m2", "colliding inline m2 renamed on doc.bodyModels");
+
+  // Schema validation accepts footprintModel: true cleanly (0.8.9-compatible optional boolean).
+  A.validate(project);
+
+  // WaffleSTEP.model resolves both pure and mixed parts to their true assets and ownerIds.
+  const modelCol = S.model(project, doc, {copper: false, silk: false, deferBodyModels: true, deferNativeModels: true});
+  const partF2 = modelCol.parts.find(p => p.id === uF2.id);
+  assert.equal(partF2?.model?.asset?.file, "fp-native.step");
+  assert.equal(partF2?.model?.asset?.ownerId, defF2.id);
+  const partsMix = modelCol.parts.filter(p => p.id === uMix.id);
+  assert.equal(partsMix.length, 2);
+  const mixNative = partsMix.find(p => p.bodyName === "MixNative");
+  const mixInline = partsMix.find(p => p.bodyName === "MixInline");
+  assert.equal(mixNative?.model?.asset?.file, "fp-native-mix.step");
+  assert.equal(mixNative?.model?.asset?.ownerId, defMix.id);
+  assert.equal(mixInline?.model?.asset?.file, "fp-inline-mix.step");
+  assert.equal(mixInline?.model?.asset?.ownerId, undefined, "inline asset stays inline without native ownerId");
+}
+
+// What a suggestion makes of a board stands where it stands once applied: a part that goes to the other side with its body, a new
+// part, and a trace of what left (view3d-draft.js).
+function checkDraft() {
+  const project = WaffleParts.example(), doc = project.documents.find(d => d.kind === "pcb"), defs = new Map(project.library.map(d => [d.id, d]));
+  const meshed = board => S.mesh(S.model({...project, documents: [board]}, board, {components: true, copper: false, silk: false, holes: false, vias: false, deferBodyModels: true, deferNativeModels: true}), {tolerance: .02});
+  const from = doc.items.find(i => i.ref === "C1"), gone = doc.items.find(i => i.ref === "R1").id;
+  const to = {...from, x: from.x + 4, y: from.y - 3, angle: 90, layer: "Bottom"}, added = {...from, id: "new", ref: "C9", x: from.x + 8};
+  const applied = {...doc, items: [...doc.items.filter(i => i.id !== gone).map(i => i === from ? to : i), added]};
+  const now = meshed(doc).parts;
+  const box = p => { const at = [], m = p.matrix; for (let i = 0; i < p.positions.length; i += 3) at.push([0, 1, 2].map(r => m[r] * p.positions[i] + m[4 + r] * p.positions[i + 1] + m[8 + r] * p.positions[i + 2] + m[12 + r])); return [0, 1, 2].flatMap(r => [Math.min(...at.map(q => q[r])), Math.max(...at.map(q => q[r]))]); };
+  const draft = {items: [to, added], added: [added], moved: [{from, to}], gone: [gone], defs}, take = done => globalThis.WaffleView3DDraft.parts(now, project, doc, draft, WaffleSTEP.model(project, doc).board.thickness, done);
+  return new Promise((done, fail) => take(error => error ? fail(error) : done())).then(() => {
+    const drawn = take(), made = id => drawn.find(p => p.kind === "component" && p.id === id && p.draft === "made"), real = id => meshed(applied).parts.find(p => p.kind === "component" && p.id === id);
+    for (const id of [from.id, "new"]) vnear(box(made(id)), box(real(id)), 1e-3, "drafted " + id);
+    assert.equal(made(from.id).side, "Bottom");
+    assert.deepEqual(drawn.filter(p => p.draft === "gone").map(p => p.id).sort(), [from.id, gone].sort());
+  });
+}
+
+require("../support/async-suite.cjs")(() => checkDraft().then(() => console.log("PASS view3d-edit: ray-plane move, grid snap, rotate, flip, STEP face extraction, face mating, Format 2 safety, a suggestion in 3D, and guards.")));

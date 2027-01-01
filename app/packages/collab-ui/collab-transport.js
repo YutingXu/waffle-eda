@@ -998,7 +998,7 @@ globalThis.WaffleCollabTransport = (() => {
         if (!m || typeof m !== "object") return;
         if (m.t === "p") { echo = true; return; }   // the keepalive's answer
         if (m.t === "joined" && !joined) {
-          if (typeof m.id !== "string" || !Array.isArray(m.peers)) { closed = true; onState("error", "This relay is too old for this Waffle. Update collab/relay/waffle_relay.py on the server."); sock.close(); return; }
+          if (typeof m.id !== "string" || !Array.isArray(m.peers)) { closed = true; onState("error", "This relay is too old for this Waffle. Update the relay on the server."); sock.close(); return; }
           joinedRelay(m, sock).catch(e => onState("error", e.message));
         } else if (!joined) {
           if (m.t === "error") { refused = String(m.e || "The relay refused the connection.").slice(0, 200); onState("error", refused); }

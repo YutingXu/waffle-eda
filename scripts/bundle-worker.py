@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "app"
 sys.path.insert(0, str(ROOT / "mcp"))
 from board_runner import resolve
+from agent_tool_list import engine_modules
 
 # The headless runner supplies the dependency order for the same serializers and readers.
 # Each worker loads the journal itself, before the modules that read it.
@@ -19,6 +20,10 @@ OMIT = {"kernel/journal/fixed-journal.js", "engine-core.js", "shared/pdf-fonts/v
         "shell/prefs-theme-i18n/theme.js"}   # the page's preferences come with the work (release-session.js settings, drc-worker.js)
 FRAMEWORK = ("translator-table.js", "shell/project-io-staging/translator-registry.js", "translator-worker-modules.js", "packages/translator-worker/translators.js")
 ADAPTERS = ("packages/translator-worker/translator-provenance.js", "packages/translator-worker/translator-adapters.js", "packages/translator-worker/translator-exports.js", "packages/translator-worker/translator-manufacturing.js")
+# What the worker of the Assembly tab loads: with the first call, and with the first that needs it (assembly-jobs.js needs).
+ASSEMBLY = {"assembly-jobs": ("findings", "waivers", "assembly-findings", "assembly-jobs"), "assembly-fit": ("assembly-fit", "mcad-step", "panel"),
+            "assembly-step": ("assembly-step", "mcad-step"),
+            "assembly-release": ("assembly-release", "calculations", "assembly-fit", "assembly-step", "mcad-step", "odb")}
 NATIVE_OPEN = (".waffle", ".wpcb", ".wsch", ".wlib", ".wdraw", ".wpanel")
 CAM_OPEN = (
     ".gbr", ".gtl", ".gbl", ".gts", ".gbs", ".gto", ".gbo", ".gtp", ".gbp", ".gko",
@@ -28,8 +33,8 @@ CAM_OPEN = (
     ".drl", ".xln", ".ncd",
 )
 FOLDER_WORKER = (
-    "kernel/trace/kernel-host.js", "shared/encoding-crypto/base64.js", "shared/encoding-crypto/order-keys.js", "shared/geometry-graphics/geometry.js", "shared/encoding-crypto/sha256.js", "kernel/format2/source-file.js", "shared/encoding-crypto/uuid-v7.js", "kernel/geometry/copper.js", "kernel/model/layers.js", "kernel/format2/format-2-codec.js", "kernel/format2/format-2-upgrades.js", "kernel/format2/format-2-units.js", "kernel/format2/format-2-values.js", "kernel/records/link-record.js", "kernel/format2/format-2-model.js",
-    "kernel/format2/folder-project-engine.js", "kernel/format2/format-2-closure.js", "packages/translator-worker/import-sidecars.js", "kernel/format2/format-2-models.js", "kernel/records/design-query-record.js", "kernel/records/datasheet-record.js",
+    "kernel/trace/kernel-host.js", "shared/encoding-crypto/base64.js", "shared/encoding-crypto/order-keys.js", "shared/geometry-graphics/geometry.js", "shared/encoding-crypto/sha256.js", "kernel/format2/source-file.js", "shared/encoding-crypto/uuid-v7.js", "kernel/geometry/copper.js", "kernel/geometry/resolved-geometry-curves.js", "kernel/geometry/board-shape-core.js", "kernel/model/layers.js", "kernel/format2/format-2-codec.js", "kernel/format2/format-2-upgrades.js", "kernel/format2/format-2-units.js", "kernel/format2/format-2-values.js", "kernel/records/link-record.js", "kernel/format2/format-2-model.js",
+    "shell/project-io-staging/folder-project-engine.js", "kernel/format2/format-2-closure.js", "packages/translator-worker/import-sidecars.js", "kernel/format2/format-2-models.js", "kernel/records/design-query-record.js", "kernel/records/datasheet-record.js",
     "shared/parsers/notebook-image-format.js", "kernel/records/notebook.js", "kernel/records/table-data.js", "kernel/records/table-format.js",
     "kernel/records/revision-record.js", "kernel/model/revision-store.js", "packages/translator-worker/translator-provenance.js", "shared/encoding-crypto/zip.js", "shell/project-io-staging/project-archive.js", "shared/encoding-crypto/vendor/zipjs-deflate.js",
 )
@@ -61,7 +66,7 @@ def packaged(scripts, generated=None):
     generated = generated or {}
     functions = []
     for name in scripts:
-        source = generated[name] if name in generated else (APP / name).read_text(encoding="utf-8")
+        source = generated[name] if name in generated else (ROOT if name.startswith("mcp/") else APP).joinpath(name).read_text(encoding="utf-8")
         if name == "shared/encoding-crypto/vendor/cfb.min.js":
             source += "\nglobalThis.CFB = CFB;\n"  # The classic vendor script declares a global var.
         functions.append(encoded(name) + ": function () {\n" + source + "\n}")
@@ -72,7 +77,7 @@ def drc_files():
     """The files of the design rule and refill workers' bundle: the DOM-free rule modules the headless runner uses, and the DFM check."""
     names = [path.relative_to(APP).as_posix() for _, path in resolve(["drc", "drc-fixes", "polygon-pour"]) if APP in path.parents]
     return list(dict.fromkeys(["kernel/trace/kernel-host.js", "kernel/journal/fixed-journal.js", *(name for name in names if name not in OMIT), "shell/workbench/nav-common.js", "kernel/transactions/edit-summary.js", "packages/drc/drc-certs.js",
-                               "packages/drc/drc-online-wide.js", "packages/drc/drc-online.js", "packages/drc/finding-table.js", "packages/dfm-dfa/dfm.js", "packages/drc/drc-worker.js", "packages/pcb-pours/live-pour-worker.js"]))
+                               "packages/drc/drc-online-wide.js", "packages/drc/drc-online.js", "packages/drc/finding-table.js", "packages/dfm-dfa/dfm.js", "packages/mcad-dxf/part-models.js", "packages/drc/drc-bodies.js", "packages/drc/drc-worker.js", "packages/pcb-pours/live-pour-worker.js"]))
 
 
 def refill_files():
@@ -90,18 +95,26 @@ def design_files():
 
 def build():
     table = json.loads((APP / "translators.json").read_text(encoding="utf-8"))
-    roots = {"source-copy", "altium-io", "import-formats", "frame-conversion", "notebook-output", "notebook", "calculations", "math", "sheet-widgets", "table-visual", "design-jobs", "revision-store"}
+    roots = {"source-copy", "altium-io", "library-harvest", "import-formats", "frame-conversion", "notebook-output", "notebook", "calculations", "math", "sheet-widgets", "table-visual", "design-jobs", "revision-store", "part-models", "gerber-components"}
     for row in table:
         for direction in ("import", "export"):
             if row[direction]:
                 roots.update(row["modules"][direction])
     dependencies = {}
-    for root in sorted(roots):
-        files = (path.relative_to(APP).as_posix() for _, path in resolve([root]) if APP in path.parents)
+    for root, names in sorted({**{root: (root,) for root in roots}, **ASSEMBLY}.items()):
+        files = (path.relative_to(APP).as_posix() for _, path in resolve(names) if APP in path.parents)
         dependencies[root] = [file for file in files if file not in OMIT]
-    # The design's worker (a release, extensions' engine calls) speaks the page's language. PDF pages are drawn by the page (print.js needs its fonts and images).
-    dependencies["design"] = list(dict.fromkeys(["kernel/trace/kernel-host.js", "shell/prefs-theme-i18n/i18n-core.js",
-                               *(name for name in dependencies.pop("design-jobs") if name != "packages/fab-outputs/print.js")]))
+    # The workers of the design (a release, extensions' engine calls) and of the Assembly tab speak the page's language.
+    for root, jobs in (("design", "design-jobs"), ("assembly-jobs", "assembly-jobs")):
+        dependencies[root] = list(dict.fromkeys(["kernel/trace/kernel-host.js", "shell/prefs-theme-i18n/i18n-core.js", *dependencies.pop(jobs)]))
+    # The agent's draft: the MCP server's own dispatcher and what its tools need. Its pictures read the outlines of text back,
+    # which a browser's Path2D cannot tell, so the recording one goes first.
+    dependencies["agent-draft"] = [name for name in (path.relative_to(APP).as_posix() if APP in path.parents else "mcp/" + path.name
+                                                     for _, path in resolve(["path-record", *engine_modules(), "agent-draft"]))
+                                   if name == "shared/geometry-graphics/path-record.js" or name not in OMIT]
+    # PDF pages are drawn by the page (print.js needs its fonts and images), or not at all in the release of a product.
+    for root in ("design", "assembly-release"):
+        dependencies[root].remove("packages/fab-outputs/print.js")
     generated = {
         "translator-table.js": "// Generated from translators.json by scripts/bundle-worker.py.\n"
                                "globalThis.WaffleTranslatorTable = " + encoded(table) + ";\n",

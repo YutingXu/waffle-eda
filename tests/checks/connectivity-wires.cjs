@@ -83,4 +83,24 @@ run("net of thousands", 6, 2500, quick ? 40 : 150, "spread");
 run("net of thousands on a grid", 7, 3000, quick ? 40 : 150, "grid");
 // A net with an anchor that is not finite is not kept.
 assert.equal(L.wires.from("N", [[{}, [{at: [NaN, 0], id: "a", label: "a", key: "a"}]], [{}, [{at: [1, 0], id: "b", label: "b", key: "b"}]]]), false);
+// Equal-distance ties with quotes/backslashes/control chars in keys: JSON-escaped tie-break order
+// must match airwireEdges (JSON.stringify([ka, kb])) on both initial build and lazy edit transitions.
+{
+  const mk = (x, y, key) => [{key}, [{at: [x, y], id: key, label: key, key}]];
+  const entries = [
+    mk(0, 0, '["a",0]/0'), mk(1, 0, '["a\\"b",0]/0'), mk(0, 1, '["aA",0]/0'), mk(1, 1, '["a\\\\b",0]/0'),
+    mk(2, 0, '["a ",0]/0'), mk(2, 1, '["a!",0]/0'), mk(-1, 0, '["a#",0]/0'), mk(0, -1, '["a[",0]/0'),
+    mk(1, -1, '["a]",0]/0'), mk(-1, -1, '["a_",0]/0'), mk(-1, 1, '["a",1]/0'), mk(2, 2, '["b",0]/0')
+  ];
+  const islands = new Map(entries);
+  const W = L.wires.from("TIE", [...islands]);
+  assert.equal(W.ready, false, "edit structures stay lazy until first change");
+  const want = () => JSON.stringify(K.airwireEdges([...islands.values()].map(anchors => [{kind: "pad", anchors}]), "TIE"));
+  assert.equal(JSON.stringify(W.links), want(), "escaped-key ties match airwireEdges on initial build");
+  const first = entries[0][0], moved = [{at: [0, 2], id: '["a",0]/0', label: '["a",0]/0', key: '["a",0]/0'}];
+  islands.set(first, moved);
+  L.wires.change(W, new Map([[first, moved]]));
+  assert.equal(W.ready, true, "first change materialises edit structures");
+  assert.equal(JSON.stringify(W.links), want(), "escaped-key ties match airwireEdges after change");
+}
 console.log("PASS kept airwires: every change equals airwireEdges");

@@ -24,7 +24,7 @@ function recorder(){
     "|RECORD=2|OwnerIndex=1|OwnerPartId=1|PinConglomerate="+(24+rot)+"|PinLength=30|Location.X="+(200+k*100)+"|Location.Y=300|Name="+name+"|Designator=2"+k);
   const source=["|RECORD=31|FontIdCount=1|Size1=10|FontName1=Times New Roman|SystemFont=1",
     "|RECORD=1|LibReference=Probe|Location.X=100|Location.Y=100|PartCount=1|CurrentPartId=1",...pins,
-    "|RECORD=2|OwnerIndex=1|OwnerPartId=1|PinConglomerate=24|PinLength=30|Location.X=700|Location.Y=300|Designator=9|Designator_CustomPosition_Margin=9"].join("\n");
+    "|RECORD=2|OwnerIndex=1|OwnerPartId=1|PinConglomerate=24|PinLength=30|Location.X=700|Location.Y=300|Designator=9|PinDesignator_PositionConglomerate=1|Designator_CustomPosition_Margin=9"].join("\n");
   const {documents:[sheet],library}=WaffleSCH.read("Pins.SchDoc",null,source);
   const part=sheet.items.find(i=>i.kind==="part"),def=library.find(d=>d.id===part.def)||{};
   assert.ok(def.schDrawing?.pinFont,"sheet font pins keep Altium geometry");

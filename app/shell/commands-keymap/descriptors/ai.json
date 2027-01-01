@@ -1,12 +1,12 @@
 {
   "feature": "ai",
-  "title": "AI Providers",
-  "modules": {"editor": ["WaffleAIProvidersDesktop"], "mcp": ["ai-provider-mcp"]},
+  "title": "AI providers",
+  "modules": {"editor": ["WaffleAIProvidersDesktop", "WaffleAgentBrief"], "mcp": ["ai-provider-mcp"]},
   "mcpAdapter": true,
   "commands": [
     {
       "id": "providers",
-      "title": "List AI Providers",
+      "title": "List AI providers",
       "kind": "read",
       "surfaces": ["editor", "mcp"],
       "properties": {},
@@ -15,7 +15,7 @@
     },
     {
       "id": "policy",
-      "title": "Read Project AI Policy",
+      "title": "Read project AI policy",
       "kind": "read",
       "surfaces": ["editor", "mcp"],
       "properties": {},
@@ -23,7 +23,7 @@
     },
     {
       "id": "set-policy",
-      "title": "Set Project AI Policy",
+      "title": "Set project AI policy",
       "kind": "state",
       "surfaces": ["editor", "mcp"],
       "properties": {
@@ -36,14 +36,15 @@
     },
     {
       "id": "ask",
-      "title": "Ask an Approved AI Provider",
+      "title": "Ask an approved AI provider",
       "kind": "state",
       "surfaces": ["editor", "mcp"],
       "mcpAdapter": true,
-      "modules": {"editor": ["WaffleAI"], "mcp": ["butter-query-service", "calculations", "proposal", "pcb-edit", "sch-place"]},
+      "modules": {"editor": ["WaffleAI"], "mcp": ["agent-brief", "butter-query-service", "calculations", "proposal", "pcb-edit", "sch-place"]},
       "properties": {
         "provider": {"type": "string", "pattern": "^[a-zA-Z0-9_.:-]{1,128}$"},
-        "prompt": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "prompt": {"type": "string", "minLength": 1, "maxLength": 8000},
+        "record": {"type": "string", "maxLength": 40000},
         "documentId": {"type": "string", "minLength": 1, "maxLength": 128},
         "selection": {"type": "array", "maxItems": 8, "uniqueItems": true,
           "items": {"type": "string", "minLength": 1, "maxLength": 128}},
@@ -63,7 +64,7 @@
     },
     {
       "id": "draft",
-      "title": "Review AI Component Edit",
+      "title": "Review AI component edit",
       "kind": "edit",
       "surfaces": ["editor", "mcp"],
       "modules": {"editor": ["WaffleProposal", "WafflePCBEdit", "WaffleSchPlace"], "mcp": ["proposal", "pcb-edit", "sch-place"]},
@@ -77,7 +78,7 @@
     },
     {
       "id": "activity",
-      "title": "List AI Activity",
+      "title": "List AI activity",
       "kind": "read",
       "surfaces": ["editor", "mcp"],
       "properties": {},
@@ -85,7 +86,7 @@
     },
     {
       "id": "clear-activity",
-      "title": "Clear AI Activity",
+      "title": "Clear AI activity",
       "kind": "state",
       "surfaces": ["editor", "mcp"],
       "properties": {},
@@ -93,7 +94,7 @@
     },
     {
       "id": "credential",
-      "title": "Manage Provider Credential",
+      "title": "Manage provider credential",
       "kind": "state",
       "surfaces": ["editor", "mcp"],
       "properties": {

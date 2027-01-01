@@ -570,11 +570,14 @@
     let text=original;
     if (!text.trim()) fail("binding","The bound field is empty.");
     // IEC-style decimal markers apply only to typed component fields.
-    const marking=(meta.unit || meta.fieldUnit) && /^(\s*)([+-]?)(\d*)([RrKkMmGnpµμu])(\d+)(?=\s|$|[ΩFHVA±])/u.exec(text);
+    // On a resistance R closes the number as the ohm mark, and K is kilo: 2.2R, 10K.
+    const declaredUnit=meta.fieldUnit || meta.unit;
+    const marking=declaredUnit && (/^(\s*)([+-]?)(\d*)([RrKkMmGnpµμu])(\d+)(?=\s|$|[ΩFHVA±])/u.exec(text) ||
+      /^(?:Ω|ohm)$/i.test(declaredUnit) && /^(\s*)([+-]?)(\d*\.?\d+)\s*([RrK])()(?=\s|$|[Ω±])/u.exec(text));
     let originalSpan=span=>span;
     if (marking) {
       const [matched,space,sign,before,mark,after]=marking;
-      const replacement=space+sign+(before || "0")+"."+after+({R:"",r:"",K:"k"}[mark] ?? mark);
+      const replacement=space+sign+(before || "0")+(after && "."+after)+({R:"",r:"",K:"k"}[mark] ?? mark);
       text=replacement+text.slice(matched.length);
       const offset=i=>i>=replacement.length ? i+matched.length-replacement.length : Math.min(i,matched.length);
       originalSpan=span=>span?.map(offset);

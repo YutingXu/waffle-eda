@@ -12,7 +12,7 @@ for (const m of [
   "zip", "fab-outputs", "step-export", "flex-fold", "step-import", "collision-3d",
   "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-step",
   "i18n", "nav-common", "drc-findings", "checks", "drc-live", "waivers", "drc-waivers", "problem-marks", "drc-markers", "drc-inspector",
-  "drc", "drc-fixes", "drc-online", "drc-worker"
+  "drc", "drc-fixes", "drc-online", "drc-worker", "variants"
 ]) require(appFile(m + ".js"));
 
 const A = Waffle, S = WaffleSTEP, C = WaffleCollision3D, ST = WaffleStackup, RF = WaffleRigidFlex;
@@ -556,12 +556,12 @@ function makeRigidFlexBoard(angle, items, lib, bendX = 50, radius = 2) {
   // Inside L-notch with 1.0 mm clearance -> 0 collisions (an envelope would falsely collide!).
   assert.equal(C.check(doc, defs, {gap: 0.5, vertical: 0.5, project}).findings.length, 0,
     "Altium bodies3d STEP uses real L-bracket geometry, not bounding envelope");
-  // Mode 'authored' preserves bodyEnvelopes: true semantics.
-  const BAuth = C.bodies(doc, defs, {mode: "authored", project});
-  assert.equal(BAuth.list.find(b => b.ref === "U1").source, "envelope", "mode:'authored' still emits envelope");
+  // A rule for the parts' own bodies, as Altium's import makes it, uses the STEP solid too: clear in the notch, a hit in the leg.
+  const authored = at => { doc.items.find(i => i.ref === "U2").x = at; return C.check(doc, defs, {mode: "authored", gap: 0.5, vertical: 0.5, project}); };
+  assert.deepEqual([32, 27].map(x => { const r = authored(x); return [r.findings.map(f => f.kind), r.unassessed]; }), [[[], []], [["collision"], []]]);
 }
 
-// 7.4 Finding #3: Online DRC skips componentClearance and drcEnclosure (runs strictly in Batch DRC)!
+// 7.4 Finding #3: Online DRC skips componentClearance and the enclosure check (runs strictly in Batch DRC)!
 {
   const LID_ENC = makeStepSolids("OnlineEnc", [
     {name: "Lid", loops: [rectLoop(-5, -35, 105, 5)], z0: 2, z1: 4}
@@ -580,14 +580,14 @@ function makeRigidFlexBoard(angle, items, lib, bendX = 50, radius = 2) {
   const engine = WaffleDRCOnline.create();
   const onlineRes = engine.update(doc, defs, set, {project});
   assert.equal(onlineRes.violations.filter(v => v.type === "componentClearance").length, 0,
-    "online DRC never runs heavy componentClearance or drcEnclosure during live editing");
+    "online DRC never runs heavy componentClearance or the enclosure check during live editing");
   const onlineDefault = engine.update(doc, defs, R.create(), {project});
   assert.equal(onlineDefault.violations.filter(v => v.type === "componentClearance").length, 0,
-    "online DRC with default rules skips standalone drcEnclosure");
+    "online DRC with default rules skips the standalone enclosure check");
   // Batch DRC still finds the enclosure collision!
   const batchRes = DRC.batch(doc, defs, R.create(), {project});
   assert.ok(batchRes.violations.some(v => v.type === "componentClearance" && v.enclosure === "low-lid.step"),
-    "batch DRC still runs drcEnclosure");
+    "batch DRC still runs the enclosure check");
 }
 
 // 7.5 Finding #4: Asymmetric h !== v (h=0.5, v=3.0) on bridge overhang and diagonal STEP pair!
@@ -632,9 +632,9 @@ function makeRigidFlexBoard(angle, items, lib, bendX = 50, radius = 2) {
   const T1 = new Float64Array([0, 0, 0, 4, 0, 0, 0, 4, 0]);
   const T2 = new Float64Array([1, 1, 0, 5, 1, 0, 1, 5, 0]);
   const T2Eps = new Float64Array([1, 1, 1e-16, 5, 1, 1e-16, 1, 5, 1e-16]);
-  const rExact = C.triTriDistance(T1, 0, T2, 0, 0);
+  const rExact = WaffleMeshDistance.triTriDistance(T1, 0, T2, 0, 0);
   assert.ok(rExact && rExact.hit && rExact.dSq === 0, "coplanar overlapping triangles hit with maxDistSq === 0");
-  const rNoise = C.triTriDistance(T1, 0, T2Eps, 0, 0);
+  const rNoise = WaffleMeshDistance.triTriDistance(T1, 0, T2Eps, 0, 0);
   assert.ok(rNoise && rNoise.hit && rNoise.dSq === 0, "coplanar triangles with 1e-16 plane noise hit with maxDistSq === 0");
   // Touching boxes sharing face X = 4 with maxDist = 0:
   const bA = C.buildBVH(MCST.enclosure(cubeStep(4, 4, 4, "A"), {offset: [2, 2, 0]}).tris);
@@ -947,7 +947,7 @@ function makeRigidFlexBoard(angle, items, lib, bendX = 50, radius = 2) {
 }
 
 // ============================================================================
-// 8. STEP mesh BVHs are kept per tessellation and placement between checks
+// 8. STEP mesh BVHs are kept per tessellation and placement between checks, within a bound of bytes
 // ============================================================================
 {
   const lib = [stepDef("L", L_BRACKET_STEP), stepDef("c4", cubeStep(4, 4, 3, "C4"))];
@@ -957,6 +957,7 @@ function makeRigidFlexBoard(angle, items, lib, bendX = 50, radius = 2) {
   ], lib);
   const show = r => r.findings.map(f => [f.kind, f.a.ref, f.b.ref, f.actual, f.at, f.at3d].join(" ")).sort();
   const {doc, defs, project} = board(0), opts = {gap: 0.4, vertical: 0.3, project};
+  assert.equal(C.letGo(0), 0, "everything can be let go");
   const first = C.check(doc, defs, opts);
   assert.equal(first.stats.meshBuilds, 3, "the first check builds the three meshes it tests");
   const again = C.check(doc, defs, opts);
@@ -968,18 +969,19 @@ function makeRigidFlexBoard(angle, items, lib, bendX = 50, radius = 2) {
   assert.notDeepEqual(show(moved), show(first));
   doc.items[1].x -= 0.05;
   assert.equal(C.check(doc, defs, opts).stats.meshBuilds, 0, "the placement two checks back is still kept");
-  // A check keeps what the two checks before it used: one check elsewhere keeps the board's
-  // meshes, two drop them.
-  const elsewhere = k => {
+  // Meshes stay while they fit the bound; past it, the ones unused the longest go first.
+  for (const k of [1, 2, 3]) {
     const far = board(k);
     far.doc.items.forEach(i => { i.y += 10; });
     C.check(far.doc, far.defs, {...opts, project: far.project});
-  };
-  elsewhere(1);
-  assert.equal(C.check(doc, defs, opts).stats.meshBuilds, 0, "kept across one other check");
-  elsewhere(2); elsewhere(3);
+  }
+  assert.equal(C.check(doc, defs, opts).stats.meshBuilds, 0, "kept across other checks");
+  const held = C.letGo(Infinity);
+  assert.ok(C.letGo(held - 1) < held);
+  assert.equal(C.check(doc, defs, opts).stats.meshBuilds, 0, "the meshes just used are not the first to go");
+  C.letGo(0);
   const back = C.check(doc, defs, opts);
-  assert.equal(back.stats.meshBuilds, 3, "meshes no recent check used are dropped");
+  assert.equal(back.stats.meshBuilds, 3, "meshes let go are built again");
   assert.deepEqual(show(back), show(first));
   // Folded, a through-hole part's mesh against the board is clipped at its seat: it is kept
   // apart from the whole mesh its neighbour is tested against.
@@ -1027,16 +1029,300 @@ function makeRigidFlexBoard(angle, items, lib, bendX = 50, radius = 2) {
   assert.deepEqual(pick(C.bvhMeshDistance(cylinder, a, 3)), {d: 0, pA: [0.94121109301443, 1.9845400430893694, 2.000168866989872],
     pB: [0.94121109301443, 1.9845400430893694, 2.000168866989872], hit: true, penetration: 1.736560533338581, tests: 72}, "a contact tightens the bound");
   const T1 = new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), T2 = new Float64Array([1 + 1e-11, 0, 0, 2, 0, 0, 1.5, 1, 0]), T3 = new Float64Array([0.2, 0.2, 1, 0.4, 0.2, 1, 0.2, 0.4, 2]);
-  assert.deepEqual(C.triTriDistance(T1, 0, T2, 0, 1), {dSq: 0, pA: [1, 0, 0], pB: [1.00000000001, 0, 0], hit: true}, "edges 1e-11 apart touch");
-  assert.deepEqual(C.triTriDistance(T1, 0, T3, 0, 4), {dSq: 1, pA: [0.19999999999999998, 0.19999999999999998, 0], pB: [0.2, 0.2, 1], hit: false});
-  assert.equal(C.triTriDistance(T1, 0, T3, 0, 0.5), null, "farther than the limit");
+  assert.deepEqual(WaffleMeshDistance.triTriDistance(T1, 0, T2, 0, 1), {dSq: 0, pA: [1, 0, 0], pB: [1.00000000001, 0, 0], hit: true}, "edges 1e-11 apart touch");
+  assert.deepEqual(WaffleMeshDistance.triTriDistance(T1, 0, T3, 0, 4), {dSq: 1, pA: [0.19999999999999998, 0.19999999999999998, 0], pB: [0.2, 0.2, 1], hit: false});
+  assert.equal(WaffleMeshDistance.triTriDistance(T1, 0, T3, 0, 0.5), null, "farther than the limit");
   const U1 = new Float64Array([0, 0, 0, 2, 0, 0, 0.3, -0.5, 0]), U2 = new Float64Array([1, -1, 1e-11, 1, 1, 1e-11, 1, 0, 1e-3]);
-  assert.deepEqual(C.triTriDistance(U1, 0, U2, 0, 1), {dSq: 0, pA: [1, 0, 0], pB: [1, 0, 1e-11], hit: true}, "skew edges 1e-11 apart touch");
-  assert.equal(C.gjk(new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]), new Float64Array([2, 2, 2, 3, 2, 2, 2, 3, 2, 2, 2, 3])), 2.886751345948129, "GJK between tetrahedra");
+  assert.deepEqual(WaffleMeshDistance.triTriDistance(U1, 0, U2, 0, 1), {dSq: 0, pA: [1, 0, 0], pB: [1, 0, 1e-11], hit: true}, "skew edges 1e-11 apart touch");
+  assert.equal(WaffleMeshDistance.gjk(new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]), new Float64Array([2, 2, 2, 3, 2, 2, 2, 3, 2, 2, 2, 3])), 2.886751345948129, "GJK between tetrahedra");
   // Point clouds whose distance depends on GJK keeping only the closest feature of its simplex.
   const F = a => new Float64Array(a);
-  assert.equal(C.gjk(F([1.987, 0.527, 1.029, 0.258, 0.789, 1.934, 1.784, 0.064, 1.109, 1.181, 1.231, 0.252]),
+  assert.equal(WaffleMeshDistance.gjk(F([1.987, 0.527, 1.029, 0.258, 0.789, 1.934, 1.784, 0.064, 1.109, 1.181, 1.231, 0.252]),
     F([2.555, 1.294, 1.786, 2.041, 1.283, 1.38, 1.916, 2.106, 0.22, 2.294, 1.74, 1.533])), 0.8014095855859205);
-  assert.equal(C.gjk(F([0.435, 0.969, 1.937, 0.522, 1.737, 0.005, 0.446, 0.549, 0.56, 0.117, 1.997, 0.786, 0.137, 1.302, 1.078, 0.119, 1.208, 1.886, 0.413, 0.337, 0.931, 0.968, 1.317, 1.526]),
+  assert.equal(WaffleMeshDistance.gjk(F([0.435, 0.969, 1.937, 0.522, 1.737, 0.005, 0.446, 0.549, 0.56, 0.117, 1.997, 0.786, 0.137, 1.302, 1.078, 0.119, 1.208, 1.886, 0.413, 0.337, 0.931, 0.968, 1.317, 1.526]),
     F([1.892, 3.964, 2.246, 0.561, 3.49, 2.573, 1.618, 3.571, 2.057, 0.716, 3.485, 3.269, 0.297, 4.687, 2.615, 1.494, 3.951, 1.799, 1.195, 3.017, 3.221, 1.663, 4.433, 1.542])), 2.267148224424665);
+}
+
+// ============================================================================
+// 10. The rules as the batch check applies them, and what it says it could not check
+// ============================================================================
+const ring = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+const extruded = (id, rings, z0, z1, more = {}) => ({id, name: id, prefix: "U", footprint: {name: id, pads: [{number: "1", x: 0, y: 0, w: 0.5, h: 0.5}], shapes: [],
+  bodies3d: [{type: "extruded", side: "Top", ownerSide: "Top", minZ: z0, maxZ: z1, sourceRecord: id, rings}], ...more}});
+const ruleOf = (id, type, props, scopes = []) => ({id, type, name: id, comment: "", enabled: true, priority: 1, ...props,
+  ...Object.fromEntries((R.types[type].two ? ["scope", "scope2"] : ["scope"]).map((k, i) => [k, scopes[i] ? WaffleDesignQueryRecord.create(scopes[i]) : WaffleDesignQueryRecord.selector("all")]))});
+const clears = (id, props, scopes) => ruleOf(id, "componentClearance", {gap: 0.25, vertical: 0.25, mode: "bodies", fold: "both", board: true, ...props}, scopes);
+const check = (b, rules, types = ["componentClearance"]) => {
+  const set = R.create();
+  set.list = set.list.filter(r => !types.includes(r.type)).concat(rules);
+  R.validate(set);
+  return DRC.batch(b.doc, b.defs, set, {types, project: b.project, checkMode: "all"});
+};
+const said = r => r.violations.map(v => v.title + ": " + v.detail);
+const flat = (items, lib, enclosure) => {
+  const b = makeFlatBoard(items, lib);
+  if (enclosure) b.doc.mcad = {version: 1, enclosure: {name: "case", digest: "d", offset: [0, 0, 0], rz: 0, gap: 0.5, ...(enclosure === true ? {} : {text: enclosure})}};
+  return b;
+};
+const named = ref => 'part where component.designator = "' + ref + '"';
+
+// Two bodies break a clearance when they are too close both across and up, also where the two values are equal.
+{
+  const lib = [stepDef("low", cubeStep(4, 2, 1)), stepDef("high", cubeStep(4, 2, 1), [0, 0, 1.2])], items = [{def: "low", x: 10, y: 10}, {def: "high", x: 14.2, y: 10}];
+  assert.deepEqual([[0.25, 0.25], [0.25, 0.2501]].map(([gap, vertical]) => said(check(flat(items, lib), [clears("r", {gap, vertical})])).length), [1, 1]);
+}
+// A part free inside the opening of a frame.
+{
+  const lib = [extruded("frame", [ring(-5, -5, 5, 5), ring(-4, -4, 4, 4).reverse()], 0, 3), boxDef("part", 2, 2, 1)];
+  assert.deepEqual([20, 23.5].map(x => said(check(flat([{def: "frame", x: 20, y: 20}, {def: "part", x, y: 20}], lib), [clears("r")])).length), [0, 1]);
+}
+// The first rule that names a pair judges it, whatever body each rule compares.
+{
+  const b = () => flat([{def: "part", x: 10, y: 10}, {def: "part", x: 14.2, y: 10}], [boxDef("part", 4, 2, 1)]);
+  for (const mode of ["bodies", "boxes", "authored"]) assert.deepEqual(said(check(b(), [clears("near", {gap: 0.1, vertical: 0.1}), clears("far", {gap: 1, vertical: 1, mode, priority: 2})])), []);
+}
+// Two bodies of one part near another part are one finding, the closest.
+{
+  const two = extruded("two", [ring(-1, -1, 0.85, 1)], 0, 1);
+  two.footprint.bodies3d.push({...two.footprint.bodies3d[0], sourceRecord: "b", rings: [ring(-1, -1, 0.95, 1)]});
+  const r = check(flat([{def: "two", x: 10, y: 10}, {def: "part", x: 14.1, y: 10}], [two, boxDef("part", 6, 2, 1)]), [clears("r", {gap: 0.3})]);
+  assert.equal(r.violations.length, 1);
+  near(r.violations[0].actual, 0.15);
+}
+// A vertical clearance as large as the rule allows puts every two parts of a folded board within reach of each other: more
+// pairs than a Set can hold.
+{
+  const box = i => ({box: [i % 80, Math.floor(i / 80), 0, i % 80 + 0.5, Math.floor(i / 80) + 0.5, 1]}), list = Array.from({length: 5900}, (_, i) => box(i));
+  let met = 0;
+  assert.equal(C.pairs(list, 2540, true, () => { met++; }), 5900 * 5899 / 2);
+  assert.equal(met, 5900 * 5899 / 2);
+  // Each two once, whatever cells they share.
+  const seen = new Map(), few = list.slice(0, 400);
+  C.pairs(few, 1.2, false, (a, b) => { const k = few.indexOf(a) + "|" + few.indexOf(b); seen.set(k, (seen.get(k) || 0) + 1); });
+  const near2 = few.flatMap((a, i) => few.slice(i + 1).filter(b => [0, 1].every(k => a.box[k] - b.box[k + 3] <= 1.2 && b.box[k] - a.box[k + 3] <= 1.2)));
+  assert.deepEqual([seen.size, new Set(seen.values())], [near2.length, new Set([1])]);
+}
+// An enclosure holds for every body and the board, with or without a rule. A rule changes the gap of the bodies it names, or exempts them.
+{
+  const LID = makeStepSolids("Lid", [{loops: [rectLoop(0, -60, 80, 0)], z0: 4, z1: 5}]), lib = [boxDef("tall", 4, 2, 4)];
+  const b = () => flat([{def: "tall", x: 10, y: 10}, {def: "tall", x: 30, y: 10}, {def: "tall", x: 50, y: 10}], lib, LID), hit = rules => check(b(), rules).violations.map(v => v.refs[0] + " " + v.ruleId);
+  assert.deepEqual(hit([]), ["U1", "U2", "U3"].map(u => u + " enclosure-clearance"));
+  assert.deepEqual(hit([clears("one", {}, [named("U1")])]), ["U1", "U2", "U3"].map(u => u + " enclosure-clearance"));
+  assert.deepEqual(hit([clears("one", {enclosure: false}, [named("U1")])]), ["U2", "U3"].map(u => u + " enclosure-clearance"));
+  assert.deepEqual(hit([clears("one", {enclosure: false}, [named("U1")]), clears("rest", {enclosureGap: 0.1, priority: 2})]), ["U2 rest", "U3 rest"]);
+  assert.match(check(b(), []).violations[0].detail, /penetration at least /);
+}
+// The board rests on a standoff and touches a wall, but may not go into either; a rule as Altium's import makes it does not switch that off.
+{
+  const post = z1 => makeStepSolids("Post", [{loops: [rectLoop(5, -8, 8, -5)], z0: -4, z1}]), wall = x => makeStepSolids("Wall", [{loops: [rectLoop(x - 2, -60, x, 0)], z0: -4, z1: 6}]);
+  const board = (text, rules = []) => check(flat([], [], text), rules).violations.map(v => v.title);
+  assert.deepEqual([post(0), post(-0.01), wall(0)].map(t => board(t)), [[], [], []], "contact is no collision");
+  assert.deepEqual([post(0.05), wall(0.05), post(6)].map(t => board(t)), [["Board \u2194 case"], ["Board \u2194 case"], ["Board \u2194 case"]]);
+  assert.deepEqual(board(post(6), [clears("r", {mode: "authored", board: false, fold: "flat"})]), ["Board \u2194 case"]);
+  // So does a round board in a round wall, though the chords of the two curves overlap.
+  const round = (r, gap) => { const b = flat([], [], makeStepSolids("Ring", [{loops: [S.circleLoop([50, -50], r + 5, true), S.circleLoop([50, -50], r + gap, false)], z0: -2, z1: 4}]));
+    b.doc.outline = Array.from({length: 720}, (_, i) => [50 + r * Math.cos(i * Math.PI / 360), 50 + r * Math.sin(i * Math.PI / 360)]); return check(b, []).violations.length; };
+  assert.deepEqual([20, 45].map(r => [0, 0.005, -0.06].map(gap => round(r, gap))), [[0, 0, 1], [0, 0, 1]]);
+  // A pin or a screw post may stand in a hole of the board: a free one, or a mounting hole's, which has no body of its own.
+  const pin = r => makeStepSolids("Pin", [{loops: [S.circleLoop([30, -20], r, true)], z0: -6, z1: 3}]), hole = {number: "1", w: 3.2, h: 3.2, drill: 3.2, shape: "round", layer: "Multi", plated: false};
+  const holed = r => {
+    const free = flat([], [], pin(r)), mount = flat([{def: "mh", x: 30, y: 20}], [{id: "mh", name: "mh", prefix: "H", footprint: {name: "mh", pads: [{...hole, x: 0, y: 0}], shapes: [{kind: "circle", layer: "F.Courtyard", x: 0, y: 0, r: 3}]}}], pin(r));
+    free.doc.items.push({...hole, id: "h", kind: "pad", x: 30, y: 20, net: ""});
+    return [free, mount].map(b => [check(b, []).violations.map(v => v.title), MCST.clearance(b.project, b.doc, MCST.enclosure(pin(r), {name: "case"})).findings.map(f => f.ref)]);
+  };
+  assert.deepEqual([1.25, 1.6, 1.8].map(holed), [[[[], []], [[], []]], [[[], []], [[], []]], Array(2).fill([["Board \u2194 case"], ["Board"]])]);
+  // The panel and mcad_status ask the same question.
+  const b = flat([], [], post(6)), r = MCST.clearance(b.project, b.doc, MCST.enclosure(post(6), {name: "case"}));
+  assert.deepEqual([r.findings.map(f => [f.id, f.ref, f.kind]), r.incomplete], [[[null, "Board", "collision"]], []]);
+}
+// Solids that overlap are one solid; a cavity is outside.
+{
+  const inside = solids => check(flat([{def: "part", x: 20, y: 20}], [boxDef("part", 2, 2, 1)], makeStepSolids("Case", solids)), []).violations.some(v => v.refs[0] === "U1");
+  const block = (d = 0) => ({loops: [rectLoop(10 + d, -30 + d, 30 + d, -10 + d)], z0: 1 - d, z1: 8 + d});
+  assert.deepEqual([[block()], [block(), block(1)], [block(), block(1), block(2)], [{loops: [rectLoop(10, -30, 30, -10), rectLoop(15, -25, 25, -15, false)], z0: 1, z1: 8}]].map(inside), [true, true, true, false]);
+}
+// What was not looked at is told and is no pass: a missing or partly read model, a missing enclosure.
+{
+  const cut = text => text.replace(/=EDGE_LOOP\(.*/, "=UNREAD_LOOP();"), round = makeStepSolids("Can", [{loops: [S.circleLoop([0, 0], 2, true)], z0: 0, z1: 5}]);
+  assert.notEqual(cut(round), round);
+  const open = (def, rules = [clears("r")], enclosure) => { const r = check(flat([{def: def.id, x: 10, y: 10}], [def], enclosure), rules); return [r.violations.length, R.fullyChecked(r), r.notes.filter(n => /not checked|not loaded/.test(n))]; };
+  const not = why => [0, false, ["Component clearance is not checked in full: U1 (" + why + ")."]];
+  assert.deepEqual(open(stepDef("can", round)), [0, true, []]);
+  assert.deepEqual(open(stepDef("can", cut(round))), not("STEP model only partly read"));
+  assert.deepEqual(open(stepDef("can", "ISO-10303-21;\nDATA;\n#1=GARBAGE();\nENDSEC;\nEND-ISO-10303-21;")), not("3D model missing or not readable"));
+  assert.deepEqual(open(stepDef("can", undefined)), not("3D model missing or not readable"));
+  assert.deepEqual(check(flat([{def: "box", x: 10, y: 10}, {def: "can", x: 12, y: 10}], [boxDef("box", 2, 2, 1), stepDef("can", round)]), [clears("r", {mode: "authored"})]).notes, ["Component clearance is not checked in full: U1 (no 3D body)."]);
+  assert.deepEqual(open(stepDef("can", round), [], true), [0, false, ['Enclosure "case" is referenced but not loaded; reload it in the MCAD panel to check enclosure clearance.']]);
+  assert.deepEqual(open(stepDef("can", round), [], cut(makeStepSolids("Tube", [{loops: [S.circleLoop([40, -40], 5, true)], z0: 3, z1: 8}]))),
+    [0, false, ['The STEP file of enclosure "case" was only partly read, so clearance to its missing faces is not checked.']]);
+  // The unread model's estimated body still takes part.
+  assert.equal(check(flat([{def: "can", x: 10, y: 10}, {def: "box", x: 10, y: 10}], [stepDef("can", undefined), boxDef("box", 2, 2, 1)]), [clears("r")]).violations.length, 1);
+  const b = flat([{def: "can", x: 10, y: 10}], [stepDef("can", cut(round))]), far = MCST.enclosure(makeStepSolids("Far", [{loops: [rectLoop(200, 0, 210, 10)], z0: 0, z1: 1}]), {name: "far"});
+  assert.deepEqual(MCST.clearance(b.project, b.doc, far).incomplete, [{id: "p0", ref: "U1", reason: "STEP model only partly read"}]);
+  // The 3D view reads the same list, the enclosure included.
+  const shown = b => C.leftOut(C.check(b.doc, b.defs, {project: b.project, rules: [], t: 0, gap: 0, vertical: 0}).unassessed), can = [{def: "can", x: 10, y: 10}], tube = makeStepSolids("Tube", [{loops: [S.circleLoop([40, -40], 5, true)], z0: 3, z1: 8}]);
+  assert.deepEqual([undefined, true, tube, cut(tube)].map(e => shown(flat(can, [stepDef("can", round)], e))), ["", " \u00b7 enclosure case not loaded, not checked", "", " \u00b7 enclosure case only partly read"]);
+  assert.equal(C.leftOut([{id: "a", ref: "U1"}, {id: "b", ref: "U2"}]), " \u00b7 2 parts not fully checked");
+}
+// So is a body record that is not drawn, and a part without any body. A stored outline stands in for the record.
+{
+  const odd = (id, body) => { const d = extruded(id, [ring(-2, -1, 2, 1)], 0, 3); Object.assign(d.footprint.bodies3d[0], body); return d; }, part = boxDef("part", 4, 2, 2), empty = {id: "empty", name: "empty", prefix: "L", footprint: {name: "empty", pads: [], shapes: [], height: 7}};
+  const over = (def, mode = "bodies") => { const r = check(flat([{def: def.id, x: 10, y: 10}, {def: "part", x: 10, y: 10}], [def, part]), [clears("r", {mode})]); return [r.violations.length, r.unassessed.map(u => u.text.replace("Component clearance is not checked in full: ", ""))]; };
+  const undrawn = "U1 (a 3D body that Waffle cannot draw).";
+  assert.deepEqual(over(odd("sphere", {type: "unsupported"})), [1, [undrawn]]);
+  assert.deepEqual(over(odd("sphere", {type: "unsupported"}), "authored"), [0, [undrawn, "U2 (no 3D body)."]]);
+  assert.deepEqual([odd("bare", {rings: []}), odd("thin", {maxZ: 0}), empty].map(d => over(d)), [[0, [undrawn]], [0, [undrawn]], [0, ["U1 (no 3D body)."]]]);
+}
+// A part that the bill of materials leaves out, or a net tie, has nothing standing on the board when it says nothing of a body, a
+// model or a height: it is not named. Every other part without a body is.
+{
+  const bare = (id, more, fp) => { const d = boxDef(id, 2, 2); delete d.footprint.height; Object.assign(d.footprint, fp); return {...d, ...more}; }, out = {excludeFromBOM: true};
+  const noPads = {pads: [], shapes: []}, part = boxDef("part", 4, 2, 2), limits = [clears("r", {mode: "authored"}), ruleOf("h", "componentHeight", {min: 0, max: 3})];
+  const keep = {id: "k", kind: "graphic", layer: "Top", keepout: true, points: ring(0, 0, 60, 20), fill: true, closed: true, width: 0, mcadKind: "component", mcadZ: [5, null], keepoutRestrictions: 0};
+  const told = (def, item) => { const b = makeFlatBoard([{def: def.id, x: 10, y: 10}, {def: "part", x: 12, y: 10}], [def, part]); Object.assign(b.doc.items[0], item); b.doc.items.push(keep);
+    return check(b, limits, ["componentClearance", "componentHeight", "componentArea"]).unassessed.filter(u => u.ids?.includes("p0")).map(u => u.type).filter((t, i, a) => a.indexOf(t) === i).sort(); };
+  const all = ["componentArea", "componentClearance", "componentHeight"];
+  assert.deepEqual(told(bare("plain")), all);
+  assert.deepEqual([[bare("flag", out)], [bare("kind", {componentKind: "standardNoBom"})], [bare("tie", {}, {netTie: true})], [bare("own"), out], [bare("part tie"), {componentKind: "netTie"}], [bare("print", out, noPads)]].map(a => told(...a)), [[], [], [], [], [], []]);
+  // What it does say of a body counts, and so does a footprint that is not there.
+  assert.deepEqual(told({...stepDef("lost", undefined), ...out}), all);
+  assert.deepEqual(told(bare("jumper", {componentKind: "jumper"})), all);
+  assert.deepEqual(told({...bare("high", out), height: 2}), ["componentClearance"]);
+  assert.deepEqual(told({id: "gone", name: "gone", prefix: "U", ...out}), all);
+  // A model is measured at the size its footprint gives it, so a scale leaves nothing to tell.
+  const scaled = scale => { const d = stepDef("scaled", cubeStep(2, 2, 1)); d.footprint.model3d.scale = scale; return d; };
+  assert.deepEqual([told(scaled([1, 1, 1])), told(scaled([1, 1, 2]))], [[], []]);
+  const high = scale => { const b = flat([{def: "scaled", x: 10, y: 10}], [scaled(scale)]); return [WafflePartBody.heights(b.project, b.doc, b.defs)(b.doc.items[0]).height, C.bodies(b.doc, b.defs, {project: b.project}).list[0].z1]; };
+  assert.deepEqual([high([1, 1, 1]), high([1, 1, 2])], [[1, 1], [2, 2]]);
+}
+// Bodies and the board anywhere in space, for a board that is part of an assembly.
+{
+  const b = flat([{def: "part", x: 10, y: 10}], [boxDef("part", 2, 2, 1)]), drilled = {id: "h", kind: "pad", number: "", x: 40, y: 30, w: 3, h: 3, drill: 3, shape: "round", layer: "Multi", net: "", plated: false};
+  b.doc.items.push(drilled);
+  const away = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 100, 0, 50, 1], B = C.bodies(b.doc, b.defs, {project: b.project, holes: true}), at = C.boardBVH(B.model), moved = C.boardBVH(B.model, {matrix: away});
+  assert.deepEqual([...moved.box].map((v, i) => Math.round((v - at.box[i]) * 1e6) / 1e6), [100, 0, 50, 100, 0, 50]);
+  assert.equal(C.pointInsideBVH(at, [40, -30, 0.8]), false, "the drilled hole is open");
+  assert.equal(C.pointInsideBVH(C.boardBVH(C.bodies(b.doc, b.defs, {project: b.project, holes: false}).model), [40, -30, 0.8]), true);
+  const [part] = B.list, copy = {...part, M: part.M.map((v, i) => i === 12 ? v + 100 : v), box: part.box.map((v, i) => i % 3 ? v : v + 100)};
+  assert.ok(C.bvhOf(part).box[0] + 100 - C.bvhOf(copy).box[0] < 1e-9, "a copied body has a tree of its own");
+}
+
+// ============================================================================
+// 11. Height: the 3D body a part shows, else its component height; never an estimate
+// ============================================================================
+{
+  const limit = [ruleOf("h", "componentHeight", {min: 0, max: 3})], bare = (id, more) => { const d = boxDef(id, 4, 2); delete d.footprint.height; return {...d, ...more}; };
+  const asset = cubeStep(4, 2, 8), stored = extruded("stored", [ring(-2, -1, 2, 1)], 0, 0.254, {bodyModels: [{id: "m", stepText: asset}]});
+  Object.assign(stored.footprint.bodies3d[0], {type: "step", modelId: "m", at: [0, 0], angle: 0, dz: 0, rotation: [0, 0, 0]});
+  // A model kept as its packed file, as an opened folder project has it, is read like any other.
+  const packed = require("node:zlib").deflateSync(Buffer.from(cubeStep(4, 2, 7.5))).toString("base64"), native = stepDef("native", undefined);
+  Object.assign(native.footprint.model3d, {file: "n.step", model: {sha256: "0".repeat(64), byteLength: 1}, zlib: packed});
+  const lib = [boxDef("height", 4, 2, 8), extruded("body", [ring(-2, -1, 2, 1)], 0, 8), extruded("low", [ring(-2, -1, 2, 1)], 0, 2, {height: 8}), stepDef("model", asset), stored,
+    {...stepDef("lying", asset)}, native, bare("symbol", {height: 8}), bare("parameter", {parameters: {Height: "8mm"}}), bare("none"), stepDef("lost", undefined)];
+  lib.find(d => d.id === "lying").footprint.model3d.rotation = [90, 0, 0];
+  const b = makeFlatBoard(lib.map((d, i) => ({def: d.id, ref: d.id, x: 5 + i * 7, y: 10, layer: i % 2 ? "Bottom" : "Top"})), lib), r = check(b, limit, ["componentHeight"]);
+  assert.deepEqual(r.violations.map(v => v.title + " " + Math.round(v.actual * 1000) / 1000).sort(), ["body 8", "height 8", "model 8", "native 7.5", "parameter 8", "stored 8", "symbol 8"]);
+  assert.deepEqual(r.notes.filter(n => /^Height/.test(n)).sort(), ["Height is not checked in full: lost (3D model missing or not readable).", "Height is not checked in full: none (no 3D body or height)."]);
+  assert.deepEqual(r.unassessed.map(u => [u.type, u.ids]), [["componentHeight", ["p9"]], ["componentHeight", ["p10"]]]);
+  assert.equal(R.fullyChecked(check(b, [ruleOf("any", "componentHeight", {min: 0})], ["componentHeight"])), true, "a rule without a limit asks nothing");
+  // While editing, a model no full check has read stands in with its stored height.
+  const own = makeStepSolids("Other", [{loops: [rectLoop(-2, -1, 2, 1)], z0: 0, z1: 7}]), late = makeFlatBoard([{def: "model", x: 10, y: 10}], [stepDef("model", own)]), set = R.create();
+  set.list.push(...limit);
+  const online = () => R.drc(late.doc, late.defs, set, {project: late.project, checkMode: "online", types: ["componentHeight"]}).violations.length;
+  assert.deepEqual([online(), check(late, limit, ["componentHeight"]).violations.length, online()], [0, 1, 1]);
+  // The active variant's alternate is what stands on the board.
+  const v = makeFlatBoard([{def: "low", ref: "U1", x: 10, y: 10}], lib);
+  v.project.variants = [{id: "v", name: "V", parts: {p0: {fitted: true, alternate: {def: "body"}}}}]; v.project.activeVariant = "v";
+  assert.equal(WaffleVariants.modelDef(v.project, v.doc.items[0], v.defs)?.id, "body");
+  assert.deepEqual(check(v, limit, ["componentHeight"]).violations.map(x => x.actual), [8]);
+}
+
+// ============================================================================
+// 12. Component keep-outs and keep-ins of a mechanical exchange
+// ============================================================================
+{
+  const area = (id, kind, box, z, layer = "Top") => ({id, kind: "graphic", layer, ...(layer !== "Keepout" && {keepout: true}), points: ring(...box), fill: true, closed: true, width: 0, mcadKind: kind, keepoutRestrictions: 0, ...(z && {mcadZ: z})});
+  const L = stepDef("ell", L_BRACKET_STEP), lib = [boxDef("tall", 4, 2, 8), boxDef("low", 4, 2, 1), L, boxDef("guess", 4, 2)];
+  delete lib[3].footprint.height;
+  const run = (parts, areas) => { const b = makeFlatBoard(parts, lib); b.doc.items.push(...areas); const r = DRC.batch(b.doc, b.defs, R.create(), {project: b.project, checkMode: "all"});
+    return [r.violations.filter(v => v.type === "componentArea").map(v => v.title), r.unassessed.filter(u => u.type === "componentArea").map(u => u.text)]; };
+  const parts = [{def: "tall", x: 10, y: 10}, {def: "low", x: 30, y: 10}, {def: "low", x: 30, y: 10, layer: "Bottom"}], not = (ref, why) => "Component keep-outs are not checked in full: " + ref + " (" + why + ").";
+  assert.deepEqual(run(parts, [area("a", "component", [0, 0, 60, 20])]), [["U1 is in a component keep-out", "U2 is in a component keep-out"], []], "one side, any height");
+  assert.deepEqual(run(parts, [area("a", "component", [0, 0, 60, 20], null, "Keepout")])[0].length, 3, "both sides");
+  assert.deepEqual(run(parts, [area("a", "component", [12, 0, 28, 20])]), [[], []], "contact is no conflict");
+  assert.deepEqual(run(parts, [area("a", "component", [0, 0, 60, 20], [3, null])]), [["U1 is in a component keep-out that starts 3 mm above the board"], []]);
+  assert.deepEqual(run(parts, [area("a", "component", [0, 0, 60, 20], [8, 20])]), [[], []]);
+  // 0 to 3 mm without a mark may be the height that an IDF file allows (0.8.9 and earlier); with mcadVolume it bars [0, 3].
+  assert.deepEqual(run(parts, [area("a", "component", [0, 0, 60, 20], [0, 3])]), [["U1 is in a component keep-out and rises above its 3 mm"], [not("U2", "a component keep-out up to 3 mm that may allow lower parts")]]);
+  const volArea = {...area("a", "component", [0, 0, 60, 20], [0, 3]), mcadVolume: true};
+  assert.deepEqual(run(parts, [volArea]), [["U1 is in a component keep-out up to 3 mm above the board", "U2 is in a component keep-out up to 3 mm above the board"], []], "volumetric [0, 3] flags parts inside [0, 3] without unsure");
+  const raisedDef = {id: "raised", name: "raised", prefix: "U", footprint: {name: "raised", pads: [], shapes: [],
+    bodies3d: [{type: "extruded", side: "Top", ownerSide: "Top", layer: "Mechanical 13", identifier: "B", sourceRecord: "", modelId: "", at: [0, 0], angle: 0, dz: 0, rotation: [0, 0, 0], minZ: 4, maxZ: 6, rings: [ring(-2, -1, 2, 1)]}]}};
+  const bRaised = makeFlatBoard([{def: "raised", x: 10, y: 10}], [raisedDef]);
+  bRaised.doc.items.push(volArea);
+  const rRaised = DRC.batch(bRaised.doc, bRaised.defs, R.create(), {project: bRaised.project, checkMode: "all"});
+  assert.deepEqual([rRaised.violations.filter(v => v.type === "componentArea").length, rRaised.unassessed.filter(u => u.type === "componentArea").length], [0, 0], "part standing above volumetric [0, 3] is clear");
+  // Accepting a [0, 3] component keep-out through WaffleMCAD sets mcadVolume: true so enclosure bosses and IDX volumes are strictly enforced.
+  if (globalThis.WaffleMCAD) {
+    const bAcc = makeFlatBoard([{def: "low", x: 10, y: 10}], lib);
+    const rec = WaffleMCAD.receive(bAcc.project, bAcc.doc, {kind: "changes", keepouts: [{ident: {scope: "T", number: "boss1"}, kind: "component", layer: "Top", points: ring(0, 0, 20, 20), z0: 0, z1: 3}]});
+    WaffleMCAD.accept(bAcc.project, bAcc.doc, rec.proposals[0].id);
+    const added = bAcc.doc.items.find(i => i.mcadKind === "component");
+    assert.equal(added.mcadVolume, true);
+    const rAcc = DRC.batch(bAcc.doc, bAcc.defs, R.create(), {project: bAcc.project, checkMode: "all"});
+    assert.deepEqual([rAcc.violations.filter(v => v.type === "componentArea").length, rAcc.unassessed.filter(u => u.type === "componentArea").length], [1, 0], "accepted volumetric [0, 3] keep-out strictly flags 1 mm part");
+  }
+  // Waffle.validate validates turnedOver, modelTurned, mcadZ, and mcadVolume.
+  {
+    const vp = Waffle.project("val"), vd = vp.documents.find(d => d.kind === "pcb");
+    vp.library.push({id: "d1", name: "D", prefix: "U", turnedOver: true, modelTurned: false, footprint: {name: "F", pads: [], shapes: []}});
+    vd.items.push({id: "k1", kind: "graphic", layer: "Top", keepout: true, points: [[0, 0], [10, 0], [10, 10]], fill: true, closed: true, width: 0, mcadKind: "component", mcadZ: [0, 3], mcadVolume: true});
+    Waffle.validate(vp);
+    assert.throws(() => Waffle.validate({...vp, library: [{...vp.library[0], turnedOver: "yes"}]}));
+    assert.throws(() => Waffle.validate({...vp, library: [{...vp.library[0], modelTurned: 1}]}));
+    assert.throws(() => Waffle.validate({...vp, documents: [{...vd, items: [{...vd.items[0], mcadZ: [0]}]}]}));
+    assert.throws(() => Waffle.validate({...vp, documents: [{...vd, items: [{...vd.items[0], mcadVolume: "yes"}]}]}));
+  }
+  // A keep-in: wholly inside the areas of the face together, and no higher than the highest of them there.
+  assert.deepEqual(run(parts, [area("a", "keepin", [0, 0, 60, 20], [0, 8])]), [[], []]);
+  assert.deepEqual(run(parts, [area("a", "keepin", [0, 0, 30, 20]), area("b", "keepin", [30, 0, 60, 20])]), [[], []], "across two areas that meet");
+  assert.deepEqual(run(parts, [area("a", "keepin", [0, 0, 29, 20])]), [["U2 is not wholly inside the component keep-in"], []]);
+  assert.deepEqual(run(parts, [area("a", "keepin", [0, 0, 60, 20], [0, 2]), area("b", "keepin", [5, 5, 15, 15], [0, 8])]), [[], []]);
+  assert.deepEqual(run(parts, [area("a", "keepin", [0, 0, 60, 20], [0, 2])]), [["U1 rises above the 2 mm of the component keep-in"], []]);
+  // The shape itself counts: an area in the notch of an L.
+  assert.deepEqual([[30.5, 26, 34, 29], [27, 26, 34, 29]].map(box => run([{def: "ell", x: 30, y: 30}], [area("a", "component", box)])[0].length), [0, 1]);
+  // An estimated height proves nothing.
+  assert.deepEqual(run([{def: "guess", x: 10, y: 10}], [area("a", "component", [0, 0, 60, 20], [5, null])]), [[], [not("U1", "no 3D body or height")]]);
+  assert.deepEqual(run(parts, [area("a", "route", [0, 0, 60, 20])]), [[], []]);
+}
+// A check on the editor's thread asks for the module that measures bodies where a mechanical exchange bounds them, whatever the rules.
+{
+  const collisions = globalThis.WaffleCollision3D, lazy = globalThis.WaffleLazy, board = items => ({kind: "pcb", items});
+  try {
+    delete globalThis.WaffleCollision3D;
+    globalThis.WaffleLazy = {modules: () => ["WaffleCollision3D"]};
+    assert.deepEqual([[], [{mcadKind: "component"}], [{mcadKind: "keepin"}], [{mcadKind: "route"}]].map(items => WaffleRules.modulesFor({list: []}, board(items))), [[], ["WaffleCollision3D"], ["WaffleCollision3D"], []]);
+    assert.deepEqual(WaffleRules.modulesFor({list: []}, {...board([]), mcad: {enclosure: {name: "case"}}}), ["WaffleCollision3D"]);
+  } finally { globalThis.WaffleCollision3D = collisions; globalThis.WaffleLazy = lazy; }
+}
+// What a height remembers of a STEP file does not keep the file once its project is gone.
+{
+  let gc = null;
+  try { require("node:v8").setFlagsFromString("--expose-gc"); gc = require("node:vm").runInNewContext("gc"); } catch {}
+  if (gc) {
+    const held = () => { gc(); gc(); const m = process.memoryUsage(); return m.heapUsed + m.external; };
+    const measure = () => {
+      const lib = Array.from({length: 20}, (_, i) => stepDef("big" + i, Buffer.alloc(1e6, "unread" + i + ";").toString("latin1")));
+      const b = makeFlatBoard(lib.map((d, i) => ({def: d.id, x: 5 + i, y: 10})), lib), of = WafflePartBody.heights(b.project, b.doc, b.defs, {});
+      return b.doc.items.filter(i => i.kind === "part").map(i => of(i).reason);
+    };
+    // The reader keeps 128 MB of the files it read last: as much of others before as after.
+    const others = name => { for (let i = 0; i < 66; i++) WaffleSTEPImport.ensure(Buffer.alloc(2.1e6, name + i + ";").toString("latin1")); };
+    others("before");
+    const before = held(), reasons = measure();
+    others("after");
+    const kept = held() - before;
+    assert.deepEqual(reasons, Array(20).fill("3D model missing or not readable"));
+    assert.ok(kept < 5e6, "20 files of 1 MB are gone with their project, " + Math.round(kept / 1e6) + " MB kept");
+  }
 }

@@ -159,6 +159,7 @@ require("../support/async-suite.cjs")(async () => {
           {id: "r2", ref: "R2", value: "1k", sheet: "doc1", pins: [{number: "1", name: "1", net: "OUT"}, {number: "2", name: "2", net: "GND"}]}
         ]})},
       items: {list: async () => [{id: "v1", ref: "V1", value: "DC 1 AC 1", def: "d-v"}, {id: "r1", ref: "R1", value: "1k", def: "d-r"}, {id: "r2", ref: "R2", value: "1k", def: "d-r"}]},
+      bom: async () => ({rows: [["V1", false], ["R1", false], ["R2", false]], variant: null}),
       defs: {list: async () => [{id: "d-v", name: "V"}, {id: "d-r", name: "R"}]},
       documents: {active: async () => ({id: "doc1"}), activate: noopAsync}, selection: {get: async () => []},
       simulation: {get: async () => ({version: 2, benches: storedBenches, models: []}), model: async () => null},

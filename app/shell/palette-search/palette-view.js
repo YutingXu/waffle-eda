@@ -7,12 +7,13 @@ globalThis.WafflePaletteView = (() => {
   const t = globalThis.WaffleI18n.define({
     "palette.command_name": "Quick search",
     "palette.insert_name": "Quick search",
-    "palette.search": "Search commands, parts, nets, or settings…",
-    "palette.search_components": "Search components…",
-    "palette.commands": "Type a command…",
-    "palette.objects": "Designator, net or pad…",
+    "palette.search": "Search commands, parts, nets, or settings",
+    "palette.search_components": "Search components",
+    "palette.commands": "Type a command",
+    "palette.objects": "Designator, net or pad",
+    "palette.documents": "Document or recent file",
     "palette.position": "X, Y",
-    "palette.insert_search": "Find something to insert…",
+    "palette.insert_search": "Find something to insert",
     "palette.close": "Close",
     "palette.back": "Back to results",
     "palette.results": "Results",
@@ -37,7 +38,7 @@ globalThis.WafflePaletteView = (() => {
     "palette.group_top": "Top hit",
     "palette.group_recent": "Recent",
     "palette.group_suggested_pcb": "Suggested for PCB",
-    "palette.group_suggested_schematic": "Suggested for Schematic",
+    "palette.group_suggested_schematic": "Suggested for schematic",
     "palette.group_insert": "Insert",
     "palette.group_commands": "Commands",
     "palette.group_jumps": "Jumps",
@@ -64,7 +65,7 @@ globalThis.WafflePaletteView = (() => {
   const artworkAspects = new WeakMap();
   const GROUPS = new Map([
     ["Top hit", "palette.group_top"], ["Recent", "palette.group_recent"],
-    ["Suggested for PCB", "palette.group_suggested_pcb"], ["Suggested for Schematic", "palette.group_suggested_schematic"],
+    ["Suggested for PCB", "palette.group_suggested_pcb"], ["Suggested for schematic", "palette.group_suggested_schematic"],
     ["Insert", "palette.group_insert"], ["Commands", "palette.group_commands"],
     ["Jumps", "palette.group_jumps"], ["Answer", "palette.group_answer"], ["Actions", "palette.actions"],
     ["Documents", "palette.group_documents"], ["Objects", "palette.group_objects"], ["Components", "palette.group_components"], ["Pins and pads", "palette.group_pins_pads"],
@@ -122,9 +123,11 @@ globalThis.WafflePaletteView = (() => {
     }
     return artworkAspects.get(geometry);
   }
+  const knownIcons = new Set();
   function glyph(name, fallback = "plus") {
     const icon = typeof name === "string" && /^(?:i-)?[a-z][a-z-]{0,31}$/.test(name) && name.replace(/^i-/, "");
-    return C.icon(icon && document.getElementById("i-" + icon) ? icon : fallback);
+    if (icon && !knownIcons.has(icon) && document.getElementById("i-" + icon)) knownIcons.add(icon);
+    return C.icon(knownIcons.has(icon) ? icon : fallback);
   }
   function button(label, run, icon, cls = "") {
     const b = C.el("button", icon ? null : label, "ui-button nav-palette-btn" + cls);
@@ -240,10 +243,15 @@ globalThis.WafflePaletteView = (() => {
     return t("palette.open");
   }
 
-  function renderScenePreview(canvas, scene) {
+  const PREVIEW_SLICE_MS = 8;
+  const WARM_ROW_LIMIT = 80, WARM_GROUP_LIMIT = 24;
+  const now = () => globalThis.performance?.now?.() ?? Date.now();
+  // Draws all that the view holds, however much that is. It yields after each slice of a frame, and the caller goes on
+  // in the next one, so a large board fills in without holding up the typing.
+  function* scenePainter(canvas, scene) {
     const art = globalThis.WaffleCanvas?.schematicArtwork;
     if (!art || !scene?.doc || !canvas.isConnected) return;
-    const {doc, defs, item, target} = scene;
+    const {doc, defs, item, target, netBox, viewQuery, project} = scene;
     const rect = canvas.getBoundingClientRect();
     const w = Math.round(rect.width), h = Math.round(rect.height);
     if (!w || !h) return;
@@ -255,14 +263,13 @@ globalThis.WafflePaletteView = (() => {
     if (target?.type === "doc") {
       focusBox = globalThis.Waffle?.docBounds?.(doc, defs) || null;
     } else if (item) {
-      focusBox = art.box(item, doc, defs) || C.itemBox(doc, defs, item);
+      focusBox = art.box(item, doc, defs, project) || C.itemBox(doc, defs, item);
     } else if (target?.type === "net" && target.net) {
-      const found = globalThis.WaffleCrossProbe?.netObjects?.(doc, defs, target.net);
-      focusBox = found?.box || null;
+      focusBox = netBox || globalThis.WaffleCrossProbe?.netObjects?.(doc, defs, target.net)?.box || null;
       if (!focusBox) {
         for (const it of doc.items || []) {
           if (it.net === target.net || (it.kind === "netlabel" && it.text === target.net)) {
-            focusBox = C.union(focusBox, art.box(it, doc, defs));
+            focusBox = C.union(focusBox, art.box(it, doc, defs, project));
           }
         }
       }
@@ -292,10 +299,15 @@ globalThis.WafflePaletteView = (() => {
       for (let gy = Math.floor(crop[1] / step) * step; gy <= crop[3]; gy += step) {ctx.moveTo(crop[0], gy); ctx.lineTo(crop[2], gy);}
       ctx.stroke();
     }
-    const visible = [];
-    for (const it of doc.items || []) {
-      const b = art.box(it, doc, defs);
-      if (b && C.overlaps(b, crop)) visible.push(it);
+    let until = now() + PREVIEW_SLICE_MS;
+    let visible = viewQuery?.(crop) || (target?.type === "doc" ? doc.items || [] : null);
+    if (!visible) {
+      visible = [];
+      for (const it of doc.items || []) {
+        const b = art.box(it, doc, defs, project);
+        if (b && C.overlaps(b, crop)) visible.push(it);
+        if (now() >= until) {yield; until = now() + PREVIEW_SLICE_MS;}
+      }
     }
     const layers = [[], [], [], [], [], []];
     for (const it of visible) {
@@ -303,6 +315,7 @@ globalThis.WafflePaletteView = (() => {
       layers[idx].push(it);
     }
     const opts = {
+      ...(project !== undefined ? {project} : null),
       selected: item?.id || null,
       highlight: target?.type === "net" ? target.net : null,
       wireHops: doc.kind === "schematic" && doc.hopOvers && globalThis.WaffleSchObjects?.hops ?
@@ -312,6 +325,7 @@ globalThis.WafflePaletteView = (() => {
     for (const layer of layers) {
       for (const it of layer) {
         try {art.draw(ctx, it, doc, defs, scale, opts, substrate);} catch {}
+        if (now() >= until) {yield; until = now() + PREVIEW_SLICE_MS;}
       }
     }
   }
@@ -375,12 +389,26 @@ globalThis.WafflePaletteView = (() => {
     help.textContent = t("palette.help", {activate:keymap.display("Enter", true)}) + " " + t("palette.options_help", {shortcut:keymap.display("Mod+K", true)});
     input.setAttribute("aria-describedby", help.id); footer.append(commands, help);
 
-    let entries = [], nodes = [], cache = new Map(), groupNodes = new Map(), serial = 0, active = -1, activeKey = null, activeRow = null;
+    let entries = [], nodes = [], cache = new Map(), groupNodes = new Map(), warmRows = new Map(), warmGroups = new Map();
+    let serial = 0, active = -1, activeKey = null, activeRow = null;
     let insertion = false, phase = null, pointer = null, swipe = null;
-    let controller = null, previewTimer = 0, draw = null, drawFrame = 0, fadeFrame = 0, visualToken = "";
-    let pendingPointerPreview = false, resetScroll = false;
-    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(scheduleDraw) : null;
-    const listResize = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
+    let controller = null, previewTimer = 0, draw = null, painting = null, drawFrame = 0, fadeFrame = 0, visualToken = "";
+    let pendingPointerPreview = false, resetScroll = false, lastListW = -1, lastListH = -1, lastArtW = -1, lastArtH = -1;
+    const coarseQuery = typeof globalThis.matchMedia === "function" ? globalThis.matchMedia("(any-pointer:coarse)") : null;
+    const afterFrame = fn => { const idle = globalThis.WaffleIdle; if (idle?.afterFrame) idle.afterFrame(fn); else setTimeout(fn, 0); };
+    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(records => {
+      const r = records[records.length - 1]?.contentRect;
+      const w = r ? Math.round(r.width) : -1, h = r ? Math.round(r.height) : -1;
+      const changed = lastArtW >= 0 && (Math.abs(w - lastArtW) > 1 || Math.abs(h - lastArtH) > 1);
+      lastArtW = w; lastArtH = h;
+      if (changed) scheduleDraw();
+    }) : null;
+    const listResize = typeof ResizeObserver === "function" ? new ResizeObserver(records => {
+      const r = records[records.length - 1]?.contentRect;
+      const w = r ? Math.round(r.width) : -1, h = r ? Math.round(r.height) : -1;
+      const changed = lastListW >= 0 && (w !== lastListW || h !== lastListH);
+      lastListW = w; lastListH = h;
+      if (!changed) return;
       if (dialog.open && !list.hidden && !body.hidden && nodes[active]) reveal(nodes[active]);
       scheduleFade();
     }) : null;
@@ -388,13 +416,16 @@ globalThis.WafflePaletteView = (() => {
 
     function refreshLabels(isInsert, mode) {
       const name = isInsert ? t("palette.insert_name") : t("palette.command_name");
-      dialog.setAttribute("aria-label", name); input.setAttribute("aria-label", name);
-      const placeholder = isInsert ? t("palette.insert_search") : mode === ">" ? t("palette.commands") :
-        mode === "@" ? t("palette.objects") : mode === ":" ? t("palette.position") :
-        dialog.dataset.paletteScope === "library" ? t("palette.search_components") : t("palette.search");
+      if (dialog.getAttribute("aria-label") !== name) dialog.setAttribute("aria-label", name);
+      if (input.getAttribute("aria-label") !== name) input.setAttribute("aria-label", name);
+      const placeholder = mode === ">" ? t("palette.commands") : mode === "@" ? t("palette.objects") : mode === ":" ? t("palette.position") :
+        {insert:t("palette.insert_search"), find:t("palette.objects"), files:t("palette.documents"),
+          library:t("palette.search_components")}[isInsert ? "insert" : dialog.dataset.paletteScope] || t("palette.search");
       // Chromium replaces its painted placeholder text node even for a same-value write.
       if (input.placeholder !== placeholder) input.placeholder = placeholder;
-      list.setAttribute("aria-label", t("palette.results")); aside.setAttribute("aria-label", t("palette.preview"));
+      const resultsLabel = t("palette.results"), previewLabel = t("palette.preview");
+      if (list.getAttribute("aria-label") !== resultsLabel) list.setAttribute("aria-label", resultsLabel);
+      if (aside.getAttribute("aria-label") !== previewLabel) aside.setAttribute("aria-label", previewLabel);
     }
     function rowFor(entry, i, group, match, retain, selected) {
       const enabled = !!entry.run && !entry.disabled;
@@ -408,8 +439,8 @@ globalThis.WafflePaletteView = (() => {
         ACTION_ICONS[entry.action] || CATEGORY_ICONS[entry.category?.toLowerCase()] || "select" :
         ICONS[entry.kind === "object" ? entry.target?.type : entry.kind] || "new";
       const icon = entry.icon || typeIcon;
-      const signature = [title, detail, entry.hint, icon, source, badge, entry.badgeTone || "", enabled].join("\u0000");
-      let item = cache.get(entry.key);
+      const signature = [title, detail, entry.hint, icon, source, badge, entry.badgeTone || "", enabled, keymap?.mac ? 1 : 0].join("\u0000");
+      let item = cache.get(entry.key) || warmRows.get(entry.key);
       if (item?.signature !== signature) {
         const row = C.el("div", null, "ui-row nav-palette-item");
         row.id = item?.row.id || "nav-palette-opt-" + ++serial;
@@ -429,10 +460,19 @@ globalThis.WafflePaletteView = (() => {
         if (entry.hint) {
           const keys = C.el("span", null, "nav-palette-keys"); keys.append(shortcutBadge(entry.hint, false)); row.append(keys);
         }
+        // (search.css skips what is in a row out of view, so its name cannot come from there)
+        row.setAttribute("aria-label", [title, detail, source, badge, row.querySelector(".shortcut-spoken")?.textContent].filter(Boolean).join(" "));
         if (!enabled) row.setAttribute("aria-disabled", "true");
         item = {row, label, signature};
+      } else {
+        const want = String(selected);
+        if (item.row.getAttribute("aria-selected") !== want) item.row.setAttribute("aria-selected", want);
       }
-      if (item.match !== match) {item.label.replaceChildren(C.highlighted(title, match)); item.match = match;}
+      if (item.match !== match) {
+        if (!match) item.label.textContent = title;
+        else item.label.replaceChildren(C.highlighted(title, match));
+        item.match = match;
+      }
       if (item.row.dataset.i !== String(i)) item.row.dataset.i = String(i);
       retain.set(entry.key, item);
       return item.row;
@@ -457,6 +497,7 @@ globalThis.WafflePaletteView = (() => {
       const top = [], retain = new Map(), nextGroups = new Map(), groups = next.groups || [];
       const selected = next[nextActive]?.key;
       const preserveScroll = selected != null && selected === activeKey;
+      const match = mode === ":" ? "" : q;
       let group = null, groupIndex = 0, section, sectionCount = 0, children = top;
       nodes = next.map((row, i) => {
         if (groups[groupIndex]?.start === i) group = groups[groupIndex++];
@@ -467,7 +508,7 @@ globalThis.WafflePaletteView = (() => {
           if (!name) children = top;
           else {
             const key = ++sectionCount + "\u0000" + name;
-            let [container, label, titleSpan, countSpan] = groupNodes.get(key) || [];
+            let [container, label, titleSpan, countSpan] = groupNodes.get(key) || warmGroups.get(key) || [];
             if (!container) {
               container = C.el("div"); container.setAttribute("role", "group");
               label = C.el("div", null, "nav-palette-group");
@@ -479,7 +520,7 @@ globalThis.WafflePaletteView = (() => {
             const caption = translation ? t(translation) : text(name);
             if (titleSpan.textContent !== caption) titleSpan.textContent = caption;
             const showCount = group && name !== "Top hit" && name !== "Recent" && !name.startsWith("Suggested") && (group.total || group.count) > 0;
-            countSpan.hidden = !showCount;
+            if (countSpan.hidden !== !showCount) countSpan.hidden = !showCount;
             if (showCount) {
               const cnt = String(group.total || group.count);
               if (countSpan.textContent !== cnt) countSpan.textContent = cnt;
@@ -488,16 +529,18 @@ globalThis.WafflePaletteView = (() => {
             nextGroups.set(key, [container, label, titleSpan, countSpan, children]);
           }
         }
-        const option = rowFor(row, i, name, mode === ":" ? "" : q, retain, i === nextActive);
+        const option = rowFor(row, i, name, match, retain, i === nextActive);
         children.push(option); return option;
       });
       cache = retain;
       for (const [container,,,, rows] of nextGroups.values()) reconcile(container, rows);
       groupNodes = nextGroups;
       reconcile(list, top);
-      list.hidden = !next.length;
-      empty.hidden = !!next.length;
-      input.setAttribute("aria-expanded", String(!list.hidden));
+      const hideList = !next.length;
+      if (list.hidden !== hideList) list.hidden = hideList;
+      if (empty.hidden !== !hideList) empty.hidden = !hideList;
+      const expanded = String(!hideList);
+      if (input.getAttribute("aria-expanded") !== expanded) input.setAttribute("aria-expanded", expanded);
       refreshLabels(insertion, mode);
       const total = state.total ?? next.total ?? next.length;
       const message = state.diagnostic || (state.counting ? t("palette.searching") : next.length ? (total > next.length ? t("palette.result_range", {shown: next.length, total}) :
@@ -515,8 +558,8 @@ globalThis.WafflePaletteView = (() => {
         emptyActions.replaceChildren(btn);
         emptyActions.hidden = false;
       } else {
-        emptySub.hidden = true; emptySub.textContent = "";
-        emptyActions.hidden = true; emptyActions.replaceChildren();
+        if (!emptySub.hidden) { emptySub.hidden = true; emptySub.textContent = ""; }
+        if (!emptyActions.hidden) { emptyActions.hidden = true; emptyActions.replaceChildren(); }
       }
       status(message);
       select(nextActive, {scroll:false, instant});
@@ -579,6 +622,7 @@ globalThis.WafflePaletteView = (() => {
       const name = answer ? text(entry.detail) || text(entry.label) : entry ? resultTitle(entry) : "";
       let description = entry && !answer ? breadcrumbs(entry).detail : "";
       if (entry?.kind === "command" && !entry.provider) description = text(entry.previewText);
+      if (entry?.disabled && entry.reason) description = text(entry.reason);
       if (sameText(description, name)) description = "";
       const showPreview = !!entry && (entry.kind !== "command" || !!entry.preview || !!description);
       const token = entry ? [entry.key, name, description, text(request?.argument), !!entry.preview, answer].join("\u0000") : "";
@@ -613,16 +657,17 @@ globalThis.WafflePaletteView = (() => {
         if (settle) showDetails();
         renderVisual(entry, value, next.signal);
       };
-      // Only pointer hover waits for the selection to settle. Keep queued providers cancellable.
+      // Only pointer hover waits for the selection to settle. Defer non-hover preview
+      // rendering past the first paint frame so open and typing never block paint.
       if (settle) previewTimer = setTimeout(load, 60);
-      else queueMicrotask(load);
+      else afterFrame(load);
     }
     function stopPreview() {
       controller?.abort(); controller = null; pendingPointerPreview = false;
       clearTimeout(previewTimer); previewTimer = 0;
     }
     function stopDrawing() {
-      resize?.disconnect(); draw = null;
+      resize?.disconnect(); draw = painting = null; lastArtW = lastArtH = -1;
       if (drawFrame) cancelAnimationFrame(drawFrame);
       drawFrame = 0;
     }
@@ -635,7 +680,17 @@ globalThis.WafflePaletteView = (() => {
     }
     function scheduleDraw(event) {
       if (event?.type === "atrium-theme") refreshEquationInk();
-      if (draw && !drawFrame) drawFrame = requestAnimationFrame(() => {drawFrame = 0; if (dialog.open) draw?.();});
+      painting = null;
+      if (draw && !drawFrame) drawFrame = requestAnimationFrame(paintFrame);
+    }
+    function paintFrame() {
+      drawFrame = 0;
+      if (!dialog.open) return;
+      if (painting) paintSlice(); else draw?.();
+    }
+    function paintSlice() {
+      try {if (painting.next().done) painting = null;} catch {painting = null;}
+      if (painting) drawFrame = requestAnimationFrame(paintFrame);
     }
     function renderVisual(entry, value, signal) {
       if (!value) {clearVisual(); return;}
@@ -645,7 +700,7 @@ globalThis.WafflePaletteView = (() => {
         node = C.el("canvas"); node.setAttribute("role", "img"); node.dataset.artwork = kind;
         node.setAttribute("aria-label", t("palette.preview_scene", {name}));
         node.style.setProperty("--palette-art-aspect", "1.8");
-        painter = () => {if (node.isConnected) try {renderScenePreview(node, value.scene);} catch {}};
+        painter = () => {painting = scenePainter(node, value.scene); paintSlice();};
       } else if ((kind === "symbol" || kind === "footprint") && value.def && globalThis.WaffleCanvas?.preview) {
         const documentKind = kind === "symbol" ? "schematic" : "pcb";
         node = C.el("canvas"); node.setAttribute("role", "img"); node.dataset.artwork = kind;
@@ -681,7 +736,13 @@ globalThis.WafflePaletteView = (() => {
         visual.append(node);
         equation?.();
         draw = painter;
-        if (draw) {draw(); resize?.observe(node);}
+        if (draw) {
+          draw();
+          const r = node.getBoundingClientRect?.();
+          lastArtW = r ? Math.round(r.width) : 0;
+          lastArtH = r ? Math.round(r.height) : 0;
+          resize?.observe(node);
+        }
       }
       if (Array.isArray(value.rows) && value.rows.length) {
         const frag = document.createDocumentFragment();
@@ -955,11 +1016,19 @@ globalThis.WafflePaletteView = (() => {
         ctx.restore();
       }
     }
+    function retainWarm(pool, source, limit, mapVal) {
+      for (const [k, v] of source) {
+        pool.delete(k);
+        pool.set(k, mapVal ? mapVal(v) : v);
+      }
+      while (pool.size > limit) pool.delete(pool.keys().next().value);
+    }
     function open(context = {}) {
-      dialog.dataset.palettePointer = context.pointerType || "";
-      const touch = context.pointerType === "touch" || globalThis.matchMedia("(any-pointer:coarse)").matches;
-      dismissKey.hidden = touch;
-      dismissName.hidden = false;
+      const ptr = context.pointerType || "";
+      if (dialog.dataset.palettePointer !== ptr) dialog.dataset.palettePointer = ptr;
+      const touch = ptr === "touch" || !!coarseQuery?.matches;
+      if (dismissKey.hidden !== touch) dismissKey.hidden = touch;
+      if (dismissName.hidden) dismissName.hidden = false;
       listResize?.observe(list);
       globalThis.addEventListener("atrium-theme", scheduleDraw);
     }
@@ -967,15 +1036,28 @@ globalThis.WafflePaletteView = (() => {
       stopPreview(); leave(false, false); clearVisual(); visualToken = "";
       if (fadeFrame) cancelAnimationFrame(fadeFrame);
       fadeFrame = 0; resetScroll = false; resultsRegion.removeAttribute("data-more-below");
-      entries = []; nodes = []; cache.clear(); groupNodes.clear(); active = -1; activeKey = activeRow = null;
+      activeRow?.setAttribute("aria-selected", "false");
+      retainWarm(warmRows, cache, WARM_ROW_LIMIT);
+      retainWarm(warmGroups, groupNodes, WARM_GROUP_LIMIT, g => g.slice(0, 4));
+      const keptRows = new Set();
+      for (const item of warmRows.values()) keptRows.add(item.row);
+      for (const [container, label] of warmGroups.values()) {
+        for (let child = container.firstElementChild; child; ) {
+          const next = child.nextElementSibling;
+          if (child !== label && !keptRows.has(child)) child.remove();
+          child = next;
+        }
+      }
+      entries = []; nodes = []; cache = new Map(); groupNodes = new Map(); active = -1; activeKey = activeRow = null;
       list.replaceChildren(); list.hidden = aside.hidden = head.hidden = primary.hidden = secondary.hidden = empty.hidden = true;
       input.removeAttribute("aria-activedescendant"); input.setAttribute("aria-expanded", "false");
       content.tabIndex = -1; status("");
-      swipe = pointer = null;
+      swipe = pointer = null; lastListW = lastListH = -1;
       listResize?.disconnect();
       globalThis.removeEventListener("atrium-theme", scheduleDraw);
     }
-    return {open, close, results, select, options, actions, actionsKey, present, back: leave};
+    function clearCache() { warmRows.clear(); warmGroups.clear(); }
+    return {open, close, clearCache, results, select, options, actions, actionsKey, present, back: leave};
   }
   // actionIcons: the palette's icon per action, which the Active Bar reuses for command faces (bars.js).
   return Object.freeze({create, resultTitle, actionIcons:Object.freeze({...ACTION_ICONS})});

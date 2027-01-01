@@ -10,7 +10,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 globalThis.CFB = require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "viastack", "pcb-appearance", "pcb-pours", "polygon-pour",
-  "component-classes", "query", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "io", "connectivity", "net-intent", "signals", "rules", "altium-rule-conversion", "import-rules",
+  "component-classes", "query", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "io", "connectivity", "net-intent", "signals", "rules",
   "stroke-font", "vectorize", "pcb-text-rich", "pcb-text", "pcb-draw", "drc", "drc-findings", "checks", "packages/drc/finding-table"]) require(appFile(m + ".js"));
 require("../pcb/dense-board.js");
 const R = WaffleRules, T = WaffleFindingTable, K = WaffleChecks;
@@ -35,17 +35,16 @@ function roundTrip(list, what) {
 }
 const out = {};
 {
-  // The real Altium board with its imported rules, every check.
+  // The real Altium board with Waffle's default rules (it keeps its own), every check.
   const DIR = path.join(__dirname, "../fixtures/altium/pidp11-io-expander"), p = Waffle.project("PiDP-11 I/O Expander");
   p.documents = []; p.library = [];
   for (const name of ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"]) {
-    const r = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
+    const r = WaffleAltiumIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
     p.documents.push(...(r.documents || [])); p.library.push(...(r.library || []));
   }
   WaffleImportLink.reconcile(p, p.documents);
   const defs = new Map(p.library.map(x => [x.id, x])), doc = p.documents.find(x => x.kind === "pcb");
-  WaffleImportRules.apply(doc, p, defs);
-  const list = R.drc(doc, defs, R.stored(doc, p), {project: p, limit: 1e6}).violations;
+  const list = R.drc(doc, defs, R.defaults(), {project: p, limit: 1e6}).violations;
   out.pidp11 = roundTrip(list, "PiDP-11");
 }
 {

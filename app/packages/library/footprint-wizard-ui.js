@@ -178,8 +178,8 @@ globalThis.WaffleFootprintWizardUI = (() => {
       const fp = result.footprint, i = fp.ipc;
       const grid = el("div", null, "ui-stat-grid");
       const add = (k, v) => { const c = el("div", null, "ui-stat-cell"); c.append(el("span", k, "ui-stat-label"), el("span", v, "ui-stat-value")); grid.append(c); };
-      if (i.Z != null) { add("Z (toe span)", i.Z.toFixed(2) + " mm"); add("G (heel gap)", i.G.toFixed(2) + " mm"); add("X (land width)", i.X.toFixed(2) + " mm"); add("Land", i.padLength.toFixed(2) + " × " + i.X.toFixed(2) + " @ ±" + i.padCentre.toFixed(3)); }
-      if (i.goal?.toe != null) add("Goals JT/JH/JS", [i.goal.toe, i.goal.heel, i.goal.side].map(v => v.toFixed(2)).join(" / "));
+      if (i.Z != null) { add("Z (toe span)", i.Z.toFixed(2) + " mm"); add("G (heel gap)", i.G.toFixed(2) + " mm"); add("X (land width)", i.X.toFixed(2) + " mm"); add("Land", i.padLength.toFixed(2) + " × " + i.X.toFixed(2) + " mm"); add("Land centre", "±" + i.padCentre.toFixed(3) + " mm"); }
+      if (i.goal?.toe != null) add("Goals JT/JH/JS", [i.goal.toe, i.goal.heel, i.goal.side].map(v => v.toFixed(2)).join(" / ") + " mm");
       if (i.roundOff != null) add("Round-off", i.roundOff === "kicad" ? "KiCad" : i.roundOff + " mm");
       if (i.land != null) add("Land Ø", i.land.toFixed(2) + " mm");
       if (i.hole != null) add("Hole Ø", i.hole.toFixed(2) + " mm");
@@ -230,7 +230,7 @@ globalThis.WaffleFootprintWizardUI = (() => {
       {label: "Add to library", run: () => save(false)},
       {label: "Add and place", role: "primary", run: () => save(true)}
     ];
-    const d = WaffleShell.dialog({title: "IPC-7351B footprint wizard", className: "fw-dialog", size: "large", labelWidth: 120, body: [body],
+    const d = WaffleShell.dialog({title: "IPC footprint wizard", className: "fw-dialog", size: "large", labelWidth: 120, body: [body],
       actions: [{label: "Batch…", role: "utility", run: () => { openBatch(ctx, () => d.update({status: ""})); return false; }}, commits[0], commits[1], {label: "Cancel", role: "dismiss"}, commits[2]]});
     ui.shortcut(commits[1].button, "Add to library", "Mod+Enter");
     d.addEventListener("keydown", e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); commits[1].button.click(); } });
@@ -246,8 +246,8 @@ globalThis.WaffleFootprintWizardUI = (() => {
       families: () => FAMILIES,
       chooseFamily: (id, preset) => { const f = FAMILIES.find(row => row.id === id); if (d.open && f) choose({f, preset}); },
       commands: () => result ? [
-        {key:"cmd:ipc:library", kind:"command", label:"Add to library", detail:"IPC-7351B footprint wizard", run:() => commits[1].button.click()},
-        {key:"cmd:ipc:edit", kind:"command", label:"Open in footprint editor", detail:"IPC-7351B footprint wizard", run:() => commits[0].button.click()}
+        {key:"cmd:ipc:library", kind:"command", label:"Add to library", detail:"IPC footprint wizard", run:() => commits[1].button.click()},
+        {key:"cmd:ipc:edit", kind:"command", label:"Open in footprint editor", detail:"IPC footprint wizard", run:() => commits[0].button.click()}
       ] : []
     });
     buildPresets(); buildFields(); sync(); recompute(true); needModule({id: spec.family});

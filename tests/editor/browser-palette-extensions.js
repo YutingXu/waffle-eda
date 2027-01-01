@@ -43,7 +43,7 @@ async function setupShortcut(page) {
   await target.selectOption("cmd:grid"); await aliases.fill(alias); await prefs.getByRole("button", {name: "Save aliases"}).click();
   await prefs.getByText(alias + " already belongs to another command.").waitFor(); await target.selectOption(key);
   await prefs.getByRole("button", {name: "Edit shortcut…"}).click();
-  const keys = page.getByRole("dialog", {name: "Keyboard shortcuts editor"});
+  const keys = page.getByRole("dialog", {name: "Keyboard shortcuts"});
   // A row's + shows on hover and keyboard focus (always on touch).
   const command = keys.locator('tr[data-command="' + key + '"]'); await command.hover();
   await command.getByRole("button", {name: /Add a key/}).click();
@@ -168,7 +168,7 @@ async function themeRun(browser, theme) {
     const group = await stock.evaluate(e => { const g = e.closest('[role=group]'); return g?.getAttribute("aria-label") || document.getElementById(g?.getAttribute("aria-labelledby"))?.textContent || g?.firstElementChild?.textContent; });
     assert.equal(group, "Benchstock"); await stock.click(); await detail.getByText("8200 available · $0.02").waitFor(); pictures.stock = await capture(page, theme, "stock");
     await detail.getByRole("button", {name: "Warehouse stock"}).click(); await detail.getByText("6000 available").waitFor();
-    const query = await search(page, "zzunmatchedpublicfixture73"); await row(page, "Search Extension Providers").click(); await query.fill("0603");
+    const query = await search(page, "zzunmatchedpublicfixture73"); await row(page, "Search extension providers").click(); await query.fill("0603");
     await row(page, "RC0603 · 10 kΩ").waitFor(); await row(page, "CC0603 · 100 nF").waitFor();
     const fallback = await page.locator("#palette .nav-palette-label").allTextContents(); assert.deepEqual(fallback, labels.slice(-2));
     await search(page, "Choose footprint"); await row(page, "Choose footprint").click(); const grid = detail.locator('[data-kind="grid"]'); await grid.waitFor();

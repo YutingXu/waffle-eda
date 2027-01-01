@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Cross-project Layout Block Extraction and Transplant (eval-kit copy workflow).
 //
 // Extracts a self-contained layout block from a source project (native Waffle or
@@ -19,8 +20,8 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("../../ke
 // Pure and DOM-free: runs identically in the editor, Node, and headless MCP.
 globalThis.WaffleLayoutTransplant = (() => {
   const A = () => globalThis.Waffle || fail("Waffle model is not loaded.");
-  const P = () => globalThis.WafflePlacement || fail("WafflePlacement is not loaded.");
-  const R = () => globalThis.WaffleRooms || fail("WaffleRooms is not loaded.");
+  const P = () => globalThis.WafflePlacement || fail("The placement module is not loaded.");
+  const R = () => globalThis.WaffleRooms || fail("The rooms module is not loaded.");
   const ST = () => globalThis.WaffleStackup || null;
   const PCB_TYPES = new Set(["part", "track", "via", "pad", "polygon", "graphic", "label"]);
   const COPPER_KINDS = new Set(["track", "via", "polygon", "pad"]);
@@ -312,27 +313,57 @@ globalThis.WaffleLayoutTransplant = (() => {
   // name stay two nets when the instances sit side by side on one sheet.
   const SHEET_GAP = 25.4;
   const onWire = (p, w) => w.points.some((b, n) => n > 0 && A().nearSegment(p, w.points[n - 1], b) < 1e-4);
+  const wirePadBox = w => {
+    const b = boxOfPoints(w.points);
+    return b ? [b[0] - 1e-3, b[1] - 1e-3, b[2] + 1e-3, b[3] + 1e-3] : null;
+  };
   // The wires on a path between terminals: one that meets kept wires and terminals at a single point (a branch
-  // off a T counts once) leads nowhere the block keeps.
+  // off a T counts once) leads nowhere the block keeps. Spatial adjacency + queue-based peeling in O((W + T) log W).
   function pathWires(wires, terminals) {
-    const key = A().pointKey, links = new Map(wires.map(w => [w, []]));
+    if (!wires.length) return [];
+    const key = A().pointKey, links = new Map(wires.map(w => [w, []])), ends = new Map(wires.map(w => [w, []]));
+    const boxes = new Map(), indexOf = new Map(), verts = new Map();
     for (let i = 0; i < wires.length; i++) {
-      for (let j = i + 1; j < wires.length; j++) {
-        const a = wires[i], b = wires[j];
-        const at = [...A().wireVertices(a.points).filter(p => onWire(p, b)), ...A().wireVertices(b.points).filter(p => onWire(p, a))].map(key);
+      const w = wires[i];
+      indexOf.set(w, i);
+      boxes.set(w, wirePadBox(w));
+      verts.set(w, A().wireVertices(w.points));
+    }
+    const wireIdx = globalThis.WaffleSpatial.create(wires, w => boxes.get(w), 10);
+    for (let i = 0; i < wires.length; i++) {
+      const a = wires[i], ba = boxes.get(a);
+      if (!ba) continue;
+      for (const b of wireIdx.query(ba)) {
+        if (indexOf.get(b) <= i) continue;
+        const at = [...verts.get(a).filter(p => onWire(p, b)), ...verts.get(b).filter(p => onWire(p, a))].map(key);
         if (!at.length) continue;
         links.get(a).push([b, at]);
         links.get(b).push([a, at]);
       }
     }
-    const ends = new Map(wires.map(w => [w, terminals.filter(t => onWire(t, w)).map(key)]));
-    const kept = new Set(wires);
-    for (let changed = true; changed;) {
-      changed = false;
-      for (const w of kept) {
-        if (new Set([...ends.get(w), ...links.get(w).flatMap(([o, at]) => kept.has(o) ? at : [])]).size > 1) continue;
-        kept.delete(w);
-        changed = true;
+    for (const t of terminals) {
+      const tk = key(t);
+      for (const w of wireIdx.query([t[0] - 1e-3, t[1] - 1e-3, t[0] + 1e-3, t[1] + 1e-3])) {
+        if (onWire(t, w)) ends.get(w).push(tk);
+      }
+    }
+    const kept = new Set(wires), ptCount = new Map(), queue = [], queued = new Set();
+    for (const w of wires) {
+      const counts = new Map();
+      for (const pk of ends.get(w)) counts.set(pk, (counts.get(pk) || 0) + 1);
+      for (const [, at] of links.get(w)) for (const pk of at) counts.set(pk, (counts.get(pk) || 0) + 1);
+      ptCount.set(w, counts);
+      if (counts.size <= 1) { queued.add(w); queue.push(w); }
+    }
+    for (let head = 0; head < queue.length; head++) {
+      const w = queue[head];
+      if (!kept.has(w)) continue;
+      kept.delete(w);
+      for (const [o, at] of links.get(w)) {
+        if (!kept.has(o)) continue;
+        const m = ptCount.get(o);
+        for (const pk of at) { const c = (m.get(pk) || 0) - 1; if (c <= 0) m.delete(pk); else m.set(pk, c); }
+        if (m.size <= 1 && !queued.has(o)) { queued.add(o); queue.push(o); }
       }
     }
     return wires.filter(w => kept.has(w));
@@ -397,12 +428,14 @@ globalThis.WaffleLayoutTransplant = (() => {
         }
       }
       const attached = live.filter(i => i.kind === "wire" && nets.has(conn.byWire.get(i.id)));
-      const near = wires => {
+      const wireIndex = wires => {
+        const idx = globalThis.WaffleSpatial.create(wires, wirePadBox, 10);
         const keys = new Set(pins.map(A().pointKey));
         for (const w of wires) for (const p of w.points) keys.add(A().pointKey(p));
-        return p => keys.has(A().pointKey(p)) || wires.some(w => onWire(p, w));
+        const find = p => idx.query([p[0] - 1e-3, p[1] - 1e-3, p[0] + 1e-3, p[1] + 1e-3]).find(w => onWire(p, w));
+        return {find, near: p => keys.has(A().pointKey(p)) || !!find(p)};
       };
-      const onAttached = near(attached), wireAt = p => attached.find(w => onWire(p, w));
+      const attachedIdx = wireIndex(attached), onAttached = attachedIdx.near, wireAt = attachedIdx.find;
       const tags = live.filter(i => A().isNetTag(i) && onAttached([i.x, i.y]));
       // Objects on the captured nets that a block cannot carry (bus entries, sheet entries, harnesses). A group
       // with no net tag keeps its wires to the first of them, and a label there keeps the net's compiled name.
@@ -419,7 +452,7 @@ globalThis.WaffleLayoutTransplant = (() => {
           stops.push({kind: "netlabel", text, x: p[0], y: p[1], angle: 0});
         }
       }
-      const wires = pathWires(attached, [...pins, ...[...tags, ...stops].map(t => [t.x, t.y])]), touches = near(wires);
+      const wires = pathWires(attached, [...pins, ...[...tags, ...stops].map(t => [t.x, t.y])]), touches = wireIndex(wires).near;
       const picked = [...symbols.keys(), ...wires, ...stops];
       for (const i of live) if (carried.has(i.kind) && touches([i.x, i.y])) picked.push(i);
       grid ??= sheet.grid || 2.54;
@@ -551,7 +584,7 @@ globalThis.WaffleLayoutTransplant = (() => {
         }
       }
       const missing = [...want].filter(w => !matchedKeys.has(w));
-      if (missing.length) fail("Component(s) not found on source board: " + missing.join(", ") + ".");
+      if (missing.length) fail("Not found on the source board: " + missing.join(", ") + ".");
       pickedParts = found;
     }
 
@@ -755,13 +788,15 @@ globalThis.WaffleLayoutTransplant = (() => {
         [round(relBounds[0] - margin, 4), round(relBounds[3] + margin, 4)],
       ];
 
+    const bodyModels = WaffleBodyModels.of(itemsOut, doc);
     const stackup = captureStackup(doc, defs);
     const blockRefs = new Set(pickedParts.map(p => p.ref));
     const localRules = extractLocalRules(project, doc, blockNets, blockRefs, stackup);
     const schematic = o.include_schematic ? extractSchematicSubcircuit(project, doc, pickedParts, defs) : null;
 
+    const libById = new Map(libOut.map(d => [d.id, d]));
     const componentsSummary = itemsOut.filter(i => i.kind === "part").map(p => {
-      const d = libOut.find(x => x.id === p.def), fp = Waffle.resolveFootprint(d, p);
+      const d = libById.get(p.def), fp = Waffle.placedFootprint(libById, p);
       return {
         ref: p.ref,
         value: p.value || "",
@@ -796,6 +831,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       library: libOut,
       items: itemsOut,
       ...(Object.keys(blobsOut).length ? {blobs: blobsOut} : {}),
+      ...(bodyModels.length ? {bodyModels} : {}),
       ...(schematic ? {schematic} : {}),
     };
     return block;
@@ -929,7 +965,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     // Only fail on unmapped layers that are actually used by objects in the block.
     const usedUnmapped = unmappedLayers.filter(l => (block.layersUsed || []).includes(l));
     if (usedUnmapped.length) {
-      fail("Block uses copper layer(s) " + usedUnmapped.join(", ") + " which do not exist on the target board (" +
+      fail("The block uses copper layers that the target board does not have: " + usedUnmapped.join(", ") + " (it has " +
         dstCopper.join(", ") + "). Supply layer_map (e.g. " + JSON.stringify(Object.fromEntries(usedUnmapped.map(l => [l, "Bottom"]))) +
         ") or set auto_map_layers: true.");
     }
@@ -1020,7 +1056,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     // whose result was not needed is not.
     const warnings = [];
     const report = (check, why) => warnings.push(check + " did not run: " + (why?.message || why) + ".");
-    if (!S) report("Stack-up and impedance comparison", "WaffleStackup is not loaded");
+    if (!S) report("Stack-up and impedance comparison", "The layer stack module is not loaded");
 
     // 1. Compare source vs target stackup on every mapped copper layer (dielectric height & copper weight).
     const srcCopperByKey = new Map((sourceStack?.copper || []).map(c => [c.key, c]));
@@ -1090,8 +1126,14 @@ globalThis.WaffleLayoutTransplant = (() => {
 
     const IP = globalThis.WaffleImpedancePlan;
     if (targetStack && specList.length) {
+      const tracksByNet = new Map();
+      for (const t of plan.transplantedTracks) {
+        let l = tracksByNet.get(t.net);
+        if (!l) tracksByNet.set(t.net, l = []);
+        l.push(t);
+      }
       for (const entry of specList) {
-        const netTracks = plan.transplantedTracks.filter(t => t.net === entry.net);
+        const netTracks = tracksByNet.get(entry.net) || [];
         const byLayer = new Map();
         for (const t of netTracks) {
           if (!byLayer.has(t.targetLayer)) byLayer.set(t.targetLayer, t);
@@ -1106,7 +1148,7 @@ globalThis.WaffleLayoutTransplant = (() => {
           // The plan decides a row only when no impedance was measured; otherwise it adds the recommended width.
           let planned = null;
           try {
-            if (!IP?.plan) fail("WaffleImpedancePlan is not loaded");
+            if (!IP?.plan) fail("The impedance planning module is not loaded");
             planned = IP.plan(targetStack, {target: entry.spec.target, kind: entry.spec.kind, structure: entry.spec.structure,
               tolerance: entry.spec.tolerance, layers: [dstLayer]}, {limits: S?.fabLimits?.(targetDoc)});
           } catch (err) { if (actualZ == null) report("Impedance planning", err); }
@@ -1149,7 +1191,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     let currentChecked = 0;
     const effRules = globalThis.WaffleRules?.effective?.(targetDoc, targetProject) || targetProject.rules;
     const hasCurrentRules = (effRules?.list || []).some(r => r.type === "currentCapacity" && r.enabled !== false);
-    if ((Object.keys(currents).length || hasCurrentRules) && !IPC?.check) report("IPC-2152 current capacity", "WaffleIPC2152 is not loaded");
+    if ((Object.keys(currents).length || hasCurrentRules) && !IPC?.check) report("IPC-2152 current capacity", "The IPC-2152 module is not loaded");
     else if (Object.keys(currents).length || hasCurrentRules) {
       try {
         const seenRows = new Set();
@@ -1187,7 +1229,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     // 4. Real-copper Signal Integrity verification via WaffleSI (reference-plane voids, split crossings, return-path vias).
     let siSummary = {checked: false, nets: 0, reference_voids: 0, return_path_issues: 0, diff_pair_issues: 0, items: []};
     const SI = globalThis.WaffleSI;
-    if (plan.transplantedNets.size && !SI?.analyze) report("Signal integrity", "WaffleSI is not loaded");
+    if (plan.transplantedNets.size && !SI?.analyze) report("Signal integrity", "The signal integrity module is not loaded");
     else if (plan.transplantedNets.size) {
       try {
         const rep = SI.analyze(targetDoc, defs, {project: targetProject, nets: [...plan.transplantedNets]});
@@ -1269,7 +1311,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     const isV2 = ab?.format === "waffle-block" && ab.version === 2;
     const isV1 = ab?.format === "atrium-block" && ab.version === 1;
     if ((!isV2 && !isV1) || !Array.isArray(ab.items)) {
-      fail("Invalid Waffle layout block (expected format waffle-block v2 or legacy atrium-block v1).");
+      fail("This is not a Waffle layout block, or it comes from a newer Waffle.");
     }
     if ((isV1 || isV2) && globalThis.WaffleBlocks?.validate && ab.size) WaffleBlocks.validate(ab);
     if (isV2 && Array.isArray(ab.layersUsed) && Array.isArray(ab.nets) && ab.stackup && ab.counts) {
@@ -1318,6 +1360,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       library: A().clone(ab.library || []),
       items: A().clone(ab.items),
       ...(ab.blobs ? {blobs: A().clone(ab.blobs)} : {}),
+      ...(ab.bodyModels ? {bodyModels: A().clone(ab.bodyModels)} : {}),
       ...(ab.schematic ? {schematic: A().clone(ab.schematic)} : {}),
     };
   }
@@ -1365,6 +1408,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       ...(block.stackup ? {stackup: A().clone(block.stackup)} : {}),
       ...(block.rules ? {rules: A().clone(block.rules)} : {}),
       ...(block.blobs ? {blobs: A().clone(block.blobs)} : {}),
+      ...(block.bodyModels ? {bodyModels: A().clone(block.bodyModels)} : {}),
       ...(block.schematic ? {schematic: A().clone(block.schematic)} : {}),
       library,
       items,
@@ -1378,6 +1422,51 @@ globalThis.WaffleLayoutTransplant = (() => {
       fail("This layout block was created by a newer version of Waffle (version " + raw.version + ").");
     }
     return normalizeBlock(raw);
+  }
+
+  // Exact O(P) rigid-alignment certificate for pairwise inter-pin distance parity (tolerance 0.35 mm):
+  // by the triangle inequality, |d(a_i,a_j) - d(b_i,b_j)| <= err[i] + err[j], so 2*maxErr <= 0.35 certifies
+  // zero swaps without an O(P^2) scan; otherwise only pairs with err[i] + err[j] > 0.35 need exact checking.
+  function hasPinoutSwap(sByNum, tByNum, nums) {
+    const n = nums.length, a = new Array(n), b = new Array(n);
+    let cx1 = 0, cy1 = 0, cx2 = 0, cy2 = 0;
+    for (let i = 0; i < n; i++) {
+      a[i] = sByNum.get(nums[i]); b[i] = tByNum.get(nums[i]);
+      cx1 += a[i].x; cy1 += a[i].y; cx2 += b[i].x; cy2 += b[i].y;
+    }
+    cx1 /= n; cy1 /= n; cx2 /= n; cy2 /= n;
+    let bestMax = Infinity, bestErr = null, worstIdx = 0;
+    for (const mirror of [1, -1]) {
+      let cc = 0, ss = 0;
+      for (let i = 0; i < n; i++) {
+        const dx1 = a[i].x - cx1, dy1 = mirror * (a[i].y - cy1), dx2 = b[i].x - cx2, dy2 = b[i].y - cy2;
+        cc += dx1 * dx2 + dy1 * dy2; ss += dx1 * dy2 - dy1 * dx2;
+      }
+      const norm = Math.hypot(cc, ss), c = norm > 1e-12 ? cc / norm : 1, s = norm > 1e-12 ? ss / norm : 0;
+      const err = new Float64Array(n);
+      let maxE = 0, wIdx = 0;
+      for (let i = 0; i < n; i++) {
+        const dx1 = a[i].x - cx1, dy1 = mirror * (a[i].y - cy1);
+        const e = Math.hypot(c * dx1 - s * dy1 - (b[i].x - cx2), s * dx1 + c * dy1 - (b[i].y - cy2));
+        err[i] = e;
+        if (e > maxE) { maxE = e; wIdx = i; }
+      }
+      if (maxE < bestMax) { bestMax = maxE; bestErr = err; worstIdx = wIdx; }
+    }
+    const tol = 0.35, guard = tol - 1e-9;
+    if (2 * bestMax <= guard) return false;
+    const differs = (i, j) => Math.abs(Math.hypot(a[i].x - a[j].x, a[i].y - a[j].y) - Math.hypot(b[i].x - b[j].x, b[i].y - b[j].y)) > tol;
+    for (let j = 0; j < n; j++) if (j !== worstIdx && bestErr[worstIdx] + bestErr[j] > guard && differs(worstIdx, j)) return true;
+    const cand = [];
+    for (let i = 0; i < n; i++) if (i !== worstIdx && bestErr[i] + bestMax > guard) cand.push(i);
+    for (let p = 0; p < cand.length; p++) {
+      const i = cand[p], ei = bestErr[i];
+      for (let q = p + 1; q < cand.length; q++) {
+        const j = cand[q];
+        if (ei + bestErr[j] > guard && differs(i, j)) return true;
+      }
+    }
+    return false;
   }
 
   function compareFootprints(srcDef, targetDef, srcPart = null, targetPart = null) {
@@ -1418,18 +1507,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       // Check pairwise inter-pin distances for matching pin numbers (invariant to rigid rotation/translation/flip) to catch swapped pinouts!
       const sByNum = new Map(sp.map(p => [String(p.number), p]));
       const tByNum = new Map(tp.map(p => [String(p.number), p]));
-      const nums = [...sNums];
-      let pinoutSwap = false;
-      for (let i = 0; i < nums.length && !pinoutSwap; i++) {
-        for (let j = i + 1; j < nums.length; j++) {
-          const a1 = sByNum.get(nums[i]), b1 = sByNum.get(nums[j]);
-          const a2 = tByNum.get(nums[i]), b2 = tByNum.get(nums[j]);
-          const d1 = Math.hypot(a1.x - b1.x, a1.y - b1.y);
-          const d2 = Math.hypot(a2.x - b2.x, a2.y - b2.y);
-          if (Math.abs(d1 - d2) > 0.35) { pinoutSwap = true; break; }
-        }
-      }
-      if (pinoutSwap) reasons.push("pinout_positions");
+      if (hasPinoutSwap(sByNum, tByNum, [...sNums])) reasons.push("pinout_positions");
     }
     return {
       match: reasons.length === 0,
@@ -1597,6 +1675,7 @@ globalThis.WaffleLayoutTransplant = (() => {
 
     // 3. Prepare library definitions for created parts (reusing matching defs when identical).
     const defIdMap = new Map();
+    const defMatcher = P().definitionMatcher(targetProject.library);
     const ensureDef = srcDefId => {
       if (defIdMap.has(srcDefId)) return defIdMap.get(srcDefId);
       const raw = srcDefs.get(srcDefId);
@@ -1607,7 +1686,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       if (Array.isArray(clean.footprints)) {
         for (const fp of clean.footprints) remapFootprintInnerLayers(fp, layerInfo.rawMapping);
       }
-      const hit = P().matchingDefinition(targetProject.library, clean);
+      const hit = defMatcher.match(clean);
       let id;
       if (hit) {
         id = hit.id;
@@ -1615,6 +1694,7 @@ globalThis.WaffleLayoutTransplant = (() => {
         clean.id = A().id();
         targetProject.library.push(clean);
         targetDefs.set(clean.id, clean);
+        defMatcher.add(clean);
         id = clean.id;
       }
       defIdMap.set(srcDefId, id);
@@ -1665,7 +1745,8 @@ globalThis.WaffleLayoutTransplant = (() => {
 
     // 5. Bound ECO parts.
     const placing = [];   // steps 5 and 6: where each part goes
-    const placeAs = (id, src) => placing.push({id, to: {side: (src.layer === "Bottom") !== flipSide ? "Bottom" : "Top", ...A().transformItem({x: src.x, y: src.y, angle: src.angle || 0}, xform)}});
+    const placeAs = (id, src) => placing.push({id, to: {side: (src.layer === "Bottom") !== flipSide ? "Bottom" : "Top", ...A().transformItem({x: src.x, y: src.y, angle: src.angle || 0}, xform),
+      over: A().pcbMirror.turned(srcDefs.get(src.def), srcDefs, src) !== flipSide}});
     for (const {src, targetPart} of bound) {
       itemIdMap.set(src.id, targetPart.id);
       placeAs(targetPart.id, src);
@@ -1679,6 +1760,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     }
 
     // 6. Create new parts.
+    const created = [];
     for (const {src, targetRef} of toCreate) {
       const copy = A().clone(src);
       P().newInstance(copy);
@@ -1699,12 +1781,14 @@ globalThis.WaffleLayoutTransplant = (() => {
       }
       if (lock) copy.locked = true;
       targetDoc.items.push(copy);
+      created.push(copy);
       transplantedPartIds.push(copy.id);
       transplantedIds.push(copy.id);
       partLinks.set(src.ref, copy.link);
       counts.parts_created++;
     }
     WaffleBoardEdit.place(targetDoc, targetProject, placing, targetDefs);
+    WaffleBodyModels.add(targetDoc, created, block);
 
     // 7. Create copper, vias, polygons, cutouts, keepouts, pads, graphics, labels.
     const createdNonParts = [];
@@ -1755,7 +1839,8 @@ globalThis.WaffleLayoutTransplant = (() => {
     // 8. Wrap transplanted components and copper in a locked room.
     let room = null;
     if (createRoom && (transplantedPartIds.length || roomPoints.length >= 3)) {
-      const parts = targetDoc.items.filter(i => i.kind === "part" && transplantedPartIds.includes(i.id));
+      const partIdSet = new Set(transplantedPartIds);
+      const parts = targetDoc.items.filter(i => i.kind === "part" && partIdSet.has(i.id));
       const pts = roomPoints.length >= 3 ? roomPoints : R().around(parts, targetDefs, 1);
       if (pts) {
         const roomName = R().uniqueName(targetDoc, o.room_name || block.name || "Transplanted block");
@@ -1780,12 +1865,14 @@ globalThis.WaffleLayoutTransplant = (() => {
       }
       const usedPairNames = new Set((book.diffPairs || []).map(x => String(x?.name || "").toLowerCase()));
       const usedPairNets = new Set((book.diffPairs || []).flatMap(x => [x?.positive, x?.negative]).filter(Boolean));
+      const existingPairByKey = new Map((book.diffPairs || []).map(x => [x.positive + "\u0000" + x.negative, x]));
       const pairNameMap = new Map();
       for (const dp of block.rules.diffPairs || []) {
         const pos = resolveNet(dp.positive), neg = resolveNet(dp.negative);
         if (!pos || !neg || pos === neg) continue;
         book.diffPairs ||= [];
-        const existingPair = book.diffPairs.find(x => x.positive === pos && x.negative === neg);
+        const pairKey = pos + "\u0000" + neg;
+        const existingPair = existingPairByKey.get(pairKey);
         if (existingPair) {
           if (dp.name) pairNameMap.set(dp.name, existingPair.name);
           continue;
@@ -1797,7 +1884,9 @@ globalThis.WaffleLayoutTransplant = (() => {
         usedPairNames.add(name.toLowerCase());
         usedPairNets.add(pos);
         usedPairNets.add(neg);
-        book.diffPairs.push({name, positive: pos, negative: neg});
+        const createdPair = {name, positive: pos, negative: neg};
+        book.diffPairs.push(createdPair);
+        existingPairByKey.set(pairKey, createdPair);
         if (dp.name) pairNameMap.set(dp.name, name);
         added++;
       }
@@ -1872,9 +1961,9 @@ globalThis.WaffleLayoutTransplant = (() => {
       const schDefMap = new Map();
       for (const sd of block.schematic.library || []) {
         const clean = A().clone(sd);
-        const hit = P().matchingDefinition(targetProject.library, clean);
+        const hit = defMatcher.match(clean);
         if (hit) schDefMap.set(sd.id, hit.id);
-        else { clean.id = A().id(); targetProject.library.push(clean); schDefMap.set(sd.id, clean.id); }
+        else { clean.id = A().id(); targetProject.library.push(clean); defMatcher.add(clean); schDefMap.set(sd.id, clean.id); }
       }
       const offset = o.schematic_at && finitePt(o.schematic_at) ? o.schematic_at : [25.4, 25.4];
       for (const src of block.schematic.items) {
@@ -1971,17 +2060,19 @@ globalThis.WaffleLayoutTransplant = (() => {
 
     // 10c. What hangs off the objects moved or narrowed follows them now, not only when the commit ends: the pours below
     // fill around it, and the checks and the report are of the board as it stays.
-    globalThis.WaffleBoardEdit.settle(targetDoc, targetProject, defsMap(targetProject));
+    const finalDefs = defsMap(targetProject);
+    globalThis.WaffleBoardEdit.settle(targetDoc, targetProject, finalDefs);
 
     // 11. Repour transplanted polygons automatically.
+    const targetById = new Map(targetDoc.items.map(i => [i.id, i]));
     let pourResult = {repoured: 0, regions: 0, failed: []};
-    const pourTargets = transplantedPolygons.filter(id => !targetDoc.items.find(i => i.id === id)?.cutout);
+    const pourTargets = transplantedPolygons.filter(id => !targetById.get(id)?.cutout);
     if (repour && pourTargets.length) {
       const PP = globalThis.WafflePolygonPour;
       if (PP?.repourOne) {
-        pourResult = PP.pourReport(PP.pourOutcome(PP.repourOne(targetDoc, defsMap(targetProject), pourTargets, {project: targetProject})));
+        pourResult = PP.pourReport(PP.pourOutcome(PP.repourOne(targetDoc, finalDefs, pourTargets, {project: targetProject})));
       } else {
-        pourResult.failed = R().repour(targetDoc, defsMap(targetProject), pourTargets).failed;
+        pourResult.failed = R().repour(targetDoc, finalDefs, pourTargets).failed;
       }
     }
 
@@ -2003,8 +2094,8 @@ globalThis.WaffleLayoutTransplant = (() => {
 
     const placedPts = [];
     for (const id of transplantedIds) {
-      const item = targetDoc.items.find(i => i.id === id);
-      const b = item && itemBox(item, defsMap(targetProject));
+      const item = targetById.get(id);
+      const b = item && itemBox(item, finalDefs);
       if (b) placedPts.push([b[0], b[1]], [b[2], b[3]]);
     }
     const placedBounds = boxOfPoints(placedPts)?.map(v => round(v, 3)) || null;

@@ -62,9 +62,9 @@ globalThis.WaffleEditorFiles = (() => {
     const standalone = host.isStarter?.() === true;
     options.current?.();
     options.beforeCommit?.();
-    const inst = await viewer.open({files, standalone, title: title || "Gerber Viewer", source});
+    const inst = await viewer.open({files, standalone, title: title || "Gerber viewer", source});
     const count = inst?.lastLoadedCount?.() ?? inst?.layers?.()?.length ?? 0;
-    info(count ? `Opened ${count} fabrication layer${count === 1 ? "" : "s"} in Gerber Viewer` : "Opened Gerber Viewer");
+    info(count ? `Opened ${count} fabrication layer${count === 1 ? "" : "s"} in Gerber viewer` : "Opened Gerber viewer");
     return true;
   }
   function nativeFiles(rows) {
@@ -83,27 +83,10 @@ globalThis.WaffleEditorFiles = (() => {
     if (text) node.textContent = text;
     return node;
   }
-  function button(text, run) {
-    const b = element("button", text);
-    b.type = "button"; b.className = "ui-button"; b.onclick = run;
-    return b;
-  }
-  function dialog({title, body, actions, initialFocus}) {
-    const d = element("dialog");
-    actions.classList.add("ui-sticky-actions");
-    d.append(title, ...body, actions);
-    WaffleShell.adoptDialog(d, {title, body, actions, sheet:true, initialFocus});
-    document.body.append(d);
-    return d;
-  }
+  // What an open, an import or an export has to say: each message a paragraph, then the caller's own sections.
   function report(messages, heading = "Import details", sections = []) {
-    const title = element("h2",heading), list = element("ul"), actions = element("div");
-    for (const message of messages) list.append(element("li",message));
-    const done = button("Done",() => d.close());
-    done.dataset.variant = "primary";
-    actions.append(done);
-    const d = dialog({title, body:[list,...sections], actions, initialFocus:done});
-    d.addEventListener("close",() => d.remove(),{once:true}); d.showModal();
+    WaffleShell.dialog({title:heading, size:"small", body:[...messages.map(message => element("p", message)), ...sections],
+      actions:[{label:"Close", role:"dismiss", focus:true}]});
   }
   // One name or value: the title names the field, its text selected; confirm is the verb that takes it. An empty
   // value keeps the dialog open. The dialog closes before submit runs. The field sits in a form: a numeric field
@@ -127,11 +110,11 @@ globalThis.WaffleEditorFiles = (() => {
   async function confirmReplace({name, dirty, save, isDirty}) {
     if (dirty) {
       const choice = await globalThis.WaffleLeaveProject.confirmSave(name);
-      return choice === "Save" ? await save() !== false && !isDirty() : choice === "Don’t Save";
+      return choice === "Save" ? await save() !== false && !isDirty() : choice === "discard";
     }
     const detail = element("p", "Opening this file here will close " + name + ". Use File › Open to keep both projects open.");
     return WaffleShell.dialog({title:"Replace current project?", body:[detail], actions:[
-      {label:"Cancel", role:"dismiss", focus:true}, {label:"Replace project", role:"primary", value:"replace"}]}).done.then(choice => choice === "replace");
+      {label:"Cancel", role:"dismiss"}, {label:"Replace project", role:"primary", value:"replace"}]}).done.then(choice => choice === "replace");
   }
   async function newProject({before,units,fab,show,info}) {
     promptValue("New project",globalThis.WaffleProjectSession.untitledName(),async name => {
@@ -328,7 +311,7 @@ globalThis.WaffleEditorFiles = (() => {
         }
         const revision = host.revision();
         state.name = host.project().name;
-        const result = await exporter.exportImported({session:state,project:host.project(),getProject:()=>host.project(),choice,signal,anchor:options.anchor,isCurrent:state.current,onStatus:text=>host.info(text)});
+        const result = await exporter.exportImported({session:state,project:host.project(),getProject:()=>host.project(),choice,signal,anchor:options.anchor,isCurrent:state.current,onStatus:text=>host.info(text),pickFile:host.pickFile});
         check();
         if (result.status !== "exported") {
           if (result.status === "downloaded") host.info(t("import_save.editor.downloaded",{name:result.name}));
@@ -451,7 +434,7 @@ globalThis.WaffleEditorFiles = (() => {
           items.push({name: file.name, data: await again(), again});
         }
         options.current?.();
-        const title = selection.length === 1 ? selection[0].name : "Gerber Viewer";
+        const title = selection.length === 1 ? selection[0].name : "Gerber viewer";
         const source = selection.map(f => f.name).join(", ");
         return await openInGerberViewer(items, {host, info, title, source}, options);
       }

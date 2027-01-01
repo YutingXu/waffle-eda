@@ -15,7 +15,7 @@ const A = Waffle, U = WaffleUndoStore, J = WaffleJournal, C = WaffleConnectivity
 function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const fields = r => [r.nets, r.airwires, r.shorts, r.excluded, r.unassigned, r.stats.objects, r.stats.features, r.sourceNotes, r.ties ?? null];
 
-function run(size, steps, seed, label, ties = false) {
+function run(size, steps, seed, label, ties = false, strokes = false) {
   const r = rng(seed), pick = list => list[Math.floor(r() * list.length)];
   const {d, defs: catalogue} = makeWaffleBenchmarkBoard(size);
   // Copper of one row band carries one net, so contacts along a row short nothing; bands that share a
@@ -80,6 +80,12 @@ function run(size, steps, seed, label, ties = false) {
       ["a tie moves", () => { const t = pick(d.items.filter(i => i.def === "tie")); if (!t) return undefined; t.x += (r() - .5) * 2; return [t]; }],
       ["a tie's nets change", () => { const t = pick(d.items.filter(i => i.def === "tie")); if (!t) return undefined; t.pinNets = {...t.pinNets, "2": pick(["N" + Math.floor(r() * NETS), t.pinNets["1"], ""])}; return [t]; }],
       ["a tie goes", () => { const t = pick(d.items.filter(i => i.def === "tie")); if (!t) return undefined; d.items.splice(d.items.indexOf(t), 1); return [t]; }]] : [],
+    // The copper of an imported hatched pour: it joins and shorts, and is no island to route.
+    ...strokes ? [
+      ["a track is a pour's stroke, or no longer", () => { const t = pick(kinds("track")); if (t.sourcePour) delete t.sourcePour; else t.sourcePour = "hatch"; return [t]; }],
+      ["a stroke moves", () => { const t = pick(kinds("track").filter(t => t.sourcePour)); if (!t) return undefined; shift(t, (r() - .5) * .3, r() < .2 ? 1.72 * (r() - .5) : 0); return [t]; }],
+      ["a stroke is all there is of its net", () => { const t = pick(kinds("track").filter(t => t.sourcePour)); if (!t) return undefined; t.net = pick(["H1", "H2", netAt(t.points[0][1])]); return [t]; }],
+      ["the pour's strokes go", () => { const list = kinds("track").filter(t => t.sourcePour); d.items = d.items.filter(i => !list.includes(i)); return list; }]] : [],
     ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
     ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
     ["redo", () => { if (!future.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), 1)); return "jump"; }]];
@@ -207,8 +213,7 @@ function compact() {
   const library = [...new Set(d.items.filter(i => i.kind === "part").map(i => i.def))].map(id => A.clone(catalogue.get(id))), defs = new Map(library.map(x => [x.id, x])), project = {documents: [d], library};
   U.reset(); U.mark(project);
   const cache = new WeakMap(), pass = () => { const w = L.stages(d, defs, J, cache); let s = w.next(); while (!s.done) s = w.next(); return s.value; };
-  let gc = null;
-  try { require("v8").setFlagsFromString("--expose-gc"); gc = require("vm").runInNewContext("gc"); } catch {}
+  const gc = process.versions?.node && globalThis.gc;
   const heap = () => { gc(); gc(); return process.memoryUsage().heapUsed; };
   pass(); cache.delete(d);
   const before = gc && heap(), result = pass(), held = gc && heap() - before;
@@ -243,6 +248,12 @@ function compact() {
     // (the board let go before was still counted if something held it)
     assert.ok(held / result.stats.features > 500, "compact: a board let go is held by nothing (" + Math.round(held / result.stats.features) + " bytes per feature came with the next)");
   }
+  // A net with nothing but the strokes of a hatched pour stays, and keeps nothing of the edits that move them.
+  const strokes = [0, 1, 2].map(k => ({id: "stroke" + k, kind: "track", layer: "Top", net: "HATCH", width: .2, sourcePour: "hatch", points: [[-20, k * 3], [-15, k * 3]]}));
+  d.items.push(...strokes); J.record(project); pass();
+  for (const t of [...strokes, ...strokes]) { t.points = t.points.map(([x, y]) => [x + .1, y]); J.record(project, {doc: d, items: [t]}); pass(); }
+  assert.ok(cache.get(d).kept.nets.has("HATCH"), "compact: a net of strokes stays");
+  for (const N of cache.get(d).kept.nets.values()) assert.ok(!N.touched, "compact: net " + N.name + " keeps no list of what an edit touched");
   // A concave fill with a stroke reaches half its width past its outline, through every packed piece.
   const reach = A.sheet("pcb", "Reach");
   reach.items.push({id: "fill", kind: "graphic", layer: "Top", net: "F", fill: true, closed: true, width: .4, points: [[0, 0], [6, 0], [6, 1], [1, 1], [1, 6], [0, 6]]},
@@ -530,10 +541,32 @@ function joinedNet(count) {
   edit("the edit that splits it", [mid], 2, true, () => { d.items.splice(d.items.indexOf(mid), 1); });
   edit("a via moved away", [v], 3, true, () => { v.y -= 5; });
   jump("undo", -1, 2); jump("undo the split", -1, 1); jump("redo the split", 1, 2);
+  // Multi-net board: initial kept pass leaves every net's wire tree lazy (ready === false); editing
+  // one net materialises edit structures only for that net while untouched nets stay lazy.
+  const d2 = A.sheet("pcb", "Lazy nets"), p2 = {documents: [d2], library: []}, cache2 = new WeakMap();
+  d2.items.push(
+    {id: "a1", kind: "via", x: 0, y: 0, net: "A", diameter: .4, drill: .2, layer: "Multi"},
+    {id: "a2", kind: "via", x: 5, y: 0, net: "A", diameter: .4, drill: .2, layer: "Multi"},
+    {id: "b1", kind: "via", x: 0, y: 5, net: "B", diameter: .4, drill: .2, layer: "Multi"},
+    {id: "b2", kind: "via", x: 5, y: 5, net: "B", diameter: .4, drill: .2, layer: "Multi"}
+  );
+  U.reset(); U.mark(p2);
+  const run2 = () => { const w = L.stages(d2, defs, J, cache2); let s = w.next(); while (!s.done) s = w.next(); return s.value; };
+  assert.deepEqual(fields(run2()), fields(C.inspectFull(A.clone(d2), defs)), "lazy nets: first pass equals full");
+  assert.equal(cache2.get(d2).kept.nets.get("A").wires.ready, false, "net A starts lazy");
+  assert.equal(cache2.get(d2).kept.nets.get("B").wires.ready, false, "net B starts lazy");
+  d2.items[0].x = 1; J.record(p2, {doc: d2, items: [d2.items[0]]});
+  assert.deepEqual(fields(run2()), fields(C.inspectFull(A.clone(d2), defs)), "lazy nets: edit equals full");
+  assert.equal(cache2.get(d2).kept.nets.get("A").wires.ready, true, "edited net A prepared its tree");
+  assert.equal(cache2.get(d2).kept.nets.get("B").wires.ready, false, "untouched net B stays lazy");
   U.reset();
   console.log("ok - a joined net of " + d.items.length + " objects: the edit that splits it makes its airwire tree");
 }
-compact();
+// The heap is measured in a process of its own, started without compilation in the background: on a busy machine that
+// still holds the board of the pass before, and V8 does not take the flag once it runs.
+if (process.argv.includes("--compact")) return compact();
+if (process.versions?.node) require("node:child_process").execFileSync(process.execPath, ["--expose-gc", "--no-concurrent-recompilation", __filename, "--compact"], {stdio: "inherit"});
+else compact();
 joinedNet(3000);
 const verify = globalThis.ATRIUM_UNDO_VERIFY;
 globalThis.ATRIUM_UNDO_VERIFY = false; // These two leave changes unrecorded on purpose, which a strict run (scripts/test-undo-verified.py) throws.
@@ -553,4 +586,6 @@ run(12, quick ? 250 : 900, 4242, "small board, another seed");
 run(64, quick ? 150 : 260, 7, "board of thousands");
 run(12, quick ? 250 : 700, 77, "small board with net ties", true);
 run(64, quick ? 150 : 260, 78, "board of thousands with net ties", true);
+run(12, quick ? 250 : 700, 79, "small board with a hatched pour", false, true);
+run(12, quick ? 250 : 700, 80, "small board with net ties and a hatched pour", true, true);
 console.log("PASS kept islands: every pass equals the full inspection");

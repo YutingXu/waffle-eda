@@ -20,6 +20,11 @@ globalThis.WaffleImportLink=(()=>{
   }
   // The Altium project's [Design] section owns this setting. A standalone sheet
   // has no project-wide scope to contribute to an existing project.
+  // The file that names a project without a manifest: the first one, or the one with the top sheet when the first has only a sheet inside a block.
+  function namingFile(documents, files) {
+    const below = new Set(documents.flatMap(d => (d.items || []).filter(i => i.kind === "sheetsymbol").map(i => i.sheet)));
+    return below.has(documents[0]?.id) && files.find(f => documents.some(d => d.sourceName === f.name && !below.has(d.id))) || files[0];
+  }
   function manifestScope(parsed, bytes, record) {
     if (!parsed?.manifest || !bytes || parsed.manifest.netScope) return parsed;
     const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "utf-8";
@@ -113,8 +118,11 @@ globalThis.WaffleImportLink=(()=>{
         if(netScope) {
           // Retain both the source declaration and the imported electrical behavior.
           // A later manual edit must not reinterpret a source project under Automatic.
+          // Skip materialising a project rule book solely for Global when no rules exist yet,
+          // because Global is already the implicit scope (matching project-rules.js absorb).
           for(const d of docs)d.netScope=netScope;
-          P.setNetScope(project,globalThis.WaffleHierarchy.effectiveScope(project,netScope),{kind:"import",tool:"Altium"});
+          if(project.rules!=null||netScope!=="global")
+            P.setNetScope(project,globalThis.WaffleHierarchy.effectiveScope(project,netScope),{kind:"import",tool:"Altium"});
         }
       }else if(netScope||docs.some(d=>d.rules!=null))throw Error("Design rules are not loaded.");
       globalThis.WaffleSignals?.attach(project);
@@ -149,27 +157,73 @@ globalThis.WaffleImportLink=(()=>{
         groups.get(ref)[doc.kind].push({item,doc,altium,recent:incoming.has(doc.id)});
       }
     }
+    const isMultiUnit=list=>{
+      if(list.length<=1)return false;
+      const units=new Set();let fp=null,explicit=true;
+      for(const e of list){
+        const def=defs.get(e.item.def),count=A.unitCount?.(def)||(def?.symbol?.parts>1?def.symbol.parts:0);
+        const du=e.item.schPaint?.designatorUnit;
+        const u=A.unitOf?.(e.item)||e.item.unit||e.item.part||(Number.isInteger(du)&&du>=1?du:count>1?1:0);
+        const f=key(def?.footprintName||def?.footprint?.name);
+        if(fp===null)fp=f;else if(f&&fp&&f!==fp)return false;
+        if(!(u>=1)||units.has(u))explicit=false; else units.add(u);
+      }
+      if(explicit)return list.every(e=>e.item.def===list[0].item.def)||list.every(e=>e.altium===list[0].altium);
+      // Altium multi-part SchDoc gates read without textPlacement===2 lack designatorUnit: recognize distinct gates by same symbol name and pairwise-disjoint pins.
+      if(!list.every(e=>e.altium&&e.doc.schDrawing?.textPlacement!==2))return false;
+      const symName=key(defs.get(list[0].item.def)?.name),seenPins=new Set();
+      if(!symName)return false;
+      for(const e of list){
+        const def=defs.get(e.item.def),pins=(def?.symbol?.pins||[]).map(p=>p.number).filter(Boolean);
+        if(key(def?.name)!==symName||!pins.length||pins.some(n=>seenPins.has(n)))return false;
+        for(const n of pins)seenPins.add(n);
+      }
+      return true;
+    };
+    const compatibleMulti=(schEntries,bd)=>{
+      if(schEntries.length===1)return compatible(defs.get(schEntries[0].item.def),bd);
+      if(!bd?.footprint)return false;
+      const got=key(bd.footprint.name),physical=new Set(bd.footprint.pads.map(p=>p.number).filter(Boolean)),logical=new Set();
+      let wanted="";
+      for(const e of schEntries){
+        const sd=defs.get(e.item.def);if(!sd?.symbol)return false;
+        const w=key(sd.footprintName||sd.footprint?.name);
+        if(w&&w!==got)return false;
+        if(w)wanted=w;
+        for(const p of sd.symbol.pins)if(p.number)logical.add(p.number);
+      }
+      if(wanted)return [...logical].every(n=>physical.has(n));
+      return logical.size>0&&logical.size===physical.size&&[...logical].every(n=>physical.has(n));
+    };
     let linked=0;
     for(const [ref,g] of groups){
       if(!g.schematic.length||!g.pcb.length||![...g.schematic,...g.pcb].some(e=>e.recent))continue;
-      if(g.schematic.length!==1||g.pcb.length!==1){warn("Ambiguous designators across sheets or boards",ref);continue;}
-      const [s]=g.schematic,[b]=g.pcb;
-      if(s.item.link && s.item.link===b.item.link)continue;
-      // Manually authored documents might share reference numbering with an
-      // imported assembly. Explicit links into those sheets still participate
-      // in the used-link check and are never replaced.
-      if(!s.altium||!b.altium)continue;
-      if(s.item.altiumSourceId&&b.item.altiumSourceId&&s.item.altiumSourceId!==b.item.altiumSourceId){
+      // Manually authored and non-Altium documents (KiCad, Eagle, EasyEDA) link their own parts;
+      // never emit Altium-only link diagnostics for them.
+      if(!g.schematic.some(e=>e.altium)||!g.pcb.some(e=>e.altium))continue;
+      const multi=g.schematic.length>1&&isMultiUnit(g.schematic);
+      if((g.schematic.length!==1&&!multi)||g.pcb.length!==1){warn("Ambiguous designators across sheets or boards",ref);continue;}
+      const [b]=g.pcb,sch=g.schematic;
+      if(b.item.link && sch.every(s=>s.item.link===b.item.link))continue;
+      if(!b.altium||!sch.every(s=>s.altium))continue;
+      const sIds=new Set(sch.map(s=>s.item.altiumSourceId).filter(Boolean));
+      if(b.item.altiumSourceId&&sIds.size&&!sIds.has(b.item.altiumSourceId)){
         warn("Different source component IDs; review in Update PCB",ref);continue;
       }
-      if((used.get(s.item.link)||0)>1||(used.get(b.item.link)||0)>1){warn("Existing component links retained",ref);continue;}
-      if(s.doc.sourceProject&&b.doc.sourceProject&&key(s.doc.sourceProject)!==key(b.doc.sourceProject)){
+      const groupLinks=new Map();
+      for(const e of [...sch,b])if(e.item.link)groupLinks.set(e.item.link,(groupLinks.get(e.item.link)||0)+1);
+      if([...groupLinks].some(([l,n])=>(used.get(l)||0)>n)){warn("Existing component links retained",ref);continue;}
+      const sProjs=new Set(sch.map(s=>key(s.doc.sourceProject)).filter(Boolean));
+      if(sProjs.size>1||(b.doc.sourceProject&&sProjs.size&&!sProjs.has(key(b.doc.sourceProject)))){
         warn("Different source projects",ref);continue;
       }
-      if(!compatible(defs.get(s.item.def),defs.get(b.item.def))){warn("Incompatible or unverified footprint mappings",ref);continue;}
-      const existing=b.recent&&!s.recent?s.item:!b.recent&&s.recent?b.item:s.item;
-      const link=existing.link||s.item.link||b.item.link||A.id();
-      s.item.link=link;b.item.link=link;used.set(link,2);linked++;
+      if(!compatibleMulti(sch,defs.get(b.item.def))){warn("Incompatible or unverified footprint mappings",ref);continue;}
+      const matchedSch=(b.item.altiumSourceId&&sch.find(s=>s.item.altiumSourceId===b.item.altiumSourceId))||sch.find(s=>s.item.link);
+      const schRecent=sch.some(s=>s.recent);
+      const existing=b.recent&&!schRecent?(matchedSch||sch[0]).item:!b.recent&&schRecent?b.item:(matchedSch||sch[0]).item;
+      const link=existing.link||matchedSch?.item.link||b.item.link||A.id();
+      for(const s of sch)s.item.link=link;
+      b.item.link=link;used.set(link,sch.length+1);linked++;
     }
     const notes=[...messages].map(([reason,refs])=>reason+" · "+[...refs].sort((a,b)=>a.localeCompare(b,"en",{numeric:true})).join(", ")+".");
     notes.push(...spellings);
@@ -389,5 +443,5 @@ globalThis.WaffleImportLink=(()=>{
     if(project.variants!=null)globalThis.WaffleVariants?.validate?.(project.variants);
     return {variants:added,matched,unmatched:unmatchedTotal,notes};
   }
-  return {opensChild,placeholder,preferred:A.preferredDocument,reconcile,manifestScope,settleComponentClasses,applyVariants};
+  return {opensChild,placeholder,preferred:A.preferredDocument,reconcile,manifestScope,namingFile,settleComponentClasses,applyVariants};
 })();

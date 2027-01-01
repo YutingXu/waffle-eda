@@ -55,6 +55,9 @@ async function open(browser, {viewport = {width: 1400, height: 960}, setup} = {}
   return page;
 }
 
+// Live pours refill in the background after an edit, an undo and a redo, and sign their new copper.
+const poured = page => page.waitForFunction(() => !globalThis.WafflePolygonPour?.live.busy);
+
 // The project's bytes and the store's counters, after everything pending is recorded. Recording
 // throws here when an edit changed something it did not declare.
 const state = page => page.evaluate(() => {
@@ -69,10 +72,18 @@ const state = page => page.evaluate(() => {
 // action.
 const idle = page => page.evaluate(() => { const U = WaffleJournal, p = WaffleNavHost.project(); U.sync(p); });
 
-async function step(page, label, run, {steps = 1, full = 0, library = false} = {}) {
+// sent: the step sends an IDX file. Undo leaves what MCAD was sent as it is (mcad-panel.js keepSent).
+const baselines = json => JSON.parse(json).documents.map(d => d.mcad?.baseline ?? null);
+const withoutBaselines = json => JSON.stringify(JSON.parse(json), (k, v) => k === "mcad" ? {...v, baseline: null} : v);
+async function step(page, label, run, {steps = 1, full = 0, library = false, sent = false} = {}) {
+  await poured(page);
   await idle(page);
   const before = await state(page);
   await run(page);
+  // (The input after a number field waits for its value, which waits for numeric-fields.js the first time: app/lazy.js.)
+  await page.waitForFunction(([json, steps]) => WaffleNavHost.undoSteps().history.length >= steps && JSON.stringify(WaffleNavHost.project()) !== json,
+    [before.json, before.steps + (steps ?? 0)]).catch(() => { /* the checks below say what is missing */ });
+  await poured(page);
   const after = await state(page);
   assert.ok(after.json !== before.json, label + ": changed the project");
   assert.equal(after.missed, before.missed, label + ": declared everything it changed");
@@ -81,12 +92,16 @@ async function step(page, label, run, {steps = 1, full = 0, library = false} = {
   if (!library) assert.equal(after.library - before.library, 0, label + ": did not compare the whole library");
   if (steps != null) assert.equal(after.steps - before.steps, steps, label + ": undo steps");
   for (let i = after.steps - before.steps; i > 0; i--) await page.evaluate(() => WaffleNavHost.act("undo"));
+  await poured(page);
   await idle(page);
   const undone = await state(page);
-  assert.ok(undone.json === before.json, label + ": undo restores the project" + firstDifference(before.json, undone.json));
+  if (sent) assert.deepEqual(baselines(undone.json), baselines(after.json), label + ": undo keeps the baseline that MCAD was sent");
+  const [had, has] = [before.json, undone.json].map(json => sent ? withoutBaselines(json) : json);
+  assert.ok(has === had, label + ": undo restores the project" + firstDifference(had, has));
   assert.equal(undone.missed, after.missed, label + ": after undo, nothing changed that the store did not record");
   assert.ok(undone.restored > after.restored, label + ": the undo was verified");
   for (let i = after.steps - before.steps; i > 0; i--) await page.evaluate(() => WaffleNavHost.act("redo"));
+  await poured(page);
   await idle(page);
   const redone = await state(page);
   assert.ok(redone.json === after.json, label + ": redo restores the edit" + firstDifference(after.json, redone.json));

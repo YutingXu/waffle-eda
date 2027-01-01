@@ -3,7 +3,7 @@
 // Help → About Waffle / Licences and notices. The texts are embedded so the dialog
 // works from file:// pages and native webviews without reading files.
 globalThis.WaffleAbout = (() => {
-  const VERSION = "0.8.9";
+  const VERSION = "0.8.10";
   const CODENAME = "Butter";
   const MIT = `MIT License
 
@@ -26,17 +26,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.`;
-  const THIRD_PARTY = [
-    ["Mozilla PDF.js", "6.5.438", "Apache License 2.0", "app/packages/datasheets/pdfjs/LICENSE"],
-    ["SheetJS js-cfb", "1.2.2", "Apache License 2.0", "app/shared/encoding-crypto/vendor/CFB-LICENSE"],
-    ["zip.js DEFLATE encoder", "2.7.73", "BSD 3-Clause", "app/shared/encoding-crypto/vendor/ZIPJS-DEFLATE-LICENSE"],
-    ["Newstroke (KiCad PCB lettering subset)", "", "CC0 1.0 Universal", "app/shared/geometry-graphics/vendor/KICAD-NEWSTROKE-CC0.txt"],
-    ["Karla (notebook sans)", "2.004", "SIL Open Font License 1.1", "app/packages/notebook-authoring/notebook-fonts/karla-OFL.txt"],
-    ["Neuton (notebook serif)", "1.560", "SIL Open Font License 1.1", "app/packages/notebook-authoring/notebook-fonts/neuton-OFL.txt"],
-    ["Cutive Mono (notebook monospace)", "1.110", "SIL Open Font License 1.1", "app/packages/notebook-authoring/notebook-fonts/cutivemono-OFL.txt"],
-    ["Kalam (notebook handwriting)", "2.001", "SIL Open Font License 1.1", "app/packages/notebook-authoring/notebook-fonts/kalam-OFL.txt"],
-    ["DejaVu Sans (subset, embedded in PDF output)", "2.35", "Bitstream Vera Fonts license; DejaVu changes public domain", "app/shared/pdf-fonts/vendor/DEJAVU-LICENSE"]
-  ];
   const DISCLAIMER = [
     "Waffle is an independent project. It is not affiliated with, endorsed by, sponsored by or approved by Altium LLC or any of its affiliates.",
     "ALTIUM®, ALTIUM DESIGNER® and other Altium marks are trademarks or registered trademarks of Altium LLC and/or its affiliates in the United States and other countries. KiCad, Gerber, Excellon, IPC and all other names are the property of their respective owners. They are used only to describe file compatibility and familiar workflows.",
@@ -67,13 +56,13 @@ SOFTWARE.`;
   }
   async function licenses() {
     const K = await WaffleLazy.need("WaffleUIKit");
-    const table = K.analysisTable(["Component", "Version", "Licence"], THIRD_PARTY, ([name, version, license, file]) => {
+    const table = K.analysisTable(["Component", "Version", "Licence"], WaffleThirdParty, ([name, version, license, file]) => {
       const row = el("tr"), cell = el("td", license);
       cell.title = license + "\n" + file;
       row.append(el("td", name), el("td", version || "—"), cell);
       return row;
     }, {wrapClass:"about-third-party", tableClass:"ui-table"});
-    const text = K.codeBlock(MIT);
+    const text = K.codeBlock(MIT, {wrap: true});
     text.classList.add("about-licence-text");
     text.setAttribute("aria-label", "Waffle MIT License");
     text.tabIndex = 0;

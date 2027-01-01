@@ -1,0 +1,5 @@
+{"kind":"library","formatVersion":"2.0","id":"01900000-0000-7000-8000-000000000310","name":"MCU","requires":[]}
+{"kind":"pin","id":"01a2cefe-6f3f-799f-84ca-b72e96f1d907","order":"V","value":{"alternates":["UART_TX"],"electrical":0,"name":"PA0","number":"1","x":-5080000,"y":0}}
+{"kind":"shape","id":"01a2cefe-6f3f-799f-84ca-b72e96f1d908","order":"V","side":"symbol","value":{"kind":"path","closed":true,"points":[[-2540000,-2540000],[2540000,-2540000],[2540000,2540000],[-2540000,2540000]],"schPaint":{"ink":"#000000","width":254000}}}
+{"kind":"pad","id":"01a2cefe-6f3f-799f-84ca-b72e96f1d909","order":"V","value":{"h":1000000,"layer":"Top","number":"1","w":1000000,"x":0,"y":0}}
+{"kind":"librarySettings","id":"01a2cefe-6f3f-799f-84ca-b72e96f1d90a","value":{"footprint":{"name":"ONE","pads":[],"shapes":[]},"prefix":"U","symbol":{"pins":[],"shapes":[]},"value":""}}

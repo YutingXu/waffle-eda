@@ -82,11 +82,11 @@ globalThis.WaffleProjectHistoryData = (() => {
         const watchdog = setTimeout(() => finish(Error("The saved revision timed out.")), 120000);
         function finish(error, result) {
           clearTimeout(watchdog);
-          signal.removeEventListener("abort", abort);
+          signal?.removeEventListener("abort", abort);
           if (error) fail(error); else done(result);
         }
-        signal.addEventListener("abort", abort, {once:true});
-        if (signal.aborted) return abort();
+        signal?.addEventListener("abort", abort, {once:true});
+        if (signal?.aborted) return abort();
         worker.onmessage = event => finish(event.data?.error ? Error(event.data.error) : null, event.data?.result?.value);
         worker.onerror = () => finish(Error("The comparison worker could not read the saved revision."));
         try { worker.postMessage({folder:{bundle, project:revision}}); }
@@ -167,7 +167,7 @@ globalThis.WaffleProjectHistoryData = (() => {
     const binding = () => host?.historyPath || host?.folderGitGrant;
     const path = binding(), foreign = !!host?.historyPath, folder = !foreign && !!host?.folderGitGrant;
     const query = (op, args) => foreign ? host.historyQuery(op, args) : git.q(op, args);
-    let worker = null, idle, closed = false, epoch = 0, folderKnown = [];
+    let worker = null, idle, closed = false, epoch = 0, folderKnown = [], last = Promise.resolve();
     const current = () => !closed && host === G.WaffleHost && generation === host?.projectGeneration && path === binding();
     function check(signal) {
       if (!current() || signal?.aborted) throw Error("Project history request cancelled.");
@@ -179,10 +179,10 @@ globalThis.WaffleProjectHistoryData = (() => {
     function pumpReads() {
       while (inFlight < 2 && pending.length) {
         const job = pending.shift();
-        if (job.signal.aborted || !current()) { job.abort(); continue; }
+        if (job.signal?.aborted || !current()) { job.abort(); continue; }
         inFlight++;
         Promise.resolve().then(() => { check(job.signal); return job.run(); }).then(job.done, job.fail).finally(() => {
-          job.signal.removeEventListener("abort", job.abort);
+          job.signal?.removeEventListener("abort", job.abort);
           inFlight--; pumpReads();
         });
       }
@@ -195,7 +195,7 @@ globalThis.WaffleProjectHistoryData = (() => {
           if (i >= 0) pending.splice(i, 1);
           fail(Error("Project history request cancelled."));
         }};
-        signal.addEventListener("abort", job.abort, {once:true});
+        signal?.addEventListener("abort", job.abort, {once:true});
         pending.push(job); pumpReads();
       });
     }
@@ -232,6 +232,12 @@ globalThis.WaffleProjectHistoryData = (() => {
       if (result.blob !== blob) throw Error("Git returned a different project blob. Refresh project history.");
       return result;
     }
+    // The worker answers one request at a time, and holds the objects that the next one leaves out (folderKnown).
+    function turn(signal, run) {
+      const mine = last.then(() => { check(signal); return run(); });
+      last = Promise.allSettled([mine]);
+      return mine;
+    }
     async function folderBundle(sides, signal) {
       clearTimeout(idle);
       const revisions = [...new Set(sides.filter(([rev, blob]) => rev && blob).map(([rev]) => rev))];
@@ -251,13 +257,13 @@ globalThis.WaffleProjectHistoryData = (() => {
       return new Promise((done, fail) => {
         let watchdog;
         function finish(error, result) {
-          signal.removeEventListener("abort", abort);
+          signal?.removeEventListener("abort", abort);
           clearTimeout(watchdog);
           if (error) { stopWorker(); fail(error); }
           else { idle = setTimeout(stopWorker, 5000); done(result); }
         }
         const abort = () => finish(Error("Project history request cancelled."));
-        signal.addEventListener("abort", abort, {once: true});
+        signal?.addEventListener("abort", abort, {once: true});
         watchdog = setTimeout(() => finish(Error("The design summary timed out.")), 120000);
         worker.onmessage = e => {
           const result = e.data?.result;
@@ -276,15 +282,17 @@ globalThis.WaffleProjectHistoryData = (() => {
       check(signal);
       if (hit) return hit;
       if (folder) {
-        const bundle = await folderBundle([[parent, a], [commit.revision, b]], signal);
-        const result = await compute({folder: {bundle, before: a ? parent : null, after: b ? commit.revision : null, region}}, signal);
+        const result = await turn(signal, async () => {
+          const bundle = await folderBundle([[parent, a], [commit.revision, b]], signal);
+          return compute({folder: {bundle, before: a ? parent : null, after: b ? commit.revision : null, region}}, signal);
+        });
         check(signal);
         remember(key, result);
         return result;
       }
       const [left, right] = await Promise.all([read(parent, a, signal), read(commit.revision, b, signal)]);
       check(signal);
-      const result = await compute({before: left, after: right, region, sources: true}, signal);
+      const result = await turn(signal, () => compute({before: left, after: right, region, sources: true}, signal));
       check(signal);
       remember(key, result);
       return result;
@@ -301,7 +309,7 @@ globalThis.WaffleProjectHistoryData = (() => {
       const [, blob] = await resolve(null, revision, signal);
       if (!blob) return {blob: null, project: null};
       const data = await read(revision, blob, signal);
-      const design = await compute({project: data}, signal);
+      const design = await turn(signal, () => compute({project: data}, signal));
       check(signal);
       return {blob, project: design, ...(data.missing?.length ? {unavailableLibraries: data.missing.length} : {})};
     }
@@ -314,7 +322,7 @@ globalThis.WaffleProjectHistoryData = (() => {
       }
       const left = await side(before, a), right = await side(after, b);
       check(signal);
-      return git.compare(left, right, {...options, active: () => current() && !signal.aborted});
+      return git.compare(left, right, {...options, active: () => current() && !signal?.aborted});
     }
     return {summary, compare, project, resolve, query, refresh({commits = false} = {}) { epoch++; blobs.clear(); if (commits && folder) commitScope().clear(); }, available: () => foreign || git.available(), current, close() { closed = true; stopWorker(); blobs.clear(); }};
   }

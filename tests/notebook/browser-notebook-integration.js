@@ -167,7 +167,6 @@ module.exports = async function notebookIntegration(browser) {
       const file=page.locator('.menubar [data-menu="file"]');
       await page.evaluate(theme=>WaffleTheme.set({preset:theme,followSystem:false,motion:"off"},{persist:false}),theme);
       await pick(page,file,archive);
-      await page.getByRole("dialog",{name:"Open project ZIP"}).getByRole("button",{name:"Open project",exact:true}).click();
       await page.waitForFunction(()=>WaffleNavHost.folderProject()?.temporary && WaffleNavHost.doc().id==="timing");
       await checkRetainedCalculation(page, "timing");
       await page.locator('#documents [data-doc="release-checks"]').click();

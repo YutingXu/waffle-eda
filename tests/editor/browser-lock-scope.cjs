@@ -61,7 +61,7 @@ async function run(browser, only) {
   const dialogStatus = () => page.evaluate(() => [...document.querySelectorAll("dialog[open]")].at(-1)?.querySelector(".ui-dialog-status")?.innerText ?? null);
   // Refuses every edit the way a document held by another person does.
   const HELD = "Held by Ada";
-  const hold = on => page.evaluate(([on, text]) => { if (on) { lockTest.lock = globalThis.WaffleCollabLock; globalThis.WaffleCollabLock = {...lockTest.lock, guard: () => text}; } else globalThis.WaffleCollabLock = lockTest.lock; }, [on, HELD]);
+  const hold = on => page.evaluate(([on, text]) => { if (on) lockTest.collabWas = globalThis.WaffleKernelHost.provide("collab", {guardDocument: () => text, isDocumentBlocked: () => true, lockingActive: () => true}); else globalThis.WaffleKernelHost.provide("collab", lockTest.collabWas); }, [on, HELD]);
   const shown = selector => page.waitForSelector(selector, {state: "visible"});
 
   // ---------------------------------------------------------------- the open fields, through their dialogs
@@ -116,7 +116,7 @@ async function run(browser, only) {
     await page.evaluate(() => [...document.querySelectorAll("button")].find(b => !b.disabled && b.offsetParent && /^shelve$/i.test((b.innerText || b.getAttribute("aria-label") || "").trim())).click()); await wait(200);
     assert.deepEqual((await items()).find(i => i.id === "y1").shelved, was.find(i => i.id === "y1").shelved);
     assert.match(await page.evaluate(() => document.querySelector(".pm-status").innerText), /is locked — unlock in Inspector/);
-    await page.locator(".pm-bulk [aria-haspopup]").click(); await page.getByRole("menuitem", {name: "Shelve All"}).click(); await wait(200);
+    await page.locator(".panel-pours > .ui-toolbar [aria-haspopup]").click(); await page.getByRole("menuitem", {name: "Shelve all"}).click(); await wait(200);
     assert.deepEqual((await items()).filter(i => i.kind === "polygon").map(i => !!i.shelved), [false, true], "Shelve All passes over it");
     assert.match(await page.evaluate(() => document.querySelector(".pm-status").innerText), /Shelved 1 pour\. \(1 locked kept\)/);
     await act("pour-manager", 50);

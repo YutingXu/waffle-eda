@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -97,7 +98,7 @@ class BoardRunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = make_sample(temp)
             for missing, message in (("calculators", "Track widths need the calculators module"),
-                                     ("ipc2152", "The IPC-2152 module (ipc2152.js) is not loaded.")):
+                                     ("ipc2152", "The IPC-2152 module is not loaded.")):
                 with self.subTest(missing=missing):
                     server = Server(path)
                     server.board_runner = BoardRunner("jsc")
@@ -570,6 +571,7 @@ class BoardRunnerTests(unittest.TestCase):
 
             class FakeFolder:
                 def run(self, *args, **kwargs): return ({"source_sha256": server.digest}, "[]")
+                def export_models(self, *args, **kwargs): return b"{}"
                 def export_originals(self, *args, **kwargs): raise AssertionError("export_originals must not run")
 
             server.folder = FakeFolder()
@@ -902,6 +904,37 @@ class SandboxEnvTests(unittest.TestCase):
         self.assertEqual(json.loads((out.stdout.splitlines() or ["null"])[0]), ["--experimental-permission", "--permission",
                                                             "The extension host was started without Node's permission model."],
                          out.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node is required")
+    def test_extension_worker_that_starts_slowly_answers_and_one_that_ends_says_why(self):
+        import board_runner
+        import extensions
+        from automation import ToolError
+        project = json.dumps({"name": "Test", "format": "atrium", "version": 1, "library": [],
+                              "documents": [{"id": "board", "name": "Board", "kind": "pcb", "items": []}]}).encode()
+        automation = SimpleNamespace(server=SimpleNamespace(read_only=True), limits=lambda op: (60, 1 << 31),
+                                     runner=lambda: SimpleNamespace(node=shutil.which("node")))
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        here = Path(temp.name).resolve()
+        for name in ("extension-host.cjs", "pipe-frames.js"):
+            shutil.copy(ROOT / "mcp" / name, here)
+        worker = (ROOT / "mcp/extension-worker.cjs").read_text(encoding="utf-8")
+
+        def compute(before):
+            """The calculator's answer from a worker process that runs `before` first."""
+            (here / "extension-worker.cjs").write_text(before + "\n" + worker, encoding="utf-8")
+            return extensions.run_host(automation, "execute", {
+                "command": "calculators.compute", "args": ["track", {"current": 2, "rise": 10, "copper": 1}]}, project)[0]
+        with patch.object(extensions, "HERE", here), patch.object(board_runner, "HERE", here):
+            self.assertGreater(compute("Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5500);")["value"]["widthMm"], 0.2)
+            for before, why in (("throw Error('no such drive');", "ended with exit code 1: Error: no such drive"),
+                                ("throw 'no such drive';", "ended with exit code 1."),
+                                ("process.exit(0);", "ended with exit code 0."), ("process.kill(process.pid, 'SIGKILL');", "ended ")):
+                with self.assertRaises(ToolError) as caught:
+                    compute(before)
+                self.assertIn(why, str(caught.exception))
 
 
 if __name__ == "__main__":

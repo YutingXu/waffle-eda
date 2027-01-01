@@ -245,8 +245,8 @@ globalThis.WafflePrintReport = (() => {
       try {
         report ??= await resolve(how.report);
         if (mine !== ticket || !d.open) return;
-        const r = build(), PD = PDF();
-        paintPages(r.pages, p => PD.svg(p.w, p.h, p.list), (_p, n) => "Page " + n);
+        const r = build();
+        paintPages(r.pages, (_p, n) => "Page " + n);
         output.rest(d, r.pages.length + " page" + (r.pages.length === 1 ? "" : "s") + " · " + r.orientation);
       } catch (e) {
         if (mine === ticket && d.open) { clearPages(); output.rest(d, e.message || String(e)); }

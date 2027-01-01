@@ -93,8 +93,9 @@ function pathRows(rows, layer, item, place, net, ref) {
   const pts = item.points || [];
   for (let i = 0; i + 1 < pts.length; i++) rows.tracks.push(segRow(layer, place(pts[i]), place(pts[i + 1]), item.width || 0, net, ref));
 }
-// Placed copper from the Waffle model, in the Waffle frame (mm, Y down).
-function waffleCopper(model) {
+// Placed copper from the Waffle model, in the Waffle frame (mm, Y down). A part's angle is its rotation as KiCad and Altium
+// count it. EAGLE (eagle) counts that of a part on the bottom half a turn apart, as Waffle stores it (model.js pcbMirror).
+function waffleCopper(model, {eagle = false} = {}) {
   const A = Waffle, board = boardOf(model), defs = defsOf(model);
   const rows = {tracks:[], arcs:[], pads:[], vias:[], slots:[]}, parts = [];
   const path = (layer, item, place, net, ref) => pathRows(rows, layer, item, place, net, ref);
@@ -129,7 +130,7 @@ function waffleCopper(model) {
     else if (item.kind === "pad") pad(item, [item.x, item.y], item.angle || 0, neutralLayer(item.layer || "Multi"), "free pad " + (item.number || ""));
     else if (item.kind === "part") {
       const def = defs.get(item.def);
-      parts.push({ref:item.ref, x:item.x, y:item.y, angle:item.angle || 0, side:item.layer === "Bottom" ? "bottom" : "top"});
+      parts.push({ref:item.ref, x:item.x, y:item.y, angle:eagle ? item.angle || 0 : -A.pcbMirror.rotation(item, defs), side:item.layer === "Bottom" ? "bottom" : "top"});
       for (const s of def?.footprint?.shapes || []) {
         const l = neutralLayer(WaffleLayers.shapeLayer(item, s));
         if (COPPER(l) && !s.fill && !s.closed && !s.keepout && (s.kind === "path" || s.kind === "track" || s.points || s.arc))
@@ -347,7 +348,7 @@ function oracleBoard(file) {
 // The Waffle model against a board read by its oracle: primitives, placement, netlist, outline, pours.
 // Rows are pushed to `out` as they are made, so the ones before a throw are kept.
 function sourceChecks(source, model, label, out = []) {
-  out.push(...primitiveChecks(source.copper, waffleCopper(model), label));
+  out.push(...primitiveChecks(source.copper, waffleCopper(model, source), label));
   const nets = compareNets(source.nets, waffleBoardNets(model));
   out.push(check("model.netlist", !nets.missing.length && !nets.extra.length && !nets.renamed.length,
     {groups:nets.groups, missing:nets.missing.length, extra:nets.extra.length, renamed:nets.renamed.length}, [...nets.diff, ...nets.renamed]));
@@ -1167,20 +1168,22 @@ function run(spec) {
   for (const row of imported?.report?.kinds || []) accounting[row.kind] = {kept:row.kept, approximated:row.approximated, dropped:row.dropped};
   const model = imported && stage("validate", () => Waffle.validate(WaffleTranslatorProvenance.toLegacy(imported.model, imported.provenance)));
   if (!model) return done({accounting});
-  if (spec.mutate) spec.mutate(model);
+  if (spec.mutate?.(model) === false) return done({accounting});  // nothing here to damage: every check would answer as before
   const board = boardOf(model);
   results.push(check("import", !!board && board.items.length > 0, {documents:model.documents.length, boardItems:board?.items.length || 0}));
   if (!board) return done({accounting});
 
+  // An export mutation damages an export only: what comes before the export answers as it did undamaged.
+  const damage = spec.mutateExport;
   // 2. Model against the source read independently.
-  stage("model", () => {
+  if (!damage) stage("model", () => {
     const source = oracleBoard(spec.sources.find(f => /\.(pcbdoc|kicad_pcb)$/i.test(f.name)) || spec.sources.find(f => /\.brd$/i.test(f.name)));
     sourceChecks(source, model, fixture.id, results);
     if (source.copper.owned) results.push(check("model.pour-strokes", true, source.copper.owned, [], false));
   });
 
   // 2b. ERC and DRC run on the imported design without crashing.
-  stage("checks", () => {
+  if (!damage) stage("checks", () => {
     try {
       const command = (op, args, body) => JSON.parse(WaffleHeadless(JSON.stringify({op, args}), body));
       command("load", {digest:fixture.id}, JSON.stringify(model));
@@ -1210,7 +1213,7 @@ function run(spec) {
     results.push(check("outputs.netlist", !n.missing.length && !n.extra.length, {groups:n.groups, missing:n.missing.length, extra:n.extra.length},
       n.diff));
   });
-  stage("compare", () => {
+  if (!damage) stage("compare", () => {
     if (refs.gerbers?.length) results.push(...plotChecks(gen, refs.gerbers, fixture));
     results.push(drillCheck(gen, refs.drills || [], fixture));
     results.push(pnpCheck(gen, refs.pnp));
@@ -1226,8 +1229,9 @@ function run(spec) {
 
   // 6. Foreign round trip, in the project's own format (FOREIGN): the export, a second export of the
   // same model, the import of the first export, its export, and its fabrication outputs.
-  const translator = imported.report.translator, damage = spec.mutateExport;
-  const damaged = (target, files) => { if (damage?.target === target) damage.edit(files); return files; };
+  const translator = imported.report.translator;
+  let harmless = false;  // the export mutation found nothing to damage
+  const damaged = (target, files) => { if (damage?.target === target && damage.edit(files) === false) harmless = true; return files; };
   if (!spec.mutate && spec.foreign !== false && FOREIGN.has(translator)) {
     const failed = (id, error) => results.push(check(id, false, {error:String(error?.message || error).slice(0, 200)}));
     let first, again;
@@ -1242,7 +1246,7 @@ function run(spec) {
       damaged("export", first.files);
       results.push(foreignExportCheck(imported, first));
     });
-    if (first) stage("foreign-import", () => {
+    if (first && !harmless) stage("foreign-import", () => {
       try { again = foreignImport(first, translator, fixture.name || fixture.id); }
       catch (error) { return failed("foreign.reimport-model", error); }
       // Both sides built the same way, after the stages above have used the working model.
@@ -1256,7 +1260,7 @@ function run(spec) {
         results.push(check("foreign.fixed-point", !fixed.metric.changed, fixed.metric, fixed.detail));
       } catch (error) { failed("foreign.fixed-point", error); }
     });
-    if (again && gen && spec.foreignOutputs !== false) stage("foreign-outputs", () => {
+    if (again && gen && !harmless && spec.foreignOutputs !== false) stage("foreign-outputs", () => {
       try {
         const outputs = compareOutputs(outputDigest(gen), outputDigest(generate(again.legacy, fixture, layers)));
         results.push(check("foreign.outputs-identical", !outputs.metric.changed, outputs.metric, outputs.detail));
@@ -1360,21 +1364,26 @@ function newlyRed(clean, mutated) {
 }
 
 // Source mutations: re-evaluate one app module with a known fix reverted, so a renderer or
-// exporter regression (not only a model error) is shown to turn the suite red.
+// exporter regression (not only a model error) is shown to turn the suite red. edits: [found, put in its place].
 const SOURCE_MUTATIONS = {
   // Revert 2d00bf08: pour (and zero-width region) outlines drawn at the 0.18 mm default width in copper colour ("spaghetti").
-  "pour-outline-stroke":{file:"app/shell/canvas-host/canvas.js", find:"PCB.boardStrokeWidth(i)",
-    replace:"(PCB.boardStrokeWidth(i) === 0 ? .18 : PCB.boardStrokeWidth(i))"},
+  "pour-outline-stroke":{file:"app/shell/canvas-host/canvas.js", edits:[["PCB.boardStrokeWidth(i)",
+    "(PCB.boardStrokeWidth(i) === 0 ? .18 : PCB.boardStrokeWidth(i))"]]},
   // Revert the import's quantisation: the import keeps the foreign file's exact numbers, which its first save rounds.
-  "import-unquantized":{file:"app/packages/translator-worker/translator-adapters.js", find:"exactValues = globalThis.WaffleFormat2Model.quantize(p, grid);",
-    replace:"exactValues = undefined;"},
+  // The quantisation also signs the source's copper, so the import signs it itself here: only the numbers are wrong.
+  "import-unquantized":{file:"app/packages/translator-worker/translator-adapters.js", edits:[
+    ["exactValues = globalThis.WaffleFormat2Model.quantize(p, grid, adopted);", "exactValues = undefined;"],
+    ["adoptSourceCopper(p, {deferSignatures: true, deferred})", "adoptSourceCopper(p, {deferred})"]]},
 };
 function applySourceMutation(name, readText) {
   const m = SOURCE_MUTATIONS[name];
   if (!m) return null;
-  const text = readText(m.file);
-  if (!text.includes(m.find)) return false;
-  (0, eval)(text.replace(m.find, m.replace));
+  let text = readText(m.file);
+  for (const [find, replace] of m.edits) {
+    if (!text.includes(find)) return false;
+    text = text.replace(find, replace);
+  }
+  (0, eval)(text);
   return true;
 }
 

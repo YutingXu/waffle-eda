@@ -44,6 +44,15 @@ assert.equal(checked.counts.holes, dr.details.files.reduce((sum,f) => sum + f.st
 const step = T.export("step", p, {documentId:doc.id, date});
 assert.equal(step.files[0].text, WaffleSTEP.build(p, doc, {format:"step", timestamp:date.slice(0,19)}).data);
 assert.equal(step.details.stats.parts, row(step, "Component body").approximated);
+{ // Each part has one row, named by its designator, with the reason the notes give.
+  const copy = structuredClone(p), board = copy.documents.find(d => d.id === doc.id), [first, second] = board.items.filter(i => i.kind === "part");
+  first.model3d = {file: "missing.step"}; second.model3d = {file: "hidden.step", hidden: true};
+  const out = T.export("step", copy, {documentId: board.id, date}), rows = row(out, "Component body");
+  assert.equal(rows.referenceCount, board.items.filter(i => i.kind === "part").length);
+  const of = part => rows.references.find(r => r.source.object === part.ref + " " + part.id);
+  assert.deepEqual([of(first), of(second)].map(r => r.status + ": " + r.reason), ["approximated: The 3D model missing.step is not in the project. A body drawn from the footprint stands in for it.", "dropped: The 3D model is marked hidden."]);
+  assert.ok(out.report.notes.includes(first.ref + ": the 3D model missing.step is not in the project. A body drawn from the footprint stands in for it."), out.report.notes.join(" | "));
+}
 const glb = T.export("glb", p, {documentId:doc.id, date});
 assert.equal(Buffer.from(glb.files[0].bytes.subarray(0,4)).toString(), "glTF");
 assert.deepEqual(glb.files[0].bytes, WaffleSTEP.build(p, doc, {format:"glb"}).data);
@@ -71,6 +80,18 @@ assert.ok(proposals.provenance.mechanical.design.board.outline.length > 2);
 assert.ok(row(proposals, "Mechanical board profile").approximated);
 require("./mcad-board.js");
 const mc = mcadBoard();
+// The report says what the coordinates mean, where a simplified body comes from and which components are not in the file.
+for (const id of ["idx","idf"]) {
+  const p = mcadBoard(), rows = (kind, status) => row(T.export(id, p, {date}), kind).references.filter(r => !status || r.status === status);
+  p.library.find(d => d.id === "res").footprint.bodies3d = [{type:"extruded", sourceRecord:"b", side:"Top", rings:[[[-1,-1],[1,-1],[1,1],[-1,1]]], minZ:0, maxZ:2}];
+  p.variants = [{id:"v", name:"Lean", parts:{pJ1:{fitted:false}}}]; p.activeVariant = "v";
+  assert.deepEqual(rows("Package body").map(r => /the component's 3D bodies/.test(r.reason)), [true, false]);
+  const [extruded] = p.library.find(d => d.id === "res").footprint.bodies3d;
+  Object.assign(extruded, {type:"step", modelId:"gone", maxZ:.254, at:[0,0], angle:0, dz:0, rotation:[0,0,0]});
+  assert.match(rows("Package body")[0].reason, /not loaded, and its height was never measured/);
+  assert.deepEqual(rows("Component placement", "dropped").map(r => r.reason), ["The component is not fitted in this assembly variant."]);
+  assert.match(JSON.stringify(T.export(id, p, {date}).report), id === "idf" ? /Mounting heights count from the board side/ : /Z = 0 is the outside of the board's bottom/);
+}
 for (const id of ["idx","idf"]) {
   const r = T.export(id, mc, {date});
   const back = T.import(r.files.map(f => file(f.name, f.text)), {translator:id});
@@ -295,7 +316,7 @@ const folder = path.join(__dirname, "../fixtures/altium/pidp11-io-expander"), or
 const pin = Waffle.project("PiDP-11 I/O Expander");
 pin.documents = []; pin.library = [];
 for (const name of ["PCB-PiDP11IOExpander.PrjPcb","PiDP11IOExpander.SchDoc","PiDP11IOExpander.PcbDoc"]) {
-  const r = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(folder, name))));
+  const r = WaffleAltiumIO.read(name, new Uint8Array(fs.readFileSync(path.join(folder, name))));
   pin.documents.push(...(r.documents || [])); pin.library.push(...(r.library || []));
   if (r.manifest?.parameters) pin.parameters = {...r.manifest.parameters};
 }

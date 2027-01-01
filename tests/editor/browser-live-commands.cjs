@@ -14,6 +14,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
+const {showPanel} = require("../support/window-panels.cjs");
 const {becomeMirror} = require("./browser-mirror-window-tools.js");
 
 const PADS = [["1", -1], ["2", 1.5]].map(([number, x]) => ({number, name:number, x, y:0, w:.8, h:1, shape:"rect", layer:"Top"}));
@@ -36,10 +37,12 @@ const ENDS = new Set([
   "compile", "eco", "eco-reverse", "output-jobs", "drc", "erc", "annotate", "board-channel-overrides", "board-cutouts", // they read the finished design
   "layer-next", "layer-prev" // (a route ends on a layer without copper)
 ]);
-// These build their files from the board, so they put a move back. What is laid or pasted is not in it yet, and stays.
-const PUT_BACK = {move:["gerber-viewer", "gerber-overlay", "gerber-diff"], object:["gerber-viewer", "gerber-overlay", "gerber-diff"]};
+// These build their files from the board or check it, so they put a move back. What is laid or pasted is not in it yet, and stays.
+const READS = ["gerber-viewer", "gerber-overlay", "gerber-diff", "drc-check-net"], PUT_BACK = {move:READS, object:READS};
 // Commands that ask for a point and change nothing: a released design takes them.
 const PICKS = ["select-inside", "select-outside", "select-touching", "select-connection", "select-physical", "select-net", "route-corridor"];
+// Modes that only look at the design: a released one takes them too.
+const LOOKS = ["lasso", "region snip"];
 
 // In the page: the commands of one editor, a fresh design, each state, and what is live.
 const PAGE = async ({DEF, ITEMS, leaves}) => {
@@ -96,7 +99,7 @@ module.exports = async function liveCommands(browser) {
     page.on("dialog", d => d.dismiss().catch(() => {})); page.on("popup", p => p.close().catch(() => {}));
     page.setDefaultTimeout(8000);
     if (first) await page.addInitScript(first);
-    await page.addInitScript(() => globalThis.origin !== "null" && localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"general.startPage":"never", "routing.suggest":false, "routing.livePours":false, "general.efficiency":"always"}})));
+    await page.addInitScript(() => globalThis.origin !== "null" && localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"general.startPage":"never", "routing.suggest":false, "pcb.livePours":"manual", "general.efficiency":"always"}})));
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
     await page.evaluate(PAGE, {DEF, ITEMS, leaves:LEAVES.source});
@@ -157,7 +160,7 @@ module.exports = async function liveCommands(browser) {
     assert.ok(ran > 200, "control: " + ran + " commands ran"); assert.deepEqual(bad, []);
   });
   for (const kind of ["pcb", "schematic"]) for (const some of [true, false]) await table(kind + ": a released board refuses, and says so last" + (some ? "" : ", with nothing selected"), async () => {
-    const {refused, bad} = await inPage(async ({kind, some, picks}) => {
+    const {refused, bad} = await inPage(async ({kind, some, picks, looks}) => {
       const H = WaffleNavHost, bad = [], rest = [], refused = [], opened = new Set(), ids = !some ? [] : kind === "pcb" ? ["r1", "r2", "t", "v", "p"] : ["r1", "r2", "w"];
       await T.setup(kind); const rows = (await T.commands(kind)).filter(c => !/^(?:undo|redo)$/.test(c.action));
       const each = async (rows, released, seen) => {
@@ -165,7 +168,7 @@ module.exports = async function liveCommands(browser) {
         for (const c of rows) {
           if (!was) { await T.setup(kind, {ids, released}); was = T.design(); }
           H.info("-"); H.executeKey(c.action, c.param); await T.wait(8);
-          const changed = T.design() !== was, begun = H.liveTool()?.name || T.modes().find(m => m !== "lasso");
+          const changed = T.design() !== was, begun = [H.liveTool()?.name, ...T.modes()].find(m => m && !looks.includes(m));
           seen(c, changed, begun);
           if (changed || begun || T.modes().length || T.dialog() || H.tool() !== "select" || String(H.selection()) !== String(ids) || H.doc().kind !== kind || H.in3D()) was = null;
         }
@@ -179,16 +182,34 @@ module.exports = async function liveCommands(browser) {
         before = c;
       });
       // What was not refused does not edit a draft either.
-      const edits = [], ask = async (c, released) => { await T.setup(kind, {ids, released}); await T.wait(150); const was = T.design(); H.info("-"); H.executeKey(c.action, c.param); await T.wait(8); return [T.design() !== was, T.status()]; };
+      const edits = [], ask = async (c, released) => { await T.setup(kind, {ids, released}); await T.wait(150); const was = T.design(); H.info("-"); H.executeKey(c.action, c.param); await T.wait(8); return T.design() !== was; };
       await each(rest, false, (c, changed) => { if (changed) edits.push(c); });
       // (Those are asked again, each at rest: a check or a pour still running reports, or lands, after the next command.)
-      for (const c of edits) { const [changed] = await ask(c, false), [, said] = await ask(c, true); if (changed && !/read-only/.test(said)) bad.push(c.action + " changes a draft, and on a released one says: " + said); }
+      // (The answer may come after work, as Release… fills the copper first. It is the last thing said.)
+      for (const c of edits) {
+        if (!await ask(c, false)) continue;
+        await ask(c, true); await T.until(() => /read-only/.test(T.status()), "refused").catch(() => {}); await T.wait(150);
+        if (!/read-only/.test(T.status())) bad.push(c.action + " changes a draft, and on a released one says: " + T.status());
+      }
       // (So are those that found a dialog open: it may be the one of a command before them.)
       for (const c of opened) { await ask(c, true); await T.wait(300); if (T.dialog() && refused.includes(c.action) && c.action !== "revision-release") bad.push(c.action + " was refused and opened a dialog"); }
       await T.setup(kind);
       return {refused, bad};
-    }, {kind, some, picks:PICKS});
+    }, {kind, some, picks:PICKS, looks:LOOKS});
     assert.ok(refused.length > (some ? 40 : 20), "control: refused: " + refused); assert.deepEqual(bad, []);
+  });
+
+  for (const released of [false, true]) await check((released ? "a released board" : "a draft") + ": Release… closed while it fills the copper leaves the status line as it was", async () => {
+    const [design, said] = await inPage(async released => {
+      await T.setup("pcb", {released}); await WaffleLazy.need(["WafflePolygonPour", "WaffleOutputJobs", "WaffleReleaseUI"]);
+      const H = WaffleNavHost, was = T.design(), wait = H.afterWorkspaceGesture; let filling = false;
+      H.info("-");
+      // (The fill asks this as it begins.)
+      H.afterWorkspaceGesture = fn => { if (T.dialog()) { filling = true; for (const d of document.querySelectorAll("dialog[open]")) d.close(); } return wait.call(H, fn); };
+      try { H.executeKey("output-jobs"); await T.until(() => filling, "filling"); await T.wait(300); } finally { H.afterWorkspaceGesture = wait; }
+      return [T.design() === was, T.status()];
+    }, released);
+    assert.deepEqual([design, said], [true, "-"]);
   });
 
   // ------------------------------------------------------------ with real keys and presses
@@ -328,7 +349,7 @@ module.exports = async function liveCommands(browser) {
   const loading = async command => {
     // (Duplicate finds out what it needs as it runs.)
     const names = await inPage(a => [a === "duplicate" ? "WafflePastePlan" : WaffleLazy.forAction(a, "pcb")].flat().filter(n => n && globalThis[n] == null), command);
-    assert.ok(names.length, "control: " + command + " has code to load"); await slow(...names); await act(command); assert.equal(await status(), "Loading…", "control: it loads");
+    assert.ok(names.length, "control: " + command + " has code to load"); await slow(...names); await act(command); assert.match(await status(), /^(?:Loading|Checking)…$/, "control: it loads");
     return async () => { for (const n of names) await loaded(n); await wait(200); };
   };
   const pull = async (from, to) => { await move(from); await page.mouse.down(); await move([(from[0] + to[0]) / 2, (from[1] + to[1]) / 2]); await move(to); };
@@ -350,6 +371,14 @@ module.exports = async function liveCommands(browser) {
       await page.mouse.up(); await wait(150); if (state === "move") assert.notDeepEqual((await item("r1")).slice(0, 2), [10, 10], "it landed"); else assert.notEqual(await points(), before, "it landed");
     }
   });
+  // A window opens beside such a move, whose part stays in the hand. A check, which would wait for its end, puts it back.
+  for (const [command, puts, shown] of [["logo", false, () => T.dialog()], ["symbol-wizard", false, () => T.dialog()], ["drc", true, () => /rule violation/.test(T.status())]]) await check(command + " that loads " + (puts ? "puts back" : "leaves") + " a move begun meanwhile", async () => {
+    await fresh(); await inPage(() => T.setup("pcb")); const arrive = await loading(command); await pull([10, 10], [14, 14]);
+    const held = await item("r1"); assert.notDeepEqual(held, [10, 10, 0], "control: it is held elsewhere");
+    await arrive(); await page.waitForFunction(shown).catch(async () => { throw Error("it did not start: " + await status()); });
+    assert.deepEqual([await inPage(() => !!WaffleNavHost.drag()?.before), await item("r1")], puts ? [false, [10, 10, 0]] : [true, held]);
+    await page.mouse.up();
+  });
   // (A drag that is over, or that was held when the command was asked, takes nothing from it.)
   const STARTED = {"lasso-select":() => T.modes().includes("lasso"), "view-3d":() => WaffleNavHost.in3D(), duplicate:() => WaffleNavHost.tool() === "paste"};
   for (const [command, started] of Object.entries(STARTED)) await table(command + " that loads starts after a drag made and dropped meanwhile", async () => {
@@ -364,7 +393,8 @@ module.exports = async function liveCommands(browser) {
   });
   // [what is asked, what it shows]. (The first move of a page begins before the code of the history is here, which is held
   // back: what is put back then is still the open project, its board and its parts, which the last two were given before.)
-  const HISTORY_LATER = () => { let store; Object.defineProperty(globalThis, "WaffleUndoStore", {configurable:true, get:() => globalThis.historyHere ? store : undefined, set(v) { store = v; }}); };
+  // (Not configurable: the loader lets go of the global of a script that did not define it.)
+  const HISTORY_LATER = () => { let store; Object.defineProperty(globalThis, "WaffleUndoStore", {get:() => globalThis.historyHere ? store : undefined, set(v) { store = v; }}); };
   const heldBefore = async () => assert.equal(await inPage(() => typeof WaffleNavHost.drag().before.project), "string", "control: the move began before the history was here");
   const diff = () => globalThis.WaffleGerberDiff?.current()?.state().beforeEntries.length, SHOWN = {
     "gerber-viewer":[() => WaffleNavHost.executeKey("gerber-viewer"), () => globalThis.WaffleGerberViewer?.current()?.layers().length],
@@ -390,7 +420,13 @@ module.exports = async function liveCommands(browser) {
   // The same for what analyses, exports and compares the board: [what gives it the board, what asks]. An analysis is
   // given it by a wrapper around its engine or its job; an export is read back from its file. (The current capacity check names no project.)
   const READERS = {
-    "the DFM check":[async () => { const D = await WaffleLazy.need("WaffleDFM"); globalThis.WaffleDFM = {...D, run(b, ...more) { T.read(more[2].project, b); return D.run(b, ...more); }}; }, () => WaffleNavHost.act("dfm-check")],
+    "the DFM check":[async () => { const D = await WaffleLazy.need("WaffleDFM"); globalThis.WaffleDFM = {...D, inputs(p, b) { T.read(p, b); return D.inputs(p, b); }}; }, () => WaffleNavHost.act("dfm-check")],
+    "Check design":[async () => { await WaffleLazy.need(["WaffleChecks", "WaffleDRCView", "WaffleERCUI"]); }, () => { const H = WaffleNavHost; void WaffleChecks.checkDesign(H).then(() => T.read(H.project(), H.doc())); }],
+    "Run DRC":[async () => { await WaffleLazy.need("WaffleDRCView"); }, () => { const H = WaffleNavHost; void Promise.resolve(WaffleDRCView.run()).then(r => r && T.read(H.project(), H.doc())); }],
+    "the check of a net":[async () => { await WaffleLazy.need("WaffleDRCView"); }, () => {
+      globalThis.historyHere = true; const H = WaffleNavHost;   // (the history starts the board's versions anew, which ends a check)
+      void T.wait(500).then(() => WaffleDRCView.checkNet("A")).then(r => r && T.read(H.project(), H.doc()));
+    }],
     "the temperature map":[async () => { await T.jobs("WaffleThermalView", "thermal-map"); }, () => { void WaffleThermalView.solve(); }],
     "the current capacity check":[async () => { await T.jobs("WaffleThermalView", "thermal-map"); }, () => { void WaffleThermalView.check(); }],
     "a rail of the PDN analyser":[async () => { await T.jobs("WafflePDNView", "pdn-analysis"); await T.until(() => WafflePDNView.state().setup?.nets.length, "a rail"); }, () => { void WafflePDNView.analyse(); }],
@@ -471,8 +507,15 @@ module.exports = async function liveCommands(browser) {
     await page.waitForFunction(() => T.built.length, null, {timeout:6000}).catch(async () => { throw Error("it read nothing: " + await status()); });
     assert.deepEqual(await inPage(() => [T.built, !!WaffleNavHost.drag()]), [[[true, true, true, [10, 10, 0]]], false], "[the open project, its board, the one held before, where r1 is]");
   });
+  await check("the Nets panel opened under a held part leaves it in the hand, and lists the nets once it is dropped", async () => {
+    await fresh(); await inPage(() => T.setup("pcb")); await inPage(() => T.START.object()); const held = await item("r1");
+    await showPanel(page, "nets"); await wait(600); const rows = () => page.locator(".nets-table tbody tr[data-r]").count();
+    assert.deepEqual([await inPage(() => !!WaffleNavHost.drag()?.before), await item("r1")], [true, held], "it is still held where it was");
+    await inPage(() => T.click([14, 14])); assert.equal(await inPage(() => !!WaffleNavHost.drag()), false, "control: it is dropped");
+    await page.waitForFunction(() => document.querySelector(".nets-table tbody tr[data-r]")); assert.ok(await rows() > 1);
+  });
   // (The code of the router is held back, so a drop on the end of a track waits for it.)
-  const ROUTER_LATER = () => { const append = Element.prototype.append; Element.prototype.append = function (...nodes) { if (nodes[0]?.tagName !== "SCRIPT" || !/pcb-routing\//.test(nodes[0].src)) append.apply(this, nodes); }; };
+  const ROUTER_LATER = () => { const append = Element.prototype.append; Element.prototype.append = function (...nodes) { if (nodes[0]?.tagName !== "SCRIPT" || !/pcb-routing\/(?:router|diffpair|route-feel|drag-reroute)\.js$/.test(nodes[0].src)) append.apply(this, nodes); }; };
   for (const what of ["gerber-viewer", "gerber-overlay", "gerber-diff"]) await check(what + " that loads the board again lands a drop that waits for the router, and shows it", async () => {
     await fresh(ROUTER_LATER);
     const [waits, x, loaded] = await inPage(async what => {

@@ -243,7 +243,8 @@ const back = reimport(out), b2 = back.board;
 const s1 = summary(board), s2 = summary(b2);
 // Every pour, teardrop and net fill comes back as a pour; the Waffle-only pour tags (teardrop) do not.
 assert.equal(s2.pours, nonCutPours.length + teardrops.length + 1, "pours back");
-assert.equal(s2.parts, s1.parts + board.items.filter(i => i.kind === "pad").length, "footprints (free pads become one-pad footprints)");
+assert.equal(s2.parts, s1.parts, "footprints (synthetic BoardPad wrappers unwrap back to free pads)");
+assert.equal(b2.items.filter(i => i.kind === "pad").length, board.items.filter(i => i.kind === "pad").length, "free pads back");
 assert.equal(s2.tracks, s1.tracks, "track segments");
 assert.equal(s2.vias, s1.vias, "vias");
 assert.equal(s2.nets, s1.nets, "nets");
@@ -686,12 +687,13 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   const p = A.project("Flex"), d = A.sheet("pcb", "Flex"), l = (type, name, thickness, more = {}) => ({type, name, thickness, material: type === "Signal" ? "Copper" : type, ...more});
   p.documents = [d];
   d.stackup = {version: 1, layers: [l("Coverlay", "Top cover", .0125, {material: "Kapton HN"}), l("Adhesive", "Top glue", .025), l("Signal", "Top Layer", .018),
-    l("Adhesive", "Glue 1", .012), l("Dielectric", "Base", .025, {material: "PP", dielectric: "Core", color: "Polyimide"}), l("Signal", "Bottom Layer", .018), l("Solder Mask", "Bottom Solder", .02)]};
+    l("Adhesive", "Glue 1", .012), l("Dielectric", "Base", .025, {material: "PP", dielectric: "Core", color: "Polyimide"}), l("Signal", "Bottom Layer", .018), l("Solder Mask", "Bottom Solder", .02, {color: "#4a2270"}), l("Overlay", "Bottom Overlay", 0, {color: "#e3c52b"})]};
   d.items.push({id: "s1", kind: "graphic", points: [[0, 0], [5, 0]], layer: "Mechanical 3", width: .1});
   d.layerNames = {"Mechanical 3": "B.Stiffener"};
   assert.ok(WaffleStackup.stored(d));
   const saved = K.exportBoard(p, d), back = reimport(saved).board;
   assert.match(saved.content, /"User\.3" user "B\.Stiffener"\)/);
+  assert.match(saved.content, /"Bottom Solder Mask"\) \(color "Purple"\)/); assert.match(saved.content, /"Bottom Silk Screen"\) \(color "Yellow"\)/);
   assert.deepEqual(back.layerNames, d.layerNames);
   assert.deepEqual(back.stackup.layers.filter(x => x.type !== "Overlay").map(x => [x.type, x.thickness]), [["Coverlay", .0375], ["Signal", .018], ["Dielectric", .012], ["Dielectric", .025], ["Signal", .018], ["Solder Mask", .02]]);
   assert.equal(back.stackup.layers.find(x => x.type === "Coverlay").material, "Kapton HN coverlay");

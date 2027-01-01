@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PAGE = ROOT / "app" / "index.html"
 sys.path.insert(0, str(ROOT / "native"))
 sys.path.insert(0, str(ROOT / "native" / "linux"))
+import collab_lock_common
 
 
 class _LazyModule:
@@ -235,37 +236,21 @@ class AltiumCopySource:
 def durable_replace(temporary, destination):
     """rename(2) into place, then fsync the directory so the rename survives power loss."""
     os.replace(temporary, destination)
-    try:
-        fd = os.open(str(Path(destination).parent), os.O_RDONLY | os.O_DIRECTORY)
-    except OSError:
-        return
-    try:
-        os.fsync(fd)
-    except OSError:
-        pass
-    finally:
-        os.close(fd)
+    collab_lock_common.fsync_dir(Path(destination).parent)
 
 
 def atomic_write_mode(destination, payload, mode=None, *, collaboration_lock=False):
     """Temporary file beside destination (the old file's mode, or mode), fsync, rename, fsync dir."""
     destination = Path(destination)
-    prefix = ".waffle.pending-" if collaboration_lock else "." + destination.name + "."
-    suffix = ".waffle-lock" if collaboration_lock else ""
-    fd, temporary = tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=str(destination.parent))
+    if mode is None:
+        try:
+            mode = destination.stat().st_mode & 0o777
+        except FileNotFoundError:
+            mask = os.umask(0)
+            os.umask(mask)
+            mode = 0o666 & ~mask
+    temporary = collab_lock_common.stage_file(destination, payload, mode, collaboration_lock=collaboration_lock)
     try:
-        if mode is None:
-            try:
-                mode = destination.stat().st_mode & 0o777
-            except FileNotFoundError:
-                mask = os.umask(0)
-                os.umask(mask)
-                mode = 0o666 & ~mask
-        os.fchmod(fd, mode)
-        with os.fdopen(fd, "wb") as out:
-            out.write(payload)
-            out.flush()
-            os.fsync(out.fileno())
         durable_replace(temporary, str(destination))
         temporary = None
     finally:
@@ -427,6 +412,27 @@ def record_renderer_termination(folder, reason):
     store_list(folder, CRASH_LOG, rows[-32:])
 
 
+def manifest_project_id(path):
+    """Read the Format-2 project ID from a .waffle manifest without following symlinks."""
+    if Path(str(path)).suffix.lower() != ".waffle":
+        return None
+    try:
+        fd = os.open(str(path), folder_project.FILE_FLAGS)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        header = folder_project.format_header(os.read(fd, folder_project.HEADER_CAP + 1))
+        pid = header.get("id") if isinstance(header, dict) else None
+        return pid if isinstance(pid, str) and 1 <= len(pid.encode("utf-8")) <= 1024 and not any(ord(c) < 32 or ord(c) == 127 for c in pid) else None
+    except (OSError, ValueError):
+        return None
+    finally:
+        os.close(fd)
+
+
 class RecentProjects:
     """Canonical paths of projects the user opened or saved through the host."""
     FILE = "recent-projects.json"
@@ -438,8 +444,12 @@ class RecentProjects:
             path = item.get("path")
             if isinstance(path, str) and path.startswith("/") and Path(path).suffix.lower() in PROJECT_EXTENSIONS | {".prjpcb"}:
                 opened = item.get("openedAt")
-                self.entries.append({"name": os.path.basename(path), "path": path,
-                                     "openedAt": float(opened) if isinstance(opened, (int, float)) else 0.0})
+                row = {"name": os.path.basename(path), "path": path,
+                       "openedAt": float(opened) if isinstance(opened, (int, float)) else 0.0}
+                pid = item.get("projectId")
+                if isinstance(pid, str) and 1 <= len(pid.encode("utf-8")) <= 1024 and not any(ord(c) < 32 or ord(c) == 127 for c in pid):
+                    row["projectId"] = pid
+                self.entries.append(row)
         self.entries = self.entries[:RECENT_LIMIT]
 
     def note(self, path, when=None):
@@ -447,8 +457,12 @@ class RecentProjects:
         if Path(path).suffix.lower() not in PROJECT_EXTENSIONS | {".prjpcb"}:
             return
         stamp = round((time.time() if when is None else when) * 1000)
+        row = {"name": os.path.basename(path), "path": path, "openedAt": float(stamp)}
+        pid = manifest_project_id(path)
+        if pid is not None:
+            row["projectId"] = pid
         self.entries = [e for e in self.entries if e["path"] != path]
-        self.entries.insert(0, {"name": os.path.basename(path), "path": path, "openedAt": float(stamp)})
+        self.entries.insert(0, row)
         del self.entries[RECENT_LIMIT:]
         store_list(self.folder, self.FILE, self.entries)
 
@@ -457,7 +471,17 @@ class RecentProjects:
         store_list(self.folder, self.FILE, self.entries)
 
     def listing(self, *, check_availability=True):
-        return [dict(e) for e in self.entries if not check_availability or os.path.isfile(e["path"])]
+        out = []
+        for e in self.entries:
+            if check_availability and not os.path.isfile(e["path"]):
+                continue
+            row = dict(e)
+            if check_availability and "projectId" not in row and Path(row["path"]).suffix.lower() == ".waffle":
+                pid = manifest_project_id(row["path"])
+                if pid is not None:
+                    row["projectId"] = pid
+            out.append(row)
+        return out
 
     def allowed(self, value):
         path = checked_path(value)
@@ -471,6 +495,58 @@ class RecentProjects:
             raise HostError("That recent project is no longer available.")
         if info.st_size > PROJECT_READ_CAP:
             raise HostError("The file is too large.")
+        return path
+
+
+class LocatedProjects:
+    """Opaque read-only locators for child project folders chosen via the native picker."""
+    FILE = "located-projects.json"
+
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self._lock = threading.Lock()
+        self.entries = []
+        self.reload()
+
+    def reload(self):
+        with self._lock:
+            entries = []
+            for item in load_list(self.folder, self.FILE):
+                locator, path = item.get("locator"), item.get("path")
+                if (isinstance(locator, str) and 1 <= len(locator) <= 128
+                        and isinstance(path, str) and path.startswith("/") and Path(path).suffix.lower() == ".waffle"):
+                    entries.append({"locator": locator, "path": path})
+            self.entries = entries[:ALLOW_LIMIT]
+
+    def remember(self, path):
+        canonical = os.path.realpath(str(path))
+        if Path(canonical).suffix.lower() != ".waffle":
+            raise folder_project.FolderError("Choose a Waffle project manifest.", code="no-access")
+        with self._lock:
+            existing = next((e["locator"] for e in self.entries if e["path"] == canonical), None)
+            locator = existing or str(uuid.uuid4())
+            self.entries = [{"locator": locator, "path": canonical}] + [e for e in self.entries if e["locator"] != locator and e["path"] != canonical]
+            del self.entries[ALLOW_LIMIT:]
+            store_list(self.folder, self.FILE, self.entries)
+            return locator
+
+    def resolve(self, value):
+        if not isinstance(value, str) or not value or len(value) > 128:
+            raise folder_project.FolderError("The located project folder is no longer available.", code="not-found")
+        with self._lock:
+            entry = next((e for e in self.entries if e["locator"] == value), None)
+            stored_path = entry["path"] if entry is not None else None
+        if stored_path is None:
+            raise folder_project.FolderError("The located project folder is no longer available.", code="not-found")
+        path = checked_path(stored_path)
+        if path is None or str(path) != stored_path:
+            raise folder_project.FolderError("The located project folder is no longer available.", code="not-found")
+        try:
+            info = os.lstat(str(path))
+        except OSError:
+            info = None
+        if info is None or not stat.S_ISREG(info.st_mode):
+            raise folder_project.FolderError("The located project folder is no longer available.", code="not-found")
         return path
 
 
@@ -509,7 +585,8 @@ class LibraryReads:
 
 
 class LibraryFolders:
-    """Persistent grants from the native folder chooser, restricted to library or model data."""
+    """Persistent grants from the native folder chooser, restricted to library or model data. The personal library
+    is the one folder granted without the chooser: the host fixes its place, the page cannot name it."""
     FILE = "library-folders.json"
     PURPOSES = {"read", "write", "models"}
     DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -530,6 +607,27 @@ class LibraryFolders:
         rows = [{"grant": grant, "path": str(root), "key": key, "purpose": purpose}] + [r for r in rows if r.get("grant") != grant]
         store_list(self.folder, self.FILE, rows[:ALLOW_LIMIT])
         return {"grant": grant, "name": root.name or "/"}
+
+    def personal(self, documents, create):
+        """Documents/Waffle/Libraries/My library, granted for saving. None when it does not exist, unless create makes it."""
+        path = Path(documents)
+        for name in ("", "Waffle", "Libraries", "My library"):
+            path = path / name
+            if path.is_dir():
+                continue
+            if os.path.lexists(path):
+                raise HostError(f"{path} is not a folder, so the library folder cannot be there. Move or rename it.")
+            if not create:
+                return None
+            try:
+                path.mkdir(parents=True, exist_ok=True)
+            except OSError as error:
+                raise HostError(f"The folder {path} could not be created: {error.strerror}") from error
+        try:
+            grant = self.remember(path, "write")["grant"]
+        except OSError as error:
+            raise HostError(f"The library folder {path} could not be opened.") from error
+        return {"grant": grant, "name": "My library", "root": str(path.resolve())}
 
     def forget(self, grant):
         if isinstance(grant, str):
@@ -568,9 +666,10 @@ class LibraryFolders:
             return 64 << 20
         if name.endswith(".kicad_mod"):
             return 8 << 20
-        if name in ("sym-lib-table", "fp-lib-table") or (len(parts) == 1 and name == "library.json") or (
-                len(parts) > 1 and parts[-2] == "components" and name.endswith(".json")):
+        if name in ("sym-lib-table", "fp-lib-table") or (len(parts) == 1 and name == "library.json"):
             return 4 << 20
+        if len(parts) > 1 and parts[-2] == "components" and name.endswith(".json"):
+            return 16 << 20
         return None
 
     @classmethod
@@ -649,7 +748,7 @@ class LibraryFolders:
         if not parts or len(parts) != 2 or parts[0] != "components" or not parts[1].lower().endswith(".json") or not isinstance(text, str):
             raise HostError("Save a component JSON file inside the components folder.")
         payload = text.encode("utf-8")
-        if len(payload) > 4 << 20 or not isinstance(json.loads(text), dict):
+        if len(payload) > self.cap(parts, "write") or not isinstance(json.loads(text), dict):
             raise HostError("Save a component JSON file inside the components folder.")
         with self.access(grant) as (root, _, purpose):
             if purpose != "write":
@@ -681,50 +780,31 @@ class LibraryFolders:
 # key 1-64 letters, digits, "-" or "_" starting with a letter or digit. The only names written,
 # always in the project's own folder, never through a final symlink. The host fills in a random
 # machine id (made once, $XDG_DATA_HOME/waffle/machine-id), its session id, pid and write time;
-# the page supplies a small JSON object. Created with O_EXCL, replaced only by the owning
-# session (or an explicit take-over) and removed only by the owning session, or here once the
-# Waffle that wrote it on this computer has ended.
-LOCK_TEXT_CAP = 16 * 1024
-LOCK_DATA_CAP = 8 * 1024
-LOCK_LIST_CAP = 256
+# the page supplies a small JSON object. Created with atomic staged exclusive publish, replaced
+# only by the owning session (or an explicit take-over) and removed only by the owning session,
+# or here once the Waffle that wrote it on this computer has ended.
+LOCK_TEXT_CAP = collab_lock_common.LOCK_TEXT_CAP
+LOCK_DATA_CAP = collab_lock_common.LOCK_DATA_CAP
+LOCK_LIST_CAP = collab_lock_common.LOCK_LIST_CAP
+LOCK_STALE_PRESENCE_MS = collab_lock_common.LOCK_STALE_PRESENCE_MS
+boot_mark = collab_lock_common.linux_boot_mark
+process_started = collab_lock_common.linux_process_started
+
+
+def _stage_lock(destination, payload):
+    return collab_lock_common.stage_file(destination, payload, 0o644, collaboration_lock=True)
+
+
+def _valid_lock_envelope(value):
+    return collab_lock_common.valid_lock_envelope(value)
 
 
 def lock_suffix(project):
-    return ".waffle-lock"
+    return collab_lock_common.LOCK_SUFFIX
 
 
 def lock_key(value):
-    if not isinstance(value, str) or not 1 <= len(value) <= 64 or not value.isascii():
-        return None
-    if not value[0].isalnum() or not all(ch.isalnum() or ch in "-_" for ch in value):
-        return None
-    return value
-
-
-def boot_mark():
-    """This boot of this computer and its process namespace: process ids mean the same only within both.
-    A home folder on the network, or a container, shares the machine id. "" when it can't be told."""
-    try:
-        return "%s.%d" % (Path("/proc/sys/kernel/random/boot_id").read_text("ascii").strip(), os.stat("/proc/self/ns/pid").st_ino)
-    except (OSError, UnicodeError):
-        return ""
-
-
-def process_started(pid):
-    """A process's start time: with its id it names one process, also after the id is used again.
-    None when no such process runs, "" when it can't be told."""
-    try:
-        state = Path("/proc", str(pid), "stat").read_bytes().rpartition(b") ")[2].split()
-        return None if state[0] in (b"Z", b"X") else state[19].decode("ascii")
-    except (OSError, IndexError, UnicodeError):
-        pass
-    try:
-        os.kill(pid, 0)   # /proc can hide another account's process
-    except ProcessLookupError:
-        return None
-    except OSError:
-        pass
-    return ""
+    return value if collab_lock_common.is_lock_key(value) else None
 
 
 class CollabLocks:
@@ -738,18 +818,12 @@ class CollabLocks:
     def machine(self):
         if self._machine is None:
             folder = Path(self.folder) if self.folder else data_dir()
-            path = folder / "machine-id"
-            try:
-                text = read_regular(path, 128)[0].decode("ascii").strip()
-                if 16 <= len(text) <= 64 and lock_key(text):
-                    self._machine = text
-            except (HostError, UnicodeError, OSError):
-                pass
+            self._machine = collab_lock_common.local_machine_id(folder)
             if self._machine is None:
                 self._machine = str(uuid.uuid4())
                 try:
                     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-                    private_atomic_write(path, self._machine.encode("ascii"))
+                    private_atomic_write(folder / "machine-id", self._machine.encode("ascii"))
                 except OSError:
                     pass
         return self._machine
@@ -759,24 +833,49 @@ class CollabLocks:
         project = Path(project)
         return project.parent / (project.name + "." + key + lock_suffix(project))
 
-    def _abandoned(self, text):
+    def _abandoned(self, value):
         """Written on this computer, since it started, by a Waffle that has ended (a crash, or killed): nobody holds it."""
-        try:
-            value = json.loads(text)
-        except (ValueError, RecursionError):
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except (ValueError, RecursionError):
+                return False
+        if not isinstance(value, dict) or value.get("session") == self.session:
             return False
-        if not isinstance(value, dict) or value.get("machine") != self.machine or value.get("session") == self.session:
+        return not collab_lock_common.process_alive_on_this_machine(
+            value, self.machine, boot=self.boot, process_started_fn=process_started
+        )
+
+    def _stale_presence(self, key, value, modified_ms, now_ms):
+        if not key.startswith("s-") or now_ms - modified_ms <= LOCK_STALE_PRESENCE_MS:
             return False
-        pid, (mark, _, was) = value.get("pid"), str(value.get("started")).partition(":")
-        if not mark or mark != self.boot or not was or type(pid) is not int or not 0 < pid < 1 << 31:
-            return False
-        started = process_started(pid)
-        return started is None or started != "" and started != was
+        if isinstance(value, dict):
+            if value.get("session") == self.session:
+                return False
+            written = value.get("written")
+            if isinstance(written, (int, float)) and not isinstance(written, bool) and now_ms - written <= LOCK_STALE_PRESENCE_MS:
+                return False
+        return True
 
     @staticmethod
     def _drop(path, payload):
         """Removes the lock file if it still holds payload: True once it is gone, also when another window was first.
-        False when it holds something else, or can't be removed."""
+        False when it holds something else, or can't be removed. Never vacates path when it already differs,
+        and never overwrites a newer takeover on restore."""
+        try:
+            current, _ = read_regular_file(path, LOCK_TEXT_CAP)
+        except HostError:
+            try:
+                os.lstat(str(path))
+                return False
+            except FileNotFoundError:
+                return True
+            except OSError:
+                return False
+        except OSError:
+            return False
+        if current != payload:
+            return False
         aside = path.with_name(".waffle.pending-" + uuid.uuid4().hex + ".waffle-lock")
         try:
             os.rename(str(path), str(aside))
@@ -785,18 +884,19 @@ class CollabLocks:
         except OSError:
             return False
         try:
-            same = read_regular(aside, LOCK_TEXT_CAP)[0] == payload
+            aside_bytes = read_regular(aside, LOCK_TEXT_CAP)[0]
+            same = aside_bytes == payload
         except (HostError, OSError):
+            aside_bytes = None
             same = False
+        if not same:   # someone took it over in between: put it back only if path is still vacant
+            try:
+                outcome = collab_lock_common.publish_exclusive(aside, path, aside_bytes, sync_dir=False)
+            except OSError:
+                return False   # keep aside intact if restore failed so takeover lock is not lost
+            if outcome == "renamed":
+                return False
         try:
-            if not same:   # someone took it over in between: it goes back, unless a newer one is there
-                try:
-                    os.link(str(aside), str(path), follow_symlinks=False)
-                except FileExistsError:
-                    pass
-                except OSError:   # no hard links on this drive
-                    os.rename(str(aside), str(path))
-                    return False
             os.unlink(str(aside))
         except OSError:
             pass
@@ -804,9 +904,9 @@ class CollabLocks:
 
     def listing(self, project):
         project = Path(project)
-        prefix = project.name + "."
-        suffix = lock_suffix(project)
+        now_ms = round(time.time() * 1000)
         locks = []
+        pruned = 0
         try:
             names = sorted(os.listdir(str(project.parent)))
         except OSError:
@@ -814,20 +914,39 @@ class CollabLocks:
         for name in names:
             if len(locks) >= LOCK_LIST_CAP:
                 break
-            if not name.startswith(prefix) or not name.endswith(suffix):
+            key = collab_lock_common.extract_lock_key(name, project.name)
+            if not key:
                 continue
-            key = name[len(prefix):-len(suffix)]
-            if not lock_key(key):
+            file_path = project.parent / name
+            found = collab_lock_common.read_lock_sidecar(file_path, LOCK_TEXT_CAP)
+            if found is None:
+                continue
+            payload, mod_ms = found
+            if payload is None:
+                locks.append({"key": key, "text": "", "modified": mod_ms, "corrupt": True})
                 continue
             try:
-                payload, modified = read_regular(project.parent / name, LOCK_TEXT_CAP)
                 text = payload.decode("utf-8")
-                if self._abandoned(text) and self._drop(project.parent / name, payload):
-                    continue
-                locks.append({"key": key, "text": text, "modified": round(modified * 1000)})
-            except (HostError, UnicodeError, OSError):
+            except UnicodeError:
+                locks.append({"key": key, "text": "", "modified": mod_ms, "corrupt": True})
                 continue
-        result = {"session": self.session, "machine": self.machine, "now": round(time.time() * 1000), "locks": locks}
+            try:
+                parsed = json.loads(text)
+            except (ValueError, RecursionError):
+                parsed = None
+            if _valid_lock_envelope(parsed):
+                if self._abandoned(parsed) and self._drop(file_path, payload):
+                    continue
+                if pruned < LOCK_LIST_CAP and self._stale_presence(key, parsed, mod_ms, now_ms) and self._drop(file_path, payload):
+                    pruned += 1
+                    continue
+                locks.append({"key": key, "text": text, "modified": mod_ms})
+            else:
+                if pruned < LOCK_LIST_CAP and self._stale_presence(key, None, mod_ms, now_ms) and self._drop(file_path, payload):
+                    pruned += 1
+                    continue
+                locks.append({"key": key, "text": text, "modified": mod_ms, "corrupt": True})
+        result = {"session": self.session, "machine": self.machine, "now": now_ms, "locks": locks}
         try:
             info = os.stat(str(project), follow_symlinks=False)
             if stat.S_ISREG(info.st_mode):
@@ -840,14 +959,16 @@ class CollabLocks:
         try:
             info = os.lstat(str(path))
         except FileNotFoundError:
-            return False, None
+            return False, None, None, None
         if not stat.S_ISREG(info.st_mode):
-            return True, None
+            return True, None, None, None
         try:
-            value = json.loads(read_regular(path, LOCK_TEXT_CAP)[0])
-            return True, value.get("session") if isinstance(value, dict) else None
+            payload, st = read_regular_file(path, LOCK_TEXT_CAP)
+            stamp = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+            value = json.loads(payload)
+            return True, value.get("session") if isinstance(value, dict) else None, payload, stamp
         except (HostError, ValueError, RecursionError, OSError):
-            return True, None
+            return True, None, None, None
 
     def record(self, data):
         if not isinstance(data, str) or len(data.encode("utf-8", "surrogatepass")) > LOCK_DATA_CAP:
@@ -869,31 +990,58 @@ class CollabLocks:
         payload, path = self.record(data), self.path(project, key)
         if mode == "create":
             try:
-                fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
-            except FileExistsError:
-                return {"written": False, "exists": True}
+                temporary = _stage_lock(path, payload)
             except OSError:
                 raise HostError("Could not create the lock file.") from None
             try:
-                os.fchmod(fd, 0o644)
-                with os.fdopen(fd, "wb") as out:
-                    out.write(payload)
-                    out.flush()
-                    os.fsync(out.fileno())
-            except OSError:
                 try:
-                    os.unlink(str(path))
+                    outcome = collab_lock_common.publish_exclusive(temporary, path, payload, sync_dir=True)
                 except OSError:
-                    pass
+                    raise HostError("Could not create the lock file.") from None
+                if outcome == "renamed":
+                    temporary = None
+                if outcome == "exists":
+                    return {"written": False, "exists": True}
+                return {"written": True}
+            finally:
+                if temporary and os.path.exists(temporary):
+                    try:
+                        os.unlink(temporary)
+                    except OSError:
+                        pass
+        if mode == "replace":
+            exists, session, _, stamp = self._current(path)
+            if not exists:
+                return {"written": False, "missing": True}
+            if session != self.session:
+                return {"written": False, "owner": False}
+            try:
+                temporary = _stage_lock(path, payload)
+            except OSError:
                 raise HostError("Could not write the lock file.") from None
-            return {"written": True}
-        if mode in ("replace", "takeover"):
-            exists, session = self._current(path)
-            if mode == "replace":
-                if not exists:
+            try:
+                try:
+                    info = os.lstat(str(path))
+                except FileNotFoundError:
                     return {"written": False, "missing": True}
-                if session != self.session:
+                if not stat.S_ISREG(info.st_mode):
                     return {"written": False, "owner": False}
+                if (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns) != stamp:
+                    exists, session, _, _ = self._current(path)
+                    if not exists:
+                        return {"written": False, "missing": True}
+                    if session != self.session:
+                        return {"written": False, "owner": False}
+                durable_replace(temporary, str(path))
+                temporary = None
+                return {"written": True}
+            finally:
+                if temporary and os.path.exists(temporary):
+                    try:
+                        os.unlink(temporary)
+                    except OSError:
+                        pass
+        if mode == "takeover":
             try:
                 info = os.lstat(str(path))
                 if not (stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)):
@@ -909,11 +1057,18 @@ class CollabLocks:
         if key is None or Path(str(project)).suffix.lower() not in PROJECT_EXTENSIONS:
             raise HostError("Invalid lock name.")
         path = self.path(project, key)
-        exists, session = self._current(path)
+        exists, session, payload, _ = self._current(path)
         if not exists:
             return {"removed": False}
-        if not force and session != self.session:
-            return {"removed": False, "owner": False}
+        if not force:
+            if session != self.session or payload is None:
+                return {"removed": False, "owner": False}
+            if self._drop(path, payload):
+                return {"removed": True}
+            exists, session, _, _ = self._current(path)
+            if not exists:
+                return {"removed": True}
+            return {"removed": False, "owner": False} if session != self.session else {"removed": False}
         try:
             info = os.lstat(str(path))
             if stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
@@ -1204,9 +1359,11 @@ class ProjectOpen:
         self.opening_path = None
         self.opening = False
 
-    def recent(self, entries, value, activate):
+    def recent(self, entries, value, activate, read_only=False):
         paths = [entries.allowed(value)]
-        return self.open(paths) if activate else self.read_files(paths, background=True)
+        if activate:
+            return self.open(paths)
+        return self.read_files(paths, background=True, read_only=True) if read_only else self.read_files(paths, background=True)
 
 
 class SaveToClose:
@@ -1328,7 +1485,9 @@ def main():
     if not ready:
         return browser(args.project)
     windows = {}
-    recent = RecentProjects(data_dir())
+    support_dir = data_dir()
+    recent = RecentProjects(support_dir)
+    located = LocatedProjects(support_dir)
     application = Gtk.Application(application_id="org.waffle.editor",
                                   flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
 
@@ -1361,7 +1520,7 @@ def main():
                     if same_project_target(current, selected):
                         peer["present"]()
                         return
-        create_editor_window(Gdk, GLib, Gtk, WebKit2, paths, open_window, windows, recent, application, link)
+        create_editor_window(Gdk, GLib, Gtk, WebKit2, paths, open_window, windows, recent, application, link, located=located)
 
     def command_line(_app, command):
         arguments = command.get_arguments()[1:]
@@ -1398,7 +1557,7 @@ def main():
 
 
 class PowerSaver:
-    """Efficiency mode's signal for one editor page (app/kernel/runtime/power.js): lowPower is true in the
+    """Efficiency mode's signal for one editor page (app/shell/loader-workers/power.js): lowPower is true in the
     Power Saver power mode. GLib's GPowerProfileMonitor (2.70 and later) follows power-profiles-daemon's
     "power-saver" profile (net.hadess.PowerProfiles, or the portal in a sandbox). Without it (an older
     GLib) nothing is reported and Automatic stays off. Running on battery alone is not a signal."""
@@ -1608,8 +1767,10 @@ class ToolWindowGate:
         return uri is None or uri == "" or uri == "about:blank"
 
     @staticmethod
-    def is_allowed_child_uri(uri):
-        return uri == "about:blank"
+    def is_inline_document(uri):
+        """Documents that the page writes itself: the extension sandbox and a figure (about:srcdoc), print previews and a
+        new tool window (about:blank). The policy of the editor and of a tool window tells no frame from the page around it."""
+        return uri in ("about:srcdoc", "about:blank")
 
     @staticmethod
     def _finite_number(mapping, key):
@@ -1841,7 +2002,24 @@ def take_thumb_buttons(Gdk, view, *, step=False):
     return [view.connect(signal, taken) for signal in ("button-press-event", "button-release-event")]
 
 
-def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, windows, recent, application, startup_link=None, workspace=None):
+def avoid_view_transitions(WebKit2, view):
+    """Take view transitions from the page where WebKitGTK paints without hardware acceleration.
+
+    WEBKIT_DISABLE_DMABUF_RENDERER and WEBKIT_DISABLE_COMPOSITING_MODE, set where a graphics driver leaves the window
+    blank, do that. The first view transition (a theme change) then ends the app: WebKitGTK 2.52 enters accelerated
+    compositing with no backing store. Without them the theme changes at once. Before 2.42 there are none to take.
+    """
+    settings = view.get_settings()
+    if settings.get_hardware_acceleration_policy() != WebKit2.HardwareAccelerationPolicy.NEVER \
+            or not hasattr(settings, "set_feature_enabled"):
+        return
+    features = WebKit2.Settings.get_all_features()
+    for feature in map(features.get, range(features.get_length())):
+        if feature.get_identifier() == "ViewTransitions":
+            settings.set_feature_enabled(feature, False)
+
+
+def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, windows, recent, application, startup_link=None, workspace=None, located=None):
     manager = WebKit2.UserContentManager()
     manager.register_script_message_handler("atriumHost")
     capability = uuid.uuid4().hex + ":"
@@ -1876,6 +2054,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
 
     install_bridge(initial_files)
     editor = WebKit2.WebView.new_with_user_content_manager(manager)
+    avoid_view_transitions(WebKit2, editor)
     accent = None
 
     def accent_changed(view):
@@ -2010,6 +2189,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     support = data_dir()
     library_reads = LibraryReads(support)
     library_folders = LibraryFolders(support)
+    located = located if located is not None else LocatedProjects(support)
     from concurrent.futures import ThreadPoolExecutor
     library_queue = ThreadPoolExecutor(max_workers=1, thread_name_prefix="atrium-library")
     # run:external (native/external_tools.py): the user's program choices and approvals, and the runner.
@@ -2066,17 +2246,18 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         except Exception:
             pass  # the desktop's recent list is a convenience
 
-    def read_projects(paths, background=False):
+    def read_projects(paths, background=False, read_only=False):
         nonlocal folder_pending, picked_history
         check_open_selection(paths)
         candidates = [p for p in paths if Path(p).is_dir() or Path(p).suffix.lower() == ".waffle"]
         if candidates:
             if len(paths) != 1:
                 raise HostError("Open one Waffle project folder at a time.")
-            root = folder_project.open_selected(candidates[0])
-            selection = grant_folder(root)
-            folder_pending = selection["grant"]
-            if not background and project_open.opening:
+            root = folder_project.open_selected(candidates[0], read_only=read_only)
+            selection = grant_folder(root, read_only=read_only)
+            if not read_only:
+                folder_pending = selection["grant"]
+            if not background and not read_only and project_open.opening:
                 project_open.opening_path = (root.directory / root.manifest).resolve()
             return [{"name": root.manifest, "folderProject": selection}]
         if any(not TRANSLATORS.accepts(p) for p in paths):
@@ -2290,6 +2471,10 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         args = ", ".join(json.dumps(v, ensure_ascii=True) for v in (request_id, value, error))
         editor.run_javascript("window.__waffleReceive(" + args + ")", None, None, None)
 
+    def reply_error(request_id, error):
+        code = getattr(error, "code", None)
+        reply(request_id, {"code": code} if isinstance(code, str) and code else None, refusal(error))
+
     def answer(request_id, work):
         """Run work() on a worker thread and answer the page on the GTK thread: every request gets a reply."""
         try:
@@ -2321,14 +2506,16 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             return False
         GLib.idle_add(deliver)
 
-    def folder_event(grant, record, paths, overflow, status=None):
-        if closed or renderer_failed or folders.get(grant) is not record or not (paths or overflow or status):
+    def folder_event(grant, record, paths, overflow, status=None, locks=False):
+        if closed or renderer_failed or folders.get(grant) is not record or not (paths or overflow or status or locks):
             return False
         record["seq"] += 1
         event = {"type": "folderChanged", "grant": grant, "seq": record["seq"],
                  "paths": sorted(paths), "overflow": overflow}
         if status is not None:
             event["status"] = status
+        if locks:
+            event["locks"] = True
         editor.run_javascript("window.__waffleFolderChanged?.(" + json.dumps(event, ensure_ascii=True) + ")",
                               None, None, None)
         return False
@@ -2337,8 +2524,12 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         record = folders.get(grant)
         if record is None:
             return False
-        paths, overflow = record["events"], record["overflow"]
-        record.update(events=set(), overflow=False, scheduled=0)
+        paths, overflow, locks = record["events"], record["overflow"], record["locks"]
+        record.update(events=set(), overflow=False, locks=False, scheduled=0)
+        if not paths and not overflow:
+            if locks and time.monotonic() - record.get("own_lock_write", 0.0) >= 1.0:
+                folder_event(grant, record, (), False, locks=True)
+            return False
         def verify():
             root = record["root"]
             observed = set()
@@ -2354,7 +2545,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                     if identity == root.installed[path]:
                         continue
                 observed.add(path)
-            GLib.idle_add(folder_event, grant, record, observed, overflow or root.state in ("conflict", "recoveryPending"))
+            GLib.idle_add(folder_event, grant, record, observed, overflow or root.state in ("conflict", "recoveryPending"), None, locks)
         folder_queue.submit(verify)
         return False
 
@@ -2366,45 +2557,58 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             record["watch_id"] = 0
             return folder_event(grant, record, (), True)
         paths, overflow = record["watch"].drain()
+        locks = record["watch"].locks_changed
+        record["watch"].locks_changed = False
         record["events"].update(paths)
         if len(record["events"]) > 512:
             record["events"] = set(sorted(record["events"])[:512])
             overflow = True
         record["overflow"] |= overflow
-        if (paths or overflow) and not record["scheduled"]:
+        record["locks"] |= locks
+        if (paths or overflow or locks) and not record["scheduled"]:
             record["scheduled"] = GLib.timeout_add(75, flush_folder_events, grant)
         return True
 
-    def grant_folder(root):
+    def grant_folder(root, *, read_only=False, parent=None):
         if len(folders) >= 8:
             root.close()
-            raise HostError("Close a Waffle project folder before opening another.")
+            raise folder_project.FolderError("Close a Waffle project folder before opening another.", code="no-access")
         grant = uuid.uuid4().hex
-        record = {"root": root, "watch": None, "watch_id": 0, "scheduled": 0, "events": set(), "overflow": False, "seq": 0}
+        record = {"root": root, "watch": None, "watch_id": 0, "scheduled": 0, "events": set(), "overflow": False, "locks": False, "seq": 0, "own_lock_write": 0.0,
+                  "read_only": bool(read_only), "recover_on_read": not read_only, "parent": parent}
         folders[grant] = record
-        try:
-            observer = folder_project.FolderWatch(root)
-            record["watch"] = observer
-            record["watch_id"] = GLib.io_add_watch(observer.fd, GLib.PRIORITY_DEFAULT,
-                                                   GLib.IO_IN | GLib.IO_ERR | GLib.IO_HUP, native_folder_event, grant)
-        except (OSError, ValueError, AttributeError):
-            # Read and save remain available when the kernel cannot supply watch notifications.
-            GLib.idle_add(folder_event, grant, record, (), True)
+        if not read_only:
+            try:
+                observer = folder_project.FolderWatch(root)
+                record["watch"] = observer
+                record["watch_id"] = GLib.io_add_watch(observer.fd, GLib.PRIORITY_DEFAULT,
+                                                       GLib.IO_IN | GLib.IO_ERR | GLib.IO_HUP, native_folder_event, grant)
+            except (OSError, ValueError, AttributeError):
+                # Read and save remain available when the kernel cannot supply watch notifications.
+                GLib.idle_add(folder_event, grant, record, (), True)
         return root.selection(grant)
 
     def folder_service(grant):
         record = folders.get(grant) if isinstance(grant, str) else None
         if record is None:
-            raise HostError("Open the Waffle project folder again.")
+            raise folder_project.FolderError("Open the Waffle project folder again.", code="no-access")
         return record["root"]
 
-    notebook = notebook_media.Bridge(folder_queue, folder_service)
+    def writable_folder_service(grant):
+        root = folder_service(grant)
+        if folders[grant].get("read_only"):
+            raise folder_project.FolderError("This folder grant is read-only.", code="no-access")
+        return root
+
+    notebook = notebook_media.Bridge(folder_queue, writable_folder_service)
 
     def close_folder(grant):
         notebook.close_grant(grant)
         nonlocal folder_current, folder_pending
         close_project(grant)
         record = folders.pop(grant, None)
+        for child_grant in [g for g, r in list(folders.items()) if r.get("parent") == grant]:
+            close_folder(child_grant)
         for ticket, receipt in list(native_copy_receipts.items()):
             if receipt[0] == grant:
                 del native_copy_receipts[ticket]
@@ -2443,14 +2647,47 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             panel.destroy()
         if selected is None:
             return False
-        return grant_folder(folder_project.chosen(selected, creating))
+        read_only = (not creating) and request.get("readOnly") is True
+        root = folder_project.chosen(selected, creating, read_only=read_only)
+        selection = grant_folder(root, read_only=read_only)
+        if read_only:
+            selection["locator"] = located.remember(root.directory / root.manifest)
+        return selection
+
+    def open_located_folder(request):
+        request_id = request["id"]
+        if len(folders) >= 8:
+            raise folder_project.FolderError("Close a Waffle project folder before opening another.", code="no-access")
+        locator, project_id = request.get("locator"), request.get("projectId")
+        if not isinstance(locator, str) or not isinstance(project_id, str):
+            raise folder_project.FolderError("Invalid located project request.", code="no-access")
+        def open_located_work():
+            try:
+                path = located.resolve(locator)
+                child_root = folder_project.open_located(path, project_id)
+            except Exception as error:
+                GLib.idle_add(reply_error, request_id, error)
+                return
+            def register_located():
+                if closed or renderer_failed:
+                    folder_queue.submit(child_root.close)
+                    return False
+                try:
+                    selection = grant_folder(child_root, read_only=True)
+                    selection["locator"] = locator
+                    reply(request_id, selection)
+                except Exception as error:
+                    reply_error(request_id, error)
+                return False
+            GLib.idle_add(register_located)
+        folder_queue.submit(open_located_work)
 
     def notebook_action(action, request):
         def finished(value=None, error=None):
             GLib.idle_add(reply, request["id"], value, error)
         if action != "notebookPaste":
             return notebook.run(action, request, finished)
-        folder_service(request.get("grant"))
+        writable_folder_service(request.get("grant"))
         clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
         def targets(_clipboard, atoms, *_args):
             names = {atom.name():atom for atom in atoms or []}
@@ -2470,10 +2707,38 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             clipboard.request_contents(names[media],contents,None)
         clipboard.request_targets(targets,None)
 
+    CHILD_FOLDER_ACTIONS = frozenset(("folderReadLease", "folderRead", "folderRelease", "folderClose"))
+
     def perform_folder_action(action, request):
         grant, request_id = request.get("grant"), request["id"]
         root = folder_service(grant)
         record = folders[grant]
+        if record.get("read_only") and action not in CHILD_FOLDER_ACTIONS:
+            raise folder_project.FolderError("This folder grant is read-only.", code="no-access")
+        if action == "folderOpenChild":
+            if len(folders) >= 8:
+                raise folder_project.FolderError("Close a Waffle project folder before opening another.", code="no-access")
+            child_path, child_id = request.get("path"), request.get("projectId")
+            def open_child_work():
+                try:
+                    child_root = root.open_child(child_path, child_id)
+                except Exception as error:
+                    GLib.idle_add(reply_error, request_id, error)
+                    return
+                def register_child():
+                    if closed or renderer_failed or folders.get(grant) is not record:
+                        folder_queue.submit(child_root.close)
+                        if not (closed or renderer_failed):
+                            reply_error(request_id, folder_project.FolderError("The project that holds this child was closed.", code="no-access"))
+                        return False
+                    try:
+                        reply(request_id, grant_folder(child_root, read_only=True, parent=grant))
+                    except Exception as error:
+                        reply_error(request_id, error)
+                    return False
+                GLib.idle_add(register_child)
+            folder_queue.submit(open_child_work)
+            return
         if action == "folderClose":
             close_folder(grant)
             return reply(request_id, True)
@@ -2620,7 +2885,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                     root._set_error(error)
                     GLib.idle_add(folder_event, grant, record, root.paths, False, root.status())
                 else:
-                    GLib.idle_add(reply, request_id, None, refusal(error))
+                    GLib.idle_add(reply_error, request_id, error)
             finally:
                 folder_saving = False
                 if picked is not None and not claimed:
@@ -2655,17 +2920,17 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     def choose_agent(request):
         return choose_binary(request, id_key="agentId", id_pattern=agent_tools.AGENT_ID,
             invalid_msg="Invalid local CLI id.", is_executable=agent_tools.executable,
-            not_found_msg="That local CLI binary was not found.", confirm_title=lambda l: "Pin local CLI binary for " + l + "?",
-            confirm_button="Pin", picker_title=lambda l: "Choose " + l + " CLI binary", save=agent_store.choose)
+            not_found_msg="That program was not found.", confirm_title=lambda l: "Connect " + l + "?",
+            confirm_button="Connect", picker_title=lambda l: "Choose the program of " + l, save=agent_store.choose)
 
     def run_external(request_id, run):
         req = external_tools.check_run(run)
         tool = external_store.tool(req["tool"])
         if not tool:
-            raise ValueError(req["tool_name"] + " is not set up. Choose it in Preferences \u203a External Tools.")
+            raise ValueError(req["tool_name"] + " is not set up. Choose it in Preferences \u203a External tools.")
         path = external_tools.resolved(tool["path"])
         if not external_tools.executable(path):
-            raise ValueError(req["tool_name"] + " was not found at " + path + ". Choose it again in Preferences \u203a External Tools.")
+            raise ValueError(req["tool_name"] + " was not found at " + path + ". Choose it again in Preferences \u203a External tools.")
         # Approval per extension version (id@sha256), tool and resolved program, within the extension's
         # declared argument template; any other argument asks for the exact command (external_tools.py).
         need = external_tools.approval_needed(external_store, req, path)
@@ -2689,7 +2954,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         panel.add_buttons("Cancel", Gtk.ResponseType.CANCEL, accept, Gtk.ResponseType.ACCEPT)
         return panel
 
-    def open_files(picking=False, requested=None, detached=False):
+    def open_files(picking=False, requested=None, detached=False, multiple=False):
         nonlocal selected_source
         if picking:
             extensions = TranslatorFiles.extensions(requested)
@@ -2702,7 +2967,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         # Library sources (.atrlib, .json) are remembered so they can be reloaded later.
         library = picking and ".atrlib" in extensions and extensions <= LIBRARY_TYPES
         panel = dialog(Gtk.FileChooserAction.OPEN, "Open in Waffle", "Open")
-        panel.set_select_multiple(not picking)
+        panel.set_select_multiple(not picking or multiple)
         formats = Gtk.FileFilter()
         formats.set_name("Supported files")
         for ext in sorted(extensions):
@@ -2723,6 +2988,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             return project_open.open(paths)
         if not paths:
             return []
+        if multiple:
+            return [{"name": Path(p).name, "data": base64.b64encode(Path(p).read_bytes()).decode("ascii")} for p in paths]
         path = Path(paths[0])
         if path.suffix.lower() in SOURCE_EXTENSIONS:
             source = AltiumCopySource(path)
@@ -2887,7 +3154,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
 
         conversion_op = None
         conversion_stop = None
-        root = folder_service(request["grant"]) if request.get("grant") is not None else None
+        root = folder_service(request["grant"]) if action == "folderReadImportSource" and request.get("grant") is not None else None
         token = request.get("sourceToken")
         source = selected(token)
         if action in ("installProjectArchive", "folderConvertSibling"):
@@ -3277,13 +3544,16 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 return
             elif action == "chooseProjectFolder":
                 value = choose_project_folder(request)
-            elif action in ("folderAdopt", "folderConflict", "folderConflictRead", "folderResolve",
+            elif action == "folderOpenLocated":
+                open_located_folder(request)
+                return
+            elif action in ("folderAdopt", "folderOpenChild", "folderConflict", "folderConflictRead", "folderResolve",
                             "folderReadLease", "folderRead", "folderRelease", "folderCommit", "folderStatus", "folderLocalState", "folderClose",
                             "folderPickAsset", "folderStageAsset", "folderDropAsset", "folderReadAsset", "folderDraftAssetProof", "folderRestoreDraftAsset"):
                 perform_folder_action(action, request)
                 return
             elif action == "pick":
-                value = open_files(picking=True, requested=request.get("extensions"))
+                value = open_files(picking=True, requested=request.get("extensions"), multiple=request.get("multiple") is True)
             elif action in ("folderReadImportSource", "installProjectArchive", "folderConvertSibling"):
                 portable_action(request)
                 return
@@ -3297,6 +3567,9 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 request_id = request["id"]
                 if action == "collabLockWrite":
                     collab_writers.add(grant)
+                record = folders.get(grant)
+                if action in ("collabLockWrite", "collabLockRemove") and record is not None:
+                    record["own_lock_write"] = time.monotonic()
                 def work():
                     if grant != folder_current:
                         raise HostError("The active Waffle project changed.")
@@ -3304,8 +3577,16 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                         if action == "collabLocks":
                             return collab_locks.listing(project)
                         if action == "collabLockWrite":
-                            return collab_locks.write(project, request.get("key"), request.get("data"), request.get("mode"))
-                        return collab_locks.remove(project, request.get("key"))
+                            try:
+                                return collab_locks.write(project, request.get("key"), request.get("data"), request.get("mode"))
+                            finally:
+                                if record is not None:
+                                    record["own_lock_write"] = time.monotonic()
+                        try:
+                            return collab_locks.remove(project, request.get("key"))
+                        finally:
+                            if record is not None:
+                                record["own_lock_write"] = time.monotonic()
                 def delivered(job):
                     def deliver():
                         try:
@@ -3452,8 +3733,9 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 folder_queue.submit(answer, request_id, match_recent)
                 return
             elif action == "openRecent":
-                value = project_open.recent(recent, request.get("path"), request.get("activate") is True)
-            elif action in ("chooseLibraryFolder", "libraryFolderList", "libraryFolderRead", "libraryFolderWrite", "forgetLibraryFolder"):
+                value = project_open.recent(recent, request.get("path"), request.get("activate") is True,
+                                            read_only=request.get("readOnly") is True)
+            elif action in ("chooseLibraryFolder", "personalLibraryFolder", "libraryFolderList", "libraryFolderRead", "libraryFolderWrite", "forgetLibraryFolder"):
                 request_id, grant = request["id"], request.get("grant")
                 if action == "chooseLibraryFolder":
                     purpose = request.get("purpose")
@@ -3469,6 +3751,9 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                         reply(request_id, None)
                         return
                     job = library_queue.submit(library_folders.remember, path, purpose)
+                elif action == "personalLibraryFolder":
+                    documents = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) or Path.home() / "Documents"
+                    job = library_queue.submit(library_folders.personal, documents, request.get("create") is True)
                 elif action == "libraryFolderList":
                     job = library_queue.submit(library_folders.list, grant)
                 elif action == "libraryFolderRead":
@@ -3498,7 +3783,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 raise ValueError("Unknown file action.")
             reply(request["id"], value)
         except Exception as error:
-            reply(request.get("id"), error=refusal(error))
+            reply_error(request.get("id"), error)
 
     def policy(_editor, decision, kind):
         if kind == WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION:
@@ -3512,10 +3797,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             return True
         if kind == WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
             uri = decision.get_navigation_action().get_request().get_uri()
-            # Inline subframe documents: the extension sandbox (about:srcdoc) and print previews
-            # (about:blank). Only the editor's own page script can create them; extension code has no DOM.
-            inline = uri in ("about:srcdoc", "about:blank")
-            if not inline and uri != PAGE.as_uri():
+            # Only the editor's own page script can create an inline document; extension code has no DOM.
+            if not ToolWindowGate.is_inline_document(uri) and uri != PAGE.as_uri():
                 decision.ignore()
                 return True
         return False
@@ -3544,7 +3827,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
 
     def workspace_spawn(group, key, tab):
         create_editor_window(Gdk, GLib, Gtk, WebKit2, [], open_window, windows, recent, application,
-                             workspace=(group, key, tab))
+                             workspace=(group, key, tab), located=located)
 
     def present():
         nonlocal present_when_ready
@@ -3724,7 +4007,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 req = nav.get_request() if nav is not None else None
                 target_uri = req.get_uri() if req is not None else None
                 frame_name = decision.get_frame_name() if hasattr(decision, "get_frame_name") else None
-                if (frame_name not in (None, "", spec.get("target_name"))) or not ToolWindowGate.is_allowed_child_uri(target_uri):
+                if (frame_name not in (None, "", spec.get("target_name"))) or not ToolWindowGate.is_inline_document(target_uri):
                     decision.ignore()
                     return True
             return False

@@ -3,6 +3,8 @@
 // IHostFs: WinFs (Win32, src/Win) in the app, a portable implementation in the tests.
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Runtime;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -27,7 +29,9 @@ namespace Waffle.Windows
 
     public sealed class HostError : Exception
     {
+        public string Code { get; }
         public HostError(string message) : base(message) { }
+        public HostError(string message, string code) : base(message) { Code = code; }
     }
 
     public enum EntryKind { None, File, FileLink, Directory, Other }
@@ -85,6 +89,9 @@ namespace Waffle.Windows
         IHeldFile OpenHeld(string path);
         /// Volume and file id of what the path points to; null when missing.
         string Identity(string path);
+        /// Holds a folder so that it can't be renamed, removed or replaced, and tells its volume and file id; null when
+        /// it can't be opened or is a link. Cloud folders (OneDrive) are not links.
+        IDisposable PinFolder(string path, out string identity);
         /// Creates a file that does not exist yet (never through an existing entry or link);
         /// false when something is already at the path. Lock sidecars (CollabLocks).
         bool CreateNew(string path, byte[] bytes);
@@ -97,16 +104,79 @@ namespace Waffle.Windows
         /// Like AtomicWrite, but never replaces anything: false when something is already at the
         /// path (MoveFileEx without MOVEFILE_REPLACE_EXISTING; link(2) elsewhere).
         bool AtomicCreate(string path, byte[] bytes);
+        /// Write and flush a staged collaboration lock temporary beside path without publishing it yet.
+        string StageLock(string path, byte[] bytes);
+        /// Atomically move a staged collaboration lock temporary into place at path (cleaning it up on failure).
+        void CommitStaged(string temporary, string path);
     }
 
     static class Digest
     {
-        public static byte[] Of(byte[] bytes) { using (var sha = SHA256.Create()) return sha.ComputeHash(bytes); }
+        public static SHA256 CreateSha256()
+        {
+#if NET8_0_OR_GREATER
+            return SHA256.Create();
+#else
+            return new SHA256Cng();
+#endif
+        }
+
+        public static byte[] Of(byte[] bytes) { using (var sha = CreateSha256()) return sha.ComputeHash(bytes); }
+
+        public static byte[] Of(Stream stream, out long length, long maxLength)
+        {
+            using (var sha = CreateSha256())
+            {
+                var buffer = new byte[65536];
+                long total = 0;
+                int n;
+                while ((n = stream.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    total += n;
+                    if (total > maxLength) throw FolderFormat.Invalid("file size");
+                    sha.TransformBlock(buffer, 0, n, null, 0);
+                }
+                sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+                length = total;
+                return sha.Hash;
+            }
+        }
+
         public static bool Same(byte[] a, byte[] b)
         {
             if (a == null || b == null || a.Length != b.Length) return false;
             for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
             return true;
+        }
+    }
+
+    // .NET Framework 4.8 does not compact the Large Object Heap on normal collections, leaving
+    // transient multi-megabyte bridge buffers committed to Windows Private Bytes indefinitely.
+    // Trailing-edge debounce one background LOH compaction after large transfers settle.
+    internal static class MemoryTrim
+    {
+        internal const long LargeThreshold = 256 * 1024;
+        static readonly object gate = new object();
+        static Timer timer;
+
+        internal static void NoteLargeTransfer(long bytes)
+        {
+            if (bytes < LargeThreshold) return;
+            lock (gate)
+            {
+                if (timer == null) timer = new Timer(_ => Compact(), null, 250, Timeout.Infinite);
+                else timer.Change(250, Timeout.Infinite);
+            }
+        }
+
+        static void Compact()
+        {
+            try
+            {
+                GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+                GC.Collect(2, GCCollectionMode.Forced, true, true);
+            }
+            catch (Exception) { }
         }
     }
 
@@ -181,17 +251,53 @@ namespace Waffle.Windows
         readonly IHostFs fs;
         readonly string folder;
         public readonly List<KeyValuePair<string, double>> Entries = new List<KeyValuePair<string, double>>(); // path, openedAt
+        readonly Dictionary<string, string> projectIds;
+
+        static string ValidProjectId(object value)
+        {
+            var s = value as string;
+            if (string.IsNullOrEmpty(s) || Encoding.UTF8.GetByteCount(s) > 1024) return null;
+            foreach (var c in s) if (c < 32 || c == 127) return null;
+            return s;
+        }
+
+        static string ManifestProjectId(IHostFs fs, string path)
+        {
+            if (Policy.Extension(path) != "waffle") return null;
+            try
+            {
+                if (fs is IFolderPlatform platform)
+                {
+                    using (var stream = platform.OpenRegular(path))
+                    {
+                        var header = FolderFormat.Header(stream);
+                        return FolderFormat.IsManifest(header) ? ValidProjectId(FolderFormat.Text(header, "id")) : null;
+                    }
+                }
+                if (fs.Kind(path, out var size) != EntryKind.File || size <= 0) return null;
+                var read = fs.ReadRegular(path, Policy.ProjectReadCap);
+                using (var ms = new System.IO.MemoryStream(read.Bytes, false))
+                {
+                    var header = FolderFormat.Header(ms);
+                    return FolderFormat.IsManifest(header) ? ValidProjectId(FolderFormat.Text(header, "id")) : null;
+                }
+            }
+            catch (Exception) { return null; }
+        }
 
         public RecentProjects(IHostFs fs, string folder)
         {
             this.fs = fs;
             this.folder = folder;
+            projectIds = new Dictionary<string, string>(fs.PathComparer);
             foreach (var item in HostLists.Load(fs, folder, File))
             {
                 var path = item.ContainsKey("path") ? item["path"] as string : null;
                 if (path == null || !fs.IsAbsolute(path) || !Policy.IsProject(path)) continue;
                 double opened = item.ContainsKey("openedAt") && item["openedAt"] is double ? (double)item["openedAt"] : 0;
                 Entries.Add(new KeyValuePair<string, double>(path, opened));
+                var pid = item.ContainsKey("projectId") ? ValidProjectId(item["projectId"]) : null;
+                if (pid != null) projectIds[path] = pid;
                 if (Entries.Count == Policy.RecentLimit) break;
             }
         }
@@ -202,21 +308,33 @@ namespace Waffle.Windows
             try { canonical = fs.Canonical(path); } catch (HostError) { return; }
             if (!Policy.IsProject(canonical)) return;
             var stamp = Math.Round(((when ?? DateTime.UtcNow).ToUniversalTime() - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds);
+            var pid = ManifestProjectId(fs, canonical);
+            if (pid != null) projectIds[canonical] = pid;
+            else projectIds.Remove(canonical);
             Entries.RemoveAll(e => fs.PathComparer.Equals(e.Key, canonical));
             Entries.Insert(0, new KeyValuePair<string, double>(canonical, stamp));
-            if (Entries.Count > Policy.RecentLimit) Entries.RemoveRange(Policy.RecentLimit, Entries.Count - Policy.RecentLimit);
+            if (Entries.Count > Policy.RecentLimit)
+            {
+                for (int i = Policy.RecentLimit; i < Entries.Count; i++) projectIds.Remove(Entries[i].Key);
+                Entries.RemoveRange(Policy.RecentLimit, Entries.Count - Policy.RecentLimit);
+            }
             Save();
         }
 
-        public void Clear() { Entries.Clear(); Save(); }
+        public void Clear() { Entries.Clear(); projectIds.Clear(); Save(); }
 
         /// Cached Welcome metadata skips filesystem checks. Opening validates the selected path.
         public List<object> Listing(bool checkAvailability = true)
         {
             var list = new List<object>();
             foreach (var e in Entries)
-                if (!checkAvailability || fs.IsFile(e.Key))
-                    list.Add(new Dictionary<string, object> { { "name", fs.Name(e.Key) }, { "path", e.Key }, { "openedAt", e.Value } });
+            {
+                if (checkAvailability && !fs.IsFile(e.Key)) continue;
+                var row = new Dictionary<string, object> { { "name", fs.Name(e.Key) }, { "path", e.Key }, { "openedAt", e.Value } };
+                if (!projectIds.TryGetValue(e.Key, out var pid) && checkAvailability) pid = ManifestProjectId(fs, e.Key);
+                if (pid != null) row["projectId"] = pid;
+                list.Add(row);
+            }
             return list;
         }
 
@@ -236,8 +354,72 @@ namespace Waffle.Windows
         {
             var items = new List<Dictionary<string, object>>();
             foreach (var e in Entries)
-                items.Add(new Dictionary<string, object> { { "name", fs.Name(e.Key) }, { "path", e.Key }, { "openedAt", e.Value } });
+            {
+                var row = new Dictionary<string, object> { { "name", fs.Name(e.Key) }, { "path", e.Key }, { "openedAt", e.Value } };
+                if (projectIds.TryGetValue(e.Key, out var pid)) row["projectId"] = pid;
+                items.Add(row);
+            }
             HostLists.Store(fs, folder, File, items);
+        }
+    }
+
+    /// Opaque read-only locators for child project folders chosen via the native picker.
+    public sealed class LocatedProjects
+    {
+        const string File = "located-projects.json";
+        readonly IHostFs fs;
+        readonly string folder;
+        readonly List<KeyValuePair<string, string>> entries = new List<KeyValuePair<string, string>>(); // locator, path
+        readonly object gate = new object();
+
+        public LocatedProjects(IHostFs fs, string folder)
+        {
+            this.fs = fs;
+            this.folder = folder;
+            foreach (var item in HostLists.Load(fs, folder, File))
+            {
+                var locator = item.ContainsKey("locator") ? item["locator"] as string : null;
+                var path = item.ContainsKey("path") ? item["path"] as string : null;
+                if (!string.IsNullOrEmpty(locator) && locator.Length <= 128 && path != null && fs.IsAbsolute(path) &&
+                    Policy.Extension(path) == "waffle" && entries.Count < Policy.AllowLimit)
+                    entries.Add(new KeyValuePair<string, string>(locator, path));
+            }
+        }
+
+        public string Remember(string path)
+        {
+            var canonical = fs.Canonical(path);
+            if (Policy.Extension(canonical) != "waffle") throw new HostError("Choose a Waffle project manifest.", "no-access");
+            string locator;
+            var items = new List<Dictionary<string, object>>();
+            lock (gate)
+            {
+                var existing = entries.Find(e => fs.PathComparer.Equals(e.Value, canonical));
+                locator = !string.IsNullOrEmpty(existing.Key) ? existing.Key : Guid.NewGuid().ToString("D");
+                entries.RemoveAll(e => string.Equals(e.Key, locator, StringComparison.Ordinal) || fs.PathComparer.Equals(e.Value, canonical));
+                entries.Insert(0, new KeyValuePair<string, string>(locator, canonical));
+                if (entries.Count > Policy.AllowLimit) entries.RemoveRange(Policy.AllowLimit, entries.Count - Policy.AllowLimit);
+                foreach (var e in entries) items.Add(new Dictionary<string, object> { { "locator", e.Key }, { "path", e.Value } });
+                HostLists.Store(fs, folder, File, items);
+            }
+            return locator;
+        }
+
+        public string Resolve(object value)
+        {
+            var locator = value as string;
+            if (string.IsNullOrEmpty(locator) || locator.Length > 128)
+                throw new HostError("The located project folder is no longer available.", "not-found");
+            string stored = null;
+            lock (gate)
+            {
+                var hit = entries.Find(e => string.Equals(e.Key, locator, StringComparison.Ordinal));
+                stored = hit.Value;
+            }
+            var path = stored == null ? null : fs.CheckedPath(stored);
+            if (path == null || !fs.PathComparer.Equals(path, stored) || fs.Kind(path, out _) != EntryKind.File)
+                throw new HostError("The located project folder is no longer available.", "not-found");
+            return path;
         }
     }
 
@@ -273,8 +455,8 @@ namespace Waffle.Windows
                 paths.Insert(0, canonical);
                 if (paths.Count > Policy.AllowLimit) paths.RemoveRange(Policy.AllowLimit, paths.Count - Policy.AllowLimit);
                 foreach (var p in paths) items.Add(new Dictionary<string, object> { { "path", p } });
+                HostLists.Store(fs, folder, File, items);
             }
-            HostLists.Store(fs, folder, File, items);
         }
 
         /// The file's name and text, if the canonical path was chosen before, has a library

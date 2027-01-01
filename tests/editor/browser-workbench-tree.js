@@ -47,8 +47,9 @@ async function editorChrome(browser) {
         };
       });
       assert.equal(projects.header,32);
-      assert.equal(projects.title,24);
-      assert.equal(projects.row,24);
+      // Every tree row is 36 px high on touch (docs/ui-library.md › Touch).
+      assert.equal(projects.title,touch ? 36 : 24);
+      assert.equal(projects.row,touch ? 36 : 24);
       assert.equal(projects.headerActions,0);
       assert.equal(projects.rail,0,"no icon rail on the right edge");
       assert.equal(projects.dockMenu,true);
@@ -124,7 +125,7 @@ async function touchProjects(browser) {
     await heading.waitFor();
     assert.equal((await heading.boundingBox()).height,32);
     const row = panel.getByRole("treeitem", {name:"Sensor board", exact:true});
-    assert.equal((await row.boundingBox()).height,24);
+    assert.equal((await row.boundingBox()).height,36);
     await panel.getByRole("button", {name:"Project actions for Sensor interface",exact:true}).tap();
     const menu = page.getByRole("menu", {name:"Project actions for Sensor interface",exact:true});
     await menu.getByRole("menuitem", {name:/^Connections: /}).tap();
@@ -323,7 +324,7 @@ async function projectMenuTargets(browser) {
     // Work on the other open project without touching the window that opened it.
     await page.bringToFront();
     await addSecond.press("Enter");
-    await second.getByRole("menuitem", {name:"Add new schematic…", exact:true}).press("Enter");
+    await second.getByRole("menuitem", {name:"Add schematic sheet…", exact:true}).press("Enter");
     const sheet = second.getByRole("dialog", {name:"Add schematic sheet", exact:true});
     await sheet.getByRole("textbox").fill("Second project only");
     await sheet.getByRole("button", {name:"Add", exact:true}).click();
@@ -373,7 +374,7 @@ async function projectMenuTargets(browser) {
     const addSheet = page.getByRole("dialog", {name:"Add schematic sheet", exact:true});
     const askSheet = async () => {
       await addFirst.click();
-      await page.getByRole("menuitem", {name:"Add new schematic…", exact:true}).click();
+      await page.getByRole("menuitem", {name:"Add schematic sheet…", exact:true}).click();
       await addSheet.waitFor();
       assert.equal(await addSheet.count(), 1);
     };
@@ -426,7 +427,7 @@ module.exports = async function workbenchTree(browser) {
       const get = selector => document.querySelector(selector);
       const check = (condition, text) => { if (!condition) throw Error(text); };
       const tree = H.instancesCached, syncExplorer = WaffleWorkbench.syncExplorer;
-      const iconName = (doc, isTab) => "#i-" + (doc.kind === "pcb" ? "board" : doc.kind === "drawing" && !isTab ? "drawing" : "schematic");
+      const iconName = doc => "#i-" + ({pcb: "board", panel: "panel", drawing: "drawing"}[doc.kind] || "schematic");
       const tooltip = b => b.getAttribute("title") || b.getAttribute("data-tooltip-label") || b.getAttribute("data-tooltip");
       const present = b => [b.dataset.doc, b.dataset.kind, b.querySelector(".tree-label").textContent, b.getAttribute("aria-current"),
         b.querySelector(".tree-icon use").getAttribute("href"), b.classList.contains("doc-child"), b.dataset.depth ?? null,
@@ -443,7 +444,7 @@ module.exports = async function workbenchTree(browser) {
           b.setAttribute("aria-current", String(doc.id === active && !first.has(doc.id))); first.add(doc.id);
           const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), use = document.createElementNS(svg.namespaceURI, "use");
           svg.classList.add("tree-icon"); label.className = "tree-label";
-          use.setAttribute("href", iconName(doc, false)); svg.append(use);
+          use.setAttribute("href", iconName(doc)); svg.append(use);
           label.textContent = doc.name; b.append(svg, label);
           b.classList.toggle("doc-child", depth > 0);
           if (title) b.title = doc.name + " · " + title;
@@ -478,7 +479,7 @@ module.exports = async function workbenchTree(browser) {
         const tabView = [...tabs.children].map(b => [b.dataset.tab, b.dataset.kind, b.querySelector("span").textContent,
           tooltip(b), b.getAttribute("aria-selected"), b.tabIndex, b.querySelector("use").getAttribute("href"), b.draggable]);
         const expectedTabs = p.documents.map(d => [d.id, d.kind, d.name, d.sourceName || d.name,
-          String(d.id === id), d.id === id ? 0 : -1, iconName(d, true), true]);
+          String(d.id === id), d.id === id ? 0 : -1, iconName(d), true]);
         check(JSON.stringify(tabView) === JSON.stringify(expectedTabs), label + " tabs differ from current documents");
         check(get("#current-document-tab") === tab(id) && get("#doc-name").textContent === host.doc().name, label + " active tab label");
         check(get("#project-name").textContent === p.name, label + " project label");
@@ -490,14 +491,14 @@ module.exports = async function workbenchTree(browser) {
         range.selectNodeContents(node.querySelector(".tree-label"));
         return range.getBoundingClientRect().left;
       };
-      const rootRow = get(".project-tree > summary"), folderRow = get(".tree-folder > summary");
-      check(textStart(folderRow) - textStart(rootRow) === 14, "folder labels indent 14px from the project");
-      for (const r of [rootRow, folderRow, ...explorer.querySelectorAll(".doc-row")]) {
-        const depth = r === rootRow ? 0 : r === folderRow ? 1 : Number(r.dataset.depth) + 2;
-        check(textStart(r) - textStart(rootRow) === 14 * depth, "mixed labels align on the same rendered text start at each depth");
-        check(rect(r).height === 24 && rect(r.querySelector(".tree-icon")).width === 16, "project rows and their icons use the fixed chrome sizes");
-        const chevron = r.querySelector(".tree-chevron");
+      const rootRow = get(".project-tree > summary"), middle = node => rect(node).left + rect(node).width / 2;
+      for (const r of [rootRow, ...explorer.querySelectorAll(".doc-row")]) {
+        const depth = r === rootRow ? 0 : Number(r.dataset.depth) + 1, chevron = r.querySelector(".tree-chevron"), icon = r.querySelector(".tree-icon");
+        const branch = r !== rootRow && !!chevron, lead = chevron || icon;
+        check(rect(r).height === 24 && rect(icon).width === (branch ? 0 : 16), "project rows and their icons use the fixed chrome sizes; a branch has its arrow instead");
         if (chevron) check(rect(chevron).width === 12 && rect(chevron).height === 12, "disclosure glyphs are 12px");
+        check(middle(lead) - middle(rootRow.querySelector(".tree-chevron")) === 12 * depth, "arrows and icons step 12px a level");
+        if (depth) check(textStart(r) - middle(lead) === 12, "names start 12px from the middle of the arrow or icon at each depth");
       }
       const active = explorer.querySelector("[aria-current=true]"), selected = getComputedStyle(active);
       check(rect(active).left - rect(explorer).left === 6 && rect(explorer).right - rect(active).right === 6 &&
@@ -558,8 +559,8 @@ module.exports = async function workbenchTree(browser) {
       host.edit(() => { link.sheet = spare.id; });
       verify("sheet link moves to another document");
 
-      const folder = get(".tree-folder"), branch = get(".project-tree");
-      branch.open = folder.open = false;
+      const branch = get(".project-tree");
+      branch.open = false;
       WafflePower.host({occluded: true});
       host.edit(() => { link.sheet = other.sheet = ""; });
       verify("pending unlink with the explorer collapsed and window occluded");
@@ -568,10 +569,10 @@ module.exports = async function workbenchTree(browser) {
         child.sourceName = "Output.stage.SchDoc";
         project.name = "Renamed fixture";
       });
-      check(!branch.open && !folder.open, "pending hidden edit preserves collapsed disclosures");
+      check(!branch.open, "pending hidden edit preserves a collapsed project");
       verify("pending rename with the explorer collapsed and window occluded");
       WafflePower.host({occluded: false});
-      branch.open = folder.open = true;
+      branch.open = true;
       verify("explorer reopened");
       row(child.id).click();
       check(document.activeElement === liveRow && host.doc() === child, "row activation changes the document and focuses it");

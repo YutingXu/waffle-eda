@@ -26,6 +26,15 @@ function run(id, direction, value, options = {}) {
 }
 const fixture = path.join(__dirname,"../fixtures/altium/pidp11-io-expander");
 {
+  // KiCad gets the words and the size of a text frame. What else it has is named, and the frame is not called kept.
+  const source=A.project("Frames"),doc=source.documents[0],frame={kind:"textframe",x:0,y:0,w:20,h:10,text:"Words"}; source.documents=[doc];
+  const looks=[{},{fill:"#000080"},{schPaint:{ink:"#ff0000",textInk:"#ffffff"}},{border:false},{fill:"#000080",schPaint:{ink:"#ff0000",textInk:"#ffffff"},border:false}];
+  doc.items.push(...looks.map((look,n)=>({id:"frame-"+n,...frame,...look})));
+  const says=list=>"Not written of a text frame: "+list+".";
+  assert.deepEqual(run("kicad","export",source,{scope:"document",documentId:doc.id}).rows.filter(r=>r.kind==="textframe").map(r=>[r.status,r.reason||""]),[["kept",""],
+    ...["fill colour","line and text colour","that it has no border","fill colour, line and text colour, that it has no border"].map(s=>["approximated",says(s)])]);
+}
+{
   const source=A.project("Connector shapes"),doc=source.documents[0];
   source.documents=[doc];
   for (const [n,io] of [undefined,"unspecified","input","output","bidirectional"].entries()) {
@@ -56,7 +65,7 @@ const board = file(name + ".PcbDoc",fs.readFileSync(path.join(fixture,name + ".P
 const p = A.project(name); p.documents = []; p.library = [];
 const provenance = {version:1,files:[]};
 for (const f of [sch,board]) {
-  const read = WaffleIO.read(f.name,f.bytes);
+  const read = WaffleAltiumIO.read(f.name,f.bytes);
   p.documents.push(...read.documents); p.library.push(...read.library);
   provenance.files.push({...f,sha256:WaffleSourceFile.sha256(f.bytes),documents:read.documents.map(d => d.id),library:read.library.map(d => d.id)});
 }
@@ -85,7 +94,7 @@ assert.deepEqual(ascii.files.map(f => f.name),control.files.map(f => f.name));
 assert.deepEqual(ascii.files.map(f => Buffer.from(f.bytes)),control.files.map(f => Buffer.from(f.bytes)));
 assert.ok(ascii.files.some(f => /\.step$/i.test(f.name)));
 assert.ok(ascii.rows.some(r => r.kind === "part" && r.source.file === board.name));
-const pcb = ascii.files.find(f => f.name.endsWith(".PcbDoc")), reopened = WaffleIO.read(pcb.name,pcb.bytes);
+const pcb = ascii.files.find(f => f.name.endsWith(".PcbDoc")), reopened = WaffleAltiumIO.read(pcb.name,pcb.bytes);
 assert.equal(reopened.documents[0].items.filter(i => i.kind === "part").length,23);
 assert.throws(() => run("altium-source-copy","export",{...p,documents:reopened.documents,library:reopened.library},
   {documentId:reopened.documents[0].id,original:board}),/ASCII/);
@@ -108,7 +117,7 @@ assert.equal(JSON.parse(multi.files.find(f => f.name === originalName + "-2.kica
 assert.equal(new Set(multi.files.map(f => f.name)).size,multi.files.length);
 const primary = run("kicad","export",repeated,{documentId:firstBoard.id,primaryOnly:true});
 assert.deepEqual(primary.files.map(f => f.name),[originalName + ".kicad_pcb"]);
-assert.ok(primary.rows.some(r => r.kind === "Rule companion" && r.status === "dropped"));
+assert.ok(primary.rows.some(r => r.kind === "Rules file" && r.status === "dropped"));
 assert.ok(primary.rows.some(r => r.kind === "Design rule" && r.status === "dropped"));
 assert.ok(ascii.rows.some(r => r.kind === "polygon" && r.status === "kept"));
 assert.ok(ascii.rows.filter(r => r.kind === "Source design rule").length > 15);
@@ -174,7 +183,7 @@ for (const format of ["kicad","protel","csv"]) {
 const one = run("netlist-csv","import",[file("One.csv","Net,Designator,Pin,Pin Name\nsolo,R1,1,In\n")]);
 assert.ok(one.rows.some(r => r.kind === "Pin connection" && r.status === "dropped" && r.source.object === "solo/R1/1"));
 assert.ok(one.rows.some(r => r.kind === "Symbol geometry" && r.status === "approximated" && r.source.object === "R1"));
-const badRows = run("netlist-csv","import",[file("Rows.csv","Net,Designator,Pin\n\nN,ZX1,\nN,ZX1,1\nN,ZX2,1\nV,ZX1,1\n")]);
+const badRows = run("netlist-csv","import",[file("Rows.csv","Net,Designator,Pin\n\nN,ZX1\nN,ZX1,1\nN,ZX2,1\nV,ZX1,1\n")]);
 assert.deepEqual(badRows.rows.filter(r => r.kind === "Pin connection" && r.status === "dropped").map(r => r.source.object),["CSV record 3","V/ZX1/1"]);
 const badNode = run("netlist-protel","import",[file("Incomplete.net","[\nR1\n]\n(\nN\nR1-1\nmissing-pin\n)\n")]);
 assert.ok(badNode.rows.some(r => r.kind === "Pin connection" && r.status === "dropped" && r.source.object === "N/missing-pin"));
@@ -218,6 +227,11 @@ assert.equal(nativeDef.source,undefined); assert.equal(nativeDef.libraryRef.libr
   assert.ok(!altiumProject.rows.some(r => r.kind === "Assembly variant" && r.status === "dropped"));
   const kicadProject = run("kicad","export",withVariant,{scope:"project",usedFeatures:true});
   assert.ok(kicadProject.rows.some(r => r.kind === "Assembly variant" && r.status === "dropped"));
+  // The colours of nets go to Altium only. The others say for how many nets they are left out.
+  const board = withVariant.documents.find(d => d.kind === "pcb"), sheet = withVariant.documents.find(d => d.kind === "schematic"); board.netColors = {A:"#ff0000", B:"#000000"};
+  const colours = (id, options) => run(id,"export",withVariant,options).rows.filter(r => r.kind === "Net colour").map(r => [r.status, r.count]);
+  assert.deepEqual([colours("altium",{scope:"project"}), colours("kicad",{scope:"project"}), colours("eagle",{scope:"project"}), colours("easyeda",{scope:"project"}),
+    colours("kicad",{scope:"document",documentId:board.id}), colours("kicad",{scope:"document",documentId:sheet.id})], [[], [["dropped", 2]], [["dropped", 2]], [["dropped", 2]], [["dropped", 2]], []]);
 }
 {
   // #380: compile masks in every schematic writer. KiCad, EAGLE and EasyEDA have none: each writes what a
@@ -480,9 +494,9 @@ async function importOnBoard(change) {
     edit(fn) { if (change === "refused") return false; fn(); revision++; },
     selectDocument(id) { doc = q.documents.find(d => d.id === id); if (change === "select") revision++; },
     showImportReport() { reports++; if (change === "report") doc = b; },
-    act(id) { eco.push([id,doc.id]); }
+    act(id) { eco.push([id,doc.id]); },
+    pickFile:async () => file("One.csv","Net,Designator,Pin\nsolo,R1,1\n")
   });
-  globalThis.WaffleIO = {pickFile:async () => file("One.csv","Net,Designator,Pin\nsolo,R1,1\n")};
   globalThis.WaffleTranslatorClient = {open:async f => f,async import(files,options) {
     imports.push(options.documentId);
     const result = run("netlist-csv","import",files,options);
@@ -515,7 +529,7 @@ require("../support/async-suite.cjs")(async () => {
       const layer = {altium:"Mechanical 15",kicad:"Dwgs.User"}[id];
       if (!layer) continue;
       assert.deepEqual(out.notes.filter(n => n.includes("Rigid-flex data")).map(n => n.slice(n.indexOf("Rigid-flex data"))),[lost[0].reason + " Their outlines and bend lines are drawn on " + layer + " for reference."]);
-      const f = out.files[0], back = (id === "kicad" ? WaffleImportFormats.read(f.name,Buffer.from(f.text)) : WaffleIO.read(f.name,f.bytes)).documents[0];
+      const f = out.files[0], back = (id === "kicad" ? WaffleImportFormats.read(f.name,Buffer.from(f.text)) : WaffleAltiumIO.read(f.name,f.bytes)).documents[0];
       const drawn = back.items.filter(i => i.layer === (id === "kicad" ? "Mechanical" : "Mechanical 15")), texts = drawn.flatMap(i => i.text ? [i.text] : []);
       assert.deepEqual(texts.sort(),["Bend 1: 90 deg, R3 mm","Flex tail: Flex","Left rigid: Rigid","Right rigid: Rigid"],id);
       // Region outlines and the bend at x 50, wherever the file's own origin puts the board.

@@ -98,5 +98,15 @@
     "directory": "pour-minimum-clearance",
     "manifest": "Pour Minimum Clearance.waffle",
     "sha256": "149b825a4ef33a88ce242cf419cc05a32d8f05f9ac6352825c92c39f1ed2fbd8"
+  },
+  {
+    "directory": "turned-over-footprints",
+    "manifest": "Turned Over Footprints.waffle",
+    "sha256": "42d0ad034c87a9b765614fc1cc2993a61390d6ad488cf56a3d0b743c9aca4f1f"
+  },
+  {
+    "directory": "altium-details",
+    "manifest": "Altium Details.waffle",
+    "sha256": "fb73b71637a58a0874d2c89d032ba59b5266980e5248ea843c840bdb71a3cbb4"
   }
 ]

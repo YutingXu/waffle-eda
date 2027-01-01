@@ -26,12 +26,14 @@ const extGerber = [
   "X-500000Y0D03*",
   "X500000Y0D03*",
   "%AB*%",
-  // Nested SR inside outer SR: outer X2 Y2 (4x), inner X2 Y1 (2x) -> 8 instances
+  // Consecutive %SR blocks (Gerber 2024.05 4.10.2: %SR never nests; a new %SR closes the prior one):
+  // First 2x2 (4 flashes) + second 2x1 (2 flashes) -> 6 instances
   "%SRX2Y2I10.0J10.0*%",
+  "D10*",
+  "X0Y0D03*",
   "%SRX2Y1I3.0J0.0*%",
   "D10*",
   "X0Y0D03*",
-  "%SR*%",
   "%SR*%",
   // Transforms %LM/%LR/%LS + Aperture Block flash + G91 incremental + X2 attributes
   "%TA.AperFunction,SMDPad,CuDef*%",
@@ -71,8 +73,8 @@ const extGerber = [
 
 const g = P.parseGerber(extGerber);
 assert.equal(g.warnings.length, 0, "no warnings parsing extended Gerber: " + g.warnings.join("; "));
-// Outer SR (2x2=4) * inner SR (2x1=2) -> 8 flashes from SR + 1 block flash D20 + 1 flash D11 = 10 flash commands
-assert.equal(g.flashCount, 10, "nested %SR + %AB flashes counted accurately");
+// Consecutive SR (2x2=4 + 2x1=2 -> 6 flashes) + 1 block flash D20 + 1 flash D11 = 8 flash commands
+assert.equal(g.flashCount, 8, "consecutive %SR + %AB flashes counted accurately");
 // Check block transform on D20: X20, Y5 with LR90, LS2, offsets (-0.5, 0) and (+0.5, 0)
 // LMX flips x -> (+0.5,0) and (-0.5,0), LR90 maps (x,y) -> (-y, x) => (0, +1) and (0, -1) after LS2 -> Y=6 and Y=4!
 const abFlashes = g.flashes.filter(f => f.ap?.code === 10 && f.attrs?.[".C"] === "U1");

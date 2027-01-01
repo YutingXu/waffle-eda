@@ -13,14 +13,14 @@
 //            nested assemblies (REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION +
 //            ITEM_DEFINED_TRANSFORMATION)
 //   faces    ADVANCED_FACE / FACE_SURFACE on PLANE and CYLINDRICAL_SURFACE; FACE with POLY_LOOP
-//   edges    LINE, CIRCLE, ELLIPSE, B_SPLINE_CURVE_WITH_KNOTS (rational too), POLYLINE,
+//   edges    LINE, CIRCLE, ELLIPSE, HYPERBOLA, PARABOLA, B_SPLINE_CURVE_WITH_KNOTS (rational too), POLYLINE,
 //            TRIMMED_CURVE, SURFACE_CURVE / SEAM_CURVE (their 3D curve)
 //   colours  STYLED_ITEM and OVER_RIDING_STYLED_ITEM -> COLOUR_RGB or a pre-defined colour, on faces, shells, solids,
 //            mapped items and shapes; the innermost wins
 //   units    millimetre, metre, inch
-// Approximated: faces on any other surface; the result counts them. One on a sphere, torus or cone is meshed on its
-// surface to the chord tolerance, and so is one on a B-spline surface whose boundary goes round it or covers itself on
-// its best-fit plane. Any other is its boundary polygon, triangulated on that plane, and where a B-spline surface goes
+// Approximated: faces on any other surface; the result counts them. One on a sphere, torus or cone, or on a
+// surface of revolution or linear extrusion, is meshed on its surface to the chord tolerance, and so is one on a B-spline
+// surface whose boundary goes round it or covers itself on its best-fit plane. Any other is its boundary polygon, triangulated on that plane, and where a B-spline surface goes
 // past the boundary along an axis, through its furthest point there, so the bounding box is that of the surface.
 // When nothing can be tessellated the caller falls back to the model's bounding box.
 //
@@ -29,15 +29,16 @@
 //   WaffleSTEPImport.cached(text)            -> result or null
 //   WaffleSTEPImport.ensure(text)            -> result (synchronous, cached; for DRC)
 //   WaffleSTEPImport.summary(result)         -> one line for the UI
-// result: {parts:[{color:[r,g,b], positions, normals, indices}], bbox:[x0,y0,z0,x1,y1,z1] (mm),
-//          stats:{entities, solids, faces, planar, cylindrical, faceted, approximated, skipped, triangles, ms},
+// result: {parts:[{color:[r,g,b], positions, normals, indices, board: of the board itself, in a file that Waffle wrote}], bbox:[x0,y0,z0,x1,y1,z1] (mm),
+//          stats:{entities, solids, faces, planar, cylindrical, faceted, approximated, skipped, triangles, ms;
+//          flat: faces on a surface that could not be followed; chords: edges on a curve that could not},
 //          notes:[...], ours: whether Waffle wrote the file, also when another tool has saved it again}
-if (!globalThis.WaffleSTEPTriangulation && typeof require === "function") require("./step-triangulation.js");
-globalThis.WaffleSTEPImport = (triangulation => {
+if (typeof require === "function") { globalThis.WaffleSTEPTriangulation || require("./step-triangulation.js"); globalThis.WaffleSTEPCurves || require("./step-curves.js"); }
+globalThis.WaffleSTEPImport = ((triangulation, curves) => {
   // The core is self-contained (no outer references) so it can be sent to a worker as text.
-  function STEPCore({triangulate, TriangulationError, flip}) {
+  function STEPCore({triangulate, TriangulationError, flip}, {knotVector, along, basis, steps, conic, rows, swept}) {
     // A 32 MB file of real records (40 to 60 bytes each) holds up to about 800000 entities; each costs about 0.6 kB here.
-    const LIMITS = {bytes: 32 * 1048576, entities: 1000000, depth: 32, refDepth: 24, faces: 60000, loopPoints: 20000, curvePoints: 256, triangles: 1500000, visits: 10000000};
+    const LIMITS = {bytes: 32 * 1048576, entities: 1000000, depth: 32, refDepth: 24, faces: 60000, loopPoints: 20000, curvePoints: 256, triangles: 1500000, visits: 10000000, extent: 1e6};
     const TAU = Math.PI * 2;
     class Limit extends Error {}
 
@@ -232,8 +233,9 @@ globalThis.WaffleSTEPImport = (triangulation => {
       }
       return records || E;
     }
-    const readImport = (text, limits) => /** @type {Map<number, any>} */ (read(text, limits));
-    const readWriter = (text, limits, bodyOnly = false) => read(text, limits, true, bodyOnly);
+    const limitsOf = limits => limits ? {...LIMITS, ...limits} : LIMITS;
+    const readImport = (text, limits) => /** @type {Map<number, any>} */ (read(text, limitsOf(limits)));
+    const readWriter = (text, limits, bodyOnly = false) => read(text, limitsOf(limits), true, bodyOnly);
     // What a file shows: the shape of every product no assembly uses, as [{product, rep}].
     // args(entity, type) and ref(value) read either form of entity.
     function topShapes(E, args, ref) {
@@ -292,8 +294,8 @@ globalThis.WaffleSTEPImport = (triangulation => {
     function tessellate(text, opts = {}) {
       const L = {...LIMITS, ...(opts.limits || {})}, t0 = Date.now(), notes = [], tol = opts.tolerance > 0 ? opts.tolerance : 0.02;
       const E = readImport(text, L);
-      const stats = {entities: E.size, solids: 0, faces: 0, planar: 0, cylindrical: 0, spherical: 0, faceted: 0, approximated: 0, skipped: 0, triangles: 0, ms: 0};
-      const get = r => r && r.r != null ? E.get(r.r) : null;
+      const stats = {entities: E.size, solids: 0, faces: 0, planar: 0, cylindrical: 0, spherical: 0, faceted: 0, approximated: 0, flat: 0, chords: 0, skipped: 0, triangles: 0, ms: 0};
+      const get = r => r && r.r != null ? E.get(r.r) : null, list = v => Array.isArray(v) ? v : [];
       // A small file can place a shape in a shape many times over, level upon level: count the work, in boundary
       // points read. Placing a shape costs about as much as 20 of them, and a region that cannot be triangulated 8 for each
       // of its points, as no triangle counts it. The largest real model needs under 400000.
@@ -322,14 +324,14 @@ globalThis.WaffleSTEPImport = (triangulation => {
       for (const e of E.values()) { const n = unitScale(e); if (n != null) { defaultScale = n; break; } }
       // The angle unit of the file; NaN when it has several, and an angle is then not used.
       let angleScale = null;
-      for (const e of E.values()) for (const r of args(e, "GLOBAL_UNIT_ASSIGNED_CONTEXT")?.[0] || []) { const n = unitScale(get(r), "PLANE_ANGLE"); if (n != null) angleScale = angleScale == null || Math.abs(angleScale - n) < 1e-6 ? n : NaN; }
+      for (const e of E.values()) for (const r of list(args(e, "GLOBAL_UNIT_ASSIGNED_CONTEXT")?.[0])) { const n = unitScale(get(r), "PLANE_ANGLE"); if (n != null) angleScale = angleScale == null || Math.abs(angleScale - n) < 1e-6 ? n : NaN; }
       scale = defaultScale;
       const scales = new Map();
       function repScale(rep) {
         const ctx = rep?.a?.[2]?.r;
         if (ctx == null) return defaultScale;
         if (!scales.has(ctx)) {
-          const units = args(E.get(ctx), "GLOBAL_UNIT_ASSIGNED_CONTEXT")?.[0] || [];
+          const units = list(args(E.get(ctx), "GLOBAL_UNIT_ASSIGNED_CONTEXT")?.[0]);
           scales.set(ctx, units.map(r => unitScale(get(r))).find(n => n != null) ?? defaultScale);
         }
         return scales.get(ctx);
@@ -352,8 +354,8 @@ globalThis.WaffleSTEPImport = (triangulation => {
         const a = args(get(r), "AXIS2_PLACEMENT_3D");
         if (!a) return {o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1]};
         const o = pointIn(a[1], factor) || [0, 0, 0], z = direction(a[2], [0, 0, 1]);
-        let x = direction(a[3], Math.abs(z[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]);
-        x = norm(sub(x, [z[0] * dot(x, z), z[1] * dot(x, z), z[2] * dot(x, z)]));
+        const proj = v => { const d = dot(v, z), p = sub(v, [z[0] * d, z[1] * d, z[2] * d]); return Math.hypot(p[0], p[1], p[2]) > 1e-12 ? norm(p) : null; };
+        const ref = direction(a[3], null), x = (ref && proj(ref)) || proj(Math.abs(z[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]);
         return {o, x, y: cross(z, x), z};
       }
       const matOf = f => [f.x[0], f.y[0], f.z[0], f.o[0], f.x[1], f.y[1], f.z[1], f.o[1], f.x[2], f.y[2], f.z[2], f.o[2]];
@@ -386,7 +388,8 @@ globalThis.WaffleSTEPImport = (triangulation => {
       // Representation tree from the root (the shape of the top product), with transforms.
       // Placements other than axis placements (a Cartesian transformation operator can scale or mirror) and
       // representation items that are not B-rep solids or shells are counted for the notes, never dropped silently.
-      const repTf = new Map(), children = new Map(), productReps = new Map(), parentFor = new Map(), unread = new Map(), straight = new Map();
+      const repTf = new Map(), children = new Map(), productReps = new Map(), parentFor = new Map(), unread = new Map(), straight = new Map(), flats = new Map();
+      const typeOf = e => !e ? "missing reference" : e.t || Object.keys(e.parts).join(" "), count = (map, e) => map.set(typeOf(e), (map.get(typeOf(e)) || 0) + 1);
       let untransformed = 0;
       for (const e of E.values()) {
         const shape = args(e, "SHAPE_DEFINITION_REPRESENTATION");
@@ -432,60 +435,73 @@ globalThis.WaffleSTEPImport = (triangulation => {
       const idOf = r => r?.r;
       let roots = topShapes(E, args, idOf).map(t => t.rep);
       if (!roots.length) roots = ownShapes(E, args, idOf, [...E.keys()].filter(id => isRep(E.get(id)) && !childSet.has(id)));
-      const queue = roots.map(r => ({id: r, M: I4, d: 0, colour: colourOf.get(r)})), seen = new Set();
+      const written = ours(), boards = new Set(), queue = roots.map(r => ({id: r, M: I4, d: 0, colour: colourOf.get(r)})), seen = new Set();
+      if (written) for (const [def, rep] of productReps) if (productOf(def)?.[2]?.s === "Printed circuit board") boards.add(rep);
       for (let q = 0; q < queue.length; q++) {
-        const {id, M, d, colour} = queue[q];
+        const {id, M, d, colour, board} = queue[q];
         if (d > L.refDepth) { notes.push("The model's assembly tree is deeper than " + L.refDepth + " levels; deeper parts were skipped."); continue; }
         const key = id + "|" + M.map(v => v.toFixed(6)).join(",");
         if (seen.has(key)) continue; seen.add(key);
         if (seen.size > 20000) throw new Limit("The STEP model places more than 20000 representations.");
         if (!repTf.has(id)) repTf.set(id, []);
-        repTf.get(id).push([M, colour]);
-        for (const c of children.get(id) || []) if (visit(PLACING)) queue.push({id: c.child, M: mul(M, c.M), d: d + 1, colour: colourOf.get(c.child) || colour});
+        repTf.get(id).push([M, colour, board]);
+        for (const c of children.get(id) || []) if (visit(PLACING)) queue.push({id: c.child, M: mul(M, c.M), d: d + 1, colour: colourOf.get(c.child) || colour, board: board || !d && boards.has(c.child)});
       }
 
       // ---------------------------------------------------------- curves
       // Points of an edge from its start vertex to its end vertex.
-      function curvePoints(cr, a, b, same, depth = 0) {
-        const c = get(cr), chord = () => { const type = !c ? "missing curve" : c.t || Object.keys(c.parts).join(" "); straight.set(type, (straight.get(type) || 0) + 1); return [a, b]; };
+      function curvePoints(cr, a, b, same, depth = 0, edgeTol = tol) {
+        const c = get(cr), chord = () => { count(straight, c); return [a, b]; };
         if (!c || depth > 4) return chord();
         let x;
         if ((x = args(c, "LINE"))) return [a, b];
-        if ((x = args(c, "SURFACE_CURVE") || args(c, "SEAM_CURVE") || args(c, "INTERSECTION_CURVE"))) return curvePoints(x[1], a, b, same, depth + 1);
-        if ((x = args(c, "TRIMMED_CURVE"))) return curvePoints(x[1], a, b, x[4]?.e === "F" ? !same : same, depth + 1);
-        if ((x = args(c, "CIRCLE")) || (x = args(c, "ELLIPSE"))) {
-          const f = frame(x[1]), r1 = (+x[2] || 0) * scale, r2 = args(c, "ELLIPSE") ? (+x[3] || 0) * scale : r1;
-          if (!(r1 > 0) || !(r2 > 0)) return chord();
-          const ang = p => { const d = sub(p, f.o); return Math.atan2(dot(d, f.y) / r2, dot(d, f.x) / r1); };
-          let t0 = ang(a), t1 = ang(b), d = t1 - t0;
-          const closed = Math.hypot(...sub(a, b)) < 1e-9;
-          if (same) { while (d <= 1e-12) d += TAU; if (closed) d = TAU; } else { while (d >= -1e-12) d -= TAU; if (closed) d = -TAU; }
-          const r = Math.max(r1, r2), step = r > tol ? 2 * Math.acos(Math.max(-1, 1 - tol / r)) : Math.PI / 4;
-          const k = Math.min(L.curvePoints, Math.max(2, Math.ceil(Math.abs(d) / Math.min(step, Math.PI / 8))));
-          const out = [a];
-          for (let i = 1; i < k; i++) { const t = t0 + d * i / k; out.push(add(add(f.o, f.x, r1 * Math.cos(t)), f.y, r2 * Math.sin(t))); }
+        if ((x = basisCurve(c))) return curvePoints(x[1], a, b, args(c, "TRIMMED_CURVE") && x[4]?.e === "F" ? !same : same, depth + 1, edgeTol);
+        const k = conicOf(c, edgeTol);
+        if (k) {
+          let t0 = k.of(a), d = k.of(b) - t0;
+          const closed = k.turn && Math.hypot(...sub(a, b)) < 1e-9;
+          // A conic that does not close has one way from a to b.
+          if (k.turn && same) { while (d <= 1e-12) d += TAU; if (closed) d = TAU; } else if (k.turn) { while (d >= -1e-12) d -= TAU; if (closed) d = -TAU; }
+          const n = Math.min(L.curvePoints, Math.max(2, Math.ceil(Math.abs(d) / k.step(t0, t0 + d)))), out = [a];
+          for (let i = 1; i < n; i++) out.push(k.at(t0 + d * i / n));
           out.push(b); return out;
         }
         if ((x = args(c, "POLYLINE"))) return slice((x[1] || []).map(point).filter(Boolean), a, b, same);
+        const S = splineCurve(c, edgeTol);
+        return S ? slice(Array.from({length: S.n + 1}, (_, i) => S.at(i / S.n)), a, b, same) : chord();
+      }
+      // The arguments of a curve that stands for another, its second, or null.
+      const basisCurve = c => args(c, "SURFACE_CURVE") || args(c, "SEAM_CURVE") || args(c, "INTERSECTION_CURVE") || args(c, "TRIMMED_CURVE");
+      function conicOf(c, edgeTol = tol) {
+        const type = ["CIRCLE", "ELLIPSE", "HYPERBOLA", "PARABOLA"].find(t => isA(c, t)), x = type && args(c, type), r1 = (+x?.[2] || 0) * scale, r2 = type === "ELLIPSE" || type === "HYPERBOLA" ? (+x[3] || 0) * scale : r1;
+        return r1 > 0 && r2 > 0 ? conic(type, frame(x[1]), r1, r2, edgeTol) : null;
+      }
+      // A B-spline curve as at(t), t from 0 to 1, and n, as many steps as the tolerance needs; null when it cannot be read.
+      function splineCurve(c, edgeTol = tol) {
         const bs = args(c, "B_SPLINE_CURVE_WITH_KNOTS"), bc = args(c, "B_SPLINE_CURVE");
-        if (bs) {
-          // Simple entity: (name, degree, points, form, closed, self, mults, knots, spec); complex: B_SPLINE_CURVE + WITH_KNOTS (+ RATIONAL).
-          const deg = bc ? +bc[0] : +bs[1], ctrl = (bc ? bc[1] : bs[2]) || [], mults = bc ? bs[0] : bs[6], knots0 = bc ? bs[1] : bs[7];
-          const w = args(c, "RATIONAL_B_SPLINE_CURVE")?.[0];
-          const U = deg >= 1 && deg <= 25 && ctrl.length <= 4096 && Array.isArray(mults) && Array.isArray(knots0) ? knotVector(knots0, mults, ctrl.length + deg + 1) : null, C = U && controls(ctrl, w);
-          if (!C) return chord();
-          // As many points as the tolerance needs, two at least to each span; a coil has many spans.
-          const spans = ctrl.length - deg, N = Math.min(8 * L.curvePoints, Math.max(8, 2 * spans, Math.min(spans * Math.max(6, 2 * deg), steps(U, deg, C, ctrl.length, 4, 1, 0, tol / 4)))), B = new Float64Array(deg + 1), out = [];
-          visit((N * (deg + 1)) >> 4);
-          for (let i = 0; i <= N; i++) {
-            const o = 4 * (basis(deg, U, along(U, deg, i / N), B) - deg);
-            let x = 0, y = 0, z = 0, h = 0;
-            for (let a = 0; a <= deg; a++) { x += B[a] * C[o + 4 * a]; y += B[a] * C[o + 4 * a + 1]; z += B[a] * C[o + 4 * a + 2]; h += B[a] * C[o + 4 * a + 3]; }
-            out.push([x / (h ||= 1), y / h, z / h]);
-          }
-          return slice(out, a, b, same);
-        }
-        return chord();
+        if (!bs) return null;
+        // Simple entity: (name, degree, points, form, closed, self, mults, knots, spec); complex: B_SPLINE_CURVE + WITH_KNOTS (+ RATIONAL).
+        const deg = bc ? +bc[0] : +bs[1], ctrl = (bc ? bc[1] : bs[2]) || [], mults = bc ? bs[0] : bs[6], knots0 = bc ? bs[1] : bs[7];
+        const w = args(c, "RATIONAL_B_SPLINE_CURVE")?.[0];
+        const U = deg >= 1 && deg <= 25 && ctrl.length <= 4096 && Array.isArray(mults) && Array.isArray(knots0) ? knotVector(knots0, mults, ctrl.length + deg + 1) : null, C = U && controls(ctrl, w);
+        if (!C) return null;
+        // Two steps at least to each stretch between knots; a coil has many.
+        const spans = ctrl.length - deg, n = Math.min(8 * L.curvePoints, Math.max(8, 2 * (new Set(U).size - 1), Math.min(spans * Math.max(6, 2 * deg), steps(U, deg, C, ctrl.length, 4, 1, 0, edgeTol / 4)))), B = new Float64Array(deg + 1);
+        visit((n * (deg + 1)) >> 4);
+        return {n, at: t => {
+          const o = 4 * (basis(deg, U, along(U, deg, t), B) - deg);
+          let x = 0, y = 0, z = 0, h = 0;
+          for (let a = 0; a <= deg; a++) { x += B[a] * C[o + 4 * a]; y += B[a] * C[o + 4 * a + 1]; z += B[a] * C[o + 4 * a + 2]; h += B[a] * C[o + 4 * a + 3]; }
+          return [x / (h ||= 1), y / h, z / h];
+        }};
+      }
+      // The whole curve that a swept surface is made from, for swept(); null when it is not read.
+      function profile(ref, depth = 0) {
+        const c = get(ref), over = c && depth < 5 && basisCurve(c), x = args(c, "LINE");
+        if (over) return profile(over[1], depth + 1);
+        if (x) { const p = point(x[1]), d = direction(args(get(x[2]), "VECTOR")?.[1]); return p && d ? {at: t => add(p, d, t), lo: -Infinity, hi: Infinity, turn: 0, n: 2} : null; }
+        const S = conicOf(c) ? null : splineCurve(c);
+        return S ? {...S, lo: 0, hi: 1, turn: Math.hypot(...sub(S.at(0), S.at(1))) < 1e-6 ? 1 : 0} : conicOf(c);
       }
       // Control points as [x w, y w, z w, w] each, or null when one is missing.
       function controls(refs, weights) {
@@ -497,45 +513,6 @@ globalThis.WaffleSTEPImport = (triangulation => {
           C[4 * i] = p[0] * w; C[4 * i + 1] = p[1] * w; C[4 * i + 2] = p[2] * w; C[4 * i + 3] = w;
         }
         return C;
-      }
-      // The knots written out, or null when they are not as many as the points and the degree need.
-      function knotVector(knots, mults, length) {
-        const U = [];
-        for (let i = 0; i < knots.length; i++) for (let m = +mults[i] || 0; m > 0; m--) { if (U.length === length) return null; U.push(+knots[i]); }
-        return U.length === length ? U : null;
-      }
-      const along = (X, d, t) => X[d] + (X[X.length - d - 1] - X[d]) * t;
-      // The span of the knots X that holds t, and the d + 1 basis functions that are not zero there, into B
-      // (Piegl and Tiller, The NURBS Book, A2.1 and A2.2).
-      function basis(d, X, t, B) {
-        let k = d, hi = X.length - d - 2;
-        while (k < hi) { const m = (k + hi + 1) >> 1; if (X[m] <= t) k = m; else hi = m - 1; }
-        B[0] = 1;
-        for (let j = 1; j <= d; j++) {
-          let saved = 0;
-          for (let r = 0; r < j; r++) {
-            const right = X[k + r + 1] - t, left = t - X[k + 1 - j + r], den = right + left, part = den > 1e-15 ? B[r] / den : 0;
-            B[r] = saved + right * part; saved = left * part;
-          }
-          B[j] = saved;
-        }
-        return k;
-      }
-      // The equal steps that keep the chords of a spline within off of it, from its largest second derivative. n control
-      // points, stride apart in C, on each of a number of lines, skip apart.
-      function steps(X, d, C, n, stride, lines, skip, off) {
-        let most = 0;
-        for (let i = 0; i + 2 < n && d > 1; i++) {
-          const e0 = X[i + d + 1] - X[i + 2], e1 = X[i + d + 1] - X[i + 1], e2 = X[i + d + 2] - X[i + 2];
-          if (!(e0 > 0 && e1 > 0 && e2 > 0)) continue;
-          for (let l = 0; l < lines; l++) {
-            const a = l * skip + i * stride, b = a + stride, c = b + stride;
-            let sum = 0;
-            for (let k = 0; k < 3; k++) { const p = C[a + k] / C[a + 3], q = C[b + k] / C[b + 3], r = C[c + k] / C[c + 3], v = ((r - q) / e2 - (q - p) / e1) / e0; sum += v * v; }
-            if (sum > most) most = sum;
-          }
-        }
-        return Math.ceil((X[X.length - d - 1] - X[d]) * Math.sqrt(d * (d - 1) * Math.sqrt(most) / (8 * off))) || 1;
       }
       // The run of sampled points between the vertices nearest a and b.
       function slice(S, a, b, same) {
@@ -552,7 +529,11 @@ globalThis.WaffleSTEPImport = (triangulation => {
       // ---------------------------------------------------------- loops
       // The points of an edge from its first vertex to its second, made once for the faces that share it.
       const edgesByScale = new Map();
-      function edgePoints(id) {
+      function edgePoints(id, edgeTol = tol) {
+        if (edgeTol !== tol) {
+          const ec = args(E.get(id), "EDGE_CURVE"), [v1, v2] = ec ? [ec[1], ec[2]].map(v => point(args(get(v), "VERTEX_POINT")?.[1])) : [];
+          return v1 && v2 ? curvePoints(ec[3], v1, v2, ec[4]?.e !== "F", 0, edgeTol) : null;
+        }
         if (!edgesByScale.has(scale)) edgesByScale.set(scale, new Map());
         const made = edgesByScale.get(scale);
         if (!made.has(id)) {
@@ -562,7 +543,7 @@ globalThis.WaffleSTEPImport = (triangulation => {
         return made.get(id);
       }
       // A face bound -> 3D points (closed ring, last point not repeated).
-      function loopPoints(br) {
+      function loopPoints(br, edgeTol = tol) {
         const fb = get(br), ba = args(fb, "FACE_OUTER_BOUND") || args(fb, "FACE_BOUND");
         if (!ba) return null;
         const lp = get(ba[1]), flip = ba[2]?.e === "F", out = [];
@@ -573,9 +554,9 @@ globalThis.WaffleSTEPImport = (triangulation => {
           for (const oe of la[1] || []) {
             const o = args(get(oe), "ORIENTED_EDGE");
             if (!o) continue;
-            const seg = edgePoints(o[3].r);
+            const seg = edgePoints(o[3].r, edgeTol);
             if (!seg) continue;
-            if (opts.faceResult && !isA(get(args(get(o[3]), "EDGE_CURVE")[3]), "LINE")) curved = true;
+            if (!isA(get(args(get(o[3]), "EDGE_CURVE")?.[3]), "LINE")) curved = true;
             // An edge that the file runs the wrong way round, with its end where the last one stopped, is turned.
             let back = o[4]?.e === "F";
             const from = seg[back ? seg.length - 1 : 0], to = seg[back ? 0 : seg.length - 1];
@@ -584,7 +565,10 @@ globalThis.WaffleSTEPImport = (triangulation => {
             if (back) for (let k = seg.length - 1; k > 0; k--) out.push(seg[k]);
             else for (let k = 0; k < seg.length - 1; k++) out.push(seg[k]);
             visit(seg.length);
-            if (out.length > L.loopPoints) throw new Limit("A face of the STEP model has more than " + L.loopPoints + " boundary points.");
+            if (out.length > L.loopPoints) {
+              if (edgeTol < tol) return {pts: [], outer: false, curved, overflow: true};
+              throw new Limit("A face of the STEP model has more than " + L.loopPoints + " boundary points.");
+            }
           }
         } else return null;
         const clean = out.filter((p, k) => Math.hypot(...sub(p, out[(k + 1) % out.length])) > 1e-9);
@@ -605,10 +589,12 @@ globalThis.WaffleSTEPImport = (triangulation => {
       };
       // ---------------------------------------------------------- faces
       const groups = new Map();
-      const groupFor = c => { const k = c.map(v => v.toFixed(3)).join(","); let g = groups.get(k); if (!g) groups.set(k, g = {color: c, P: [], N: [], I: []}); return g; };
+      let onBoard = false;
+      const groupFor = c => { const k = c.map(v => v.toFixed(3)).join(",") + (onBoard ? ",board" : ""); let g = groups.get(k); if (!g) groups.set(k, g = {color: c, P: [], N: [], I: [], ...(onBoard && {board: true})}); return g; };
       const DEFAULT = [0.62, 0.62, 0.64];
       // Emit triangles: P3 world points, N3 normals (per vertex), T index triples into them.
       function emit(g, P3, N3, T) {
+        for (const p of P3) if (!p.every(v => Math.abs(v) <= L.extent)) throw Error("A face lies too far away to be drawn.");
         const b = g.P.length / 3;
         for (let k = 0; k < P3.length; k++) { g.P.push(P3[k][0], P3[k][1], P3[k][2]); g.N.push(N3[k][0], N3[k][1], N3[k][2]); }
         for (const t of T) g.I.push(b + t);
@@ -704,14 +690,26 @@ globalThis.WaffleSTEPImport = (triangulation => {
           });
         } else rings = winders.length === 2 ? unroll(un, winders, turn[0]) : null;
         if (!rings) return null;
+        const grid = rings.length === 1 && off === tol && rows(rings[0], at, off);
+        if (grid) {
+          visit(grid.reduce((sum, row) => sum + row.length, 0) >> 2);
+          const T = [], made = grid.map(row => row.map(q => [q[0], vert(q)]));
+          for (let i = 1; i < made.length; i++) zip(made[i - 1], made[i], T);
+          return halve(T, XY, vert, at, off, false);
+        }
         // The sweep keeps its triangles narrow the way it runs: the way round, or up a surface that is longer and bends that way.
         const [x0, y0, x1, y1] = rings[0].reduce((b, q) => [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[0]), Math.max(b[3], q[1])], [Infinity, Infinity, -Infinity, -Infinity]);
-        const x = (x0 + x1) / 2, up = y1 - y0 > x1 - x0 && Math.hypot(...sub(scaled(add(at(x, y0), at(x, y1), 1), 0.5), at(x, (y0 + y1) / 2))) > tol;
+        const x = (x0 + x1) / 2, dy = y1 - y0, dx = x1 - x0, pa = at(x, y0), pb = at(x, y1);
+        const up = dy > dx && (
+          Math.hypot(...sub(scaled(add(pa, pb, 1), 0.5), at(x, (y0 + y1) / 2))) > tol ||
+          dy - Math.hypot(...sub(pb, pa)) > tol ||
+          Math.hypot(...sub(add(pa, sub(pb, pa), 1 / 3), at(x, y0 + dy / 3))) > tol
+        );
         const ids = [], coords = rings.map(ring => ring.flatMap(q => { ids.push(vert(q)); return up ? [q[0], q[1]] : [-q[1], q[0]]; }));
         let T;
         try { T = Array.from(triangulate(coords, true), i => ids[i]); } catch (e) { if (!(e instanceof TriangulationError)) throw e; visit(FAILED * ids.length); return null; }
-        // Well shaped triangles where the tolerance is fine, and on a long thin tube, where askew ones fold over.
-        return halve(T, XY, vert, at, off, off < tol || turn[0] && y1 - y0 > 8 * turn[0]);
+        // Well shaped triangles where the tolerance is fine, and on a long thin tube or curved strip, where askew ones fold over.
+        return halve(T, XY, vert, at, off, off < tol || turn[0] && dy > 8 * turn[0] || up && dy > 8 * dx);
       }
       // The region between two loops that go round, less the others, cut along a line of one x: rings that no longer go
       // round, [x, y, point] each. The line runs between the points, where it is furthest from any, and may cross loops.
@@ -898,14 +896,26 @@ globalThis.WaffleSTEPImport = (triangulation => {
         if ((s = args(surf, "CONICAL_SURFACE"))) {
           // The slope from the boundary, which needs no unit of angle, unless all of that is where the radius is given.
           const F = frame(s[1]), r = (+s[2] || 0) * scale, height = p => dot(sub(p, F.o), F.z);
-          let far = loops[0][0];
-          for (const l of loops) for (const p of l) if (Math.abs(height(p)) > Math.abs(height(far))) far = p;
+          let far = loops[0][0], maxR = r;
+          for (const l of loops) for (const p of l) {
+            if (Math.abs(height(p)) > Math.abs(height(far))) far = p;
+            const rad = Math.hypot(...around(F, p));
+            if (rad > maxR) maxR = rad;
+          }
           const slope = Math.abs(height(far)) > 1e-6 ? (Math.hypot(...around(F, far)) - r) / height(far) : Math.tan((+s[3] || 0) * (angleScale ?? 1));
-          if (!Number.isFinite(slope) || Math.abs(slope) < 1e-6) return null;
-          const wide = Math.hypot(...around(F, far)) || r, long = Math.hypot(1, slope), tip = -r / slope * long;
+          if (!Number.isFinite(slope) || Math.abs(slope) < 1e-6 || !(maxR > 1e-9)) return null;
+          const wide = maxR, long = Math.hypot(1, slope), tip = -r / slope * long;
           const out = x => add(scaled(F.x, Math.cos(x / wide)), F.y, Math.sin(x / wide));
           return {normal: (p, x) => norm(add(x == null ? norm(around(F, p)) : out(x), F.z, -slope)), tips: slope > 0 ? [tip, Infinity] : [-Infinity, tip], turn: [TAU * wide, 0], at: (x, y) => add(add(F.o, F.z, y / long), out(x), r + slope * y / long),
             map: p => { const d = sub(p, F.o); return [wide * Math.atan2(dot(d, F.y), dot(d, F.x)), dot(d, F.z) * long]; }};
+        }
+        // A torus whose tube reaches its axis is a circle turned about it, up to there.
+        const turned = args(surf, "SURFACE_OF_REVOLUTION"), moved = args(surf, "SURFACE_OF_LINEAR_EXTRUSION"), torus = args(surf, "TOROIDAL_SURFACE") || args(surf, "DEGENERATE_TOROIDAL_SURFACE");
+        if (turned || moved || torus) {
+          const F = torus && frame(torus[1]), axis = turned && args(get(turned[2]), "AXIS1_PLACEMENT"), r = torus && torus[3] * scale;
+          const z = F ? F.z : direction(axis ? axis[2] : args(get(moved?.[2]), "VECTOR")?.[1], axis ? [0, 0, 1] : null), o = F ? F.o : axis ? point(axis[1]) : null;
+          const curve = F ? r > 0 ? conic("CIRCLE", {o: add(F.o, F.x, torus[2] * scale), x: F.x, y: F.z}, r, r, tol) : null : profile((turned || moved)[1]);
+          return curve && z && (moved || o) ? swept(curve, z, o, loops.flat(), tol, visit) : null;
         }
         const B = splineSurface(ref);
         if (!B) return null;
@@ -1113,7 +1123,7 @@ globalThis.WaffleSTEPImport = (triangulation => {
           const {out, nu, nv} = S.whole(), T = [];
           for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) { const p = i * (nv + 1) + j, q = p + nv + 1; if (same) T.push(p, q, q + 1, p, q + 1, p + 1); else T.push(p, q + 1, q, p, p + 1, q + 1); }
           emit(g, out.map(q => xp(M, q.p)), out.map(q => norm(xd(M, same ? q.n : q.n.map(v => -v)))), T);
-          stats.approximated++; opts.faceResult?.(fr.r, "approximated"); return;
+          stats.approximated++; opts.faceResult?.(fr.r, "curved"); return;
         }
         const record = (drawn, kind, label = kind) => {
           stats[drawn ? kind : "skipped"]++;
@@ -1121,7 +1131,21 @@ globalThis.WaffleSTEPImport = (triangulation => {
         };
         if ((s = args(surf, "PLANE"))) {
           const F = frame(s[1]), z = same ? F.z : [-F.z[0], -F.z[1], -F.z[2]], x = F.x, y = cross(z, x);
-          record(planar(loops, F.o, x, y, z, M, g), "planar", curved ? "curved boundary" : "planar"); return;
+          let ok = planar(loops, F.o, x, y, z, M, g);
+          if (!ok && curved) {
+            for (const div of [4, 16, 64]) {
+              const subTol = tol / div, fine = [];
+              let clipped = false;
+              for (const b of bounds) {
+                const l = loopPoints(b, subTol);
+                if (l?.overflow) { clipped = true; break; }
+                if (l && l.pts.length >= 3) fine.push(l.pts);
+              }
+              if (clipped || !fine.length) break;
+              if ((ok = planar(fine, F.o, x, y, z, M, g))) break;
+            }
+          }
+          record(ok, "planar", curved ? "curved boundary" : "planar"); return;
         }
         if ((s = args(surf, "CYLINDRICAL_SURFACE"))) {
           const F = frame(s[1]), r = (+s[2] || 0) * scale;
@@ -1131,7 +1155,9 @@ globalThis.WaffleSTEPImport = (triangulation => {
         const n = norm(newell(loops[0])), x = norm(Math.abs(n[0]) < 0.9 ? cross(n, [1, 0, 0]) : cross(n, [0, 1, 0]));
         const flat = touching => planar(loops, loops[0][0], x, cross(n, x), n, M, g, S?.top && (() => reaching(S, loops, same, M)), touching), bent = () => !!S?.map && drape(S, loops, same, M, g);
         // A bound that comes back to its points has a seam: it goes round the surface, which no plane shows.
-        record(S?.map && !S.normal && loops.every(l => new Set(l).size === l.length) && flat(false) || bent() || flat(true), plain ? "faceted" : "approximated");
+        const patch = S?.map && !S.normal && loops.every(l => new Set(l).size === l.length) && flat(false), followed = !patch && bent(), drawn = patch || followed || flat(true);
+        if (drawn && !patch && !followed && !plain) count(flats, surf);
+        record(drawn, plain ? "faceted" : "approximated", followed ? "curved" : undefined);
       }
       function cylinder(loops, F, r, same, M, g) {
         // Unwrapped (u = r*theta, v = height) per loop; a loop that winds once is a full circle.
@@ -1170,10 +1196,11 @@ globalThis.WaffleSTEPImport = (triangulation => {
       }
       // step-export.js names itself in the header. Other tools write their own, but keep the names: the board of the assembly
       // "X" is the product "X PCB", placed as "PCB".
+      function productOf(def) { return args(get(get(args(E.get(def), "PRODUCT_DEFINITION")?.[2])?.a?.[2]), "PRODUCT"); }
       function ours() {
         if (/^[^#]*'Waffle STEP export /.test(text)) return true;
         if (!text.includes(" PCB'")) return false;
-        const nameOf = d => { const f = get(args(get(d), "PRODUCT_DEFINITION")?.[2]); return args(get(f?.a?.[2]), "PRODUCT")?.[1]?.s; };
+        const nameOf = d => productOf(d?.r)?.[1]?.s;
         for (const e of E.values()) { const a = args(e, "NEXT_ASSEMBLY_USAGE_OCCURRENCE"); if (a?.[1]?.s === "PCB" && nameOf(a[4]) === nameOf(a[3]) + " PCB") return true; }
         return false;
       }
@@ -1181,7 +1208,7 @@ globalThis.WaffleSTEPImport = (triangulation => {
         const sh = get((args(get(sr), "ORIENTED_CLOSED_SHELL") || args(get(sr), "ORIENTED_OPEN_SHELL"))?.[2] || sr), a = args(sh, "CLOSED_SHELL") || args(sh, "OPEN_SHELL");
         if (!a) return;
         const c = colourOf.get(sr.r) || colour;
-        for (const fr of a[1] || []) {
+        for (const fr of list(a[1])) {
           try { face(fr, M, c); }
           catch (e) {
             // A face that cannot be drawn costs that face, not the model; a limit ends the reading.
@@ -1214,8 +1241,8 @@ globalThis.WaffleSTEPImport = (triangulation => {
         const c = colourOf.get(ir.r) || outer;
         let a;
         if ((a = args(e, "MANIFOLD_SOLID_BREP")) || (a = args(e, "FACETED_BREP"))) { stats.solids++; shellFaces(a[1], M, c); return; }
-        if ((a = args(e, "BREP_WITH_VOIDS"))) { stats.solids++; shellFaces(a[1], M, c); for (const v of a[2] || []) voidFaces(v, M, c); return; }
-        if ((a = args(e, "SHELL_BASED_SURFACE_MODEL"))) { stats.solids++; for (const s of a[1] || []) shellFaces(s, M, c); return; }
+        if ((a = args(e, "BREP_WITH_VOIDS"))) { stats.solids++; shellFaces(a[1], M, c); for (const v of list(a[2])) voidFaces(v, M, c); return; }
+        if ((a = args(e, "SHELL_BASED_SURFACE_MODEL"))) { stats.solids++; for (const s of list(a[1])) shellFaces(s, M, c); return; }
         if ((a = args(e, "MAPPED_ITEM"))) {
           visit(PLACING);
           const map = args(get(a[1]), "REPRESENTATION_MAP");
@@ -1224,18 +1251,17 @@ globalThis.WaffleSTEPImport = (triangulation => {
           const rep = get(map[1]), saved = scale, childScale = repScale(rep);
           const T = mul(M, mul(matOf(frame(a[2])), inv(matOf(frame(map[0], childScale)))));
           scale = childScale;
-          for (const r of (rep?.a || [])[1] || []) item(r, T, colourOf.get(map[1].r) || c, depth + 1);
+          for (const r of list(rep?.a?.[1])) item(r, T, colourOf.get(map[1].r) || c, depth + 1);
           scale = saved;
           return;
         }
-        const type = e.t || Object.keys(e.parts).join(" ");
-        if (/BREP|SOLID|SHELL|SURFACE_MODEL|FACE_SET|CURVE_SET|TESSELLATED/.test(type)) unread.set(type, (unread.get(type) || 0) + 1);
+        if (/BREP|SOLID|SHELL|SURFACE_MODEL|FACE_SET|CURVE_SET|TESSELLATED/.test(typeOf(e))) count(unread, e);
       }
       for (const [id, list] of repTf) {
         const e = E.get(id), a = e?.t ? e.a : null;
         if (!a || !Array.isArray(a[1])) continue;
         scale = repScale(e);
-        for (const [M, colour] of list) for (const r of a[1]) item(r, M, colour);
+        for (const [M, colour, board] of list) { onBoard = !!board; for (const r of a[1]) item(r, M, colour); }
       }
       // Nothing under the root (an unusual assembly layout): draw every representation in place.
       if (!groups.size) for (const [, e] of E) if (e.t && /REPRESENTATION$/.test(e.t) && Array.isArray(e.a?.[1])) { scale = repScale(e); for (const r of e.a[1]) item(r, I4); }
@@ -1245,32 +1271,58 @@ globalThis.WaffleSTEPImport = (triangulation => {
         const P = new Float32Array(g.P);
         // The box is that of the triangles: a boundary can have points that none of them uses.
         for (const v of g.I) for (let k = 0; k < 3; k++) { const x = P[3 * v + k]; if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; }
-        parts.push({color: g.color, positions: P, normals: new Float32Array(g.N), indices: new Uint32Array(g.I)});
+        parts.push({color: g.color, positions: P, normals: new Float32Array(g.N), indices: new Uint32Array(g.I), ...(g.board && {board: true})});
       }
-      if (stats.approximated) notes.push(stats.approximated + " of " + stats.faces + (stats.faces === 1 ? " face " : " faces ") + (stats.approximated === 1 ? "uses a surface other than a plane or cylinder and is drawn approximately, from its boundary." : "use surfaces other than planes and cylinders and are drawn approximately, from their boundary."));
+      if (stats.approximated) notes.push(stats.approximated + " of " + stats.faces + (stats.faces === 1 ? " face " : " faces ") + (stats.approximated === 1 ? "uses a surface other than a plane or cylinder and is drawn approximately." : "use surfaces other than planes and cylinders and are drawn approximately."));
+      const total = map => [...map.values()].reduce((sum, n) => sum + n, 0), each = map => [...map].map(([type, n]) => n + " " + type).join(", ");
+      stats.flat = total(flats); stats.chords = total(straight);
+      if (flats.size) notes.push(each(flats) + " could not be followed; the faces on them are drawn flat, from their boundary.");
       if (stats.skipped) notes.push(stats.skipped + (stats.skipped === 1 ? " face could not be read or drawn and was skipped." : " faces could not be read or drawn and were skipped."));
-      if (straight.size) notes.push([...straight].map(([type, n]) => n + " " + type).join(", ") + " could not be read; the edges on them are drawn straight.");
-      if (unread.size) notes.push([...unread].map(([type, n]) => n + " " + type).join(", ") + " representation item" + (unread.size > 1 || [...unread.values()][0] > 1 ? "s were" : " was") + " not drawn: only B-rep solids and shells are.");
+      if (straight.size) notes.push(each(straight) + " could not be read; the edges on them are drawn straight.");
+      if (unread.size) notes.push(each(unread) + " representation item" + (total(unread) > 1 ? "s were" : " was") + " not drawn: only B-rep solids and shells are.");
       if (untransformed) notes.push(untransformed + " placement" + (untransformed > 1 ? "s use" : " uses") + " a transformation other than an axis placement and " + (untransformed > 1 ? "were" : "was") + " drawn without it.");
       if (!parts.length) notes.push("No faces could be tessellated; the model's bounding box is shown instead.");
       stats.ms = Date.now() - t0;
-      return {parts, bbox: parts.length ? [...lo, ...hi] : null, stats, notes, scale, ours: ours()};
+      return {parts, bbox: parts.length ? [...lo, ...hi] : null, stats, notes, scale, ours: written};
     }
     return {LIMITS, tessellate, read: readImport, readWriter, topShapes, Limit, triangulate, TriangulationError};
   }
 
-  const newCore = () => STEPCore(triangulation), core = newCore();
+  const newCore = () => STEPCore(triangulation, curves), core = newCore();
   // The core as an expression, for the script of a worker.
-  const coreSource = "(" + STEPCore + ")(" + triangulation.source + ")";
-  const cache = new Map();
+  const coreSource = "(" + STEPCore + ")(" + triangulation.source + ", " + curves.source + ")";
+  // Results by their source text, the oldest dropped first: only beyond 128 MB, or every pass over a board with more
+  // models than the cache holds would read all of them again. The newest `least` stay whatever their size, and so does what
+  // became of a worker (failure).
+  function resultCache() {
+    const held = new Map(), LIMIT = 128 * 1048576;
+    let bytes = 0;
+    const drop = key => { bytes -= held.get(key)?.size || 0; held.delete(key); };
+    return {
+      has: key => held.has(key),
+      get(key) {
+        const entry = held.get(key);
+        if (!entry) return undefined;
+        // Promote on read for true LRU eviction.
+        held.delete(key); held.set(key, entry);
+        return entry.result;
+      },
+      set(key, result) {
+        drop(key);
+        const size = key.length + result.parts.reduce((n, p) => n + p.positions.byteLength + p.normals.byteLength + p.indices.byteLength, 0);
+        held.set(key, {result, size}); bytes += size;
+        for (const [other, {result: {worker}}] of held) {
+          if (held.size <= 1 || bytes <= LIMIT) break;
+          if (!worker) drop(other);
+        }
+        return result;
+      }
+    };
+  }
+  const cache = resultCache(), remember = cache.set;
   // worker: "worker-silent" or "worker-lost", what became of the worker that read this model. The page does not read it, so
   // that is not forgotten for another model. A lost one is read again when it is asked for, in a worker only.
   const failure = (message, worker = "") => ({parts: [], bbox: null, stats: {}, notes: [message], error: message, ...(worker && {worker})});
-  function remember(text, result) {
-    cache.set(text, result);
-    if (cache.size > 64) for (const [other, {worker}] of cache) if (!worker) { cache.delete(other); break; }
-    return result;
-  }
   function inputError(text) {
     if (typeof text !== "string") return "The STEP model is not text.";
     if (text.length > core.LIMITS.bytes) return "The STEP model is larger than " + Math.round(core.LIMITS.bytes / 1048576) + " MB.";
@@ -1282,28 +1334,25 @@ globalThis.WaffleSTEPImport = (triangulation => {
   function ensure(text, opts = {}) {
     const invalid = inputError(text);
     if (invalid) return failure(invalid);
-    if (cache.has(text)) return cache.get(text);
-    try { return remember(text, core.tessellate(text, opts)); }
-    catch (e) { return remember(text, failure(e.message)); }
+    return cache.has(text) ? cache.get(text) : remember(text, shapeOf(text, opts));
   }
-  const assetCache = new Map();
-  let assetBytes = 0, assetChanges = 0;
+  // The same without the cache, for a caller that keeps the shape itself and not the text.
+  function shapeOf(text, opts = {}) {
+    const invalid = inputError(text);
+    if (invalid) return failure(invalid);
+    try { return core.tessellate(text, opts); } catch (e) { return failure(e.message); }
+  }
+  // Completed geometry is shared across views. Each request can cancel its own pending decoding.
+  const assetCache = resultCache();
+  let assetChanges = 0;
   function rememberAsset(asset, result) {
     // Folder geometry is retained by the owning viewer's board cache, but not the failure to read it.
     const key = asset.zlib || asset.stepText || result.error && asset.model?.sha256;
     if (!key) return result;
     assetChanges++;
-    const old = assetCache.get(key);
-    if (old) { assetBytes -= old.size; assetCache.delete(key); }
-    const size = key.length * 2 + result.parts.reduce((n, p) => n + p.positions.byteLength + p.normals.byteLength + p.indices.byteLength, 0);
-    while (assetCache.size && (assetCache.size >= 64 || assetBytes + size > 128 * 1048576)) {
-      const oldest = assetCache.keys().next().value;
-      assetBytes -= assetCache.get(oldest).size; assetCache.delete(oldest);
-    }
-    if (size <= 128 * 1048576) { assetCache.set(key, {result, size}); assetBytes += size; }
-    return result;
+    return assetCache.set(key, result);
   }
-  const cachedAsset = asset => assetCache.get(asset.zlib || asset.stepText || asset.model?.sha256)?.result || null;
+  const cachedAsset = asset => assetCache.get(asset.zlib || asset.stepText || asset.model?.sha256) || null;
   // Moves whenever what cachedAsset answers can have changed.
   const assetsLoaded = () => assetChanges;
   async function decodeAsset(asset, limit) {
@@ -1336,5 +1385,5 @@ globalThis.WaffleSTEPImport = (triangulation => {
     return s.faces + (s.faces === 1 ? " face" : " faces") + " (" + s.planar + " planar, " + s.cylindrical + " cylindrical" + (s.faceted ? ", " + s.faceted + " faceted" : "") + (s.approximated ? ", " + s.approximated + " approximated" : "") + ") · " +
       Math.round(s.triangles / 1000 * 10) / 10 + "k triangles" + size;
   }
-  return Object.freeze({LIMITS: Object.freeze({...core.LIMITS}), tessellate: core.tessellate, read: core.read, cached, remember, failure, inputError, ensure, cachedAsset, rememberAsset, assetsLoaded, decodeAsset, summary, core: newCore, coreSource});
-})(globalThis.WaffleSTEPTriangulation);
+  return Object.freeze({LIMITS: Object.freeze({...core.LIMITS}), tessellate: core.tessellate, read: core.read, cached, remember, failure, inputError, ensure, shapeOf, cachedAsset, rememberAsset, assetsLoaded, decodeAsset, summary, core: newCore, coreSource});
+})(globalThis.WaffleSTEPTriangulation, globalThis.WaffleSTEPCurves);

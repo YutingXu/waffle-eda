@@ -1,7 +1,7 @@
 "use strict";
 // A lower power cap must also constrain workers that were already warm. Cancelling one job
 // does not affect its neighbours, and a job whose worker is lost is sent again from its undetached task.
-const assert = require("node:assert/strict");
+const {assert, withOwnTime} = require("../support/kernel-test.cjs");
 const inbox = [], sources = [], revoked = [];
 Object.defineProperty(globalThis, "navigator", {configurable:true, value:{hardwareConcurrency:8}});
 globalThis.URL = {createObjectURL:blob => { sources.push(blob.text); return "blob:test-" + sources.length; }, revokeObjectURL(url) { revoked.push(url); }};
@@ -20,7 +20,7 @@ const performanceRow = (component, operation) =>
 function answer({worker, packet} = inbox.shift()) {
   worker.onmessage({data:{id:packet.id, result:packet.task}});
 }
-require("../support/async-suite.cjs")(async () => {
+require("../support/async-suite.cjs")(() => withOwnTime(async () => {
   const recording = diagnostics.startPerformance();
   const pool = W.create("test-private-pool", () => "", {size:4, local: task => task});
   const warm = Promise.all([1, 2, 3, 4].map(n => pool.run(n)));
@@ -29,6 +29,7 @@ require("../support/async-suite.cjs")(async () => {
   assert.deepEqual(await warm, [1, 2, 3, 4]);
 
   globalThis.WafflePower = {efficient: () => true};
+globalThis.WaffleKernelHost?.provide?.("power", globalThis.WafflePower);
   const a = pool.run("cancel"), b = pool.run("keep"), c = pool.run("queued");
   assert.equal(inbox.length, 2, "idle workers above the cap must not be used");
   assert.deepEqual(
@@ -91,6 +92,7 @@ require("../support/async-suite.cjs")(async () => {
   // Watchdog: a worker silent past watchdogMs is terminated, its job rejects as hung (never rerun on
   // this thread), the next job gets a fresh worker, and the hang is logged and told once.
   delete globalThis.WafflePower;
+globalThis.WaffleKernelHost?.provide?.("power", null);
   const told = [], logged = name => WaffleFaults.record().filter(row => row.service === name).map(({kind, attempt, outcome}) => [kind, attempt, outcome].join(" "));
   globalThis.WaffleNavHost = {info: m => told.push(m)};
   let localRuns = 0;
@@ -396,4 +398,4 @@ require("../support/async-suite.cjs")(async () => {
     if (saved.land === undefined) delete globalThis.WaffleLandContours; else globalThis.WaffleLandContours = saved.land;
   }
   console.log("worker-pool: warm cap, kernel upgrade, cancellation, a second try, local fallback, hang watchdog, start, packaged and runs OK");
-});
+}));

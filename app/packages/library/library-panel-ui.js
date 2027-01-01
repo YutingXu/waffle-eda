@@ -4,7 +4,7 @@
 // The library core is library-panel.js (WaffleLibrary), which loads first; the MCP server and workers load only the core.
 globalThis.WaffleLibraryPanelUI = (() => {
   const A = globalThis.Waffle;
-  const {r6, SOURCES, sourceStore, writeSources, sameSource, changedSource, storeSources, sameLibrary, sourceEntry, linksEntry, addComponent, libraryStatus,
+  const {r6, SOURCES, PRESERVED_DEF_FIELDS, sourceStore, writeSources, sameSource, changedSource, storeSources, sameLibrary, sourceEntry, linksEntry, addComponent, libraryStatus,
     diffDefs, cachedValidate, facts, usage, duplicate, remove, updateParts, similar, search, replaceDef, saveToLibrary} = globalThis.WaffleLibrary;
   // ------------------------------------------------------------------ UI kit
   const mono = 'ui-monospace, "SFMono-Regular", Menlo, monospace';
@@ -158,7 +158,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
         ],
         objects: () => (actions.pins?.() || []).map((p, i) => ({
           key: kind + ":pin:" + i, kind: "pin", label: (kind === "symbol" ? "Pin " : "Pad ") + p.number + (p.name && p.name !== p.number ? " · " + p.name : ""),
-          detail: kind === "symbol" ? "Symbol Editor" : kind === "ipc" ? "Footprint Wizard" : "Footprint Editor",
+          detail: kind === "symbol" ? "Symbol editor" : kind === "ipc" ? "Footprint wizard" : "Footprint editor",
           run: () => {actions.select?.(i); surface.centerOn([p.x, p.y]);}
         })),
         ...Object.fromEntries(Object.entries(actions).filter(([name]) => !["commands", "pins", "select"].includes(name)))
@@ -199,7 +199,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
         return r.width && r.height ? r : null;
       };
       function paint(r) {
-        view.render(doc, defs, {grid: o.grid !== false, layer: o.layer?.() || "Top", hidden: o.hidden?.() || new Set(), origin: !sch, ...(o.options?.() || {})}, r);
+        view.render(doc, defs, {project: null, grid: o.grid !== false, layer: o.layer?.() || "Top", hidden: o.hidden?.() || new Set(), origin: !sch, ...(o.options?.() || {})}, r);
         painted = r;
         if (o.overlay) {
           const c = canvas.getContext("2d"), dpr = canvas.width / r.width || 1;
@@ -246,6 +246,13 @@ globalThis.WaffleLibraryPanelUI = (() => {
           try { view.fit(doc, defs, undefined, r); }
           finally { doc.outline = outline; }
           paint(r);
+        },
+        // Shows the whole drawing when the box just added to it is not all in view.
+        reveal(box) {
+          const r = bounds();
+          if (!r || !box) return;
+          const a = s.toScreen([box[0], box[1]]), z = s.toScreen([box[2], box[3]]), edge = 12;
+          if (Math.min(a[0], z[0]) < edge || Math.min(a[1], z[1]) < edge || Math.max(a[0], z[0]) > r.width - edge || Math.max(a[1], z[1]) > r.height - edge) s.fit(r);
         },
         zoom(f, at) { globalThis.WaffleCamera?.stopWheel?.(view); view.zoom(f, at); s.render(); },
         pan(dx, dy) { globalThis.WaffleCamera?.stopWheel?.(view); view.pan(dx, dy); s.render(); },
@@ -488,7 +495,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
     const session = globalThis.WaffleNavHost?.fileSession?.();
     try {
       if (!canReload(lib)) throw Error("Open the library file again to refresh it.");
-      if (lib.modified && globalThis.WaffleShell?.confirm && !await globalThis.WaffleShell.confirm("Reload " + lib.name + " from disk? Unsaved changes to this library are lost.", {title: "Reload library", confirmLabel: "Reload", danger: true})) return null;
+      if (lib.modified && !await WaffleShell.confirm("Unsaved changes to this library are lost.", {title: "Reload " + lib.name + " from disk?", confirmLabel: "Reload", danger: true})) return null;
       const f = await globalThis.WaffleHost.readFile(lib.path);
       const {result,read} = await readPortable(f);
       const opened = await writeSources(list => {
@@ -545,7 +552,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
       rows[1].hidden = sel.value !== "@new";
       const lib = target(), ref = def.libraryRef, old = lib?.defs.find(x => x.id === (sameLibrary(lib, ref) ? ref.id : def.id));
       reviewed = lib;
-      return [...rows, old ? K.section("Changes to the library's copy", {quiet: true}, K.list(diffDefs(old, portable).slice(0, 300).map(c => K.row({title: c, role: "listitem"})), {role: "list", label: "Changes"}))
+      return [...rows, old ? K.section("Changes to the library's copy", {quiet: true}, K.list(diffDefs(old, A.pcbMirror.libraryDrawings(projectOf(ctx))(portable)).slice(0, 300).map(c => K.row({title: c, role: "listitem"})), {role: "list", label: "Changes"}))
         : ui.el("p", "Adds " + def.name + " to " + (lib ? lib.name : "a new library") + ".")];
     }
     const show = () => d.update({body: body()});
@@ -575,17 +582,22 @@ globalThis.WaffleLibraryPanelUI = (() => {
   // Settings → Library sources: the library files this browser knows, with their paths.
   function manageLibraries(ctx, done) {
     const K = WaffleUIKit, files = ui.el("div");
+    const onlyCopy = l => l.modified || !l.path; // no file holds what this browser has
     // After a change the focus stays in the list: on the row at `at`, or on Open library file… when none is left.
     function render(at) {
       const list = sourceStore.list();
       const rows = list.map(l => K.row({title: l.name + (l.modified ? " •" : ""), detail: l.path || "Not saved", meta: count(l.defs.length, "part"), actions: [
         ...(canReload(l) ? [K.button("Reload", {size: "sm", run: () => reloadLibraryFile(ctx, l).then(() => { render(list.indexOf(l)); done?.(); })})] : []), // native-library-reload-button
         K.button("Save…", {size: "sm", run: () => exportLibrary(ctx, l).then(() => render(list.indexOf(l)))}),
-        K.button("Remove", {size: "sm", run: () => writeSources(all => {
-          const i = all.findIndex(x => x.id === l.id);
-          if (!sameSource(all[i], l)) throw changedSource();
-          all.splice(i, 1); storeSources(all); render(i); done?.();
-        }).catch(e => ctx.info?.(e.message))})]}));
+        K.button(onlyCopy(l) ? "Remove…" : "Remove", {size: "sm", run: async () => {
+          if (onlyCopy(l) && !await WaffleShell.confirm((l.path ? "Its unsaved changes are" : "It is not saved in a file, so it is") + " deleted. This cannot be undone.",
+            {title: "Remove the library " + l.name + "?", scope: "app", confirmLabel: "Remove", danger: true})) return;
+          await writeSources(all => {
+            const i = all.findIndex(x => x.id === l.id);
+            if (!sameSource(all[i], l)) throw changedSource();
+            all.splice(i, 1); storeSources(all); render(i); done?.();
+          }).catch(e => ctx.info?.(e.message));
+        }})]}));
       files.replaceChildren(rows.length ? K.list(rows, {label: "Library files"}) : K.empty({text: "No library files yet. Open a .atrlib file, or use Save to library on a project component."}));
       if (at != null) queueMicrotask(() => (rows[Math.min(at, rows.length - 1)] || open).focus());
     }
@@ -640,6 +652,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
     let m = def.name + " saved";
     if (r.parts) m += " · " + count(r.parts, "placed part") + " updated" + (r.rewired ? ", " + count(r.rewired, "wire end") + " followed" : "") + (r.stubs ? ", " + count(r.stubs, "wire stub") + " added to keep connections" : "");
     if (r.disconnected?.length) m += " · ⚠ now unconnected: " + r.disconnected.slice(0, 8).join(", ") + (r.disconnected.length > 8 ? "…" : "");
+    if (r.bodies?.length) m += " · " + WaffleBoardEdit.lostBodies(r.bodies);
     return m;
   }
   function addAlternateFootprintDialog(ctx, def, done) {
@@ -703,9 +716,14 @@ globalThis.WaffleLibraryPanelUI = (() => {
       if (!current()) { ctx.info?.("Return to the original project and document to save the footprint."); return false; }
       if (def) {
         made.id = def.id;
-        if (def.symbol) { made.symbol = def.symbol; if (def.schDrawing) made.schDrawing = def.schDrawing; else delete made.schDrawing; }
+        if (def.symbol) {
+          made.symbol = def.symbol;
+          if (def.schDrawing) made.schDrawing = def.schDrawing; else delete made.schDrawing;
+          if (def.sourceSymbolShapes) made.sourceSymbolShapes = JSON.parse(JSON.stringify(def.sourceSymbolShapes)); else delete made.sourceSymbolShapes;
+        }
         made.name = def.name === def.footprint?.name ? made.name : def.name;
-        for (const k of ["prefix", "value", "category", "parameters", "model3d", "description", "libraryRef", "state", "verified", "releaseNote", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models", "partChoices"]) if (def[k] != null) made[k] = JSON.parse(JSON.stringify(def[k]));
+        for (const k of [...PRESERVED_DEF_FIELDS, "state", "verified", "releaseNote"]) if (def[k] != null && !((k === "package" || k === "height") && made[k] != null)) made[k] = typeof def[k] === "object" ? JSON.parse(JSON.stringify(def[k])) : def[k];
+        WafflePartBody.cloneModels(def, made);
         if (Array.isArray(made.footprints) && def.footprint?.name && !made.activeFootprint) made.activeFootprint = def.footprint.name;
         globalThis.WaffleLibraryStore?.syncActiveFootprint?.(made);
       } else {

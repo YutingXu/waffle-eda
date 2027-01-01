@@ -299,16 +299,17 @@ globalThis.WaffleDesignQueryGeometry = (() => {
     }
 
     function regionFeatures(item) {
-      const S = globalThis.WaffleBoardShape, exact = item.regionShape && S?.regionOf?.(item);
+      const S = globalThis.WaffleBoardShape, areas = globalThis.WaffleResolvedLand?.regionAreas(item);
       const span = spanOf(item), r = Math.max(0, (item.width || 0) / 2);
-      if (exact?.contour) {
-        const outer = S.flattenContour(exact.contour, .001), holes = (exact.cutouts || []).map(loop => S.flattenContour(loop, .001));
-        if (outer.length < 3 || !outer.every(finitePoint)) return null;
-        if (!holes.length) {
-          const pieces = globalThis.WaffleRules?.fillPieces?.(outer);
-          if (pieces?.length) return {basis:"clearance", features:pieces.map(piece => K().feature({span}, piece, r))};
-        }
-        return filledOutline(span, r, outer, holes.filter(ring => ring.length >= 3 && ring.every(finitePoint)));
+      if (areas) {
+        const features = areas.flatMap(area => {
+          const outer = S.flattenContour(area.outer, .001), holes = area.holes.map(loop => S.flattenContour(loop, .001));
+          if (outer.length < 3 || !outer.every(finitePoint)) return [];
+          const pieces = !holes.length && globalThis.WaffleRules?.fillPieces?.(outer);
+          if (pieces?.length) return pieces.map(piece => K().feature({span}, piece, r));
+          return filledOutline(span, r, outer, holes.filter(ring => ring.length >= 3 && ring.every(finitePoint)))?.features || [];
+        });
+        return features.length ? {basis:"clearance", features} : null;
       }
       let pts = item.points || item.outline;
       if (!pts && (item.fillRect || item.kind === "keepout" || item.kind === "fill") &&

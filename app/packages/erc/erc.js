@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Compile Project / Electrical Rules Check. Checks every schematic sheet in the
 // project; erc-ui.js (WaffleERCUI) shows the result in Messages and edits the options. Its settings are the ERC rules of the project rule book
 // (project-rules.js, project.rules): the unscoped erc<Check> rules set each check's report mode,
@@ -103,7 +104,7 @@ globalThis.WaffleERC = (() => {
   // Altium does. Imported harness connectivity is not modelled.
   const SCOPES = {global:"Global (net labels and ports connect across sheets)", automatic:"Automatic (from sheet entries and ports)",
     flat:"Flat (only ports and power ports connect across sheets)", hierarchical:"Hierarchical (ports connect to their parent's sheet entries)",
-    "strict-hierarchical":"Strict Hierarchical (ports and power ports are local to their sheet)"};
+    "strict-hierarchical":"Strict hierarchical (ports and power ports are local to their sheet)"};
   const SO = () => globalThis.WaffleSchObjects, H = () => globalThis.WaffleHierarchy;
   const scopeOf = (project, cfg = settings(project)) => cfg.scope;
 
@@ -211,6 +212,96 @@ globalThis.WaffleERC = (() => {
   }
   const suppressedBy = (rules, checkId, detail) => !!rules?.some(s => s === null || (checkId && (s.has(checkId) || (detail && s.has(checkId + ":" + detail)))));
   const suppressSig = rules => rules?.length ? rules.map(s => s === null ? "*" : [...s].sort().join("+")).join("|") : "0";
+  const WIRE_TOL = 0.00011;
+  const segBox = (u, v, pad = 0) => [Math.min(u[0], v[0]) - pad, Math.min(u[1], v[1]) - pad, Math.max(u[0], v[0]) + pad, Math.max(u[1], v[1]) + pad];
+  // Find every coordinate in `coords` lying within WIRE_TOL of a wire segment, joining it to the wire
+  // and recording `touches`. Horizontal and vertical segments check the ±2 rounding buckets (matching
+  // Waffle.connectivity) via binary search on sorted rows/columns; diagonal segments query a lazy WaffleSpatial index.
+  function joinWireSegments(wires, coords, join, touches) {
+    const rows = new Map(), cols = new Map(), sortedRows = new Set(), sortedCols = new Set();
+    for (const [k, p] of coords) { pushMap(rows, Math.round(p[1] * 10000), [k, p]); pushMap(cols, Math.round(p[0] * 10000), [k, p]); }
+    let coordGrid = null;
+    const lower = (arr, axis, target) => {
+      let lo = 0, hi = arr.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid][1][axis] < target) lo = mid + 1; else hi = mid; }
+      return lo;
+    };
+    const touch = (k, j, wid) => { join(k, j); let s = touches.get(j); if (!s) touches.set(j, s = new Set()); s.add(wid); };
+    const scanOrtho = (buckets, sorted, axis, at, lo, hi, k, wid, a, b) => {
+      for (let d = -2; d <= 2; d++) {
+        const key = at + d, arr = buckets.get(key);
+        if (!arr) continue;
+        if (arr.length > 16) {
+          if (!sorted.has(key)) { arr.sort((u, v) => u[1][axis] - v[1][axis]); sorted.add(key); }
+          for (let i = lower(arr, axis, lo); i < arr.length && arr[i][1][axis] <= hi; i++) {
+            const [j, p] = arr[i];
+            if (A.nearSegment(p, a, b) < WIRE_TOL) touch(k, j, wid);
+          }
+        } else for (const [j, p] of arr) if (A.nearSegment(p, a, b) < WIRE_TOL) touch(k, j, wid);
+      }
+    };
+    const spatial = globalThis.WaffleSpatial;
+    for (const [w, k] of wires) for (let n = 1; n < w.points.length; n++) {
+      const a = w.points[n - 1], b = w.points[n];
+      if (a[1] === b[1]) scanOrtho(rows, sortedRows, 0, Math.round(a[1] * 10000), Math.min(a[0], b[0]) - WIRE_TOL, Math.max(a[0], b[0]) + WIRE_TOL, k, w.id, a, b);
+      else if (a[0] === b[0]) scanOrtho(cols, sortedCols, 1, Math.round(a[0] * 10000), Math.min(a[1], b[1]) - WIRE_TOL, Math.max(a[1], b[1]) + WIRE_TOL, k, w.id, a, b);
+      else if (spatial?.create) {
+        coordGrid ??= spatial.create([...coords], ([, p]) => [p[0], p[1], p[0], p[1]], 4);
+        for (const [j, p] of coordGrid.query(segBox(a, b, WIRE_TOL))) if (A.nearSegment(p, a, b) < WIRE_TOL) touch(k, j, w.id);
+      } else {
+        for (const [j, p] of coords) if (A.nearSegment(p, a, b) < WIRE_TOL) touch(k, j, w.id);
+      }
+    }
+  }
+  function busMatcher(busList) {
+    const spatial = globalThis.WaffleSpatial;
+    if (busList.length <= 8 || !spatial?.create) return pt => busList.some(b => b.points.some((q, n) => n && A.nearSegment(pt, b.points[n - 1], q) < 1e-4));
+    const segs = [];
+    for (const b of busList) for (let n = 1; n < b.points.length; n++) {
+      const u = b.points[n - 1], v = b.points[n];
+      segs.push({u, v, box: segBox(u, v)});
+    }
+    const g = spatial.create(segs, s => s.box, 4);
+    return pt => g.query([pt[0] - 1e-4, pt[1] - 1e-4, pt[0] + 1e-4, pt[1] + 1e-4]).some(s => A.nearSegment(pt, s.u, s.v) < 1e-4);
+  }
+  function busEntriesNear(busEntries, entryGrid, buses) {
+    if (!entryGrid) return busEntries;
+    const near = new Set();
+    for (const b of buses) for (let n = 1; n < b.points.length; n++) {
+      for (const be of entryGrid.query(segBox(b.points[n - 1], b.points[n], 1e-4))) near.add(be);
+    }
+    return near;
+  }
+  // Distinct other-sheet labels for each duplicate-designator member, preserving first-seen order in O(G * D).
+  function duplicateOtherSheets(group) {
+    const info = new Map();
+    for (let i = 0; i < group.length; i++) {
+      const d = group[i].doc, e = info.get(d);
+      if (!e) info.set(d, {doc: d, first: i, second: Infinity});
+      else if (e.second === Infinity) e.second = i;
+    }
+    const docs = [...info.values()];
+    return (p, idx) => {
+      const hits = [];
+      for (const e of docs) {
+        const at = e.first === idx ? e.second : e.first;
+        if (at < Infinity) hits.push([at, e.doc === p.doc ? "this sheet" : e.doc.name]);
+      }
+      if (hits.length > 1) hits.sort((a, b) => a[0] - b[0]);
+      const seen = new Set(), out = [];
+      for (const [, name] of hits) if (!seen.has(name)) { seen.add(name); out.push(name); }
+      return out;
+    };
+  }
+  function firstPortByText(doc, cache) {
+    let m = cache.get(doc);
+    if (!m) {
+      m = new Map();
+      for (const i of doc.items) if (isPortItem(i) && !m.has(i.text)) m.set(i.text, i);
+      cache.set(doc, m);
+    }
+    return m;
+  }
   function graph(doc, defs) {
     const parent = new Map(), coords = new Map(), contacts = [], names = [], wires = [], labels = [], junctions = new Map(), noErc = new Set();
     const noErcRules = new Map();
@@ -276,17 +367,7 @@ globalThis.WaffleERC = (() => {
         if (list === null) noErc.add(k);
       }
     }
-    const rows = new Map(), cols = new Map();
-    for (const [k, p] of coords) {pushMap(rows, Math.round(p[1] * 10000), [k, p]); pushMap(cols, Math.round(p[0] * 10000), [k, p]);}
-    for (const [w, k] of wires) for (let n = 1; n < w.points.length; n++) {
-      const a = w.points[n - 1], b = w.points[n];
-      const candidates = a[1] === b[1] ? rows.get(Math.round(a[1] * 10000)) : a[0] === b[0] ? cols.get(Math.round(a[0] * 10000)) : coords;
-      for (const [j, p] of candidates || []) if (A.nearSegment(p, a, b) < 0.00011) {
-        join(k, j);
-        if (!touches.has(j)) touches.set(j, new Set());
-        touches.get(j).add(w.id);
-      }
-    }
+    joinWireSegments(wires, coords, join, touches);
     // Signal harness local connections and implicit hidden power pins match Waffle.connectivity.
     const harnessNets = globalThis.WaffleSchHarness?.harnessNetworks?.(doc, {masked});
     const harnessBind = globalThis.WaffleSchHarness?.bindLocal?.(harnessNets, {node, parent, join});
@@ -571,9 +652,10 @@ globalThis.WaffleERC = (() => {
       const visible = ds.map(x => (x?.symbol?.pins || []).filter(pin => !pin.hidden).map(pin => pin.number));
       const numbers = visible.flat();
       if (ds.every(x => x && x.name === ds[0].name) && visible.every(v => v.length) && new Set(numbers).size === numbers.length) { multiGroups.push(group); continue; }
-      for (const p of group) {
-        const others = group.filter(o => o !== p).map(o => o.doc === p.doc ? "this sheet" : o.doc.name);
-        report("duplicateDesignators", p.doc, "Duplicate component designator " + p.i.ref + " (also on " + list([...new Set(others)]) + ")", p.i);
+      const othersFor = duplicateOtherSheets(group);
+      for (let i = 0; i < group.length; i++) {
+        const p = group[i];
+        report("duplicateDesignators", p.doc, "Duplicate component designator " + p.i.ref + " (also on " + list(othersFor(p, i)) + ")", p.i);
       }
     }
     // Mismatched parameters across gates of a multi-part component.
@@ -660,6 +742,7 @@ globalThis.WaffleERC = (() => {
       else if (h) hier = options.cache ? h.compileCached(project, hierarchyOptions) : h.compile(project, hierarchyOptions);
     }
     catch (error) {messages.push({class:"Warning", source:"Compiler", check:"hierarchy", text:"Hierarchy could not be compiled: " + error.message, document:"", time:now});}
+    const portsByDoc = new Map();
     for (const issue of hier?.issues || []) {
       if (issue.kind === "channelLimit") {
         messages.push({class:"Error",source:"Compiler",check:"hierarchy",text:issue.text,document:issue.doc.name,documentId:issue.doc.id,
@@ -667,14 +750,13 @@ globalThis.WaffleERC = (() => {
         continue;
       }
       const check = {missingSheet:"missingSheet", cycle:"hierarchyLoop", unmatchedEntry:"unmatchedEntries", unmatchedPort:"unmatchedEntries", harnessTypeMismatch:"unmatchedEntries"}[issue.kind];
-      const port = issue.kind === "unmatchedPort" ? issue.doc.items.find(i => isPortItem(i) && i.text === issue.port) : null;
+      const port = issue.kind === "unmatchedPort" ? firstPortByText(issue.doc, portsByDoc).get(issue.port) || null : null;
       if (check) report(check, issue.doc, issue.text, issue.item || port, undefined, {sig:issue.kind + ":" + (issue.entry?.name ?? issue.port ?? issue.item?.sheet ?? "")});
     }
 
     yield "hierarchy";
     // Buses: widths, malformed syntax, out-of-range slices, and invalid bus-entry taps.
     const S = SO(), busBase = n => String(n || "").trim().replace(/[[{].*$/, "");
-    const onBusSeg = (pt, busList) => busList.some(b => b.points.some((q, n) => n && A.nearSegment(pt, b.points[n - 1], q) < 1e-4));
     if (S?.busNetworks) for (const doc of sheets) {
       const g = graphByDoc.get(doc.id), masked = g.masked;
       const badBus = (name, item, at, msg) => !g.suppresses(A.pointKey(at), "busSlice") && report("busSlice", doc, msg, item, at, {sig:"malformed:" + name});
@@ -686,6 +768,7 @@ globalThis.WaffleERC = (() => {
       }
       const labelsByPhys = g.busEntries.length ? new Map() : null;
       if (labelsByPhys) for (const l of g.labels) if (l.type === "label") { const phys = g.physicalOf(l.key); if (phys) pushMap(labelsByPhys, phys, l); }
+      const entryGrid = g.busEntries.length > 8 && globalThis.WaffleSpatial?.create ? WaffleSpatial.create(g.busEntries, be => segBox(be.a, be.b), 4) : null;
       for (const net of S.busNetworks(doc)) {
         const names = [...new Map(net.names.filter(n => !masked?.has(n.item?.id) && !S.repeatEntry(n.name)).map(n => [n.name, n])).values()];
         const ranges = names.map(n => ({n, r:S.busRange?.(n.name) || null}));
@@ -711,9 +794,10 @@ globalThis.WaffleERC = (() => {
         // Bus-entry wire tap validation: a wire tapped off a named bus must carry a member of that bus.
         if (names.length && labelsByPhys?.size) {
           const allowed = new Set(names.flatMap(n => S.busMembers(n.name))), busListText = list(names.map(n => n.name), 4), reportedTaps = new Set();
-          for (const be of g.busEntries) {
-            const aOn = onBusSeg(be.a, net.buses);
-            if (aOn === onBusSeg(be.b, net.buses)) continue;
+          const onNetBus = busMatcher(net.buses);
+          for (const be of busEntriesNear(g.busEntries, entryGrid, net.buses)) {
+            const aOn = onNetBus(be.a);
+            if (aOn === onNetBus(be.b)) continue;
             const tapPhys = g.physicalOf(A.pointKey(aOn ? be.b : be.a));
             for (const l of tapPhys && labelsByPhys.get(tapPhys) || []) {
               const lname = String(l.item.text || "").trim(), rk = l.item.id + "|" + lname;
@@ -724,14 +808,22 @@ globalThis.WaffleERC = (() => {
           }
         }
       }
+      const busPortsByChild = new Map();
       for (const sym of doc.items.filter(i => i.kind === "sheetsymbol" && !masked?.has(i.id))) {
         const child = A.childSheet(project, doc, sym);
         if (!child) continue;
-        const childMasked = maskedByDoc.get(child.id);
-        const ports = child.items.filter(i => !childMasked?.has(i.id) && isPortItem(i) && S.isBus(i.text));
+        let cp = busPortsByChild.get(child.id);
+        if (!cp) {
+          const childMasked = maskedByDoc.get(child.id);
+          const ports = child.items.filter(i => !childMasked?.has(i.id) && isPortItem(i) && S.isBus(i.text));
+          const portExact = new Set(ports.map(p => p.text.trim())), portByBase = new Map();
+          for (const p of ports) { const b = busBase(p.text); if (!portByBase.has(b)) portByBase.set(b, p); }
+          busPortsByChild.set(child.id, cp = {portExact, portByBase});
+        }
+        const {portExact, portByBase} = cp;
         for (const e of sym.entries || []) {
-          if (!S.isBus(e.name) || ports.some(p => p.text.trim() === e.name.trim())) continue;
-          const port = ports.find(p => busBase(p.text) === busBase(e.name));
+          if (!S.isBus(e.name) || portExact.has(e.name.trim())) continue;
+          const port = portByBase.get(busBase(e.name));
           if (!port) continue;
           const at = S.entryPoint(sym, e);
           if (S.busWidth(port.text) !== S.busWidth(e.name))
@@ -814,10 +906,11 @@ globalThis.WaffleERC = (() => {
         report("multipleNames", doc, "Net has multiple names: " + list([...net.names], 6), second?.item || net.sources[0]?.item, undefined, {sig:"names:" + [...net.names].sort().join(","), net:net.name});
       }
       // Unconnected parent sheet entries.
+      const onSheetBus = g.entryContacts.length ? busMatcher(g.buses) : null;
       for (const ec of g.entryContacts) {
         const k = ec.key;
         if (g.suppresses(k, "unconnectedSheetEntry")) continue;
-        const attached = g.pinsAt.get(k) || g.labelsAt.get(k) || g.vertexAt.get(k) || (g.touches.get(k)?.size > 0) || g.busEnds.has(k) || onBusSeg(ec.at, g.buses) || g.attachedHarnessEntries?.has(ec.entry);
+        const attached = g.pinsAt.get(k) || g.labelsAt.get(k) || g.vertexAt.get(k) || (g.touches.get(k)?.size > 0) || g.busEnds.has(k) || onSheetBus(ec.at) || g.attachedHarnessEntries?.has(ec.entry);
         if (!attached) report("unconnectedSheetEntry", doc, "Sheet entry " + ec.name + " on " + (ec.i.name || "sheet symbol") + " is not connected on " + doc.name, ec.i, ec.at, {sig:"unconnEntry:" + (ec.entry.id || ec.name)});
       }
       // Off-grid electrical objects.
@@ -1055,9 +1148,70 @@ globalThis.WaffleERC = (() => {
     return {messages, counts, summary, complete:!diagnostics.length, diagnostics, scope, effectiveScope:effective, hierarchy:hier, sheets:sheets.length, graphs, settings:cfg, passed:!counts.Fatal && !counts.Error};
   }
 
+  const MATRIX_SEV = {Warning: "warning", Error: "error", Fatal: "error"};
+  // Pairs of electrical pin types in `typed` (Map<pinType, entries[]>) forbidden by `matrix`.
+  // Shared by cross.pinMatrix and product assemblies; Fatal maps to "error" as cross.pinMatrix does.
+  function pinClashes(typed, matrix = MATRIX) {
+    const out = [], types = [...typed.keys()].sort((x, y) => x - y);
+    for (let i = 0; i < types.length; i++) for (let j = i; j < types.length; j++) {
+      const a = types[i], b = types[j], mode = matrix?.[pairKey(a, b)], severity = MATRIX_SEV[mode];
+      if (!severity) continue;
+      const left = typed.get(a), right = typed.get(b);
+      if (a === b ? left.length < 2 : !left.length || !right.length) continue;
+      out.push({a, b, mode, severity, involved: a === b ? left : [...left, ...right]});
+    }
+    return out;
+  }
+  // Supply rule (shared by direct/harness connections, flat cables and joined nets):
+  //   clash   -> Error when a supply meets ground or non-overlapping rail voltages.
+  //   crossed -> Warning when one side is a supply, the other is not, and the other side has an unpaired
+  //              compatible supply on another wire of the same connection (exempting compatible supplies & strapping pins).
+  function voltageRange(n) {
+    const Net = globalThis.WaffleNetIntent, r = Net?.read(n);
+    if (!r || r.role !== "rail") return null;
+    if (Number.isFinite(r.voltage)) return [r.voltage, r.voltage];
+    if (Number.isFinite(r.nominal)) return [r.nominal, Number.isFinite(r.max) ? r.max : r.nominal];
+    return null;
+  }
+  function supplyClash(a, b) {
+    const Net = globalThis.WaffleNetIntent;
+    if (!Net || !a || !b || a === b || !Net.isSupply(a) || !Net.isSupply(b)) return false;
+    if (Net.isGround(a) !== Net.isGround(b)) return true;
+    if (Net.isGround(a)) return false;
+    const ra = voltageRange(a), rb = voltageRange(b);
+    return !!(ra && rb && (ra[1] < rb[0] - 1e-6 || rb[1] < ra[0] - 1e-6));
+  }
+  function supplyAlike(a, b) {
+    const Net = globalThis.WaffleNetIntent;
+    return !!(a && b && (a === b || Net?.isGround(a) && Net?.isGround(b)));
+  }
+  function compatibleSupply(a, b) {
+    const Net = globalThis.WaffleNetIntent;
+    return supplyAlike(a, b) || !!(Net && Net.isSupply(a) && Net.isSupply(b) && !supplyClash(a, b));
+  }
+  function supplies(a, b, crossed = false) {
+    const Net = globalThis.WaffleNetIntent;
+    if (!Net || !a || !b) return null;
+    if (supplyClash(a, b)) return {kind: "clash", severity: "error", closing: "These supplies must not meet."};
+    if (!crossed || compatibleSupply(a, b)) return null;
+    const aSup = Net.isSupply(a), bSup = Net.isSupply(b);
+    if (aSup === bSup) return null;
+    const sup = aSup ? a : b;
+    if (Array.isArray(crossed)) {
+      const otherIdx = aSup ? 1 : 0;
+      const hasUnpaired = crossed.some(w => {
+        const o = w[otherIdx], p = w[1 - otherIdx];
+        return o && compatibleSupply(sup, o) && !compatibleSupply(o, p);
+      });
+      if (!hasUnpaired) return null;
+    }
+    return {kind: "crossed", severity: "warning", supply: sup, supplySide: aSup ? 0 : 1,
+      closing: sup + " on the other side is unpaired on another wire."};
+  }
+
   // The dialog (erc-ui.js) also uses MATRIX_COUNT, ENTRY_IN, PORT_IN, pairKey and hasCalculations.
   const exported = {CHECKS, LEVELS, PIN_TYPES, MATRIX_TYPES, MATRIX, MATRIX_COUNT, ENTRY_IN, PORT_IN, pairKey, SCOPES, entryMatrixType, portMatrixType, scopeOf, usesBoardScopes, scopedRules, defaults, settings, fromStored, stored, save, graph, run, runAsync, steps,
-    pinType, hasCalculations, loadCalculations, prepareCalculations, offGrid, offGridWarning};
+    pinType, pinClashes, voltageRange, clash: supplyClash, alike: supplyAlike, compatibleSupply, supplies, hasCalculations, loadCalculations, prepareCalculations, offGrid, offGridWarning};
   WaffleKernelHost.provide("erc", exported);
   return exported;
 })();

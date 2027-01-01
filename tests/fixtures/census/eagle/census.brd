@@ -258,6 +258,13 @@ TWO LINES</text>
 </polygon>
 </signal>
 </signals>
+<mfgpreviewcolors>
+<mfgpreviewcolor name="soldermaskcolor" color="0xC81E3C96"/>
+<mfgpreviewcolor name="silkscreencolor" color="0xFFF0E68C"/>
+<mfgpreviewcolor name="backgroundcolor" color="0xFF282828"/>
+<mfgpreviewcolor name="coppercolor" color="0xFFFFBF00"/>
+<mfgpreviewcolor name="substratecolor" color="0xFF786E46"/>
+</mfgpreviewcolors>
 <errors>
 <approved hash="census0000000000000000000001"/>
 </errors>

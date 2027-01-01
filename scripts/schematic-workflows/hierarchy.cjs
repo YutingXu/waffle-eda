@@ -94,12 +94,9 @@ async function inspectSeeded(page, seed) {
   for (const channel of ["QA1", "QA2"]) {
     assert.ok(await page.getByRole("treeitem", {name: new RegExp(channel)}).count(), "A repeated channel is missing.");
   }
-  await child.focus();
-  if (await child.getAttribute("aria-expanded") !== "true") await page.keyboard.press("ArrowRight");
-  const port = page.locator('#documents > [role="treeitem"]' + data("port", seed.port.item));
-  await port.click();
+  await child.click();
   await activeDocument(page, seed.child);
-  return {seededRepeat: true, seededPortJump: true};
+  return {seededRepeat: true, seededSheetJump: true};
 }
 
 async function overview(page, design, source) {

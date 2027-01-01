@@ -18,7 +18,7 @@ Add-AppxPackage -AllowUnsigned .\Waffle-0.8.0.msix
 
 **WebView2 Runtime.** It is preinstalled on Windows 11 and on Windows 10 with current updates. If Waffle says it is missing, install the *Evergreen WebView2 Runtime* from Microsoft, then start Waffle again.
 
-**Uninstall.** Delete the folder, or remove the MSIX in **Settings → Apps**. Waffle keeps its own data in `%LOCALAPPDATA%\Waffle`: the recent-projects list, remembered library files, the window position and the WebView2 profile, which holds editor preferences and autosaves. Delete that folder too to remove everything.
+**Uninstall.** Delete the folder, or remove the MSIX in **Settings → Apps**. Waffle keeps its own data in `%LOCALAPPDATA%\Waffle`: the recent-projects list, remembered library files and folders, the window position and the WebView2 profile, which holds editor preferences and autosaves. Delete that folder too to remove everything.
 
 ## Keys
 
@@ -49,7 +49,7 @@ The Windows host follows the macOS host action by action (`native/macos/main.swi
 - **Theme.** The title bar and the editor follow the Windows light or dark app mode, and update when you switch it.
 - **Window.** Size, position and maximised state are remembered per monitor layout. If the remembered position is on a monitor that is no longer connected, the window is centred on the main screen. The host is per-monitor DPI aware (v2), so it stays sharp when moved between screens with different scaling.
 - **Live sessions on the same network.** Joining a session by its host's address works; on Windows the host opens that WebSocket for the page (`src/Core/LanSockets.cs`), since a secure page may not open `ws://` to the local network itself. Hosting a session as **Visible on this network** and **Find sessions on this network** are not offered yet: the listener (`src/Core/LanRelay.cs`, the same protocol and limits as the macOS and Linux apps) and its DNS-SD announcement (`src/Win/DnsSdDiscovery.cs`) are built but stay off until the checks under [Same-network sessions](#same-network-sessions) pass on a Windows PC. When on, it listens only while a session is shared, only on loopback and the private addresses of physical Ethernet and Wi-Fi adapters (never VPN, Hyper-V, WSL, Bluetooth or other virtual adapters), and stops when the session ends, the page reloads or the window closes. The first time it listens, Windows Defender Firewall asks whether Waffle may accept connections; allow **Private networks**.
-- **Compare revisions** runs `native\git_head.py` with Python 3 (the `py` launcher or `python.exe` on `PATH`, never the Microsoft Store alias) and Git. Without them, revision review explains what to install. Nothing else needs Python.
+- **Compare versions** runs `native\git_head.py` with Python 3 (the `py` launcher or `python.exe` on `PATH`, never the Microsoft Store alias) and Git. Without them, revision review explains what to install. Nothing else needs Python.
 
 ## Security
 
@@ -91,7 +91,7 @@ Use the portable preview zip on a Windows 10 or 11 desktop. Record the package S
 3. Delete the remaining wire and use the window's close button. Choose **Cancel**. Verify the window remains open with the deletion still visible and the file hash unchanged. Close the window again, choose **Don't Save**, then reopen the file. Verify the saved wire returns and the file hash is unchanged. If offered a recovery draft, open the saved file for this check.
 4. Delete the wire again. Use the window's close button and choose **Save**. Wait for the window to close, then reopen and verify the saved project has no wires and its file hash changed. Repeat on an untitled project and cancel the native Save As picker. The unsaved project must stay open.
 5. Choose **Share**. Verify the Windows note explains that local-network hosting and discovery are unavailable. With a separate Waffle host sharing a synthetic design on a test network, enter its address and session code under **Join a session**, or paste a private invitation to a test relay. Verify the guest receives the project and sees one host edit. Choose **Leave session** and verify the guest disconnects.
-6. In **Preferences › External Tools**, choose a known local ngspice executable. Open **Design › Simulate › Mixed sim** with a synthetic voltage-source and equal-resistor divider bench. Select the ngspice engine and run an operating-point analysis. Cancel the first command approval and check that no run result appears. Repeat and approve after checking the displayed executable and arguments. A 5 V source with two 1 kΩ resistors should read about 2.5 V at the midpoint. Run the same bench again and verify the approved command completes.
+6. In **Preferences › External tools**, choose a known local ngspice executable. Open **Design › Simulate › Mixed sim** with a synthetic voltage-source and equal-resistor divider bench. Select the ngspice engine and run an operating-point analysis. Cancel the first command approval and check that no run result appears. Repeat and approve after checking the displayed executable and arguments. A 5 V source with two 1 kΩ resistors should read about 2.5 V at the midpoint. Run the same bench again and verify the approved command completes.
 
 ### Additional desktop checks
 

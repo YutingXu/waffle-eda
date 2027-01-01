@@ -1,28 +1,32 @@
 "use strict";
 // Board revision commands and the editor's read-only gate. Native saves and
 // history reads use the same kernel store without activating this package.
-if (!globalThis.WaffleProjectSelection && typeof require === "function") require("../../kernel/model/project-selection.js");
+if (!globalThis.WaffleProjectSelection && typeof require === "function") require("../../kernel/model/revision-store.js");
 globalThis.WaffleRevisions = (() => {
   const G = globalThis, store = G.WaffleRevisionStore, {locked} = G.WaffleRevisionRecord;
   const {working, list, statusLabel, nextLetter, storeStats, unavailable,
     labelOf, compare, freeze, newFrom, setStatus, isDraft, isWorkingRef} = store;
   const fail = m => { throw Error(m); };
-  // Bill of materials for a variant (and optionally a frozen revision): grouped lines.
-  function bom(p, {variant, revision, children, release} = {}) {
-    const B = G.WaffleBOM || fail("The bill of materials needs bom.js.");
-    const selected = G.WaffleProjectSelection.resolve({project: p, revision, variant}, {children, release});
+  // Bill of materials for a variant (and optionally a frozen revision): grouped lines. children, release and designs
+  // are WaffleProjectSelection.resolve's.
+  function bom(p, {variant, revision, children, release, designs} = {}) {
+    const B = G.WaffleBOM || fail("The bill of materials module is not loaded.");
+    const selected = G.WaffleProjectSelection.resolve({project: p, revision, variant}, {children, release, designs});
     const {clean} = G.Waffle.partParameters, natural = B.naturalCompare;
     // Order placements once, so equal designators and their occurrences don't depend on traversal.
     if (children) selected.sort(({path: a}, {path: b}) => {
       for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return natural(a[i], b[i]);
       return a.length - b.length;
     });
-    const lines = new Map(), reports = new Map(), notFitted = [], excluded = [];
+    const lines = new Map(), reports = new Map(), notFitted = [], excluded = [], away = [], extra = [];
     // Keep just the grouped refs, so repeated positions reuse collection and
     // grouping without retaining the BOM's applied model or its query indexes.
-    function prepare(project) {
-      const {parts, dnp} = B.collect(project);
-      const rows = parts.map(e => {
+    function prepare(project, board) {
+      const {parts, dnp, source} = B.collect(project, board === null ? {} : {board});
+      // A placement that installs one board takes the parts on it that the schematic has. What is on only one of them is told apart.
+      const on = e => board === null || source === "pcb" || !!e.mate;
+      const unlisted = board === null || source === "pcb" ? [] : B.collect(project, {board, source: "pcb"}).parts.filter(e => !e.mate).map(e => e.ref);
+      const rows = parts.filter(on).map(e => {
         const comment = clean(e.comment), footprint = clean(e.footprint), mpn = clean(e.mpn);
         const manufacturer = clean(e.manufacturer), key = JSON.stringify([comment, footprint, mpn, manufacturer]);
         let line = lines.get(key);
@@ -33,12 +37,14 @@ globalThis.WaffleRevisions = (() => {
         }
         return {line, ref: e.ref};
       });
-      return {rows, omitted: dnp.map(e => e.ref)};
+      return {rows, omitted: dnp.map(e => e.ref), unplaced: parts.filter(e => !on(e)).map(e => e.ref), unlisted};
     }
-    for (const {project, path, variant: chosen} of selected) {
-      if (chosen && !G.WaffleVariants) fail("Assembly variants need variants.js.");
-      if (!reports.has(project)) reports.set(project, prepare(project));
-      const {rows, omitted} = reports.get(project);
+    for (const {project, path, variant: chosen, board} of selected) {
+      if (chosen && !G.WaffleVariants) fail("The variants module is not loaded.");
+      let boards = reports.get(project);
+      if (!boards) reports.set(project, boards = new Map());
+      if (!boards.has(board)) boards.set(board, prepare(project, board));
+      const {rows, omitted, unplaced, unlisted} = boards.get(board);
       for (const {line, ref} of rows) {
         line.designators.push(ref);
         if (children) line.occurrences.push({path, ref});
@@ -47,13 +53,15 @@ globalThis.WaffleRevisions = (() => {
         notFitted.push(ref);
         if (children) excluded.push({path, ref});
       }
+      for (const ref of unplaced) away.push({path, ref});
+      for (const ref of unlisted) extra.push({path, ref});
     }
     const out = [...lines.values()].map(l => ({...l, designators: l.designators.sort(natural), quantity: l.designators.length}))
       .sort((a, b) => natural(a.designators[0], b.designators[0]));
     const v = selected[0].variant;
     return {variant: v ? {id: v.id, name: v.name} : null, revision: labelOf(p, revision),
       lines: out, parts: out.reduce((n, l) => n + l.quantity, 0), notFitted: notFitted.sort(natural),
-      ...(children ? {notFittedOccurrences: excluded} : {})};
+      ...(children ? {notFittedOccurrences: excluded, unplacedOccurrences: away, unlistedOccurrences: extra} : {})};
   }
   function summary(p) {
     const w = working(p), s = storeStats(p);
@@ -94,7 +102,8 @@ globalThis.WaffleRevisions = (() => {
     const checks = pre.checks.filter(c => c.id !== "git"), overrides = a.overrides || [];
     if (!pre.targets.length) fail("Release blocked: " + checks.find(c => c.id === "variants").summary);
     const blocked = R.blocking(checks, overrides);
-    if (blocked.length) fail("Release blocked by failed checks: " + blocked.map(c => c.label + " (" + c.summary + ")").join("; ") + ". Fix them or pass overrides with a reason.");
+    if (blocked.length) fail("Release blocked by failed checks: " + blocked.map(c => c.label + " (" + c.summary + ")").join("; ") + ". Fix them or pass overrides with a reason." +
+      (blocked.some(c => c.id === "assembly") ? " The tool release_assembly with freeze releases a product with the boards of other projects." : ""));
     return {checks, job: set.name, overrides};
   };
   // host.page paginates results. host.designFiles supplies this command’s working folder snapshot.
@@ -108,7 +117,7 @@ globalThis.WaffleRevisions = (() => {
           lines: w.items, next_offset: w.next_offset, not_fitted: r.notFitted};
       }
       case "compare_revisions": {
-        const D = G.WaffleDiff || fail("Comparing revisions needs diff.js.");
+        const D = G.WaffleDiff || fail("The comparison module is not loaded.");
         const before = a.before, after = a.after || null;
         const working = isWorkingRef(p, before) || isWorkingRef(p, after) ? host.designFiles?.(p) : undefined;
         const c = compare(p, before, after, {working});
@@ -137,6 +146,8 @@ globalThis.WaffleRevisions = (() => {
           freeze(p, {...opts, letter, files: host.designFiles?.(p), outputs: outputsFolder(p, letter) + "/"});
         // release takes a package label and always reads the working design.
         const outputs = parked ? {note: "The release tool packages the working design. No output command is available for a parked draft."} :
+          checks.some(c => c.id === "assembly") ? {tool: "release_assembly", args: {build: 1, notes: entry.notes, dry_run: true},
+            note: "The boards of other projects in this product were not checked here. Give the number of products as build. dry_run lists the checks and board orders; without it the files are made."} :
           {tool: "release", args: {job, ...(a.variants != null && {variants: a.variants}), overrides, notes: entry.notes, revision: entry.letter, output_dir: String(entry.letter).replace(/[^\w.-]+/g, "_"), mode: "write"},
             note: "output_dir is relative to <project>-outputs/, so the files land in <project>-outputs/" + entry.letter + "/."};
         return {revision: entry.letter, status: entry.status, date: entry.date, stored: entry.stored,
@@ -144,7 +155,7 @@ globalThis.WaffleRevisions = (() => {
       }
       case "set_revision_status": { const r = setStatus(p, a.revision, a.status); return {revision: r.letter, status: r.status}; }
       case "variant_edit": {
-        const V = G.WaffleVariants || fail("Variants need variants.js.");
+        const V = G.WaffleVariants || fail("The variants module is not loaded.");
         // Designators are resolved whatever the operation: one that names no component is refused, never ignored.
         const byRef = new Map();
         if (a.designators?.length) for (const row of V.rows(p)) {

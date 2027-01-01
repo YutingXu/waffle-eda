@@ -133,35 +133,72 @@ namespace Waffle.Windows
                     At++;
                 }
                 if (At < s.Length && s[At] == '"') { At++; return s.Substring(start, At - 1 - start); }
-                var b = new StringBuilder(s, start, At - start, Math.Max(16, At - start + 16));
+                // Pre-scan to determine the exact unescaped length so large strings allocate once without StringBuilder chunking.
+                int scan = At;
+                int unescaped = At - start;
                 while (true)
                 {
-                    char c = Next();
-                    if (c == '"') return b.ToString();
+                    if (scan >= s.Length) throw new JsonException("Unexpected end of JSON.");
+                    char c = s[scan++];
+                    if (c == '"') break;
                     if (c < 0x20) throw new JsonException("Control character in JSON string.");
-                    if (c != '\\') { b.Append(c); continue; }
+                    if (c == '\\')
+                    {
+                        if (scan >= s.Length) throw new JsonException("Unexpected end of JSON.");
+                        char e = s[scan++];
+                        if (e == 'u')
+                        {
+                            if (scan + 4 > s.Length) throw new JsonException("Bad unicode escape.");
+                            scan += 4;
+                        }
+                    }
+                    unescaped++;
+                }
+                var chars = new char[unescaped];
+                int dst = At - start;
+                if (dst > 0) s.CopyTo(start, chars, 0, dst);
+                while (true)
+                {
+                    int runStart = At;
+                    while (At < s.Length)
+                    {
+                        char ch = s[At];
+                        if (ch == '"' || ch == '\\') break;
+                        At++;
+                    }
+                    int runLen = At - runStart;
+                    if (runLen > 0) { s.CopyTo(runStart, chars, dst, runLen); dst += runLen; }
+                    char c = Next();
+                    if (c == '"') return new string(chars, 0, dst);
                     char e = Next();
                     switch (e)
                     {
-                        case '"': b.Append('"'); break;
-                        case '\\': b.Append('\\'); break;
-                        case '/': b.Append('/'); break;
-                        case 'b': b.Append('\b'); break;
-                        case 'f': b.Append('\f'); break;
-                        case 'n': b.Append('\n'); break;
-                        case 'r': b.Append('\r'); break;
-                        case 't': b.Append('\t'); break;
+                        case '"': chars[dst++] = '"'; break;
+                        case '\\': chars[dst++] = '\\'; break;
+                        case '/': chars[dst++] = '/'; break;
+                        case 'b': chars[dst++] = '\b'; break;
+                        case 'f': chars[dst++] = '\f'; break;
+                        case 'n': chars[dst++] = '\n'; break;
+                        case 'r': chars[dst++] = '\r'; break;
+                        case 't': chars[dst++] = '\t'; break;
                         case 'u':
                             if (At + 4 > s.Length) throw new JsonException("Bad unicode escape.");
-                            int code;
-                            if (!int.TryParse(s.Substring(At, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out code))
-                                throw new JsonException("Bad unicode escape.");
+                            int code = (HexDigit(s[At]) << 12) | (HexDigit(s[At + 1]) << 8) | (HexDigit(s[At + 2]) << 4) | HexDigit(s[At + 3]);
+                            if (code < 0) throw new JsonException("Bad unicode escape.");
                             At += 4;
-                            b.Append((char)code);
+                            chars[dst++] = (char)code;
                             break;
                         default: throw new JsonException("Bad escape in JSON string.");
                     }
                 }
+            }
+
+            static int HexDigit(char c)
+            {
+                if (c >= '0' && c <= '9') return c - '0';
+                if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+                if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+                return -1;
             }
 
             double Num()
@@ -202,16 +239,48 @@ namespace Waffle.Windows
 
         public static string Write(object value)
         {
-            var b = new StringBuilder();
+            var b = new StringBuilder(EstimateSize(value, 0));
             Write(b, value, 0);
             return b.ToString();
         }
 
         internal static string Canonical(object value)
         {
-            var b = new StringBuilder();
+            var b = new StringBuilder(EstimateSize(value, 0));
             Write(b, value, 0, true);
             return b.ToString();
+        }
+
+        const int MaxInitialCapacity = 16 * 1024 * 1024;
+
+        static int EstimateSize(object value, int depth)
+        {
+            if (depth > MaxDepth) throw new JsonException("JSON is nested too deeply.");
+            if (value == null) return 4;
+            if (value is string text) return Math.Min(MaxInitialCapacity, text.Length + 2);
+            if (value is bool) return 5;
+            if (value is int || value is long || value is short || value is byte || value is uint) return 12;
+            if (value is double || value is float) return 16;
+            long total = 2;
+            if (value is IDictionary<string, object> map)
+            {
+                foreach (var pair in map)
+                {
+                    total += (pair.Key?.Length ?? 0) + 4 + EstimateSize(pair.Value, depth + 1);
+                    if (total >= MaxInitialCapacity) return MaxInitialCapacity;
+                }
+                return (int)total;
+            }
+            if (value is ICollection list)
+            {
+                foreach (var item in list)
+                {
+                    total += 1 + EstimateSize(item, depth + 1);
+                    if (total >= MaxInitialCapacity) return MaxInitialCapacity;
+                }
+                return (int)total;
+            }
+            return 16;
         }
 
         static void Write(StringBuilder b, object value, int depth, bool canonical = false)
@@ -271,8 +340,13 @@ namespace Waffle.Windows
         public static void Quote(StringBuilder b, string s, bool canonical = false)
         {
             b.Append('"');
-            foreach (char c in s)
+            int runStart = 0;
+            for (int i = 0; i < s.Length; i++)
             {
+                char c = s[i];
+                if (c >= 0x20 && c != '"' && c != '\\' && (canonical || (c != (char)0x2028 && c != (char)0x2029 && c != (char)0x7f)))
+                    continue;
+                if (i > runStart) b.Append(s, runStart, i - runStart);
                 switch (c)
                 {
                     case '"': b.Append("\\\""); break;
@@ -284,12 +358,12 @@ namespace Waffle.Windows
                         // Control characters, line separators and lone surrogates' neighbours stay escaped.
                         if (canonical && c == '\b') b.Append("\\b");
                         else if (canonical && c == '\f') b.Append("\\f");
-                        else if (c < 0x20 || (!canonical && (c == (char)0x2028 || c == (char)0x2029 || c == (char)0x7f)))
-                            b.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
-                        else b.Append(c);
+                        else b.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
                         break;
                 }
+                runStart = i + 1;
             }
+            if (runStart < s.Length) b.Append(s, runStart, s.Length - runStart);
             b.Append('"');
         }
     }

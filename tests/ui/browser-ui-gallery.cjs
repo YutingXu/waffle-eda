@@ -120,6 +120,16 @@ async function checkButtonHover(page, theme, failures) {
       if (hover.durations.some(time => time !== "0.113s"))
         failures.push(label + " hover must use --motion-instant");
     }
+    // The pointer does not take the chosen look from a row.
+    for (const state of ["aria-selected=true", "aria-current=page", "aria-pressed=true", "aria-checked=true"]) {
+      const row = page.locator("#ui-row .ui-row[data-press]").first(), [name, value] = state.split("=");
+      await row.evaluate((node, [name, value]) => node.setAttribute(name, value), [name, value]);
+      await page.mouse.move(4, 4);
+      const rest = await buttonFace(row);
+      await row.hover();
+      if ((await buttonFace(row)).fill !== rest.fill) failures.push(theme + " row with " + state + " loses its fill under the pointer");
+      await row.evaluate((node, name) => node.removeAttribute(name), name);
+    }
   } finally {
     await page.mouse.move(4, 4);
     await root.evaluate(node => node.style.removeProperty("--motion-instant"));
@@ -395,8 +405,8 @@ async function checkDialogStates(page) {
   });
   const want = {busy:"true", status:"status", cancel:[false, "1"], rename:[true, "0.45"]};
   if (JSON.stringify(specimen) !== JSON.stringify(want)) out.push("busy dialog specimen " + JSON.stringify(specimen) + ", expected " + JSON.stringify(want));
-  await page.locator("#ui-dialog button", {hasText:"Open Dialog…"}).click();
-  const dlg = page.locator("dialog[open]", {has:page.locator("h2", {hasText:"Rename Net"})});
+  await page.locator("#ui-dialog button", {hasText:"Open dialog…"}).click();
+  const dlg = page.locator("dialog[open]", {has:page.locator("h2", {hasText:"Rename net"})});
   await dlg.waitFor();
   const opened = await dlg.evaluate(d => [document.activeElement === d.querySelector("input"), d.querySelector(".ui-dialog-status")?.getAttribute("role")]);
   if (opened.join() !== "true,status") out.push("live dialog opened with " + JSON.stringify(opened) + ", expected focus on Name and an announced status");
@@ -466,7 +476,7 @@ module.exports = async function gallery(browser) {
         await page.keyboard.press("Tab");
         const ring = await target.evaluate(n => {
           const hasRing = el => { const cs = getComputedStyle(el); return cs.outlineStyle !== "none" || cs.boxShadow !== "none"; };
-          const frame = n.closest(".ui-stepper,.ui-field-measure");
+          const frame = n.closest(".ui-stepper,.ui-field-measure,.ui-composer");
           return n === document.activeElement && document.documentElement.dataset.focusNav === "keys" && (hasRing(n) || (!!frame && hasRing(frame)));
         });
         if (!ring) rings.push(await target.evaluate(n => n.className));
@@ -492,15 +502,26 @@ module.exports = async function gallery(browser) {
       });
       failures.push(...stepperOff.map(m => profile.name + ": " + m));
       failures.push(...(await checkSeverityCells(page)).map(m => profile.name + ": " + m));
-      // The computed face of every specimen root.
+      // The computed face of every specimen root. A block padding that places capitals follows the font (1cap, a "normal"
+      // line, the lift of its fields), so it is read for one font on every machine: capitals of .7 em, such a line of 20 px.
       styles[profile.name] = await page.evaluate(FACE => {
         const out = {};
+        const padding = n => {
+          const cs = getComputedStyle(n), style = n.getAttribute("style"), size = parseFloat(cs.fontSize), line = cs.lineHeight;
+          n.style.transition = "none"; n.style.scrollMarginTop = "1cap";
+          const cap = parseFloat(cs.scrollMarginTop);
+          n.style.lineHeight = line === "normal" ? "20px" : line; n.style.setProperty("--field-text-lift", "0px");
+          if (cap) n.style.fontSize = .7 * size * size / cap + "px";
+          const top = +parseFloat(cs.paddingTop).toFixed(2) + "px";
+          if (style === null) n.removeAttribute("style"); else n.setAttribute("style", style);
+          return top;
+        };
         for (const fam of document.querySelectorAll(".ui-gallery-family")) {
           fam.querySelectorAll(".ui-gallery-specimen").forEach((spec, i) => {
             const label = fam.dataset.family + "/" + spec.querySelector(".ui-gallery-caption").textContent;
             [...spec.querySelector(".ui-gallery-stage").children].forEach((n, j) => {
               const cs = getComputedStyle(n);
-              out[label + "/" + j] = n.localName + "." + [...n.classList].sort().join(".") + " " + FACE.map(p => cs.getPropertyValue(p)).join("|");
+              out[label + "/" + j] = n.localName + "." + [...n.classList].sort().join(".") + " " + FACE.map(p => p === "padding-top" ? padding(n) : cs.getPropertyValue(p)).join("|");
             });
           });
         }

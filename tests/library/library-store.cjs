@@ -2,7 +2,7 @@
 // Library management phase 0: content hashes, readable revisions,
 // library health checks, the per-component record layer (sync seam) and the visual update review.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "component-families", "library-store", "library-panel", "library-panel-ui", "library-diff", "footprint-wizard"]) require(require("../support/app-source-paths.cjs").appFile(m));
+for (const m of ["model", "parts", "component-families", "library-store", "board-edit","library-panel", "library-panel-ui", "library-diff", "footprint-wizard"]) require(require("../support/app-source-paths.cjs").appFile(m));
 const A = Waffle, L = WaffleLibrary, S = WaffleLibraryStore, D = WaffleLibraryDiff;
 const clone = v => JSON.parse(JSON.stringify(v));
 
@@ -211,4 +211,131 @@ made.prefix = "R"; made.value = "10k";
   assert.deepEqual(kinds, ["library.model3d"], kinds.join(", "));
   assert.ok(!JSON.stringify(r.changes).includes("ISO-10303"), "no STEP text in the diff");
   console.log("PASS diff: a model stored once is one library.model3d change");
+}
+{
+  // P0-17c: in-place mutators invalidate hashes and perDef WeakMap caches.
+  const d = clone(WaffleParts.catalogue[0]);
+  const h0 = S.contentHash(d);
+  const issues0 = S.health([d]).issues.map(i => i.code);
+  const altFp = {name: "ALT_3PAD", shapes: [], pads: [
+    {number: "1", x: -1, y: 0, w: .5, h: .5, shape: "rect"},
+    {number: "2", x: 1, y: 0, w: .5, h: .5, shape: "rect"},
+    {number: "3", x: 0, y: 1, w: .5, h: .5, shape: "rect"}
+  ]};
+  S.addFootprint(d, altFp, {activate: true});
+  const h1 = S.contentHash(d);
+  assert.notEqual(h1, h0, "addFootprint invalidates contentHash cache");
+  const issues1 = S.health([d]).issues.map(i => i.code);
+  assert.ok(issues1.includes("unmapped-pad") && !issues0.includes("unmapped-pad"), "addFootprint invalidates perDef health cache");
+
+  S.setActiveFootprint(d, d.footprints[0].name);
+  const h2 = S.contentHash(d);
+  assert.notEqual(h2, h1, "setActiveFootprint invalidates contentHash cache");
+  assert.ok(!S.health([d]).issues.some(i => i.code === "unmapped-pad"), "setActiveFootprint invalidates perDef health cache");
+
+  S.removeFootprint(d, "ALT_3PAD");
+  const h3 = S.contentHash(d);
+  assert.notEqual(h3, h2, "removeFootprint invalidates contentHash cache");
+
+  S.setSpiceModel(d, {name: "R_MODEL", kind: "model", modelText: ".model R_MODEL R(TC1=0.001)"});
+  const h4 = S.contentHash(d);
+  assert.notEqual(h4, h3, "setSpiceModel invalidates contentHash cache");
+
+  S.setIbisModel(d, {file: "r.ibs", component: "R1"});
+  const h5 = S.contentHash(d);
+  assert.notEqual(h5, h4, "setIbisModel invalidates contentHash cache");
+
+  d.footprint.name = "RENAMED_FP";
+  S.syncActiveFootprint(d);
+  const h6 = S.contentHash(d);
+  assert.notEqual(h6, h5, "syncActiveFootprint invalidates contentHash cache");
+  console.log("PASS P0-17c: in-place mutations invalidate hashes and perDef caches");
+}
+{
+  // Review 4 #8: modelSha stepText mutation, untracked/dirty/editing direct mutation (no stale WeakMap),
+  // single-footprint syncActiveFootprint invalidation, journal gap() clearing definitionVersions, and symbols.js invalidate.
+  for (const m of ["undo-store", "symbols"]) require(require("../support/app-source-paths.cjs").appFile(m));
+  const U = WaffleUndoStore, J = WaffleJournal;
+  U.reset();
+
+  // 1. modelSha detects in-place m3.stepText mutation on the same object.
+  const m3 = {file: "box.step", stepText: "ISO-10303-21;\nDATA;A;ENDSEC;END-ISO-10303-21;\n"};
+  const dm = {...clone(made), id: "dm", footprint: {...clone(made.footprint), model3d: m3}};
+  const hm0 = S.contentHash(dm);
+  m3.stepText = "ISO-10303-21;\nDATA;B;ENDSEC;END-ISO-10303-21;\n";
+  const hm1 = S.contentHash(dm);
+  assert.notEqual(hm1, hm0, "modelSha recomputes when m3.stepText mutates in place");
+
+  // 2. Untracked (headless) def direct mutations never return stale contentHash or health issues.
+  const du = clone(made);
+  const hu0 = S.contentHash(du);
+  const hi0 = S.health([du]).issues.map(i => i.code);
+  assert.equal(J.definitionVersion(du), null, "untracked def has null definitionVersion");
+  du.value = "999k";
+  du.footprint.pads.push({number: "99", x: 5, y: 5, w: .5, h: .5, shape: "rect"});
+  assert.notEqual(S.contentHash(du), hu0, "untracked direct mutation updates contentHash immediately");
+  assert.ok(S.health([du]).issues.some(i => i.code === "unmapped-pad") && !hi0.includes("unmapped-pad"), "untracked direct mutation updates health immediately");
+
+  // 3. Tracked def in journal: definitionVersion is non-null when settled, null during editing/dirty,
+  //    advances across gap(), and single-footprint syncActiveFootprint & WaffleSymbols.applyPreferences invalidate.
+  const proj = A.project("TrackedCache", [clone(WaffleParts.catalogue.find(x => x.id === "std-r"))]);
+  const dt = proj.library[0];
+  delete dt.footprints; // single-footprint def (no def.footprints array)
+  U.reset(); J.touch(proj); J.sync(proj);
+  const v0 = J.definitionVersion(dt);
+  assert.equal(typeof v0, "number", "tracked settled def returns numeric definitionVersion");
+  const ht0 = S.contentHash(dt);
+  // Single-footprint syncActiveFootprint invalidates even without def.footprints.
+  dt.footprint.name = "SINGLE_FP_RENAMED";
+  S.syncActiveFootprint(dt);
+  assert.notEqual(S.contentHash(dt), ht0, "syncActiveFootprint invalidates even when def.footprints is absent");
+  // Record it, then verify duringEdit and dirty return null definitionVersion.
+  J.record(proj, {library: [dt]});
+  const v1 = J.definitionVersion(dt);
+  assert.ok(v1 > v0, "recorded library edit advances definitionVersion");
+  const ht1 = S.contentHash(dt);
+  J.duringEdit(() => {
+    assert.equal(J.definitionVersion(dt), null, "definitionVersion is null inside duringEdit");
+    dt.value = "4k7_edit";
+    assert.notEqual(S.contentHash(dt), ht1, "contentHash bypasses cache inside duringEdit");
+  });
+  J.touch(proj);
+  assert.equal(J.definitionVersion(dt), null, "definitionVersion is null while dirty");
+  J.sync(proj);
+  const v2 = J.definitionVersion(dt);
+  assert.ok(v2 > v1, "sync after dirty advances definitionVersion");
+  // symbols.js applyPreferences invalidates cached hash immediately on tracked def even before journal sync.
+  const ht2 = S.contentHash(dt);
+  const symRes = WaffleSymbols.applyPreferences(proj, {...WaffleSymbols.preferences(proj), resistor: "iec"});
+  assert.equal(symRes.changed, 1);
+  assert.notEqual(S.contentHash(dt), ht2, "WaffleSymbols.applyPreferences invalidates contentHash cache");
+  const ht3 = S.contentHash(dt);
+  WaffleSymbols.applyPreferences(proj, {...WaffleSymbols.preferences(proj), resistor: "source"});
+  assert.notEqual(S.contentHash(dt), ht3, "WaffleSymbols.applyPreferences restore invalidates contentHash cache");
+  // gap() (via U.reset()) clears definitionVersions and advances version past prior values.
+  J.sync(proj);
+  const vBeforeGap = J.definitionVersion(dt), hBeforeGap = S.contentHash(dt);
+  U.reset();
+  dt.value = "100k_after_gap";
+  J.touch(proj); J.sync(proj);
+  assert.ok(J.definitionVersion(dt) > vBeforeGap, "gap() clears definitionVersions and advances version");
+  assert.notEqual(S.contentHash(dt), hBeforeGap, "gap() prevents stale WeakMap contentHash hits");
+  U.reset();
+  console.log("PASS Review 4 #8: modelSha, untracked/dirty/gap definitionVersion, single-fp syncActiveFootprint, symbols invalidate");
+
+  // S3 #7: WaffleRelated.set and WafflePartChoices.set invalidate WaffleLibraryStore caches on tracked defs immediately.
+  for (const m of ["related-parts", "part-choices"]) require(require("../support/app-source-paths.cjs").appFile(m));
+  const proj2 = A.project("RelChoicesInv", [JSON.parse(JSON.stringify(dt))]);
+  const d2 = proj2.library[0];
+  J.touch(proj2); J.sync(proj2);
+  assert.ok(J.definitionVersion(d2) != null, "d2 is tracked and settled");
+  const hRel0 = S.contentHash(d2);
+  WaffleRelated.set(proj2, d2.id, [{kind: "alternate", mpn: "ALT-100", manufacturer: "ACME"}]);
+  const hRel1 = S.contentHash(d2);
+  assert.notEqual(hRel1, hRel0, "WaffleRelated.set invalidates WaffleLibraryStore contentHash cache immediately");
+  WafflePartChoices.set(d2, [{mpn: "MPN-200", manufacturer: "ACME", status: "preferred"}]);
+  const hPc1 = S.contentHash(d2);
+  assert.notEqual(hPc1, hRel1, "WafflePartChoices.set invalidates WaffleLibraryStore contentHash cache immediately");
+  U.reset();
+  console.log("PASS S3 #7: related-parts and part-choices invalidate WaffleLibraryStore caches");
 }

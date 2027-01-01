@@ -629,6 +629,63 @@ else await test("the design worker's mirror gives the same summary as the editor
   console.log("  " + checked + " ranges compared, " + objects + " edited objects");
 });
 
+await test("escaped ids and nested kind fields are read accurately without misparsing", () => {
+  const project = A.project("Escaped and nested"), doc = project.documents.find(d => d.kind === "pcb");
+  const esc = {id: "a\\", kind: "via", x: 1, y: 2};
+  const nested = {id: "x1", kind: null, sub: {kind: "part"}};
+  doc.items = [esc, nested];
+  U.reset(); J.touch(project); J.sync(project);
+  const env = {defs, project};
+  const c0 = E.cursor(doc, env);
+  esc.id = "a\\\\";
+  nested.kind = "track";
+  J.record(project, {doc, items: [esc, nested]});
+  const S = E.of(doc, c0, env);
+  assert.ok(S);
+  const oOld = S.objects.get("a\\"), oNew = S.objects.get("a\\\\");
+  assert.ok(oOld && oOld.was && !oOld.now, "escaped old id reported as removed");
+  assert.ok(oNew && !oNew.was && oNew.now, "escaped new id reported as added");
+  const oNested = S.objects.get("x1");
+  assert.ok(oNested && oNested.was && oNested.now);
+  assert.equal(oNested.was.kind, null, "nested sub.kind does not override null top-level kind");
+  assert.equal(oNested.now.kind, "track");
+  // A store that keeps text (a worker's mirror): the id is the object's own, not one that ends alike or lies inside it.
+  const inner = {id: "x2", kind: "via", from: {id: "x1"}}, text = [[esc, "a\\"], [nested, "x2"]].map(([item, id]) => ({item, was: JSON.stringify({...inner, id}), now: undefined, present: true}));
+  const told = E.of(doc, 1, {store: {recordedChanges: () => ({seq: 2}), recordedSides: () => ({seq: 2, sides: text})}, project});
+  assert.deepEqual([...told.objects].map(([id, o]) => [id, !!o.was, !!o.now]), [["a\\", true, false], ["a\\\\", false, true], ["x2", true, false], ["x1", false, true]]);
+});
+
+await test("extent box fast paths match uncached itemPoints union and lazy recordedSides stay exact strings", () => {
+  const T = setup(409), {doc, project, env} = T, copper = WaffleLandContours.copperLookup(doc, defs);
+  const rotatedPad = {id: "rot-pad", kind: "pad", net: "N1", layer: "Top", x: 15, y: 12, w: 2.4, h: .8, angle: 37, shape: "rect"};
+  const strSizePad = {id: "str-pad", kind: "pad", net: "N1", layer: "Top", x: 10, y: 20, w: "4", h: "2", shape: "rect"};
+  const negTrack = {id: "neg-trk", kind: "track", net: "N2", layer: "Top", width: -.5, points: [[1, 2], [4, 6]]};
+  doc.items.push(rotatedPad, strSizePad, negTrack);
+  J.touch(project); J.sync(project);
+  for (const item of doc.items) {
+    const got = E.box("extent", item, doc, defs, copper);
+    const pts = A.bounds(A.itemPoints(item, defs.get(item.def), doc.kind));
+    const lands = E.box("copper", item, doc, defs, copper);
+    const want = !pts ? lands : !lands ? pts : [Math.min(pts[0], lands[0]), Math.min(pts[1], lands[1]), Math.max(pts[2], lands[2]), Math.max(pts[3], lands[3])];
+    if (want) for (let k = 0; k < 4; k++) assert.ok(Math.abs(got[k] - want[k]) < 1e-12, item.id + " extent[" + k + "]: " + got[k] + " vs " + want[k]);
+  }
+  // Repeated edits of the same object serialize nothing for recordedSides when carried over,
+  // yet reading .was / .now directly still returns exact JSON strings.
+  let c = E.cursor(doc, env);
+  const v = doc.items.find(i => i.kind === "via");
+  v.x += 1; J.record(project, {doc, items: [v]});
+  const s1 = E.of(doc, c, env);
+  void s1.objects.get(v.id).now.box("extent");
+  c = s1.cursor;
+  v.x += 1; J.record(project, {doc, items: [v]});
+  const sides = J.recordedSides(doc, c.seq).sides;
+  assert.equal(sides.length, 1);
+  assert.equal(typeof sides[0].was, "string");
+  assert.equal(typeof sides[0].now, "string");
+  assert.equal(JSON.parse(sides[0].now).x, v.x);
+  assert.equal(JSON.parse(sides[0].was).x, v.x - 1);
+});
+
 console.log(passed + " tests passed");
 };
 require("../support/async-suite.cjs")(main, {exit: true}); // the design worker client waits 30 s to let its worker go

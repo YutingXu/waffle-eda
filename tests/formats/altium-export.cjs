@@ -19,7 +19,7 @@ const nearP = (p, q, tol = 2e-4) => near(p[0], q[0], tol) && near(p[1], q[1], to
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
 
 function reimport(out) {
-  const read = out.files.map(f => ({name: f.name, r: WaffleIO.read(f.name, f.bytes)}));
+  const read = out.files.map(f => ({name: f.name, r: WaffleAltiumIO.read(f.name, f.bytes)}));
   const manifest = read.find(x => x.r.manifest)?.r.manifest;
   const p = A.project("Imported"); p.documents = []; p.library = [];
   for (const {r} of read) { p.documents.push(...(r.documents || [])); p.library.push(...(r.library || [])); }
@@ -236,7 +236,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
     {kind: "graphic", layer: "Mechanical", width: 0, points: [[3, 1], [3.7, 1]]}];
   project.library.push({id: "strokes", name: "Strokes", footprint: {name: "STROKES", pads: [], shapes}});
   board.items.push({id: "u1", kind: "part", def: "strokes", ref: "U1", value: "Strokes", x: 10, y: -10, angle: 0, layer: "Top"});
-  const out = X.exportBoard(project, board), back = WaffleIO.read(out.name, out.bytes);
+  const out = X.exportBoard(project, board), back = WaffleAltiumIO.read(out.name, out.bytes);
   const placed = back.documents[0].items.find(i => i.kind === "part" && i.ref === "U1");
   const again = back.library.find(d => d.id === placed.def).footprint.shapes;
   for (const s of shapes) {
@@ -249,7 +249,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const fill = {kind: "graphic", layer: "Bottom paste", fill: true, width: 0, points: [[4, 1], [5, 1], [5, 2], [4, 2], [4.000005, 1.000005]]};
   const outline = {kind: "graphic", layer: "Mechanical 2", closed: true, width: .1, points: [[6, 1], [7, 1], [7, 2], [6.000005, 1.000005]]};
   shapes.push(fill, outline);
-  const out2 = X.exportBoard(project, board), back2 = WaffleIO.read(out2.name, out2.bytes);
+  const out2 = X.exportBoard(project, board), back2 = WaffleAltiumIO.read(out2.name, out2.bytes);
   const placed2 = back2.documents[0].items.find(i => i.kind === "part" && i.ref === "U1");
   const shapes2 = back2.library.find(d => d.id === placed2.def).footprint.shapes;
   const region = shapes2.find(t => t.layer === "Bottom paste");
@@ -269,7 +269,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   project.library.push({id: "yard", name: "Yard", prefix: "U", footprint: {name: "YARD", pads: [], shapes: [{kind: "path", layer: "Mechanical 15", width: .05, points: [[0, 0], [2, 0]]}]}});
   const drawnOn = items => {
     board.items = items;
-    const out = X.exportBoard(project, board), back = WaffleIO.read(out.name, out.bytes).documents[0], layer = back.items.find(i => i.kind === "label" && i.text.startsWith("Fold: 90")).layer;
+    const out = X.exportBoard(project, board), back = WaffleAltiumIO.read(out.name, out.bytes).documents[0], layer = back.items.find(i => i.kind === "label" && i.text.startsWith("Fold: 90")).layer;
     assert.ok(out.diagnostics.some(n => n.endsWith("bend lines are drawn on " + layer + " for reference.")), layer);
     return layer;
   };
@@ -296,7 +296,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const def = {id: "drawn", name: "Drawn", prefix: "U", footprint: {name: "DRAWN", pads: [], shapes: numbers.map(n => ({kind: "path", layer: key(n), width: .1, points: [[0, n], [3, n]]}))}};
   project.library.push(def);
   board.items.push({id: "u1", kind: "part", def: "drawn", ref: "U1", x: 20, y: 0, angle: 0, layer: "Top"});
-  const out = X.exportBoard(project, board), back = WaffleIO.read(out.name, out.bytes), doc = back.documents[0];
+  const out = X.exportBoard(project, board), back = WaffleAltiumIO.read(out.name, out.bytes), doc = back.documents[0];
   const layers = rows => rows.map(r => r.layer).sort(), want = numbers.map(name).sort();
   assert.deepEqual(layers(doc.items.filter(i => i.kind === "graphic" && !i.fill && !i.dimension)), want, "lines");
   assert.deepEqual(layers(doc.items.filter(i => i.kind === "graphic" && i.fill)), want, "areas");
@@ -330,7 +330,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   project.library.push({id: "s", name: "S", prefix: "J", footprint: {name: "S", shapes: [], pads: [
     {number: "1", x: 1, y: 0, w: 2, h: 1, shape: "rect", drill: .5, slotLength: 1.2, slotAngle: 0, angle: 90, layer: "Multi", stackMode: "tmb", padStack: {Top: land, Mid: land, Bottom: {...land, y: 0}}}]}});
   board.items.push({id: "j1", kind: "part", def: "s", ref: "J1", x: 20, y: 20, angle: 30, layer: "Top"});
-  const out = X.exportBoard(project, board), back = WaffleIO.read(out.name, out.bytes), pad = back.library.find(d => d.footprint?.pads?.length).footprint.pads[0];
+  const out = X.exportBoard(project, board), back = WaffleAltiumIO.read(out.name, out.bytes), pad = back.library.find(d => d.footprint?.pads?.length).footprint.pads[0];
   assert.match(out.content, /\|HOLETYPE=2\|HOLEWIDTH=/); assert.doesNotMatch(out.content, /HOLELENGTH/);
   assert.match(out.content, /\|PADYOFFSET30=/); assert.doesNotMatch(out.content, /PAD[XY]OFFSET31=/);
   const near = (a, b) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-4, a + " is not " + b));
@@ -415,7 +415,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const arcPour = WafflePolygonPour.make(B.flattenContour(contour).map(p => [...p]), {net: "GND", layer: "Top", name: "Arc pour"});
   arcPour.regionShape = {version: 1, contour}; arcPour.unionId = "union:mine";
   board.items.push(arcPour, {id: "union-track", kind: "track", layer: "Top", net: "GND", width: .25, points: [[21, 3], [24, 3]], unionId: "union:mine"});
-  const out = X.exportBoard(project, board), back = WaffleIO.read(out.name, out.bytes);
+  const out = X.exportBoard(project, board), back = WaffleAltiumIO.read(out.name, out.bytes);
   const again = back.documents[0].items.find(i => i.kind === "polygon" && i.name === "Arc pour");
   assert.ok(Math.hypot(again.regionShape.contour[0].b[0] - end[0] - out.offset[0], again.regionShape.contour[0].b[1] - end[1] - out.offset[1]) < 1.3e-6, "the arc starts where the line ends");
   assert.ok(again.unionId && back.documents[0].items.find(i => i.kind === "track" && i.unionId)?.unionId === again.unionId, "the pour and the track stay in one union");
@@ -425,7 +425,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.equal(back.documents[0].items.find(i => i.kind === "polygon").islandAreaThreshold, .03);
   // Every record ends with a line break: a file cut short inside its last record says so.
   const cutNote = r => (r.notes || []).some(n => /does not end with a line break/.test(n));
-  assert.ok(!cutNote(back) && cutNote(WaffleIO.read(out.name, out.bytes.subarray(0, out.bytes.length - 9))), "a truncated ASCII board is noted");
+  assert.ok(!cutNote(back) && cutNote(WaffleAltiumIO.read(out.name, out.bytes.subarray(0, out.bytes.length - 9))), "a truncated ASCII board is noted");
 }
 
 // Sheet grids (#379): the snap grid, its on/off switch and the visible grid travel in the sheet
@@ -435,7 +435,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const roundTrip = edit => {
     const project = WaffleParts.example(), sheet = project.documents.find(d => d.kind === "schematic");
     edit(sheet);
-    const out = X.exportSchematic(project, sheet), back = WaffleIO.read(out.name, out.bytes).documents[0];
+    const out = X.exportSchematic(project, sheet), back = WaffleAltiumIO.read(out.name, out.bytes).documents[0];
     return {rec: sheetRecord(out), back};
   };
   let {rec, back} = roundTrip(d => { d.grid = 1.27; d.snapGridOn = false; d.visibleGrid = 5.08; });
@@ -458,7 +458,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const out = X.exportSchematic(WaffleParts.example(), WaffleParts.example().documents.find(d => d.kind === "schematic"));
   const reread = edit => {
     const content = out.content.replace(/^.*\|RECORD=31\|.*$/m, edit);
-    return WaffleIO.read(out.name, WaffleAltiumRecords.encodeCp1252(content, true)).documents[0];
+    return WaffleAltiumIO.read(out.name, WaffleAltiumRecords.encodeCp1252(content, true)).documents[0];
   };
   for (const [flag, value] of [["absent", ""], ["=F", "=F"]]) {
     const d = reread(line => line.replace(/\|(SNAPGRIDON|VISIBLEGRIDON|HOTSPOTGRIDON)=T/g, value ? "|$1" + value : ""));
@@ -476,7 +476,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
 {
   const DIR = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
   const FILES = ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"];
-  const read = FILES.map(name => WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name)))));
+  const read = FILES.map(name => WaffleAltiumIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name)))));
   const p = A.project("PiDP-11 I/O Expander"); p.documents = []; p.library = [];
   for (const r of read) { p.documents.push(...(r.documents || [])); p.library.push(...(r.library || [])); }
   if (globalThis.WaffleImportLink?.reconcile) WaffleImportLink.reconcile(p, p.documents);
@@ -505,7 +505,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const header = schFile.content.slice(0, firstLine).replace(/\|WEIGHT=\d+/, "|WEIGHT=0");
   const oldBytes = new Uint8Array(header.length + schFile.bytes.length - firstLine);
   oldBytes.set(new TextEncoder().encode(header)); oldBytes.set(schFile.bytes.subarray(firstLine), header.length);
-  const legacy = WaffleIO.read(schFile.name, oldBytes);
+  const legacy = WaffleAltiumIO.read(schFile.name, oldBytes);
   assert.equal(legacy.documents[0].items.filter(i => i.kind === "part").length, 23, "previous zero-weight Waffle files remain readable");
   const rules = p2.documents.find(d => d.kind === "pcb").sourceRules || [];
   const D = WaffleAltiumRules, P = WaffleProjectRules;
@@ -564,7 +564,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   R.store(sheet,made,{...R.create(),list:Object.keys(R.types).map((type,i)=>({...R.make(type,"Source "+type),id:"k"+i}))});
   const kinds=new Set(),ascii=X.exportBoard(made,sheet).content.replace(/^\|RECORD=(DXPRule|Rule)\|.*$/gm,line=>line.replace(/ENABLED=TRUE/,"ENABLED=FALSE"));
   const lines=WafflePCB.asciiRuleRecords(ascii),frames=lines.map(line=>{const body=Buffer.from("|"+line+"\0","latin1"),head=Buffer.alloc(6);head.writeUInt32LE(body.length,2);return Buffer.concat([head,body]);});
-  const forms={ascii:WaffleIO.read("Kinds.PcbDoc",new TextEncoder().encode(ascii)).documents[0].sourceRules,binary:WaffleAltiumRules.binary(new Uint8Array(Buffer.concat(frames)))};
+  const forms={ascii:WaffleAltiumIO.read("Kinds.PcbDoc",new TextEncoder().encode(ascii)).documents[0].sourceRules,binary:WaffleAltiumRules.binary(new Uint8Array(Buffer.concat(frames)))};
   for(const [form,sourceRules] of Object.entries(forms)){
     const p=A.project("Off"),board=p.documents.find(d=>d.kind==="pcb");board.sourceRules=sourceRules;
     assert.ok(sourceRules.length>25&&sourceRules.every(l=>!WaffleAltiumRules.describe(l).enabled),form);
@@ -746,7 +746,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const rule=set.list.find(r=>r.type==="width");
   Object.assign(rule,{scope,min:.127,preferred:.1524,max:.254,layers:{Top:{widthMin:.1524},"Inner 1":{widthMax:.1778}}});
   WaffleRules.store(board,p,set);
-  const file=X.exportBoard(p,board),decoded=WaffleIO.read(file.name,file.bytes).documents[0];
+  const file=X.exportBoard(p,board),decoded=WaffleAltiumIO.read(file.name,file.bytes).documents[0];
   const width=decoded.sourceRules.find(line=>WaffleAltiumRules.describe(line).kind==="Width");
   assert.match(width,/TOPLAYER_MINWIDTH=6mil/);
   assert.match(width,/MIDLAYER1_MAXWIDTH=7mil/);
@@ -770,7 +770,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
     "TOP LAYER_V5=TRUE|MID LAYER 1_V5=FALSE|MID LAYER 2_V5=TRUE|BOTTOM LAYER_V5=TRUE"];
   const before=board.sourceRules.map(line=>WaffleAltiumRuleConversion.fromAltium(line,board).rule);
   assert.deepEqual(before.map(r=>r.layers||r.excluded),[{Top:{widthMin:.127},"Inner 2":{widthMin:.1016}},["Inner 1","Inner 2"]]);
-  const file=X.exportBoard(p,board),decoded=WaffleIO.read(file.name,file.bytes).documents[0];
+  const file=X.exportBoard(p,board),decoded=WaffleAltiumIO.read(file.name,file.bytes).documents[0];
   const [width,layers]=["Width","RoutingLayers"].map(kind=>decoded.sourceRules.find(line=>WaffleAltiumRules.describe(line).kind===kind));
   assert.match(width,/\|MIDLAYER2_MINWIDTH=4mil\|MIDLAYER3_MINWIDTH=15mil/,"MID1 moves to MID2, the dropped MID2 frees no number, MID3 stays");
   assert.doesNotMatch(width,/MIDLAYER1_|9mil/);
@@ -784,7 +784,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const p=A.project("Stack"),board=p.documents.find(d=>d.kind==="pcb"),copper=key=>({key,type:"Signal",name:key,material:"Copper",thickness:.035});
   const diel=(name,thickness,dk,dielectric,material="FR-4")=>({type:"Dielectric",name,material,thickness,dielectric,dk}),mask={type:"Solder Mask",name:"Mask",material:"Green",thickness:.03,dk:3.8};
   const write=layers=>{board.stackup={version:1,drillPairs:[],layers};const out=X.exportBoard(p,board);
-    return {notes:out.diagnostics,layers:WaffleIO.read(out.name,out.bytes).documents[0].stackup.layers.filter(l=>l.type!=="Overlay").map(l=>[l.type,l.material,l.dielectric,+l.thickness.toFixed(4),l.dk&&+l.dk.toFixed(3)])};};
+    return {notes:out.diagnostics,layers:WaffleAltiumIO.read(out.name,out.bytes).documents[0].stackup.layers.filter(l=>l.type!=="Overlay").map(l=>[l.type,l.material,l.dielectric,+l.thickness.toFixed(4),l.dk&&+l.dk.toFixed(3)])};};
   const several=write([copper("Top"),diel("P1",.1,3,"Prepreg"),diel("C1",.4,4.6,"Core"),copper("Inner 1"),diel("P2",.1,4,"Prepreg"),{type:"Adhesive",name:"Bond",material:"Acrylic",thickness:.05,dk:3},copper("Bottom"),mask]);
   assert.deepEqual(several.layers,[["Solder Mask","Solder Resist",undefined,0,3.5],["Signal","Copper",undefined,.035,undefined],["Dielectric","FR-4","Core",.5,4.157],["Signal","Copper",undefined,.035,undefined],
     ["Dielectric","Composite dielectric","Core",.15,3.6],["Signal","Copper",undefined,.035,undefined],["Solder Mask","Green",undefined,.03,3.8]]);
@@ -802,7 +802,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
     "RECORD=Class|NAME=Power|KIND=0|SUPERCLASS=FALSE|M0=GND|UNIQUEID=DEFGHIJK"];
   board.sourceRules=["RULEKIND=PolygonConnect|NAME=Outer connect|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=InPolygonClass('Outer GND')|SCOPE2EXPRESSION=All|"+
     "NETSCOPE=AnyNet|LAYERKIND=SameLayer|CONNECTSTYLE=Direct|AIRGAPWIDTH=10mil|RELIEFCONDUCTORWIDTH=10mil|RELIEFENTRIES=4|POLYGONRELIEFANGLE=90 Degree"];
-  const file=X.exportBoard(p,board),decoded=WaffleIO.read(file.name,file.bytes).documents[0];
+  const file=X.exportBoard(p,board),decoded=WaffleAltiumIO.read(file.name,file.bytes).documents[0];
   const kept=line=>(decoded.sourceClasses||[]).filter(l=>l.includes("|NAME="+line+"|"));
   assert.match(kept("Outer GND")[0]||"",/\|KIND=7\|SUPERCLASS=FALSE\|M0=GND_L01_P000\|M1=GND_L04_P001\|UNIQUEID=ABCDEFGH/);
   assert.match(kept("Test pads")[0]||"",/\|KIND=3\|.*\|M0=U1-1\|/);
@@ -988,7 +988,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const DIR = path.join(__dirname, "../fixtures/altium/pidp11-io-expander"), field = (line, k) => new RegExp("\\|" + k + "=([^|]*)").exec(line)?.[1];
   const p = A.project("PiDP-11 I/O Expander"); p.documents = []; p.library = [];
   for (const name of ["PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"]) {
-    const r = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
+    const r = WaffleAltiumIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
     p.documents.push(...r.documents); p.library.push(...(r.library || []));
   }
   A.validate(p);
@@ -1054,7 +1054,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
     "a No ERC limited to some connections is reported");
   const project = A.project("Records");
   project.documents = read.documents; project.library = read.library;
-  const out = X.exportSchematic(project, read.documents[0]), back = WaffleIO.read("Records.SchDoc", out.bytes);
+  const out = X.exportSchematic(project, read.documents[0]), back = WaffleAltiumIO.read("Records.SchDoc", out.bytes);
   assert.match(out.content, /\|RECORD=2\|[^\r\n]*\|PINLENGTH=20\|[^\r\n]*\|DESIGNATOR=1\r\n/, "the hidden pin leaves the shown pin its lead");
   for (const [label, d] of [["read", read], ["read again", back]]) {
     const part = d.documents[0].items.find(i => i.kind === "part"), def = d.library.find(x => x.id === part.def), items = d.documents[0].items;
@@ -1068,6 +1068,13 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
     assert.equal(items.find(i => i.kind === "sheetsymbol").entries[0].harnessType, "USB", label + ": sheet entry");
     assert.equal(items.find(i => i.kind === "noerc").symbol, "thinCross", label);
     assert.equal(items.find(i => i.kind === "textframe").note, true, label);
+  }
+  // The type a part has of its own is written, and each type in the field Altium reads it from.
+  const tie = project.library.find(d => d.id === project.documents[0].items.find(i => i.kind === "part").def);
+  for (const [kind, fields] of [["standardNoBom", "|COMPONENTKIND=0|COMPONENTKINDVERSION2=5"], ["jumper", "|COMPONENTKIND=0|COMPONENTKINDVERSION3=6"], ["mechanical", "|COMPONENTKIND=1"]]) {
+    const typed = Waffle.clone(project.documents[0]); typed.items.find(i => i.kind === "part").componentKind = kind;
+    const sheet = X.exportSchematic({...project, documents: [typed], library: [{...tie, symbol: {...tie.symbol, netTie: false}}]}, typed);
+    assert.ok(sheet.content.includes(fields + "\r\n"), kind); assert.equal(WaffleAltiumIO.read("Records.SchDoc", sheet.bytes).library[0].componentKind, kind);
   }
   console.log("PASS Altium schematic export writes back parameters, component type, models, gates, harness types, No ERC symbols and notes");
 
@@ -1099,10 +1106,17 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
     {RECORD:25, "LOCATION.X":150, "LOCATION.Y":500, TEXT:"N", COLOR:255, JUSTIFICATION:2, ORIENTATION:3, FONTID:2},
     {RECORD:4, "LOCATION.X":10, "LOCATION.Y":10, FONTID:2, TEXT:"T", COLOR:255, JUSTIFICATION:5, ORIENTATION:1},
     {RECORD:14, "LOCATION.X":10, "LOCATION.Y":10, "CORNER.X":50, "CORNER.Y":50, COLOR:255, AREACOLOR:65280, ISSOLID:"T", LINEWIDTH:2},
-    {RECORD:18, STYLE:3, WIDTH:50, HEIGHT:10, "LOCATION.X":300, "LOCATION.Y":500, NAME:"P", IOTYPE:1, ALIGNMENT:2, COLOR:255, AREACOLOR:65280, TEXTCOLOR:16711680, FONTID:1}
+    {RECORD:18, STYLE:3, WIDTH:50, HEIGHT:10, "LOCATION.X":300, "LOCATION.Y":500, NAME:"P", IOTYPE:1, ALIGNMENT:2, COLOR:255, AREACOLOR:65280, TEXTCOLOR:16711680, FONTID:1},
+    // What these leave out is 0: black.
+    {RECORD:27, LOCATIONCOUNT:2, X1:100, Y1:600, X2:200, Y2:600, LINEWIDTH:1}, {RECORD:25, "LOCATION.X":150, "LOCATION.Y":600, TEXT:"B", FONTID:1}, {RECORD:29, "LOCATION.X":150, "LOCATION.Y":600},
+    {RECORD:4, "LOCATION.X":10, "LOCATION.Y":90, FONTID:1, TEXT:"B"}, {RECORD:14, "LOCATION.X":60, "LOCATION.Y":10, "CORNER.X":90, "CORNER.Y":50, ISSOLID:"T", LINEWIDTH:1},
+    {RECORD:22, "LOCATION.X":700, "LOCATION.Y":500, SYMBOL:"Thin Cross"}, {RECORD:209, "LOCATION.X":700, "LOCATION.Y":600, "CORNER.X":750, "CORNER.Y":650, TEXT:"R", FONTID:2, ISSOLID:"T", AREACOLOR:65280, COLOR:255, TEXTCOLOR:16777215, ALIGNMENT:1}
   ].map(line).join("\r\n"));
-  const look = i => [i.kind, i.angle, i.fill, i.schPaint], items = styled.documents[0].items;
+  const look = i => [i.kind, i.angle, i.fill, i.size, i.color, i.schPaint], items = styled.documents[0].items;
+  assert.deepEqual([...items.slice(4, 9).map(i => i.schPaint.ink), items[8].schPaint.fill, items[9].color, items[10].fill], [...Array(7).fill("#000000"), "#00ff00"], "a colour that a record leaves out is black");
   assert.deepEqual(read(write(sheet(items))).map(look), items.map(look), "colours, line widths, fonts, turns and alignment are written back");
+  const words = write(sheet([{id:"t", kind:"textframe", x:0, y:0, w:20, h:5, text:"Words", border:false}, {id:"b", kind:"textframe", x:0, y:9, w:20, h:5, text:"Words", size:3.048}]));
+  assert.equal(write(sheet(read(words))).content, words.content, "a text frame has one font, with or without a size of its own");
 
   const points = Array.from({length:60}, (_, k) => [2.54 * k, (k & 1) * 2.54]), long = write(sheet([{id:"w", kind:"wire", points}]));
   assert.match(lines(long, 27)[0], /\|LOCATIONCOUNT=50\|.*\|EXTRALOCATIONCOUNT=10\|EX51=\d+\|/);
@@ -1147,16 +1161,16 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.deepEqual({...read.library[0].parameters}, {Tolerance: "1%"});
   assert.ok(read.notes.some(n => /Omitted paramitem/.test(n)), "a parameter without its component is noted");
 }
-// The writer keeps a part's parameters and layer, and two nets that differ only in what the format cannot hold stay two.
+// The writer keeps a part's parameters, kind and layer, and two nets that differ only in what the format cannot hold stay two.
 {
   const project = A.project("Names"), board = project.documents.find(d => d.kind === "pcb");
   project.library.push({id: "r", name: "R", prefix: "R", value: "", parameters: {Tolerance: "1%", Empty: ""}, footprint: {name: "R", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}], shapes: []}});
-  board.items.push({id: "r1", kind: "part", def: "r", ref: "R1", value: "1k", x: 10, y: 10, angle: 0, layer: "Mechanical 5", pinNets: {"1": "A|B"}},
+  board.items.push({id: "r1", kind: "part", def: "r", ref: "R1", value: "1k", x: 10, y: 10, angle: 0, layer: "Mechanical 5", pinNets: {"1": "A|B"}, componentKind: "standardNoBom"},
     ...["A|B", "A\u00a6B", " A\u00a6B"].map((net, k) => ({id: "t" + k, kind: "track", layer: "Top", net, width: .2, points: [[1, 1 + k], [5, 1 + k]]})));
   R.store(board, project, {...R.create(), netClasses: {Pair: ["A|B", "A\u00a6B"]}});
-  const file = X.exportBoard(project, board), back = WaffleIO.read(file.name, file.bytes), doc = back.documents[0], part = doc.items.find(i => i.kind === "part");
+  const file = X.exportBoard(project, board), back = WaffleAltiumIO.read(file.name, file.bytes), doc = back.documents[0], part = doc.items.find(i => i.kind === "part");
   assert.deepEqual({...back.library[0].parameters}, {Tolerance: "1%", Empty: ""});
-  assert.equal(part.layer, "Mechanical 5");
+  assert.equal(part.layer, "Mechanical 5"); assert.equal(part.componentKind, "standardNoBom");
   const nets = doc.items.filter(i => i.kind === "track").map(i => i.net);
   assert.deepEqual(nets, ["A\u00a6B_3", "A\u00a6B", "A\u00a6B_2"]);
   assert.equal(part.pinNets["1"], nets[0]);
@@ -1239,4 +1253,49 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   top.items = [...wire("TP1", 0, "RST"), {id: "x", kind: "netlabel", x: 10, y: 0, text: "rst"}]; child.items = wire("TP2", 0, "Rst");
   p.documents = [top, child];
   assert.deepEqual([X.exportSchematic(p, top), X.exportSchematic(p, child)].map(f => [names(f, 25), f.diagnostics.filter(n => /capital/.test(n))]), [[["RST", "rst"], []], [["Rst"], []]]);
+}
+
+// Altium ASCII export emits .step sidecars for footprintModel: true bodies (without letting colliding doc.bodyModels shadow them).
+{
+  const p = A.project("FpModelSidecar"), board = p.documents.find(d => d.kind === "pcb");
+  board.name = "Board1";
+  board.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  const boardStep = "ISO-10303-21;\nHEADER;\n/* board */\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
+  const fpStep = "ISO-10303-21;\nHEADER;\n/* fp-native */\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
+  const fpRef = {mediaType: "model/step", sha256: "a".repeat(64), byteLength: fpStep.length};
+  board.bodyModels = [{id: "m1", file: "unrelated-board-model.step", stepText: boardStep}];
+  const fpDef = {
+    id: "def-fp-native", name: "FP_NATIVE", prefix: "U", value: "IC",
+    footprint: {
+      name: "FP_NATIVE",
+      pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}],
+      shapes: [],
+      bodies3d: [{
+        type: "step", side: "Top", ownerSide: "Top", layer: "Mechanical 13",
+        identifier: "FP_BODY", modelId: "m1", at: [0, 0], angle: 0,
+        rotation: [0, 0, 0], dz: 0, minZ: 0, maxZ: 2,
+        rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]
+      }],
+      bodyModels: [{id: "m1", file: "fp-native.step", model: fpRef, stepText: fpStep}]
+    }
+  };
+  p.library = [fpDef];
+  board.items = [{
+    id: "u1", kind: "part", def: fpDef.id, ref: "U1", value: "IC", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {},
+    bodies3d: [{
+      type: "step", side: "Top", ownerSide: "Top", layer: "Mechanical 13",
+      identifier: "FP_BODY", modelId: "m1", footprintModel: true, at: [0, 0], angle: 0,
+      rotation: [0, 0, 0], dz: 0.75, minZ: 0.75, maxZ: 2.75,
+      rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]
+    }]
+  }];
+  const out = X.exportProject(p);
+  const fileNames = out.files.map(f => f.name);
+  assert.ok(fileNames.includes("fp-native.step"), "footprintModel sidecar emitted: " + fileNames.join(", "));
+  const fpSidecar = out.files.find(f => f.name === "fp-native.step");
+  assert.equal(fpSidecar.content, fpStep, "fp-native.step sidecar carries footprint STEP content");
+  const pcbFile = out.files.find(f => f.name.endsWith(".PcbDoc"));
+  const bodyLine = pcbFile.content.split(/\r?\n/).find(l => l.includes("RECORD=ComponentBody"));
+  assert.ok(bodyLine && bodyLine.includes("|MODEL.NAME=fp-native.step|"), "ComponentBody references fp-native.step: " + bodyLine);
+  assert.ok(!out.diagnostics.some(d => /no STEP companion/i.test(d)), "no missing STEP companion diagnostic: " + out.diagnostics.join("; "));
 }

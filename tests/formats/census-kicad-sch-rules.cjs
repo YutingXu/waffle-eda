@@ -34,9 +34,18 @@ function approximate(result, object, reason) {
     if (touched) row.references = refs.map(({file, object, ...rest}) => ({...rest, source:{file, object}}));
   }
 }
+const dropReport = (result, kind) => { result.report.kinds = result.report.kinds.filter(k => k.kind !== kind); };
+// Take a reason out of the report: what it names then counts as kept.
+function unreport(result, pattern) {
+  for (const row of result.report?.kinds || []) if (row.references) row.references = references(row).map(({file, object, ...rest}) => ({...rest, source:{file, object}, ...(pattern.test(rest.reason || "") ? {status:"kept", reason:""} : {})}));
+}
 const hasReason = (result, re) => (result.report?.kinds || []).some(k => references(k).some(r => r.status === "approximated" && re.test(r.reason || "")));
 
-const M = "kicad-sch-multi";
+const M = "kicad-sch-multi", C = "kicad-sch-census";
+const symbolOf = (m, ref) => def(m, part(m, ref)).symbol, pinOf = (m, ref, number) => symbolOf(m, ref).pins.find(p => p.number === number);
+const arcs = (m, ref) => symbolOf(m, ref).shapes.filter(s => s.arc);
+const L = "kicad-lib-symbols-census", lib = (m, name) => m.library.find(d => d.name === name).symbol, text = (m, t) => lib(m, "REG").shapes.find(s => s.text === t);
+const boxAt = (m, x, y) => lib(m, "REG").shapes.find(s => s.points?.length === 5 && s.points[0][0] === x && (y === undefined || s.points[0][1] === y));
 const CASES = [
   // placed symbols: position, rotation, mirror axis and the pins they place
   [M, "symbol", m => { part(m, "R1").x += 1.27; }],  // a placed symbol is found by its position
@@ -55,6 +64,56 @@ const CASES = [
   [M, "lib_symbols/symbol/symbol/pin.name", m => { for (const p of def(m, part(m, "U1", 1)).symbol.pins) if (p.name === "+") p.name = "P"; }],
   [M, "lib_symbols/symbol/symbol/rectangle", m => { const s = def(m, part(m, "R1")).symbol.shapes.find(x => x.kind === "path" && x.points?.length >= 4); s.points[0][0] += 0.5; }],
   [M, "lib_symbols/symbol/property.value", m => { def(m, part(m, "R1")).parameters.DATASHEET = "elsewhere.pdf"; def(m, part(m, "R1")).prefix = "X"; }],
+  // search words, filters and fields of a library symbol
+  [C, "lib_symbols/symbol/property.value", m => { delete def(m, part(m, "FL1")).parameters.Keywords; }],
+  [C, "lib_symbols/symbol/property.value", m => { def(m, part(m, "FL1")).parameters["Footprint filters"] = "L_*"; }],
+  [C, "lib_symbols/symbol.lib_id", m => { delete def(m, part(m, "FL3")).parameters.Keywords; }],  // the second definition of one symbol
+  [C, "lib_symbols/symbol/property.value", m => { part(m, "FL1").parameters.Height = "2"; }],
+  [C, "lib_symbols/symbol/property.value", (m, r) => dropReport(r, "component-field")],  // "Shelf", which the placed symbol does not have
+  // a copy of a library symbol changed in its sheet
+  [C, "symbol.lib_name", m => { part(m, "FL3").def = part(m, "FL1").def; }],
+  [C, "lib_symbols/symbol/symbol/rectangle", m => { part(m, "FL2").def = part(m, "FL1").def; }],
+  [C, "lib_symbols/symbol.lib_id", m => { def(m, part(m, "FL2")).name = "Filter_1"; }],
+  // arcs: the circle and its ends, not any path
+  [C, "lib_symbols/symbol/symbol/arc", m => { for (const s of arcs(m, "FL1")) delete s.arc; }],
+  [C, "lib_symbols/symbol/symbol/arc", m => { arcs(m, "FL1")[0].arc.r += .05; }],
+  [C, "lib_symbols/symbol/symbol/arc.mid", m => { const [, top, bottom] = arcs(m, "FL1"); bottom.arc = {...top.arc}; }],  // both halves the same one
+  [C, "lib_symbols/symbol/symbol/arc", m => { arcs(m, "FL1")[3].arc.end += 20; }],
+  // a pin's bubble, clock wedge and other ends, and its length
+  [C, "lib_symbols/symbol/symbol/pin.shape", m => { delete pinOf(m, "FL1", "2").clock; }],
+  [C, "lib_symbols/symbol/symbol/pin.shape", m => { pinOf(m, "FL1", "3").clock = true; }],
+  [C, "lib_symbols/symbol/symbol/pin.length", m => { pinOf(m, "FL1", "3").length = 5.08; }],
+  [C, "lib_symbols/symbol/symbol/text", m => { symbolOf(m, "FL1").shapes.find(s => s.text === "in").y -= .5; }],
+  [C, "lib_symbols/symbol/symbol/text.at", m => { symbolOf(m, "FL1").shapes.find(s => s.text === "out").angle = 0; }],
+  // a label's net class, and a field it has no place for
+  [C, "global_label/property.value", m => { delete first(m, "offsheet").netClass; }],
+  [C, "label/property.value", m => { first(m, "netlabel").netClass = "Slow"; }],
+  [C, "label/property.name", (m, r) => dropReport(r, "component-field")],
+  // a symbol library: the symbols of a sheet, in a file of their own
+  ["kicad-lib-symbols", "lib_symbols/symbol", m => { m.library = m.library.filter(d => d.name !== "R_Test"); }],
+  ["kicad-lib-symbols", "lib_symbols/symbol.extends", m => { lib(m, "OPA_DUAL_DFN").pins.pop(); }],
+  ["kicad-lib-symbols", "lib_symbols/symbol/symbol/pin", m => { lib(m, "LDO_Test").pins[0].y += 1.27; }],
+  ["kicad-lib-symbols", "lib_symbols/symbol/property.value", m => { m.library.find(d => d.name === "R_Test").prefix = "X"; }],
+  [L, "lib_symbols/symbol.in_bom", m => { delete m.library.find(d => d.name === "REG").excludeFromBOM; }],
+  [L, "lib_symbols/symbol.body_styles", m => { delete lib(m, "REG").alternate; }],
+  [L, "lib_symbols/symbol/symbol/pin.length", m => { lib(m, "REG").shapes.find(s => s.alt && s.points?.length === 2).points[1][0] = 0; }],  // of the second body style
+  [L, "lib_symbols/symbol/symbol/pin", m => { const s = lib(m, "REG"); s.pins = s.pins.filter(p => p.number !== "4"); }],  // one of [3-5]
+  [L, "lib_symbols/symbol/symbol/pin.name", m => { for (const p of lib(m, "REG").pins) if (p.number === "1") p.name = "EN/VIN"; }],  // the overbar
+  [L, "lib_symbols/symbol/symbol/pin.alternate", m => { for (const p of lib(m, "REG").pins) delete p.kicadAlternates; }],
+  [L, "lib_symbols/symbol/symbol/text_box", m => { text(m, "LDO").x -= .9525; }],
+  [L, "lib_symbols/symbol/symbol/text_box", m => { text(m, "FB").y += .5; }],
+  [L, "lib_symbols/symbol/symbol/text_box.stroke.width", m => { boxAt(m, -2.54).width = .2; }],
+  [L, "lib_symbols/symbol/symbol/text_box.stroke.width", m => { const s = lib(m, "REG"); s.shapes.splice(s.shapes.indexOf(boxAt(m, -5.08, 6.35)), 1); }],  // width 0 is KiCad's own line
+  [L, "lib_symbols/symbol/symbol/text_box.fill.type", m => { boxAt(m, 3.81).fill = false; }],
+  [L, "lib_symbols/symbol/symbol/text_box", m => { const s = lib(m, "REG"); s.shapes = s.shapes.filter(x => x.text !== "bare"); }],
+  ...[["polyline", s => s.points?.length === 4], ["rectangle", s => s.points?.length === 5 && s.points[0][0] === -5.08 && s.points[0][1] === -5.08], ["circle", s => s.kind === "circle"], ["arc", s => s.arc], ["bezier", s => s.bezier]].flatMap(([kind, is]) => [
+    [L, "lib_symbols/symbol/symbol/" + kind + ".stroke.width", m => { lib(m, "REG").shapes.find(is).width = .5; }],
+    ...(kind === "circle" ? [] : [[L, "lib_symbols/symbol/symbol/" + kind + ".fill.type", m => { const s = lib(m, "REG").shapes.find(is); s.fill = !s.fill; }]])]),
+  ...[["polyline.stroke.type", "polyline.stroke.color"], ["rectangle.fill.type", "rectangle.fill.color"]].flat().map(field => [L, "lib_symbols/symbol/symbol/" + field, (m, r) => unreport(r, /dash style|line's own colour|colour of the symbol's body/)]),
+  [L, "lib_symbols/symbol/symbol/rectangle.stroke.width", (m, r) => unreport(r, /fill without a line/)],
+  [L, "lib_symbols/symbol/symbol/text_box.size", m => { const s = lib(m, "REG"); s.shapes = s.shapes.filter(x => x.kind !== "path" || x.points.length !== 5 || x.points[0][0] !== -2.54); }],
+  [L, "lib_symbols/symbol/property.at", (m, r) => unreport(r, /value, not its position, font or visibility/i)],
+  [L, "lib_symbols/symbol/symbol/rectangle.radius", (m, r) => unreport(r, /rounded corners/i)],
   // sheet objects
   [M, "wire.pts", m => { first(m, "wire").points[0][0] += 1.27; }],
   [M, "label.at", m => { first(m, "netlabel").angle = (first(m, "netlabel").angle || 0) + 90; }],
@@ -81,6 +140,7 @@ const baseline = Object.fromEntries(Object.keys(FIXTURES).map(id => [id, rowsOf(
 for (const [id, rows] of Object.entries(baseline)) {
   const failing = [...rows.values()].filter(r => r.gating && !r.pass).map(r => r.id + " " + (r.detail || [])[0]);
   assert.deepEqual(failing, [], id + ": every KiCad schematic census row is accounted for");
+  assert.ok(!imported[id].report.kinds.some(k => references(k).some(r => /invalid geometry/.test(r.reason || ""))), id + ": no record is reported as damaged");
 }
 for (const [id, row, breakIt, before] of CASES) {
   assert.ok(baseline[id].get(row)?.pass, id + " " + row + " passes before the change");

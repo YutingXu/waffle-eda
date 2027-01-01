@@ -86,7 +86,6 @@ async function run(browser, appURL, archive) {
     await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
     assert.deepEqual((await scripts(page)).filter(s => heavy.has(s)), []);
     await page.locator("#file-input").setInputFiles(archive);
-    await page.getByRole("dialog", {name:"Open project ZIP"}).getByRole("button", {name:"Open project", exact:true}).click();
     await page.waitForFunction(() => WaffleNavHost.folderProject()?.temporary && WaffleNavHost.doc().id === "electrical-sheet");
     const unopened = await scripts(page);
     assert.deepEqual(unopened.filter(s => heavy.has(s) || s === "widget-catalogue.js"), [], "unopened child sheets load no widget rendering");

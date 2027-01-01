@@ -5,7 +5,7 @@ every other tool; the JavaScript side is mcp/authoring.js):
 
   find_parts      search the project library, the starter library and the built-in parts
   place_part      (replaces v1) by def, or by query / match (value, footprint, part number)
-  connect         put pins on a net: net labels or power ports on each pin (optionally on a stub), or wires
+  connect_pins    put pins on a net: net labels or power ports on each pin (optionally on a stub), or wires
   export_netlist  KiCad .net, Protel-style .net or CSV into <project>-outputs/netlist/
   import_netlist  a KiCad, Protel or CSV netlist into a placeholder sheet, then Update PCB (ECO)
   multi_route     a bus of tracks routed together, parallel at the clearance gap
@@ -21,6 +21,7 @@ import copy
 from pathlib import Path
 import re
 
+from agent_tool_list import ABOUT, ENGINE
 from board_runner import MODULES, APP, HERE
 
 MODULES.update({
@@ -32,7 +33,7 @@ MODULES.update({
     "authoring": (HERE / "authoring.js", ("headless", "sch-author", "starter-library", "netlist", "eco", "erc"), False),
 })
 
-NEW_TOOLS = ("find_parts", "add_library_part", "connect", "read_netlist", "validate_netlist", "export_netlist", "import_netlist", "multi_route", "route_bus")
+NEW_TOOLS = ("find_parts", "add_library_part", "connect_pins", "read_netlist", "validate_netlist", "export_netlist", "import_netlist", "multi_route", "route_bus")
 NETLIST_FILE = re.compile(r"\.(net|csv|txt|frp)$", re.I)
 MAX_NETLIST = 32 * 2**20
 
@@ -56,10 +57,7 @@ def tools(T, edit, author, page):
     sources = {"type": "array", "items": {"enum": ["project", "starter", "builtin"]}, "minItems": 1, "uniqueItems": True,
                "description": "Where to look (default all): the project library, the starter library (about 40 generic parts) and the built-in parts."}
     out = [t for t in T if t[0] != "place_part"]
-    out.append(("find_parts", "Search or browse the parts that place_part can use: the project library, the starter library and the built-in parts, by optional query and "
-                "match (value, footprint, category, prefix, pins, part number); pass {} to page all matching parts. Lists ID, source, footprint, count of schematic pins (zero for footprint-only entries), "
-                "count of physical pads and any part numbers the library "
-                "already holds. Generic parts carry no part number; Waffle never invents one." + note,
+    out.append(("find_parts", ABOUT["find_parts"] + note,
                 dict(query=query, match=match, sources=sources, placeable_only={"type": "boolean", "description": "Only parts with a schematic symbol (default true)."}, **page),
                 [], "read"))
     out.append(("add_library_part", "Copy a part from the starter library or built-in parts into the project library by def (ID or name), query, or match, without placing it on a schematic sheet. "
@@ -68,18 +66,11 @@ def tools(T, edit, author, page):
                 [AU.needs("def", "query", "match")], "edit"))
     old = next(t for t in T if t[0] == "place_part")
     props = dict(old[2], query=query, match=match)
-    out.append(("place_part", "Place a component on a schematic sheet. Name it with def (a library ID or name, a starter part such as starter-led-0603, "
-                "or a built-in part std-r, std-c, std-opamp, std-j2, std-j3, std-tp), or find it with query and/or match (value, footprint, part number): "
-                "the best match from the project library, then the starter library, then the built-in parts is copied into the project library and placed. "
-                "Use an exact definition ID to choose between matching family packages. matched lists the chosen definition and the runners-up. Positions in mm snap to the sheet grid unless the sheet's snap is off (see snap). Reusing a multi-gate part's designator "
-                "places its next gate. Returns the new part's id, def (the definition ID), the designator as untrusted_design_text.ref and every pin's position. Writes a reviewable proposal unless mode is write; chain steps with "
+    out.append(("place_part", ABOUT["place_part"] + " matched lists the chosen definition and the runners-up. The designator comes as untrusted_design_text.ref. Writes a reviewable proposal unless mode is write; chain steps with "
                 "pipeline and pass IDs on with $ref." + note, props, ["x", "y", AU.needs("def", "query", "match")], "edit"))
     pin_ref = {"type": "object", "additionalProperties": False, "required": ["designator", "pin"], "properties": {
         "designator": {"type": "string", "maxLength": 64}, "pin": {"type": ["string", "integer"], "maxLength": 64, "description": "Pin number or name."}}}
-    out.append(("connect", "Put schematic pins on a net by name. style label (net labels), power (power ports), wire (wires pin to pin, plus one label or "
-                "power port naming the net) or auto (default: power ports for names such as GND, VCC, +3V3, VBUS; labels otherwise). stub draws a short "
-                "wire outward from each pin, along the pin's own direction, and puts the label at its end. Returns the new objects (objects[].id, and wire_id for a stub) "
-                "and any pin that ended on another name (a conflict). Labels and stubs keep the pins' exact mm, with a warning naming any off the sheet grid." + note,
+    out.append(("connect_pins", ABOUT["connect_pins"] + " The new objects are objects[].id, and wire_id for a stub. Labels and stubs keep the pins' exact mm, with a warning naming any off the sheet grid." + note,
                 dict(sheet=AU.SHEET, net={"type": "string", "minLength": 1, "maxLength": 256},
                      pins={"type": "array", "items": pin_ref, "minItems": 1, "maxItems": 500},
                      style={"enum": ["auto", "label", "power", "wire"]}, stub={"type": "number", "minimum": 0, "maximum": 50, "description": "Stub length in mm (default 0: on the pin)."},
@@ -89,7 +80,7 @@ def tools(T, edit, author, page):
     out.append(("read_netlist", "Read the exact text shown in Design > Netlist for one board: sorted parts and pins, nets, signals and tags. "
                 "Optional zero-based line_offset and line_limit return a slice retaining its line endings. Compiled schematic pins take precedence; "
                 "board-only projects use pad nets. Parts, pins and nets come from the sheets the board implements: the sheets its last scoped "
-                "update_pcb write stored (each with the sheets below it), else every sheet no other board's stored scope claims. The result's "
+                "update_board write stored (each with the sheets below it), else every sheet no other board's stored scope claims. The result's "
                 "scope is the stored sheet IDs or * for none, sheets the IDs of the sheets read; both null for pad nets." + note,
                 dict(document_id={"type": "string", "maxLength": 256, "description": "PCB document ID. Defaults to the first board by name, then ID."},
                      line_offset={"type": "integer", "minimum": 0}, line_limit={"type": "integer", "minimum": 1, "maximum": 100000}), [], "read"))
@@ -169,7 +160,7 @@ def _edit(au, name, op, a, modules=("authoring",), body=None):
 
 
 def find_parts(au, a):
-    return dict(au.js("find_parts", a, modules=("authoring",))[0], file_revision=au.server.digest)
+    return dict(au.engine("find_parts", a)[0], file_revision=au.server.digest)
 
 
 def add_library_part(au, a):
@@ -177,11 +168,11 @@ def add_library_part(au, a):
 
 
 def place_part(au, a):
-    return _edit(au, "place_part", "place_part_v2", a)
+    return _edit(au, "place_part", ENGINE["place_part"].op, a)
 
 
-def connect(au, a):
-    return _edit(au, "connect", "connect", a)
+def connect_pins(au, a):
+    return _edit(au, "connect_pins", ENGINE["connect_pins"].op, a)
 
 
 def multi_route(au, a):
@@ -241,7 +232,7 @@ def import_netlist(au, a):
     return _edit(au, "import_netlist", "import_netlist", args, body=text)
 
 
-RUN = {"read_netlist": read_netlist, "validate_netlist": validate_netlist, "find_parts": find_parts, "add_library_part": add_library_part, "place_part": place_part, "connect": connect, "multi_route": multi_route, "route_bus": route_bus,
+RUN = {"read_netlist": read_netlist, "validate_netlist": validate_netlist, "find_parts": find_parts, "add_library_part": add_library_part, "place_part": place_part, "connect_pins": connect_pins, "multi_route": multi_route, "route_bus": route_bus,
        "export_netlist": export_netlist, "import_netlist": import_netlist}
 
 

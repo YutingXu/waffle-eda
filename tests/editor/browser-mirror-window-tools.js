@@ -209,13 +209,14 @@ async function repeater(page) {
 }
 
 // A panel kept through refreshes: open(page) shows it, isOpen(page) reads whether it is still there.
-async function anotherProjectCloses(page, open, isOpen, what) {
+// answer(page) answers the question that leaving it asks, if it asks one.
+async function anotherProjectCloses(page, open, isOpen, what, answer) {
   await open(page);
-  await switchTab(page, 1);
+  await Promise.all([switchTab(page, 1), answer?.(page)]);
   assert.equal(await isOpen(page), false, "a tab switch to another project closes " + what);
   await switchTab(page, 0);
   await open(page);
-  await otherProject(page);
+  await Promise.all([otherProject(page), answer?.(page)]);
   assert.equal(await isOpen(page), false, "a replace by another project closes " + what);
 }
 
@@ -274,15 +275,15 @@ async function tableUpgrade(page) {
   assert.deepEqual([await isOpen(page), await widgetOpen(page)], [true, false], "the upgrade opens the table editor on the refreshed table");
   assert.equal(await page.evaluate(() => { window.__latency = 0; return WaffleNavHost.doc().items.find(i => i.id === window.__table).widget.state.tableVersion; }), 1, "the table is upgraded");
   await page.evaluate(() => document.querySelector("dialog.table-editor[open]").close());
-  // Another project closes the widget editor, once its leave prompt is accepted (leave-project.js).
-  page.on("dialog", dialog => dialog.accept());
+  // Another project closes the widget editor, once the question about its changes is answered (leave-project.js).
+  const discard = page => page.getByRole("dialog", {name: "Discard the changes in the open sheet widget editor?", exact: true}).getByRole("button", {name: "Discard", exact: true}).click();
   await page.evaluate(async () => {
     const sheet = window.__main.documents.find(d => d.id === WaffleNavHost.currentId());
     sheet.items.push({...WaffleSheetWidgets.make("table", [40, 20]), id: "simple-table"});
     await window.__refresh();
     window.__table = "simple-table";
   });
-  await anotherProjectCloses(page, open, widgetOpen, "the widget editor");
+  await anotherProjectCloses(page, open, widgetOpen, "the widget editor", discard);
 }
 
 async function testpointManager(page) {

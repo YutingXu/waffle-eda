@@ -8,6 +8,30 @@ globalThis.WaffleEasyEDAExport = (() => {
     if (!Number.isFinite(n)) throw Error("EasyEDA export encountered a non-finite coordinate.");
     return Math.round(n * 1e7) / 1e7 || 0;
   };
+  const COORD_KEYS = ["x", "y", "w", "h", "r", "diameter", "drill", "width", "size", "angle", "slotLength", "slotAngle"];
+  function assertFiniteCoords(model) {
+    const checkVal = v => { if (typeof v === "number" && !Number.isFinite(v)) throw Error("EasyEDA export encountered a non-finite coordinate."); };
+    const checkPt = p => { if (Array.isArray(p)) { checkVal(p[0]); checkVal(p[1]); } else if (p && typeof p === "object") { checkVal(p.x); checkVal(p.y); } };
+    const checkPts = pts => { if (Array.isArray(pts)) for (const p of pts) checkPt(p); };
+    const checkObj = o => {
+      if (!o || typeof o !== "object") return;
+      for (const k of COORD_KEYS) checkVal(o[k]);
+      checkPts(o.points); checkPts(o.poly); checkPt(o.refAt); checkPt(o.valueAt);
+      if (o.arc) { checkPt(o.arc.c); checkVal(o.arc.r); checkVal(o.arc.start); checkVal(o.arc.end); }
+    };
+    const checkContour = c => { if (Array.isArray(c)) for (const s of c) if (s) { checkPt(s.a); checkPt(s.b); checkPt(s.c); checkVal(s.r); checkVal(s.start); checkVal(s.end); } };
+    for (const d of model?.documents || []) {
+      checkPts(d.outline);
+      if (d.boardShape) { checkContour(d.boardShape.contour); for (const c of d.boardShape.cutouts || []) checkContour(c); }
+      for (const i of d.items || []) checkObj(i);
+    }
+    for (const def of model?.library || []) {
+      for (const p of def?.footprint?.pads || []) checkObj(p);
+      for (const s of def?.footprint?.shapes || []) checkObj(s);
+      for (const p of def?.symbol?.pins || []) checkObj(p);
+      for (const s of def?.symbol?.shapes || []) checkObj(s);
+    }
+  }
   const mode = d => d.sourceEncoding === "easyeda-pro" ? "pro" : d.sourceEncoding === "easyeda-standard" ? "standard" :
     /\.(?:esch2?|epcb2?|epro2?)$/i.test(d.sourceName || "") ? "pro" : /\.json$/i.test(d.sourceName || "") ? "standard" : null;
   const check = signal => {if (signal?.aborted) {const e = Error("EasyEDA export cancelled."); e.name = "AbortError"; throw e;}};
@@ -77,34 +101,93 @@ globalThis.WaffleEasyEDAExport = (() => {
       }};
     };
   }
+  // How a board part shows its name or value: the row that places it, and whether it is shown. A part that lists its
+  // labels shows no other one.
+  function boardLabel(item,field) {
+    const row=item.boardLabels?.find(l=>l.field===field);
+    return {row:row || item.hiddenBoardLabels?.find(l=>l.field===field),shown:item[field==="ref"?"showRef":"showValue"]!==false && (!item.boardLabels || !!row)};
+  }
+  // The rings of a filled region: its outline and the holes in it.
+  function regionRings(item) {
+    const region=item.fill && globalThis.WaffleBoardShape?.regionOf(item);
+    return region?.cutouts?.length?[region.contour,...region.cutouts].map(ring=>WaffleBoardShape.flattenContour(ring)):[item.points];
+  }
   // How each pin of a symbol unit is drawn: the line from its connection point to the body, and the name and
   // number the sheet shows (Waffle.shownPinText). Both editions write these on the pin itself, so the line's
-  // shape is in `lines`, to leave out of the symbol artwork. `out` points from the body to the connection point.
+  // shape and the pin's marks (Waffle.pinArt) are in `lines`, to leave out of the symbol artwork; a text among them is the
+  // pin text of a symbol saved before it had any of its own, and stays artwork. `out` points from the
+  // body to the connection point; `art` is the marks; `shows` is whether the name and number show when the pin does.
   function pinDrawing(part,def) {
-    const text=Waffle.shownPinText(def),used=new Set(),lines=new Set(),of=new Map();
+    const text=Waffle.shownPinText(def),used=new Set(),lines=new Set((part.shapes || []).filter(s=>s.pinArt && s.kind!=="text")),of=new Map(),drawn=new Map([...lines].filter(s=>s.style==="pin" && s.points).map(s=>[Waffle.pointKey(s.points[0]),s.points[1]]));
     for(const pin of part.pins || []){
-      const line=(part.shapes || []).find(s=>s.style==="pin" && s.kind==="path" && s.points?.length===2 && !lines.has(s) && Waffle.same(s.points[0],[pin.x,pin.y]));
+      let dir=Waffle.PIN_DIR[pin.orientation],length=pin.length;
+      const end=drawn.get(Waffle.pointKey([pin.x,pin.y]));
+      if(end && !(dir && length>0)){
+        // The drawn line of a pin that does not keep both stops at its bubble, whose far side is on the body.
+        const dot=pin.inverted && [...lines].find(s=>s.kind==="circle" && Math.abs(Math.hypot(s.x-end[0],s.y-end[1])-s.r)<1e-4);
+        const v=dot?[pin.x-2*dot.x+end[0],pin.y-2*dot.y+end[1]]:[pin.x-end[0],pin.y-end[1]];
+        length=Math.hypot(...v);dir=length?v.map(x=>x/length):null;
+      }
+      const own=end && dir && length>0;
+      const line=own?null:(part.shapes || []).find(s=>s.style==="pin" && s.kind==="path" && s.points?.length===2 && !lines.has(s) && Waffle.same(s.points[0],[pin.x,pin.y]));
       if(line)lines.add(line);
-      const shown=pin.hidden?null:Waffle.pinTextFor(pin,text,used),inner=line?.points[1];
-      of.set(pin,{inner,text:shown,out:inner?[pin.x-inner[0],pin.y-inner[1]]:shown?.direction || Waffle.PIN_DIR[pin.orientation]});
+      const shown=pin.hidden?null:Waffle.pinTextFor(pin,text,used),inner=own?[pin.x-dir[0]*length,pin.y-dir[1]*length]:line?.points[1];
+      of.set(pin,{inner,text:shown,shows:pin.hidden?[!pin.hideName,!pin.hideNumber]:[!!shown?.name,!!shown?.number],art:own?Waffle.pinArt(pin,dir,length).slice(1):[],out:inner?[pin.x-inner[0],pin.y-inner[1]]:shown?.direction || Waffle.PIN_DIR[pin.orientation]});
     }
     return {lines,of};
   }
   function exportDesign(model,options={},fidelity) {
     check(options.signal);
+    assertFiniteCoords(model);
     const project=globalThis.WaffleTranslatorProvenance?.toLegacy(model,options.provenance) || model;
     const scope=options.scope || (options.documentId ? "document" : "project");
     if (!["project","document","documents"].includes(scope)) throw Error("Unknown EasyEDA export scope.");
     const selected=options.documentId==null ? null : project.documents.find(d=>d.id===options.documentId);
     if ((scope==="document" || options.documentId!=null) && (!selected || !design(selected))) throw Error("Choose a schematic or PCB for EasyEDA export.");
-    const docs=scope==="document" ? [selected] : project.documents.filter(design);
+    const defs=new Map((project.library || []).map(def=>[def.id,def]));
+    const expandHierarchy=(list)=>{
+      const H=globalThis.WaffleHierarchy;
+      if(!H)return list;
+      const wanted=new Set(list.filter(d=>d.kind==="schematic").map(d=>d.id));
+      if(!wanted.size)return list;
+      const {instances}=H.instances(project), counts=new Map();
+      for(const inst of instances)if(wanted.has(inst.doc.id))counts.set(inst.doc.id,(counts.get(inst.doc.id)||0)+1);
+      const compiled=H.compile(project,{defs});
+      const multi=[...counts.values()].some(v=>v>1);
+      const hasHierarchy=instances.some(inst=>inst.parent) || list.some(d=>d.kind==="schematic" && (d.items || []).some(i=>i.kind==="sheetsymbol"));
+      const sheetScoped=wanted.size>1 && compiled.effective!=="global";
+      if(!multi && !hasHierarchy && !sheetScoped)return list;
+      const expanded=[];
+      for(const d of list)if(d.kind!=="schematic")expanded.push(d);
+      for(const inst of instances){
+        if(!wanted.has(inst.doc.id))continue;
+        const repeated=counts.get(inst.doc.id)>1;
+        const maskedIds=globalThis.WaffleSchObjects?.maskedIds?.(inst.doc,defs);
+        const byInst=compiled.byInstance.get(inst.id), tag=repeated?"@"+inst.order:"", items=[];
+        for(const item of inst.doc.items || []){
+          if(item.kind==="sheetsymbol" && !maskedIds?.has(item.id))continue;
+          const copy={...item,...(tag?{id:item.id+tag}:{})};
+          if(item.kind==="part"){
+            if(repeated || item.instanceRefs?.[inst.id] || inst.suffix){
+              const resolved=item.instanceRefs?.[inst.id] || (inst.designator ? inst.designator(item) : item.ref+inst.suffix);
+              if(resolved)copy.ref=resolved;
+              if(repeated)delete copy.link;
+            }
+          }else if(item.kind==="wire"){const net=byInst?.byWire?.get(item.id);if(net)copy.net=net;}
+          else if(item.kind==="netlabel" || item.kind==="port" || item.kind==="power" || Waffle.isOffsheet(item)){const net=byInst?.byTag?.get(item.id);if(net)copy.text=net;}
+          items.push(copy);
+        }
+        expanded.push({...inst.doc,...(repeated?{id:inst.id,name:inst.label?inst.doc.name+" "+inst.label:inst.doc.name}:{}),items});
+      }
+      return expanded;
+    };
+    const docs=expandHierarchy(scope==="document" ? [selected] : project.documents.filter(design));
     if (!docs.length) throw Error("There are no schematics or PCBs to export.");
     const originals=retainedFiles(options.provenance), sources=new Map(docs.map(d=>[d.id,originals(d)]));
     const inferred=new Set(docs.map(d=>sources.get(d.id)?.edition || mode(d)).filter(Boolean));
     if (!options.edition && inferred.size>1) throw Error("Choose EasyEDA Standard or Pro for a project containing both editions.");
     const edition=options.edition || [...inferred][0] || "standard";
     if (!["standard","pro"].includes(edition)) throw Error("Choose EasyEDA Standard or Pro.");
-    const defs=new Map(project.library.map(def=>[def.id,def]));
     const names=new Set(), stems=new Map();
     for (const d of docs) {
       const base=safe(d.name);let name=base, n=2;
@@ -114,8 +197,9 @@ globalThis.WaffleEasyEDAExport = (() => {
     const add=(kind,status,doc,item,reason,count)=>fidelity?.add(kind,status,{file:doc.sourceName || doc.name || project.name,object:item?.sourceRecord || item?.id || doc.id},reason,count);
     for (const [n,d] of docs.entries()) {
       const shelved=d.items.filter(i=>i.kind==="polygon" && i.shelved && !i.cutout), unowned=(d.pcbDrawing?.pours || []).filter(r=>r.polygon==null).length;
+      const hatchFill=d.items.filter(i=>i.kind==="track" && i.sourcePour!=null);
       for (const i of shelved) add(i.kind,"dropped",d,i,"A shelved pour has no copper. EasyEDA has no shelving and would fill it.");
-      if (shelved.length) docs[n]={...d,items:d.items.filter(i=>!shelved.includes(i))};
+      if (shelved.length || hatchFill.length) docs[n]={...d,items:d.items.filter(i=>!shelved.includes(i) && i.sourcePour==null)};
       if (unowned) add("Filled copper region","dropped",d,null,"EasyEDA pours are filled again, so filled copper that no polygon pour makes is not written.",unowned);
     }
     if (scope!=="document") for (const d of project.documents) if (!design(d)) add("Document "+d.kind,"dropped",d,null,"EasyEDA design files contain schematics and boards.");
@@ -142,7 +226,7 @@ globalThis.WaffleEasyEDAExport = (() => {
       const list=normalized.list.filter(r=>!used || used(d,r));
       return list.length?{list,all:normalized.list}:null;
     }
-    const ctx={project,docs,defs,edition,options,scope,stems,safe,round,add,rules,defaultRuleKeys,pinDrawing,check:()=>check(options.signal),source:d=>sources.get(d.id)?.edition===edition ? sources.get(d.id) : null};
+    const ctx={project,docs,defs,edition,options,scope,stems,safe,round,add,rules,defaultRuleKeys,pinDrawing,boardLabel,regionRings,check:()=>check(options.signal),source:d=>sources.get(d.id)?.edition===edition ? sources.get(d.id) : null};
     const defaulted=new Set(["NET","LAYER","HEAD","LINESTYLE","FONTSTYLE","CANVAS"]);
     const reportedSources=new Set();
     for(const d of docs){
@@ -166,9 +250,9 @@ globalThis.WaffleEasyEDAExport = (() => {
           fidelity?.add("Original document setting","dropped",{file:d.sourceName || d.name,object:source.scope+"."+key},"Source-only setting "+key+" is omitted.");
         }
       }
-      const body=(v,owner)=>{if(v?.length)add("3D body","dropped",d,owner,"This writer exports the editable two-dimensional design.",v.length);};
-      body(d.bodies3d,null);
-      if(d.stackup || d.layerStack)add("Physical layer stack","approximated",d,null,"Physical layer identifiers are written; material and dielectric construction are omitted.");
+      const body=(v,model,owner)=>{if(v?.length||model)add(v?.length?"3D body":"3D model","dropped",d,owner,"This writer exports the editable two-dimensional design.",v?.length||1);};
+      body(d.bodies3d,null,null);
+      if(d.stackup || d.layerStack)add("Physical layer stack","approximated",d,null,["Physical layer identifiers are written; material and dielectric construction are omitted.",d.stackup?.layers?.some(l=>l.type==="Plane" && (edition==="standard" || !/^Inner/.test(l.key))) && "A plane layer is written as a signal layer.",WaffleStackupMaterials.unwritten(d.stackup,[])].filter(Boolean).join(" "));
       const flexLoss=d.kind==="pcb" && WaffleFlexTransfer.loss(d,"EasyEDA");
       if(flexLoss)add("Rigid-flex data","dropped",d,null,flexLoss);
       if(d.schPage || d.page)add("Schematic page setup","approximated",d,null,"The destination uses its own schematic canvas settings.");
@@ -177,19 +261,19 @@ globalThis.WaffleEasyEDAExport = (() => {
         // (EasyEDA drills a pad through every layer, with a land on each.)
         const oneLand=p.drill>0 && p.kind!=="via" && p.layer && p.layer!=="Multi";
         if(oneLand || p.padStack && Object.keys(p.padStack).length)add("Layer-specific pad shape","approximated",d,i,"A single default land is written on the pad's layers.");
-        if(p.tent && (p.tent.top!=null || p.tent.bottom!=null))add("Mask tenting","dropped",d,i,"Per-side tenting overrides are not written.");
+        if(p.tent && (p.tent.top!=null || p.tent.bottom!=null) && !(p.holeOnly===true && p.tent.top===true && p.tent.bottom===true))add("Mask tenting","dropped",d,i,"Per-side tenting overrides are not written.");
         if(p.maskExpansion!=null || p.pasteExpansion!=null){
           const omitted=p.kind==="via" && (edition==="standard" || p.pasteExpansion!=null);
           add("Mask or paste expansion",omitted?"approximated":"kept",d,i,omitted?"The chosen via format cannot express all of the expansion overrides.":undefined);
         }
       };
       for(const i of d.items){
-        body(i.bodies3d,i);
+        body(i.bodies3d,i.model3d,i);
         const fp=i.kind==="part" && Waffle.placedFootprint(defs, i);
-        if(fp && !footprintDefs.has(fp)){footprintDefs.add(fp);body(fp.bodies3d,i);for(const pad of fp.pads || [])padFeatures(pad,i);}
+        if(fp && !footprintDefs.has(fp)){footprintDefs.add(fp);body(fp.bodies3d,defs.get(i.def)?.model3d||fp.model3d,i);for(const pad of fp.pads || [])padFeatures(pad,i);}
         if(i.kind==="pad" || i.kind==="via")padFeatures(i,i);
         if(i.kind==="via" && (i.fromLayer && i.fromLayer!=="Top" || i.toLayer && i.toLayer!=="Bottom"))add("Blind or buried via span","approximated",d,i,"The exported via uses the destination through-hole span.");
-        if(i.regionShape?.cutouts?.length)add("Internal region cutout","dropped",d,i,"Only the outer editable region boundary is emitted.",i.regionShape.cutouts.length);
+        if(i.regionShape?.cutouts?.length && (i.kind!=="graphic" || i.keepout || i.layer==="Keepout"))add("Internal region cutout","approximated",d,i,"The holes are written as cuts into the outline of the region.",i.regionShape.cutouts.length);
         if(i.powerPlane)add("Power plane settings","approximated",d,i,"Only the projected polygon, layer, and net are emitted.");
       }
     }

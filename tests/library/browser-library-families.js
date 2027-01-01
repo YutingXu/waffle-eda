@@ -35,7 +35,9 @@ module.exports = async function libraryFamilies(browser) {
       const loose = part("family-loose", "Loose symbol test", "", 1); delete loose.footprint;
       const good = part("family-land", "Loose land test", "LGA-2", 1.5); delete good.symbol;
       const bad = part("family-bad", "Unmatched land test", "SOIC-2", 1.5); delete bad.symbol; bad.footprint.pads[0].number = "3";
-      host.edit(() => host.project().library.push(qfn, bga, sibling, loose, good, bad));
+      // Two that read alike in every field a person sees.
+      const twins = ["family-twin-a", "family-twin-b"].map(id => { const d = part(id, "Twin land test", "SOIC-2", 1.5); delete d.symbol; return d; });
+      host.edit(() => host.project().library.push(qfn, bga, sibling, loose, good, bad, ...twins));
       WafflePref.set("general.autoIncrement", false);
     }, {longMPN, longPin});
     const canvas = page.locator("#canvas");
@@ -259,7 +261,7 @@ module.exports = async function libraryFamilies(browser) {
     await canvas.focus();
     await page.keyboard.press("p");
     await page.keyboard.press("c");
-    // P C brings the Library panel forward with its search focused; the catalogue dialog is Place › Component catalogue….
+    // P C brings the Library panel forward with its search focused; the catalogue dialog is Place › Component library….
     await page.waitForFunction(() => document.activeElement?.matches?.(".panel-library input[type=search]"));
     await page.evaluate(() => WaffleNavHost.act("library-catalogue"));
     const place = page.getByRole("dialog", {name: "Component library", exact: true}), query = place.getByRole("searchbox");
@@ -335,6 +337,10 @@ module.exports = async function libraryFamilies(browser) {
     assert.equal(await details.getByRole("button", {name: "Place", exact: true}).getAttribute("data-tooltip"), "Place symbol on sheet");
     await command("Attach footprint…");
     const attach = page.getByRole("dialog", {name: "Attach footprint to Loose symbol test", exact: true});
+    await attach.waitFor();
+    const read = await attach.locator(".ui-list .ui-row").allInnerTexts(), ids = await page.evaluate(() => [...WaffleNavHost.defs().keys()]);
+    assert.equal(new Set(read).size, read.length, "no two footprints read alike");
+    assert.deepEqual(read.filter(text => ids.some(id => text.includes(id))), [], "and none is told apart by its ID in the file");
     // The footprint list is one tab stop after the search (main: the search, then the select); Up, Down, Home and End
     // move the focus, Space and Enter pick the row, and the primary is the next stops away.
     const active = () => page.evaluate(() => ({key: document.activeElement?.dataset?.key || null, selected: document.activeElement?.getAttribute("aria-selected"),

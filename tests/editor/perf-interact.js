@@ -99,7 +99,7 @@ async function probeAll(options) {
   if (gpuStatus?.reason) checks.rendererReason = gpuStatus.reason;
   checks.items = H().doc().items.length; checks.heapLoadedMB = heap();
   // DRC markers are drawn by drc-markers.js (budgeted with it); here they are hidden.
-  if (options.markers === false) globalThis.WaffleDRCMarkers?.setVisible?.(false, H());
+  if (options.markers === false) globalThis.WaffleProblemMarks?.setVisible(false);
   const b = cv().getBoundingClientRect(), mid = [b.left + b.width / 2, b.top + b.height / 2];
   const series = (n, f) => {const s = []; for (let i = 0; i < n; i++) s.push(frame(() => f(i))); return stat(s);};
   const exact = n => {full = true; try {return series(n, () => H().redraw());} finally {full = false;}};

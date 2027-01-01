@@ -1,8 +1,8 @@
 "use strict";
 // The pcb-tools dialogs on the one builder, through the real app: each one's main action does its work and its other
 // buttons do theirs, Enter in a field leaves the board alone (as on main, where none had a default action), and
-// Escape closes (the Layer stack manager asks first when its stack changed; Via templates drops its changes, as
-// both did on main). Run: node tests/pcb/browser-pcb-tool-dialogs.cjs
+// Escape closes (the Layer stack manager and Via templates ask first when there are changes to lose, as their Cancel
+// does). Run: node tests/pcb/browser-pcb-tool-dialogs.cjs
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
@@ -151,12 +151,16 @@ async function test(browser) {
     await scope.getByRole("radio", {name: "All", exact: true}).focus();
     await page.keyboard.press("ArrowRight");
     assert.deepEqual(await checked(scope), ["Net"], "ArrowRight chooses Net");
-    await dialog.getByRole("button", {name: "Route net", exact: true}).click();
-    await dialog.locator(".ar-log", {hasText: "Choose at least one net."}).waitFor();
+    // The demo's nets are all routed: the list and the footer say so, and Route waits.
+    const route = dialog.locator(".ui-dialog-actions [data-variant=primary]"), said = () => dialog.locator(".ui-dialog-status .ui-status-text").textContent();
+    const why = async () => [await route.isDisabled(), await said()];
+    assert.deepEqual(await why(), [true, "Nothing left to route."], "Route net says why it waits");
+    await dialog.locator(".ui-empty", {hasText: "Nothing left to route."}).waitFor();
     // A chooser (the components; the demo's nets are all routed): one tab stop, ArrowDown selects the next row alone
     // and Shift+ArrowDown extends the run, as main's select-multiple did.
     await scope.getByRole("radio", {name: "Component", exact: true}).click();
     const parts = dialog.getByRole("listbox", {name: "Components", exact: true});
+    assert.deepEqual(await why(), [true, "Choose at least one component."], "Route component says why it waits");
     assert.equal(await tabStops(parts), 1, "the chooser is one tab stop");
     const names = await parts.getByRole("option").evaluateAll(rows => rows.map(r => r.querySelector(".ui-row-title").textContent));
     assert.ok(names.length > 2, "the demo has parts");
@@ -167,6 +171,13 @@ async function test(browser) {
     assert.deepEqual(await selected(parts), [names[1], names[2]], "Shift+ArrowDown extends the run");
     assert.equal(await tabStops(parts), 1, "still one tab stop");
     await scope.getByRole("radio", {name: "All", exact: true}).click();
+    assert.deepEqual(await why(), [true, "Nothing left to route. Clear Lock all pre-routes to route the board again."], "Route all says why it waits");
+    await dialog.getByLabel("Lock all pre-routes").uncheck();
+    assert.deepEqual(await why(), [false, "Ready."], "Route all may route an unlocked board again");
+    for (const [engine, off] of [["v1", true], ["v2", false], ["v1", true]]) {
+      await dialog.getByLabel("Engine", {exact: true}).selectOption(engine);
+      assert.equal(await dialog.getByLabel("Teardrops (engine v2)").isDisabled(), off, "Teardrops are engine v2's: " + engine);
+    }
     const before = await undo(page);
     await dialog.getByRole("button", {name: "Route all", exact: true}).click();
     await dialog.locator(".ar-log", {hasText: /Routing finished|Nothing to route/}).waitFor({timeout: 60000});
@@ -234,6 +245,40 @@ async function test(browser) {
     assert.equal(await undo(page), before, "nothing was changed");
   });
 
+  await section(browser, "Autorouter, picks and a proposal", async page => {
+    await page.evaluate(() => { const h = WaffleNavHost, d = h.doc(); h.edit(() => { d.items = d.items.filter(i => i.kind !== "track" && i.kind !== "via"); }, "unroute", h.touchedAll); });
+    await act(page, "autoroute-net");
+    const dialog = page.getByRole("dialog", {name: /Autorouter/}), log = dialog.locator(".ar-log"), scope = name => dialog.getByRole("radio", {name, exact: true}).click();
+    const nets = dialog.getByRole("listbox", {name: "Nets", exact: true}), wires = dialog.getByRole("listbox", {name: "Connections", exact: true});
+    const phase = dialog.locator(".ui-dialog-status .ui-status-text");
+    await dialog.getByLabel("Engine", {exact: true}).selectOption("v1");
+    await nets.getByRole("option").first().click(); await page.keyboard.press("ControlOrMeta+a");
+    const all = await selected(nets);
+    assert.ok(all.length > 2, "the demo's nets are left to route");
+    await scope("Connection");
+    await wires.getByRole("option").first().click(); await wires.getByRole("option").last().click({modifiers: ["ControlOrMeta"]});
+    const picked = await selected(wires), n = await wires.getByRole("option").count();
+    // One component is routed: what is still left of the picks stays picked.
+    await scope("Component");
+    const parts = dialog.getByRole("listbox", {name: "Components", exact: true});
+    await parts.getByRole("option").first().click();
+    await dialog.getByRole("button", {name: "Route component", exact: true}).click();
+    await log.filter({hasText: "Routing finished"}).waitFor({timeout: 60000});
+    await scope("Connection");
+    const left = await wires.getByRole("option").evaluateAll(rows => rows.map(r => r.querySelector(".ui-row-title").textContent));
+    assert.ok(left.length && left.length < n, "some are routed: " + left.length + " of " + n);
+    const still = picked.filter(w => left.includes(w));
+    assert.ok(still.length); assert.deepEqual(await selected(wires), still, "the connections that are left stay picked");
+    await scope("Net");
+    assert.deepEqual(await selected(nets), await nets.locator(".ui-row-title").allTextContents(), "the nets that are left stay picked");
+    // A proposal under review says that it is ready, and why Route waits.
+    await scope("All"); await dialog.getByLabel("Engine", {exact: true}).selectOption("v2");
+    await dialog.getByRole("button", {name: "Route all", exact: true}).click();
+    await dialog.getByRole("button", {name: "Accept", exact: true}).waitFor({timeout: 60000});
+    await scope("Connection"); await wires.getByRole("option").first().click(); await page.keyboard.press("Space");
+    assert.equal(await phase.textContent(), "Proposal ready. Choose at least one connection.");
+  });
+
   await section(browser, "Autorouter delayed engine", async page => {
     await page.evaluate(async () => {
       const lazy = WaffleLazy;
@@ -244,6 +289,7 @@ async function test(browser) {
     });
     const dialog = page.getByRole("dialog", {name: /Autorouter/});
     await dialog.getByLabel("Engine", {exact:true}).selectOption("v2");
+    await dialog.getByLabel("Lock all pre-routes").uncheck();
     await dialog.getByRole("button", {name:"Route all", exact:true}).click();
     await page.keyboard.press("Escape");
     await dialog.waitFor({state:"detached"});
@@ -297,11 +343,22 @@ async function test(browser) {
     await stack.waitFor({state: "detached"});
     assert.deepEqual(await page.evaluate(id => WaffleNavHost.doc().items.find(i => i.id === id).padStack, via.id), {Top: {diameter: 0.9, shape: "rect"}, Bottom: {diameter: 0}});
 
+    // Save as template… asks for the name in Waffle's own dialog; the new template is the via's.
+    await act(page, "viaStack"); await stack.waitFor();
+    await stack.getByRole("button", {name: "Save as template…", exact: true}).click();
+    const named = page.getByRole("dialog", {name: "Template name", exact: true});
+    await named.getByRole("textbox").fill("Probe via");
+    await page.keyboard.press("Enter");
+    await named.waitFor({state: "detached"});
+    assert.ok(await page.evaluate(() => WaffleNavHost.doc().viaTemplates.list.some(t => t.name === "Probe via")), "Save as template stores the named construction");
+    await stack.getByRole("button", {name: "Cancel", exact: true}).click();
+    await stack.waitFor({state: "detached"});
+
     const library = page.getByRole("dialog", {name: "Via templates · Sensor board", exact: true});
     await act(page, "viaTemplates"); await library.waitFor();
     await library.getByRole("button", {name: "New template", exact: true}).click();
     await library.getByRole("button", {name: "Cancel", exact: true}).click();
-    const ask = page.getByRole("dialog", {name: "Discard changes", exact: true});
+    const ask = page.getByRole("dialog", {name: "Discard the template changes?", exact: true});
     await ask.waitFor();
     await ask.getByRole("button", {name: "Cancel", exact: true}).click();
     await ask.waitFor({state: "detached"});
@@ -309,8 +366,9 @@ async function test(browser) {
     const before = await undo(page);
     await library.getByRole("treeitem", {name: /^New via/}).focus();
     await page.keyboard.press("Escape");
+    await ask.getByRole("button", {name: "Discard", exact: true}).click();
     await library.waitFor({state: "detached"});
-    assert.equal(await undo(page), before, "Escape drops the template changes without asking, as on main");
+    assert.equal(await undo(page), before, "Escape asks as Cancel does, and Discard drops the template changes");
     await act(page, "viaTemplates"); await library.waitFor();
     await library.getByRole("button", {name: "New template", exact: true}).click();
     await library.getByRole("button", {name: "Save", exact: true}).click();
@@ -338,32 +396,46 @@ async function test(browser) {
       const heads = [...table.querySelectorAll("th")].map(th => [th.textContent, th.getBoundingClientRect().right <= body.right + 0.5]);
       return {heads, scroll: table.scrollWidth - table.clientWidth, bodyScroll: d.querySelector(".ui-dialog-body").scrollWidth - d.querySelector(".ui-dialog-body").clientWidth};
     });
-    assert.deepEqual(fit.heads.map(h => h[0]), ["On", "Layer", "Reference above", "Reference below", "Width", "Etch E", "Z0", "εeff", "Delay", "Loss @1 GHz", "Model"]);
+    assert.deepEqual(fit.heads.map(h => h[0]), ["On", "Layer", "Width", "Z0", "Delay", "Loss"]);
     assert.deepEqual(fit.heads.filter(h => !h[1]), [], "every column ends inside the body");
     assert.equal(fit.scroll, 0, "the profile table needs no sideways scroll");
     assert.equal(fit.bodyScroll, 0, "the body needs no sideways scroll");
+    // The widest profile fits too, with no layer or model cut; the arrows choose the layer whose references show below.
+    const table = dialog.getByRole("table", {name: "Profile values per layer", exact: true});
+    await dialog.getByLabel("Profile type", {exact: true}).selectOption("cpw-diff");
+    await table.getByRole("columnheader", {name: "Ground gap", exact: true}).waitFor();
+    assert.deepEqual(await table.evaluate(t => [t.scrollWidth - t.clientWidth, ...[...t.querySelectorAll(".ui-row-text > *")].filter(n => n.scrollWidth > n.clientWidth).map(n => n.textContent)]), [0], "nothing in the table is cut");
+    await dialog.getByLabel("Reference below Top Layer", {exact: true}).waitFor();
+    await table.locator("[aria-selected=true]").focus(); await page.keyboard.press("ArrowDown");
+    assert.match(await focused(page), /Bottom Layer/, "the arrows choose the next layer");
+    await dialog.getByLabel("Reference above Bottom Layer", {exact: true}).waitFor();
+    assert.equal(await dialog.locator(".ui-manager-detail input[inputmode=decimal]").evaluateAll(all => all.filter(i => !i.closest(".ui-field-measure") && !/^Etch/.test(i.getAttribute("aria-label"))).length), 0, "the unit is in the field");
     await dialog.getByRole("tab", {name: "Stackup", exact: true}).click();
     // The selected dielectric's Dk field commits on Save stackup (a press on a cell edits it inline; Escape leaves
     // that edit with the row selected).
-    await page.evaluate(() => { globalThis.asked = false; globalThis.confirm = () => (globalThis.asked = true, false); });
+    const ask = page.getByRole("dialog", {name: "Discard the layer stack changes?", exact: true});
     await dialog.getByRole("cell", {name: "Dielectric 1", exact: true}).click();
     await page.keyboard.press("Escape");
     assert.equal(await dialog.getByLabel("Layer name", {exact: true}).count(), 0, "Escape leaves the inline edit");
-    assert.equal(await page.evaluate(() => globalThis.asked), false, "that Escape stays in the table");
+    assert.equal(await ask.count(), 0, "that Escape stays in the table");
     const dk = dialog.getByLabel("Selected Dk", {exact: true});
     await dk.fill("4.2"); await dk.press("Tab");
     await dialog.getByRole("cell", {name: /^Top Layer/}).click();
     await page.keyboard.press("Escape");
     const thickness = dialog.getByLabel("Selected thickness in mm", {exact: true});
     await thickness.fill("0.07"); await thickness.press("Tab");
-    // Escape on a changed stack asks; answering no keeps the dialog.
+    // Escape and Cancel on a changed stack ask the same; answering no keeps the dialog.
     // (A tooltip takes the first Escape: the pointer rests on the title, which has none, and any tooltip goes.)
     await dialog.locator("h2").hover();
     await page.evaluate(() => WaffleTooltip.dismiss());
     await dialog.getByLabel("Selected layer name", {exact: true}).focus();
     await page.keyboard.press("Escape");
-    assert.equal(await page.evaluate(() => globalThis.asked), true, "Escape asks before dropping the changes");
-    assert.ok(await dialog.isVisible(), "the answer keeps the dialog");
+    for (const press of [null, () => dialog.getByRole("button", {name: "Cancel", exact: true}).click()]) {
+      await press?.();
+      await ask.getByRole("button", {name: "Cancel", exact: true}).click();
+      await ask.waitFor({state: "detached"});
+      assert.ok(await dialog.isVisible(), "the answer keeps the dialog");
+    }
     const before = await undo(page);
     await dialog.getByRole("button", {name: "Save stackup", exact: true}).click();
     await dialog.waitFor({state: "detached"});
@@ -375,11 +447,47 @@ async function test(browser) {
     await act(page, "stackup"); await dialog.waitFor();
     await dialog.getByLabel("Selected thickness in mm", {exact: true}).fill("0.05");
     await dialog.getByLabel("Selected thickness in mm", {exact: true}).press("Tab");
-    await page.evaluate(() => { globalThis.asked = false; });
     await dialog.getByRole("button", {name: "Cancel", exact: true}).click();
+    await ask.getByRole("button", {name: "Discard", exact: true}).click();
     await dialog.waitFor({state: "detached"});
-    assert.equal(await page.evaluate(() => globalThis.asked), false, "Cancel closes at once, as on main");
-    assert.equal(await undo(page), before + 1, "Cancel keeps the board");
+    assert.equal(await undo(page), before + 1, "Discard keeps the board");
+  });
+
+  await section(browser, "Layer stack manager, many impedance profiles", async page => {
+    await page.evaluate(async () => {
+      await WaffleLazy.need("WaffleStackupUI");
+      const h = WaffleNavHost, stack = WaffleStackup.get(h.doc(), h.defs()); delete stack.derived;
+      stack.impedanceProfiles = Array.from({length: 19}, (_, i) => ({id: "p" + i, name: "Profile " + (i + 1), type: "single", target: 40 + i, tolerance: 10, policy: "fab", layers: {Top: {enabled: true, etch: 0}}}));
+      h.edit(() => { h.doc().stackup = stack; }, "profiles", [{doc: h.doc(), items: [], fields: true}]);
+    });
+    const dialog = page.getByRole("dialog", {name: /^Layer stack manager/});
+    await act(page, "stackup"); await dialog.waitFor();
+    await dialog.getByRole("tab", {name: "Impedance", exact: true}).click();
+    const list = dialog.getByRole("listbox", {name: "Impedance profiles", exact: true}), rows = list.getByRole("option"), last = rows.last();
+    assert.equal(await rows.count(), 19);
+    // The list scrolls under its heading, whose text starts where the rows' does.
+    const x = n => n.evaluate(n => { const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect().left; });
+    assert.equal(await x(rows.first().locator(".ui-row-title")), await x(dialog.locator(".ui-manager-side .ui-section-title")), "the rows' text starts under the heading's");
+    await rows.first().hover(); await page.mouse.wheel(0, 4000);
+    await page.waitForFunction(() => { const r = [...document.querySelectorAll('[aria-label="Impedance profiles"] [role=option]')].at(-1), b = r.getBoundingClientRect(); return r.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); });
+    await last.click();
+    const target = dialog.getByLabel("Target impedance in ohms", {exact: true});
+    assert.equal(await target.inputValue(), "58", "the last profile is reached and chosen");
+    assert.match(await focused(page), /^Profile 19/, "a press leaves the focus on the row");
+    await page.keyboard.press("ArrowUp");
+    assert.equal(await target.inputValue(), "57", "the arrows choose"); assert.match(await focused(page), /^Profile 18/);
+    // An edit draws the tab again and the keyboard stays: Tab goes on to the next control, any other key stays.
+    await target.fill("61"); await page.keyboard.press("Tab");
+    await rows.nth(17).filter({hasText: "61 Ω"}).waitFor();
+    assert.equal(await focused(page), "Tolerance in percent", "Tab after a new target");
+    const stays = async (control, name, key) => { await control.focus(); await page.keyboard.press(key); await page.waitForTimeout(100); assert.equal(await focused(page), name, key + " on " + name); };
+    const etch = dialog.getByLabel("Etch factor Top Layer", {exact: true});
+    await etch.fill("3"); await stays(etch, "Etch factor Top Layer", "Enter");
+    await stays(dialog.getByRole("checkbox", {name: "Use Bottom Layer", exact: true}), "Use Bottom Layer", "Space");
+    await stays(dialog.getByRole("radiogroup", {name: "Impedance solver", exact: true}).getByRole("radio", {name: "Closed-form"}), "2D field solver", "ArrowRight");
+    const del = dialog.getByRole("button", {name: "Delete profile", exact: true});
+    for (let n = 19; n; n--) { assert.equal(await rows.count(), n); await del.press("Enter"); }
+    assert.equal(await focused(page), "Add profile", "with the last profile gone");
   });
 
   await section(browser, "Layer stack manager, flex board", async page => {
@@ -494,7 +602,7 @@ async function test(browser) {
     const names = async () => (await dialog.getByRole("table", {name: "Layer stack, top to bottom", exact: true}).locator(".stk-name-line").allTextContents()).map(s => s.trim());
     await act(page, "stackup"); await dialog.waitFor(); const start = await rows().count();
     // Every way the rows change shows the new ones: a preset, a new layer, a move, a deletion, a substack.
-    await menu("Presets", "4 layers · Signal / GND / PWR / Signal"); assert.equal(await rows().count(), start + 4); assert.match(await status(dialog), /^Applied the 4 layers/);
+    await menu("Presets", "4 layers · 2 planes"); assert.equal(await rows().count(), start + 4); assert.match(await status(dialog), /^Applied the 4 layers/);
     await rows().last().click(); await menu("Add layer", "Stiffener"); assert.equal(await rows().count(), start + 5);
     await dialog.getByRole("button", {name: "Move the selected layer up", exact: true}).click(); assert.match((await names()).at(-2), /Stiffener/);
     await dialog.getByRole("button", {name: "Delete the selected layer", exact: true}).click(); assert.equal(await rows().count(), start + 4);
@@ -555,11 +663,128 @@ async function test(browser) {
     assert.notEqual(await x(), 45, "Place moves the capacitor next to its pin");
   });
 
+  await section(browser, "Pours", async page => {
+    await page.evaluate(async () => { await WaffleLazy.need("WafflePourManagerUI"); const h = WaffleNavHost, d = h.doc(); h.edit(() => d.items.push(WafflePolygonPour.make([[2, 2], [9, 2], [9, 9], [2, 9]], {id:"named", net:"", layer:"Top", name:"Named"})), undefined, h.touchedAll); });
+    await act(page, "pour-manager");
+    const panel = page.locator(".panel-pours"), captions = root => root.locator(".ui-prop-row > :first-child").allTextContents();
+    await panel.getByRole("button", {name: "Repour all", exact: true}).click();
+    await panel.locator(".pm-status", {hasText: /^Repoured 1 pour\.$/}).waitFor();
+    assert.match(await panel.getByRole("option", {name: /Named/}).textContent(), /refilled [^()]+$/, "no timing in the row");
+    await panel.getByRole("option", {name: /Named/}).click();
+    const names = await captions(panel);
+    assert.ok(names.length > 8, "the panel's settings are library rows");
+    assert.equal(await panel.locator("input[inputmode=decimal]").evaluateAll(all => all.filter(i => !i.closest(".ui-field-measure")).length), 0, "the unit is in the field");
+    await panel.getByRole("button", {name: "More actions for Named", exact: true}).click();
+    await page.getByRole("menuitem", {name: "Properties…", exact: true}).click();
+    const win = page.getByRole("dialog", {name: "Polygon pour", exact: true}); await win.waitFor();
+    const inWindow = new Set([...await captions(win), ...await win.locator(".ui-checkbox-row").allTextContents()].map(s => s.trim()));
+    assert.deepEqual(names.filter(n => n !== "Locked" && !inWindow.has(n)), [], "a setting has one name in the panel and the window");
+    assert.doesNotMatch(await win.locator(".pp-status").textContent(), / ms/);
+    // The settings are taller than the window here: the focus starts on the first of them, not on the body that scrolls.
+    assert.ok(await win.locator(".ui-dialog-body").evaluate(b => b.scrollHeight > b.clientHeight), "the body scrolls");
+    assert.equal(await win.locator("input").first().evaluate(i => i === document.activeElement && i.value), "Named", "the window starts on Name");
+    await win.getByRole("button", {name: "Cancel", exact: true}).click();
+    // A value that is refused is named as the setting is, and is no internal error.
+    const neck = panel.getByLabel("Min neck width", {exact: true});
+    await neck.fill("6"); await neck.press("Enter");
+    await panel.locator(".pm-status", {hasText: /^Min neck width needs a width up to 5 mm\.$/}).waitFor();
+    assert.doesNotMatch(await page.evaluate(() => WaffleNavHost.lastInfo()), /Internal error/);
+  });
+
+  await section(browser, "Fab profiles", async page => {
+    const win = page.getByRole("dialog", {name: /^Fab profiles · /});
+    await page.evaluate(async () => {
+      const F = await WaffleLazy.need("WaffleFabProfiles"), h = WaffleNavHost;
+      h.edit(() => F.install(h.doc(), F.applyProfile(h.doc(), "oshpark-2l", {project: h.project()}), h.project()), "profile", [{doc: h.doc(), items: [], fields: true}]);
+    });
+    // A profile with no DFM limits of its own: whose limits the check used stands with the result, for as long as it does.
+    await act(page, "fab-preset");
+    await win.getByRole("button", {name: "DFM check", exact: true}).click();
+    await page.waitForFunction(() => /^DFM: /.test(WaffleNavHost.lastInfo()));
+    const limits = /Waffle has no DFM limits for OSH Park 2-layer, the fab profile of Sensor board\. The board was checked against JLCPCB .+ instead\./;
+    assert.match(await page.evaluate(() => WaffleNavHost.lastInfo()), limits);
+    const notice = page.locator(".msg-notice");
+    assert.match(await notice.textContent(), limits);
+    assert.equal(await notice.getByRole("button").count(), 0, "the notice is on the fab's limits, not on DRC");
+    await page.evaluate(() => WaffleMessages.open(null, {view: "problems", domain: null, fab: false}));
+    assert.match(await notice.textContent(), limits, "also beside every problem");
+    await page.evaluate(() => WaffleMessages.close());
+    // A board with only the fab profile of a preset, as an older version stored it, shows which one is in use.
+    const stored = await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().fabProfile));
+    await page.evaluate(() => { WaffleNavHost.doc().fabProfile = {id: "jlcpcb-4l"}; });
+    await act(page, "fab-preset");
+    const used = win.locator(".ui-manager-side").getByRole("option").filter({has: page.locator(".ui-badge", {hasText: "Applied"})});
+    await used.waitFor(); assert.match(await used.textContent(), /JLCPCB 4-layer/);
+    await win.getByRole("button", {name: "Cancel", exact: true}).click();
+    await page.evaluate(stored => { WaffleNavHost.doc().fabProfile = JSON.parse(stored); }, stored);
+    // Both commands open the one window: the list, the file actions and the changes.
+    for (const command of ["fab-preset", "fabProfiles"]) {
+      await act(page, command);
+      await win.getByRole("table", {name: "Rule changes", exact: true}).waitFor();
+      for (const name of ["Save current rules…", "Import…", "Export…", "Delete…", "DFM check", /^(?:Apply profile|Applied)$/]) assert.equal(await win.getByRole("button", {name, exact: true}).count(), 1, command + ": " + name);
+      if (command === "fab-preset") await win.getByRole("button", {name: "Cancel", exact: true}).click();
+    }
+    // What stands above the comparison says what its rows say, and every column fits.
+    const rows = win.locator(".ui-manager-side").getByRole("option"), seen = {meets: 0, not: 0};
+    // A profile of the board's own rules is one that it meets.
+    await win.getByRole("button", {name: "Save current rules…", exact: true}).click();
+    await page.keyboard.press("Enter");
+    await rows.filter({hasText: "Sensor board rules"}).waitFor();
+    for (let i = 0; i < await rows.count(); i++) {
+      await rows.nth(i).click();
+      const name = await rows.nth(i).locator(".ui-row-title").textContent();
+      const found = await win.evaluate(d => {
+        const s = [...d.querySelectorAll(".ui-manager-detail .ui-section")].find(s => s.querySelector(".ui-section-title").textContent === "Compared with the board");
+        const detail = d.querySelector(".ui-manager-detail"), edge = detail.getBoundingClientRect().right;
+        if (!s) return null;
+        return {meets: /The board meets this profile/.test(s.textContent), title: s.querySelector(".ui-notice-title")?.textContent, items: s.querySelectorAll(".ui-notice li").length,
+          bad: [...s.querySelectorAll("tbody .ui-badge")].filter(b => b.textContent !== "OK").length,
+          past: [...s.querySelectorAll("th:last-child,td:last-child .ui-badge")].filter(n => n.getBoundingClientRect().right > edge).length};
+      });
+      if (!found) continue;
+      seen[found.meets ? "meets" : "not"]++;
+      assert.equal(found.past, 0, name + ": the Status column is in view");
+      if (found.meets) assert.equal(found.bad, 0, name + ": \"meets\" above a row that is not OK");
+      else assert.ok(found.title && found.items, name + ": what was found is named");
+    }
+    assert.ok(seen.meets && seen.not, JSON.stringify(seen));
+    // Leaving the layer stack out says so in what is applied.
+    await rows.filter({hasText: "JLCPCB 4-layer ("}).click();
+    assert.match(await win.locator(".ui-dialog-actions").textContent(), /layer stack/);
+    await win.getByRole("checkbox", {name: /Change the layer stack/}).uncheck();
+    assert.doesNotMatch(await win.locator(".ui-dialog-actions").textContent(), /layer stack/);
+    await win.getByRole("button", {name: "Apply profile", exact: true}).click();
+    await win.waitFor({state: "hidden"});
+    assert.deepEqual(await page.evaluate(() => { const d = WaffleNavHost.doc(); return [d.fabPreset.id, d.fabProfile.id, WaffleStackup.copperLayers(d, WaffleNavHost.defs()).length]; }), ["jlcpcb-4l", "jlcpcb-4l", 2]);
+  });
+
+  await section(browser, "Board shape", async page => {
+    await act(page, "board-shape");
+    const tool = page.locator("[data-tool-surface=board-shape]"), stages = new Set(), names = new Set();
+    for (const tab of ["Define from selection", "Dimensions and corners", "Cutouts", "Board wizard", "Import DXF", "Export DXF"]) {
+      await tool.getByRole("tab", {name: tab, exact: true}).click();
+      const panel = tool.getByRole("tabpanel", {name: tab, exact: true});
+      await panel.locator(".bsh-cad-frame").waitFor();
+      stages.add(await panel.locator(".bsh-cad-frame").evaluate(node => { const b = node.getBoundingClientRect(); return [b.top, b.bottom].map(Math.round).join("–"); }));
+      for (const name of await panel.locator(".ui-prop-row > :first-child").evaluateAll(names => names.map(n => n.textContent).filter(n => /[XY]$/.test(n)))) names.add(name);
+      assert.equal(await panel.locator("[role=switch]").count(), 0, tab + ": a setting a button applies is a checkbox");
+      const button = await tool.locator(".bsh-primary").isVisible();
+      assert.equal(await tool.locator(".bsh-message").textContent(), button ? "" : "Changes apply at once.", tab + ": the footer");
+    }
+    assert.deepEqual([...stages].length, 1, "the preview has one size on every tab: " + [...stages].join(", "));
+    // X and Y alone are the typed board origin's.
+    assert.deepEqual([...names].sort(), ["Lower-left X", "Lower-left Y", "X", "Y"], "the lower-left corner has one name");
+  });
+
   await section(browser, "Panelize", async page => {
     await act(page, "panelize");
     const tool = page.locator(".panel-dialog");
     await tool.locator(".panel-form").waitFor();
     const rows = () => page.evaluate(() => WaffleNavHost.doc().panel?.rows);
+    // The board tools share one caption column, and a check says all it found in one notice.
+    assert.equal(await tool.locator(".ui-prop-row", {hasText: "Column gap"}).first().evaluate(row => getComputedStyle(row).gridTemplateColumns.split(" ")[0]), "120px", "the caption column");
+    const check = tool.locator(".ui-section", {hasText: "Panel check"});
+    assert.equal(await check.locator(".ui-notice").count(), 1, "one notice");
     const n = await rows();
     await tool.getByRole("button", {name: "Increase Rows", exact: true}).click();
     await page.waitForFunction(n => WaffleNavHost.doc().panel?.rows === n + 1, n);
@@ -585,6 +810,30 @@ async function test(browser) {
     assert.ok(zip.members.length > 0, "the ZIP has members");
     assert.deepEqual(zip.members, zip.files, "the ZIP holds the build's files");
     assert.match(await tool.locator(".ui-status-text").textContent(), /^Exported /, "the status says it exported");
+    // One board of the panel is flipped over from its cell, and back with one undo.
+    const cells = () => page.evaluate(() => WaffleNavHost.doc().panel.cells), first = tool.locator('.pv-board[data-cell="0,0"]');
+    await first.focus(); await page.keyboard.press("Enter");
+    const flip = tool.getByRole("switch", {name: "Flipped", exact: true});
+    await flip.focus(); await page.keyboard.press("Space");
+    await page.waitForFunction(() => WaffleNavHost.doc().panel.cells?.["0,0"]?.mirror === true);
+    assert.match(await first.getAttribute("aria-label"), /, flipped$/);
+    assert.match(await first.getAttribute("class"), /\bis-flipped\b/);
+    assert.deepEqual([await first.locator("text").allTextContents(), await flip.isChecked()], [["1", "flipped"], true]);
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    await page.waitForFunction(() => !WaffleNavHost.doc().panel.cells?.["0,0"]);
+    assert.equal(await flip.isChecked(), false);
+    await flip.check(); assert.deepEqual((await cells())["0,0"], {mirror: true});
+    await flip.uncheck(); assert.equal((await cells())?.["0,0"], undefined, "a cell with nothing set is not kept");
+    const emptySwitch = tool.getByRole("switch", {name: "Empty", exact: true});
+    await emptySwitch.check();
+    assert.equal(await flip.isDisabled(), true, "skipping a cell disables Flipped switch");
+    await emptySwitch.uncheck();
+    assert.equal(await flip.isDisabled(), false, "un-skipping a cell re-enables Flipped switch");
+    // The separation is that of every gap: one set for a single gap goes.
+    await page.evaluate(() => { const H = WaffleNavHost, d = H.doc(); H.edit(() => { d.panel = {...d.panel, cuts: {"y:0": "vscore"}}; }, undefined, [{doc: d, items: [], fields: ["panel"]}]); });
+    await tool.getByText("V-score", {exact: true}).click();
+    await page.waitForFunction(() => WaffleNavHost.doc().panel.separation === "vscore");
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().panel.cuts), undefined);
   });
 }
 

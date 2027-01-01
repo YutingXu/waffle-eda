@@ -2,7 +2,10 @@
    DRC status and marker tooltip, Nets panel, PCB List and the one-row-per-
    command keyboard shortcuts editor. Tokens only; sizes scale with --fs-scale. */
 
-/* Shared list footer */
+/* Shared list footer and partial-check notice */
+/* It takes a quarter of the panel at most and scrolls, so the list keeps its room; its action goes under the text in a narrow panel. */
+.msg-notice {margin:var(--s-4) var(--s-8);flex:none;flex-wrap:wrap;max-block-size:25%;overflow-y:auto}
+.msg-notice .ui-notice-text {flex-basis:min(16em,100% - var(--s-16));white-space:pre-line}
 .msg-foot {display:flex;justify-content:space-between;gap:12px;flex:none;height:20px;align-items:center;padding:0 8px;border-top:1px solid var(--line);color:var(--muted);font-size:var(--fs-11);white-space:nowrap;overflow:hidden}
 .msg-foot > .ui-status-line {min-block-size:0;color:inherit;font-size:inherit}
 .msg-foot:has(> .ui-foot-job) {height:auto;padding-block:var(--s-2)}
@@ -49,15 +52,13 @@
 .nav-palette-query>.nav-palette-search-icon {width:16px;height:16px;flex:none;color:var(--muted)}
 .nav-palette-query input {
   flex:1;min-width:0;min-height:var(--palette-query-height,40px);padding:0;border:0;border-radius:0;background:transparent;
-  color:var(--ink);font-size:var(--fs-14);line-height:var(--lh);caret-color:var(--ink);
+  color:var(--ink);--field-text-lift:var(--field-text-lift-xl);font-size:var(--fs-14);line-height:var(--lh);caret-color:var(--ink);
 }
 .nav-palette-query input:focus {outline:none}
 .nav-palette-query input::placeholder {color:var(--muted)}
-.nav-palette-clear {flex:none}
 .nav-palette-brand {flex:none;color:var(--faint);font-size:var(--fs-11);font-weight:var(--fw-medium);line-height:1;white-space:nowrap;user-select:none}
 .nav-palette-query:has(>input:not(:placeholder-shown))>.nav-palette-brand,
-.nav-palette-query:has(>.nav-palette-search-icon[hidden])>.nav-palette-brand,
-.nav-palette-query:has(>.nav-palette-search-icon[hidden])>.nav-palette-clear {display:none}
+.nav-palette-query:has(>.nav-palette-search-icon[hidden])>.nav-palette-brand {display:none}
 .nav-palette-scopes {padding-inline:var(--s-8);gap:var(--s-2)}
 .nav-palette-scopes>.ui-tab {display:inline-flex;align-items:center;gap:var(--s-4)}
 .nav-palette-scopes>.ui-tab::after {animation:none}
@@ -73,7 +74,12 @@
    The rest is the library button's own transition. */
 .palette-insert-launch {transition:translate calc(var(--motion-base) * var(--motion-move)) var(--ease-standard),
   background-color var(--motion-instant) linear,color var(--motion-instant) linear,border-color var(--motion-instant) linear}
-.palette-insert-launch[hidden] {display:none}
+/* It floats over the drawing, so it has the canvas tool bar's solid face. The 3D view takes no insertions. */
+.palette-insert-launch {--ui-button-border:var(--bar-line);--ui-button-fill:var(--bar-bg);--ui-button-ink:var(--tool-ink);
+  --ui-button-hover:linear-gradient(var(--hover) 0 0),var(--bar-bg);--ui-button-active:linear-gradient(var(--pressed) 0 0),var(--bar-bg)}
+.palette-insert-launch[hidden],
+.editor-panes:not(.is-split):has(> .split-pane > .ui-viewport-layer:not([hidden])) > .palette-insert-launch,
+.editor-panes:has(> .split-pane.is-active > .ui-viewport-layer:not([hidden])) > .palette-insert-launch {display:none}
 /* A library editor's launcher (library-panel-ui.js) follows its canvas in the editor's flex flow. Its negative start
    margins make it take no room, so it sits on the canvas's bottom-end corner, clear of the editor's footer, and
    goes with the canvas when the canvas is hidden (the Footprint Editor's 3D view). */
@@ -84,7 +90,7 @@ dialog [hidden] + .palette-insert-launch {display:none}
 /* ---------------------------------------------------------------- context menu, flyouts */
 .nav-menu {position:fixed;z-index:var(--z-float);min-width:200px;max-width:min(340px,90vw);padding:4px;border:1px solid var(--line-strong);border-radius:var(--r-lg);background:var(--menu-bg);color:var(--ink);box-shadow:var(--elev-2)}
 .nav-menu {inline-size:calc-size(max-content, round(up,size,1px));max-inline-size:round(down,min(340px,90vw),1px)}
-.nav-menu-item {display:flex;align-items:center;justify-content:space-between;gap:18px;width:100%;min-height:calc(24px + var(--d-row));padding:2px 8px;text-align:left;font-size:var(--fs-12);color:inherit}
+.nav-menu-item {display:flex;align-items:center;justify-content:space-between;gap:18px;width:100%;min-height:max(24px + var(--d-row),var(--row-h-min));padding:2px 8px;text-align:left;font-size:var(--fs-12);color:inherit}
 .nav-menu-item:disabled {color:var(--faint)}
 .nav-menu-item > .ui-shortcut {flex:none}
 .nav-menu hr {border:0;border-top:1px solid var(--line);margin:4px 4px}
@@ -99,7 +105,6 @@ dialog [hidden] + .palette-insert-launch {display:none}
 .nav-flyout-detail {font-size:var(--fs-11);line-height:var(--lh-tight);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .nav-menu-item:is(:hover:not(:disabled):where(:focus,:not([role=menu]:focus-within *)),:focus-visible) .nav-flyout-glyph {background:transparent;color:var(--selection-ink)}
 .nav-menu-item:is(:hover:not(:disabled):where(:focus,:not([role=menu]:focus-within *)),:focus-visible) .nav-flyout-detail {color:var(--sel-sub-ink)}
-@media (any-pointer:coarse) {.nav-flyout[data-flyout="widgets"] > .nav-menu-item {min-height:var(--ctl-h-touch)}}
 .active-bar .tool[data-tool-group] {position:relative}
 /* Customisable bars (bars.js): a customised kind waits hidden until drawn; trailing tools that do not
    fit move into the "⋯" flyout. A tool without an icon shows its short title (approved 2026-11-27):
@@ -129,7 +134,7 @@ dialog [hidden] + .palette-insert-launch {display:none}
 .nets-table th[aria-sort=ascending] button::after {content:" ▲";font-size:.75em}
 .nets-table th[aria-sort=descending] button::after {content:" ▼";font-size:.75em}
 .nets-table th[hidden],.nets-table td[hidden] {display:none}
-.nets-table td {height:calc(20px + var(--d-row));padding:0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-bottom:1px solid var(--soft)}
+.nets-table td {height:max(20px + var(--d-row),var(--row-h-min));padding:0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-bottom:1px solid var(--soft)}
 .nets-table .num {text-align:right;font-variant-numeric:tabular-nums}
 .nets-table .nets-sw {width:22px}
 .nets-table .nets-col-name {width:auto}
@@ -160,13 +165,16 @@ dialog [hidden] + .palette-insert-launch {display:none}
   background:var(--panel);color:var(--ink);border-top:1px solid var(--app);font-size:var(--fs-12)}
 .pl-panel[hidden] {display:none}
 .pl-head input {padding:0 6px}
+.pl-set {display:flex;align-items:center;gap:var(--s-6);max-inline-size:100%}
+.pl-set > :is(select,input) {min-inline-size:0}
+.pl-set[hidden] {display:none}
 .pl-apply {white-space:nowrap}
 .pl-grid {flex:1 1 auto;min-height:0;overflow:auto;outline-offset:-2px}
 .pl-grid:focus-visible {outline:1px solid var(--focus)}
 .pl-grid table {border-collapse:collapse;min-width:100%;font-size:var(--fs-11)}
 .pl-grid thead th {position:sticky;top:0;z-index:1;background:var(--panel-head);color:var(--muted);font-weight:500;text-align:left;padding:4px 8px;white-space:nowrap;border-bottom:1px solid var(--line)}
 .pl-grid thead th.pl-editable {color:var(--ink)}
-.pl-grid td {height:calc(20px + var(--d-row));padding:0 8px;white-space:nowrap;border-bottom:1px solid var(--soft);border-right:1px solid var(--soft)}
+.pl-grid td {height:max(20px + var(--d-row),var(--row-h-min));padding:0 8px;white-space:nowrap;border-bottom:1px solid var(--soft);border-right:1px solid var(--soft)}
 .pl-grid td.num {text-align:right;font-variant-numeric:tabular-nums}
 .pl-grid td:not(.pl-can-edit) {color:var(--muted)}
 .pl-grid tr:hover td {background:var(--hover)}

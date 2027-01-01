@@ -229,6 +229,10 @@ enum HostFiles {
         return base.appendingPathComponent("Waffle", isDirectory: true)
     }()
 
+    /// The user's Documents folder, which holds the personal library. Tests and the harness point this at a scratch folder.
+    static var documentsDirectory: URL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Documents", isDirectory: true)
+
     static func failure(_ message: String, code: Int = 1) -> NSError {
         NSError(domain: "WaffleHost", code: code, userInfo: [NSLocalizedDescriptionKey: message])
     }
@@ -312,14 +316,38 @@ enum HostFiles {
 /// Recent projects: canonical paths of native projects and Altium manifests chosen by the user.
 final class RecentProjects {
     private let file = "recent-projects.json"
-    private(set) var entries: [(name: String, path: String, openedAt: Double)] = []
+    private(set) var entries: [(name: String, path: String, openedAt: Double, projectId: String?)] = []
 
     init() { reload() }
+
+    private static func validProjectId(_ value: Any?) -> String? {
+        guard let s = value as? String, !s.isEmpty, s.utf8.count <= 1024,
+              !s.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else { return nil }
+        return s
+    }
+
+    static func manifestProjectId(_ path: String) -> String? {
+        guard (path as NSString).pathExtension.lowercased() == "waffle" else { return nil }
+        let fd = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { Darwin.close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
+        var buf = [UInt8](repeating: 0, count: 65536)
+        let n = Darwin.read(fd, &buf, buf.count)
+        guard n > 0 else { return nil }
+        let slice = buf[..<n]
+        let end = slice.firstIndex(of: 10) ?? slice.endIndex
+        guard let head = try? JSONSerialization.jsonObject(with: Data(slice[..<end])) as? [String: Any],
+              head["kind"] as? String == "project",
+              (head["formatVersion"] as? String)?.hasPrefix("2.") == true else { return nil }
+        return validProjectId(head["id"])
+    }
 
     func reload() {
         entries = HostFiles.loadJSON(file).compactMap { item in
             guard let path = item["path"] as? String, path.hasPrefix("/"), (ProjectFileType.readable + ["prjpcb"]).contains((path as NSString).pathExtension.lowercased()) else { return nil }
-            return ((path as NSString).lastPathComponent, path, item["openedAt"] as? Double ?? 0)
+            return ((path as NSString).lastPathComponent, path, item["openedAt"] as? Double ?? 0, Self.validProjectId(item["projectId"]))
         }
         entries = Array(entries.prefix(HostFiles.recentLimit))
     }
@@ -327,8 +355,9 @@ final class RecentProjects {
     func note(_ url: URL, at date: Date = Date()) {
         let path = ProjectWrites.canonical(url).path
         guard (ProjectFileType.readable + ["prjpcb"]).contains((path as NSString).pathExtension.lowercased()) else { return }
+        let pid = Self.manifestProjectId(path)
         entries.removeAll { $0.path == path }
-        entries.insert((url.lastPathComponent, path, (date.timeIntervalSince1970 * 1000).rounded()), at: 0)
+        entries.insert((url.lastPathComponent, path, (date.timeIntervalSince1970 * 1000).rounded(), pid), at: 0)
         entries = Array(entries.prefix(HostFiles.recentLimit))
         save()
     }
@@ -338,7 +367,13 @@ final class RecentProjects {
     /// Cached Welcome metadata skips filesystem checks. Opening validates the selected path.
     func listing(checkAvailability: Bool = true) -> [[String: Any]] {
         entries.filter { !checkAvailability || FileManager.default.fileExists(atPath: $0.path) }
-            .map { ["name": $0.name, "path": $0.path, "openedAt": $0.openedAt] }
+            .map { entry in
+                var row: [String: Any] = ["name": entry.name, "path": entry.path, "openedAt": entry.openedAt]
+                if let pid = entry.projectId ?? (checkAvailability ? Self.manifestProjectId(entry.path) : nil) {
+                    row["projectId"] = pid
+                }
+                return row
+            }
     }
 
     /// The URL for a page-supplied path, only if it is a remembered project that is still a regular file.
@@ -355,7 +390,64 @@ final class RecentProjects {
     }
 
     private func save() {
-        HostFiles.storeJSON(file, entries.map { ["name": $0.name, "path": $0.path, "openedAt": $0.openedAt] })
+        HostFiles.storeJSON(file, entries.map { entry in
+            var row: [String: Any] = ["name": entry.name, "path": entry.path, "openedAt": entry.openedAt]
+            if let pid = entry.projectId { row["projectId"] = pid }
+            return row
+        })
+    }
+}
+
+/// Opaque read-only locators for child project folders chosen via the native picker.
+final class LocatedProjects {
+    private let file = "located-projects.json"
+    private let lock = NSLock()
+    private var entries: [(locator: String, path: String, bookmark: String?)] = []
+
+    init() { reload() }
+
+    func reload() {
+        lock.lock()
+        defer { lock.unlock() }
+        entries = HostFiles.loadJSON(file).compactMap { item in
+            guard let locator = item["locator"] as? String, !locator.isEmpty, locator.count <= 128,
+                  let path = item["path"] as? String, path.hasPrefix("/"),
+                  (path as NSString).pathExtension.lowercased() == "waffle" else { return nil }
+            return (locator, path, item["bookmark"] as? String)
+        }
+        entries = Array(entries.prefix(HostFiles.allowLimit))
+    }
+
+    func remember(_ url: URL) -> String {
+        let canonical = ProjectWrites.canonical(url)
+        let path = canonical.path
+        let bookmark = ((try? url.bookmarkData(options: [.withSecurityScope])) ?? (try? canonical.bookmarkData()))?.base64EncodedString()
+        lock.lock()
+        defer { lock.unlock() }
+        let existing = entries.first { $0.path == path }?.locator
+        let locator = existing ?? UUID().uuidString.lowercased()
+        entries.removeAll { $0.locator == locator || $0.path == path }
+        entries.insert((locator, path, bookmark), at: 0)
+        entries = Array(entries.prefix(HostFiles.allowLimit))
+        HostFiles.storeJSON(file, entries.map { entry in
+            var row: [String: Any] = ["locator": entry.locator, "path": entry.path]
+            if let bookmark = entry.bookmark { row["bookmark"] = bookmark }
+            return row
+        })
+        return locator
+    }
+
+    func resolve(_ value: Any?) -> URL? {
+        guard let locator = value as? String, !locator.isEmpty, locator.count <= 128 else { return nil }
+        let storedPath: String?
+        lock.lock()
+        storedPath = entries.first(where: { $0.locator == locator })?.path
+        lock.unlock()
+        guard let path = storedPath else { return nil }
+        var info = stat()
+        guard lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              let url = HostFiles.checkedPath(path), url.path == path else { return nil }
+        return url
     }
 }
 
@@ -394,7 +486,8 @@ final class LibraryReads {
 }
 
 /// Folder grants come from the native picker. A grant records the chosen directory's identity and
-/// whether it holds libraries, is an explicit save destination, or holds STEP models.
+/// whether it holds libraries, is an explicit save destination, or holds STEP models. The personal
+/// library is the one folder granted without the picker: the host fixes its place, the page cannot name it.
 enum LibraryFolders {
     static let queue = DispatchQueue(label: "com.atrium.library-folders", qos: .userInitiated)
     static let purposes = ["read", "write", "models"]
@@ -417,6 +510,26 @@ enum LibraryFolders {
         let row = ["grant": token, "key": key, "bookmark": bookmark.base64EncodedString(), "purpose": purpose]
         HostFiles.storeJSON(file, [row] + Array(group.filter { $0["grant"] as? String != token }.prefix(HostFiles.allowLimit - 1)))
         return ["grant": token, "name": root.lastPathComponent]
+    }
+    /// Documents/Waffle/Libraries/My library, granted for saving. nil when it does not exist, unless create makes it.
+    static func personal(create: Bool) throws -> [String: String]? {
+        var url = HostFiles.documentsDirectory
+        for name in ["", "Waffle", "Libraries", "My library"] {
+            if !name.isEmpty { url.appendPathComponent(name, isDirectory: true) }
+            var info = stat()
+            if stat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR { continue }
+            guard lstat(url.path, &info) != 0 else {
+                throw HostFiles.failure("\(url.path) is not a folder, so the library folder cannot be there. Move or rename it.")
+            }
+            guard errno == ENOENT else { throw HostFiles.failure("The library folder \(url.path) could not be opened.") }
+            guard create else { return nil }
+            do { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+            catch { throw HostFiles.failure("The folder \(url.path) could not be created: \(error.localizedDescription)") }
+        }
+        guard let grant = try? remember(url, purpose: "write")["grant"] else {
+            throw HostFiles.failure("The library folder \(url.path) could not be opened.")
+        }
+        return ["grant": grant, "name": "My library", "root": ProjectWrites.canonical(url).path]
     }
     static func forget(_ grant: Any?) {
         guard let token = grant as? String else { return }
@@ -454,8 +567,8 @@ enum LibraryFolders {
         if ["atrlib", "schlib", "pcblib", "kicad_sym"].contains(ext) { return 64 << 20 }
         if ext == "kicad_mod" { return 8 << 20 }
         if ["license", "licence", "license.md", "licence.md", "license.txt", "licence.txt"].contains(name) { return 64 << 10 }
-        if ["sym-lib-table", "fp-lib-table"].contains(name) || p.count == 1 && name == "library.json" ||
-            ext == "json" && p.count > 1 && p[p.count - 2] == "components" { return 4 << 20 }
+        if ["sym-lib-table", "fp-lib-table"].contains(name) || p.count == 1 && name == "library.json" { return 4 << 20 }
+        if ext == "json" && p.count > 1 && p[p.count - 2] == "components" { return 16 << 20 }
         return nil
     }
     private static func skip(_ name: String) -> Bool {
@@ -533,7 +646,7 @@ enum LibraryFolders {
     }
     static func write(_ grant: Any?, _ value: Any?, _ text: Any?) throws {
         guard let p = parts(value), p.count == 2, p[0] == "components", p[1].lowercased().hasSuffix(".json"),
-              let text = text as? String, text.utf8.count <= 4 << 20,
+              let limit = cap(p, purpose: "write"), let text = text as? String, text.utf8.count <= limit,
               (try? JSONSerialization.jsonObject(with: Data(text.utf8))) is [String: Any] else {
             throw HostFiles.failure("Save a component JSON file inside the components folder.")
         }
@@ -614,8 +727,29 @@ final class CollabLocks {
         ".waffle-lock"
     }
     static let textCap = 16 * 1024, dataCap = 8 * 1024, listCap = 256
+    static let stalePresenceMs: Double = 24 * 60 * 60 * 1000
     let session = UUID().uuidString.lowercased()
+    let boot = CollabLocks.bootMark()
+    private static let ownStart = CollabLocks.processStarted(getpid()) ?? ""
     private(set) lazy var machine: String = CollabLocks.machineID()
+    private let ownWriteLock = NSLock()
+    private var lastOwnWriteNanos: UInt64 = 0
+
+    private func noteOwnWrite() {
+        let now = DispatchTime.now().uptimeNanoseconds
+        ownWriteLock.lock()
+        lastOwnWriteNanos = now
+        ownWriteLock.unlock()
+    }
+
+    func recentOwnWrite(windowSeconds: Double = 1.0) -> Bool {
+        ownWriteLock.lock()
+        let last = lastOwnWriteNanos
+        ownWriteLock.unlock()
+        guard last != 0 else { return false }
+        let now = DispatchTime.now().uptimeNanoseconds
+        return now >= last && Double(now - last) / 1_000_000_000.0 < windowSeconds
+    }
 
     static func validKey(_ value: Any?) -> String? {
         guard let key = value as? String, !key.isEmpty, key.utf8.count <= 64 else { return nil }
@@ -623,6 +757,20 @@ final class CollabLocks {
         func alnum(_ c: UInt8) -> Bool { (48...57).contains(c) || (65...90).contains(c) || (97...122).contains(c) }
         guard alnum(bytes[0]), bytes.allSatisfy({ alnum($0) || $0 == 45 || $0 == 95 }) else { return nil }
         return key
+    }
+
+    static func extractKey(name: String, manifest: String) -> String? {
+        guard !name.isEmpty, !manifest.isEmpty, !name.contains("/") else { return nil }
+        let prefix = manifest + "."
+        let suffix = ".waffle-lock"
+        guard let pre = name.range(of: prefix, options: [.anchored, .caseInsensitive]),
+              let suf = name.range(of: suffix, options: [.anchored, .backwards, .caseInsensitive]),
+              pre.upperBound < suf.lowerBound else { return nil }
+        return validKey(String(name[pre.upperBound..<suf.lowerBound]))
+    }
+
+    static func isLockFileName(_ name: String, manifest: String) -> Bool {
+        extractKey(name: name, manifest: manifest) != nil
     }
 
     static func url(project: URL, key: String) -> URL {
@@ -643,20 +791,185 @@ final class CollabLocks {
 
     private static func millis(_ date: Date) -> Double { (date.timeIntervalSince1970 * 1000).rounded() }
 
+    /// This boot of this computer (kern.bootsessionuuid): immutable across sleep/wake and NTP adjustments.
+    static func bootMark() -> String {
+        var size = 0
+        guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 1, size <= 128 else { return "" }
+        var buffer = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("kern.bootsessionuuid", &buffer, &size, nil, 0) == 0 else { return "" }
+        return String(cString: buffer).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A process's start time: with its id it names one process, also after the id is used again.
+    /// nil when no such process runs (or is a zombie), "" when it can't be told.
+    static func processStarted(_ pid: pid_t) -> String? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        if proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size {
+            if info.pbi_status == UInt32(SZOMB) { return nil }
+            return "\(info.pbi_start_tvsec).\(info.pbi_start_tvusec)"
+        }
+        if kill(pid, 0) == -1 && errno == ESRCH { return nil }
+        return ""
+    }
+
+    private static func isLinkUnsupported(_ err: Int32) -> Bool {
+        err == EPERM || err == EACCES || err == ENOTSUP || err == EOPNOTSUPP || err == ENOSYS || err == EXDEV || err == EINVAL
+    }
+
+    private enum PublishResult { case linked, renamed, created, exists }
+
+    private static func publishExclusive(staged: String, to destination: URL, payload: Data?, syncDir: Bool) throws -> PublishResult {
+        let folder = destination.deletingLastPathComponent().path
+        if link(staged, destination.path) == 0 {
+            if syncDir { ProjectWrites.fsyncDir(folder) }
+            return .linked
+        }
+        let linkErr = errno
+        if linkErr == EEXIST { return .exists }
+        guard isLinkUnsupported(linkErr) else { throw HostFiles.failure("Could not create the lock file.") }
+        if renamex_np(staged, destination.path, UInt32(RENAME_EXCL)) == 0 {
+            if syncDir { ProjectWrites.fsyncDir(folder) }
+            return .renamed
+        }
+        let renameErr = errno
+        if renameErr == EEXIST { return .exists }
+        guard isLinkUnsupported(renameErr) else { throw HostFiles.failure("Could not create the lock file.") }
+        guard let bytes = payload else { throw HostFiles.failure("Could not create the lock file.") }
+        let fd = Darwin.open(destination.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
+        if fd < 0 {
+            if errno == EEXIST || errno == ELOOP { return .exists }
+            throw HostFiles.failure("Could not create the lock file.")
+        }
+        _ = fchmod(fd, 0o644)
+        let ok = ProjectWrites.writeAll(bytes, to: fd)
+        let synced = ok && (fcntl(fd, F_FULLFSYNC) == 0 || fsync(fd) == 0)
+        Darwin.close(fd)
+        guard ok, synced else {
+            unlink(destination.path)
+            throw HostFiles.failure("Could not write the lock file.")
+        }
+        if syncDir { ProjectWrites.fsyncDir(folder) }
+        return .created
+    }
+
+    private static func validEnvelope(_ object: [String: Any]?) -> Bool {
+        guard let object = object,
+              let version = object["atrium-lock"] as? NSNumber,
+              CFGetTypeID(version) != CFBooleanGetTypeID(),
+              version.intValue == 1 && version.doubleValue == 1.0,
+              object["data"] is [String: Any] else { return false }
+        return true
+    }
+
+    /// Written on this computer, since this boot, by a Waffle that has ended (a crash, or killed): nobody holds it.
+    private func abandoned(_ object: [String: Any]) -> Bool {
+        guard !boot.isEmpty,
+              object["machine"] as? String == machine,
+              object["session"] as? String != session,
+              let pidNum = object["pid"] as? NSNumber,
+              CFGetTypeID(pidNum) != CFBooleanGetTypeID(),
+              pidNum.doubleValue == pidNum.doubleValue.rounded(.towardZero),
+              pidNum.int64Value > 0 && pidNum.int64Value <= Int64(Int32.max),
+              let startedField = object["started"] as? String,
+              let colon = startedField.firstIndex(of: ":") else { return false }
+        let mark = String(startedField[..<colon])
+        let was = String(startedField[startedField.index(after: colon)...])
+        guard !mark.isEmpty, mark == boot, !was.isEmpty else { return false }
+        guard let current = Self.processStarted(pid_t(pidNum.int32Value)) else { return true }
+        return !current.isEmpty && current != was
+    }
+
+    private func stalePresence(key: String, object: [String: Any]?, modifiedMs: Double, nowMs: Double) -> Bool {
+        guard key.hasPrefix("s-"), nowMs - modifiedMs > Self.stalePresenceMs else { return false }
+        if let object = object {
+            if object["session"] as? String == session { return false }
+            if let written = object["written"] as? NSNumber, CFGetTypeID(written) != CFBooleanGetTypeID(),
+               nowMs - written.doubleValue <= Self.stalePresenceMs { return false }
+        }
+        return true
+    }
+
+    /// Removes the lock file if it still holds `expected`: true once it is gone (also when another
+    /// window removed it first); false when it holds something else or cannot be removed.
+    /// Never vacates `url` when it already differs, and never overwrites a newer takeover on restore.
+    func drop(_ url: URL, expected: Data) -> Bool {
+        var info = stat()
+        if lstat(url.path, &info) != 0 { return errno == ENOENT }
+        guard (info.st_mode & S_IFMT) == S_IFREG, info.st_size == off_t(expected.count),
+              let (currentBytes, _) = try? HostFiles.readRegular(url, cap: Self.textCap),
+              currentBytes == expected else { return false }
+        let aside = url.deletingLastPathComponent().appendingPathComponent(".waffle.pending-" + UUID().uuidString.lowercased() + ".waffle-lock").path
+        noteOwnWrite()
+        defer { noteOwnWrite() }
+        if rename(url.path, aside) != 0 { return errno == ENOENT }
+        let asideBytes = (try? HostFiles.readRegular(URL(fileURLWithPath: aside), cap: Self.textCap))?.0
+        let same = asideBytes == expected
+        if !same {
+            guard let outcome = try? Self.publishExclusive(staged: aside, to: url, payload: asideBytes, syncDir: false) else {
+                // Keep `aside` intact if restoration failed so a concurrent takeover lock is not lost.
+                return false
+            }
+            if outcome == .renamed { return false }
+        }
+        unlink(aside)
+        return same
+    }
+
     /// The lock and presence files beside the project, and the project file's stat.
     func listing(project: URL) -> [String: Any] {
         let folder = project.deletingLastPathComponent()
-        let prefix = project.lastPathComponent + ".", suffix = Self.suffix(for: project)
+        let manifest = project.lastPathComponent
+        let nowMs = Self.millis(Date())
         var locks: [[String: Any]] = []
+        var pruned = 0
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        for name in names.sorted() where name.hasPrefix(prefix) && name.hasSuffix(suffix) && locks.count < Self.listCap {
-            let key = String(name.dropFirst(prefix.count).dropLast(suffix.count))
-            guard Self.validKey(key) != nil,
-                  let (bytes, modified) = try? HostFiles.readRegular(folder.appendingPathComponent(name), cap: Self.textCap),
-                  let text = String(data: bytes, encoding: .utf8) else { continue }
-            locks.append(["key": key, "text": text, "modified": Self.millis(modified)])
+        for name in names.sorted() {
+            if locks.count >= Self.listCap { break }
+            guard let key = Self.extractKey(name: name, manifest: manifest) else { continue }
+            let fileURL = folder.appendingPathComponent(name)
+            var entry = stat()
+            guard lstat(fileURL.path, &entry) == 0 else {
+                if errno != ENOENT {
+                    locks.append(["key": key, "text": "", "modified": nowMs, "corrupt": true])
+                }
+                continue
+            }
+            guard (entry.st_mode & S_IFMT) == S_IFREG else { continue }
+            let statModMs = (Double(entry.st_mtimespec.tv_sec) * 1000 + Double(entry.st_mtimespec.tv_nsec) / 1e6).rounded()
+            guard let (bytes, modified) = try? HostFiles.readRegular(fileURL, cap: Self.textCap) else {
+                var still = stat()
+                if lstat(fileURL.path, &still) == 0 {
+                    if (still.st_mode & S_IFMT) == S_IFREG {
+                        locks.append(["key": key, "text": "", "modified": statModMs, "corrupt": true])
+                    }
+                } else if errno != ENOENT {
+                    locks.append(["key": key, "text": "", "modified": statModMs, "corrupt": true])
+                }
+                continue
+            }
+            let modMs = Self.millis(modified)
+            guard let text = String(data: bytes, encoding: .utf8) else {
+                locks.append(["key": key, "text": "", "modified": modMs, "corrupt": true])
+                continue
+            }
+            let parsed = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any]
+            if Self.validEnvelope(parsed), let object = parsed {
+                if abandoned(object) && drop(fileURL, expected: bytes) { continue }
+                if pruned < Self.listCap && stalePresence(key: key, object: object, modifiedMs: modMs, nowMs: nowMs) && drop(fileURL, expected: bytes) {
+                    pruned += 1
+                    continue
+                }
+                locks.append(["key": key, "text": text, "modified": modMs])
+            } else {
+                if pruned < Self.listCap && stalePresence(key: key, object: nil, modifiedMs: modMs, nowMs: nowMs) && drop(fileURL, expected: bytes) {
+                    pruned += 1
+                    continue
+                }
+                locks.append(["key": key, "text": text, "modified": modMs, "corrupt": true])
+            }
         }
-        var result: [String: Any] = ["session": session, "machine": machine, "now": Self.millis(Date()), "locks": locks]
+        var result: [String: Any] = ["session": session, "machine": machine, "now": nowMs, "locks": locks]
         var info = stat()
         if lstat(project.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG {
             result["project"] = ["size": Int(info.st_size), "inode": Double(info.st_ino),
@@ -665,13 +978,18 @@ final class CollabLocks {
         return result
     }
 
-    /// Whether a lock file exists, and the session it names (nil when unreadable).
-    private func current(_ url: URL) -> (exists: Bool, session: String?) {
+    /// Whether a lock file exists, and its session, raw bytes and stat stamp (nil when unreadable).
+    private func current(_ url: URL) -> (exists: Bool, session: String?, bytes: Data?, stamp: FileStamp?) {
         var info = stat()
-        guard lstat(url.path, &info) == 0 else { return (false, nil) }
-        guard (info.st_mode & S_IFMT) == S_IFREG, let (bytes, _) = try? HostFiles.readRegular(url, cap: Self.textCap),
-              let object = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any] else { return (true, nil) }
-        return (true, object["session"] as? String)
+        guard lstat(url.path, &info) == 0 else {
+            return errno == ENOENT ? (false, nil, nil, nil) : (true, nil, nil, nil)
+        }
+        guard (info.st_mode & S_IFMT) == S_IFREG,
+              let (bytes, _, stamp) = try? HostFiles.readRegularFile(url, cap: Self.textCap) else {
+            return (true, nil, nil, nil)
+        }
+        let object = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any]
+        return (true, object?["session"] as? String, bytes, stamp)
     }
 
     func record(_ data: Any?) throws -> Data {
@@ -680,7 +998,7 @@ final class CollabLocks {
             throw HostFiles.failure("Lock data must be a small JSON object.")
         }
         let record: [String: Any] = ["atrium-lock": 1, "machine": machine, "session": session, "pid": Int(getpid()),
-                                     "written": Self.millis(Date()), "data": object]
+                                     "started": boot + ":" + Self.ownStart, "written": Self.millis(Date()), "data": object]
         return try JSONSerialization.data(withJSONObject: record, options: [.sortedKeys])
     }
 
@@ -688,29 +1006,52 @@ final class CollabLocks {
     func write(project: URL, key value: Any?, data: Any?, mode: Any?) throws -> [String: Any] {
         guard ProjectFileType.accepts(project), let key = Self.validKey(value) else { throw HostFiles.failure("Invalid lock name.") }
         let bytes = try record(data), destination = Self.url(project: project, key: key)
+        let folder = destination.deletingLastPathComponent().path
         switch mode as? String {
         case "create":
-            let fd = Darwin.open(destination.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
-            if fd < 0 {
-                if errno == EEXIST { return ["written": false, "exists": true] }
-                throw HostFiles.failure("Could not create the lock file.")
-            }
-            fchmod(fd, 0o644)
-            let ok = ProjectWrites.writeAll(bytes, to: fd)
-            let synced = fsync(fd) == 0
-            Darwin.close(fd)
-            guard ok, synced else { unlink(destination.path); throw HostFiles.failure("Could not write the lock file.") }
+            noteOwnWrite()
+            defer { noteOwnWrite() }
+            let temporary = try ProjectWrites.stage(bytes, beside: destination, mode: 0o644, collaborationLock: true)
+            var keepTemp = false
+            defer { if !keepTemp { unlink(temporary) } }
+            let published = try Self.publishExclusive(staged: temporary, to: destination, payload: bytes, syncDir: true)
+            if published == .renamed { keepTemp = true }
+            if published == .exists { return ["written": false, "exists": true] }
             return ["written": true]
-        case "replace", "takeover":
+        case "replace":
             let found = current(destination)
-            if mode as? String == "replace" {
-                guard found.exists else { return ["written": false, "missing": true] }
-                guard found.session == session else { return ["written": false, "owner": false] }
-            }
+            guard found.exists else { return ["written": false, "missing": true] }
+            guard found.session == session else { return ["written": false, "owner": false] }
+            noteOwnWrite()
+            defer { noteOwnWrite() }
+            let temporary = try ProjectWrites.stage(bytes, beside: destination, mode: 0o644, collaborationLock: true)
+            var moved = false
+            defer { if !moved { unlink(temporary) } }
             var info = stat()
-            if lstat(destination.path, &info) == 0, (info.st_mode & S_IFMT) != S_IFREG, (info.st_mode & S_IFMT) != S_IFLNK {
-                throw HostFiles.failure("The lock path is not a file.")
+            guard lstat(destination.path, &info) == 0 else {
+                return errno == ENOENT ? ["written": false, "missing": true] : ["written": false, "owner": false]
             }
+            guard (info.st_mode & S_IFMT) == S_IFREG else { return ["written": false, "owner": false] }
+            if FileStamp(info) != found.stamp {
+                let again = current(destination)
+                guard again.exists else { return ["written": false, "missing": true] }
+                guard again.session == session else { return ["written": false, "owner": false] }
+            }
+            guard rename(temporary, destination.path) == 0 else { throw HostFiles.failure("Could not replace the lock file.") }
+            moved = true
+            ProjectWrites.fsyncDir(folder)
+            return ["written": true]
+        case "takeover":
+            var info = stat()
+            if lstat(destination.path, &info) == 0 {
+                if (info.st_mode & S_IFMT) != S_IFREG, (info.st_mode & S_IFMT) != S_IFLNK {
+                    throw HostFiles.failure("The lock path is not a file.")
+                }
+            } else if errno != ENOENT {
+                throw HostFiles.failure("Could not inspect the lock file.")
+            }
+            noteOwnWrite()
+            defer { noteOwnWrite() }
             try ProjectWrites.atomicWrite(bytes, to: destination, mode: 0o644, collaborationLock: true)
             return ["written": true]
         default:
@@ -722,11 +1063,19 @@ final class CollabLocks {
         guard ProjectFileType.accepts(project), let key = Self.validKey(value) else { throw HostFiles.failure("Invalid lock name.") }
         let destination = Self.url(project: project, key: key), found = current(destination)
         guard found.exists else { return ["removed": false] }
-        guard force || found.session == session else { return ["removed": false, "owner": false] }
+        if !force {
+            guard found.session == session, let expected = found.bytes else { return ["removed": false, "owner": false] }
+            if drop(destination, expected: expected) { return ["removed": true] }
+            let again = current(destination)
+            if !again.exists { return ["removed": true] }
+            return again.session != session ? ["removed": false, "owner": false] : ["removed": false]
+        }
         var info = stat()
         guard lstat(destination.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG || (info.st_mode & S_IFMT) == S_IFLNK else {
             return ["removed": false]
         }
+        noteOwnWrite()
+        defer { noteOwnWrite() }
         return ["removed": unlink(destination.path) == 0]
     }
 

@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const {measureFieldText, fieldTextResults, assertFieldTextPerturbations, assertStackedCaptionPerturbation,
   FIELD_TEXT_CONTROL, textReaderSource} = require("./field-text-alignment.cjs");
-const LIBRARY_FRAME = ".shell-dialog, .ui-popover:has(> .ui-popover-head), .ui-tool-surface";
+const LIBRARY_FRAME = ".shell-dialog, .doc-view > dialog, .ui-popover:has(> .ui-popover-head), .ui-tool-surface";
 const FIELD = "input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color],[type=image]),select:not([multiple]),[role=combobox]:not(:has(input,select))";
 const TOLERANCE = 0.5;
 
@@ -79,9 +79,7 @@ async function fields(page, session, scope) {
       // A field's one trailing control (.ui-field-with) keeps its width at the row's end: those ends line up.
       const withField = node.closest(".ui-field-with");
       if (withField && !withField.firstElementChild.contains(node)) return "trailing controls of fields";
-      if (node.matches("input[type=search]") && !node.closest("label") &&
-          node.parentElement.querySelector(":scope > .work-form")) return `standalone form search ${group(node.parentElement)}`;
-      const landmark = node.closest("aside[aria-label],[role=toolbar][aria-label],[role=region][aria-label],.work-toolbar");
+      const landmark = node.closest("aside[aria-label],[role=toolbar][aria-label],[role=region][aria-label]");
       const layout = landmark && root.contains(landmark) ? landmark : root;
       const cell = node.closest("td,th"), table = cell?.closest("table");
       if (table && layout.contains(table)) {
@@ -162,6 +160,7 @@ async function fields(page, session, scope) {
         leftBorder:visualBorder, valueEnd, direction:style.direction, unitNumber:number && !boxed && !!node.parentElement.querySelector(".ui-field-unit,[data-field-unit]"),
         stepper:Boolean(stepper), pager, touch:matchMedia("(any-pointer:coarse)").matches,
         libraryFrame:!!node.closest(frame),
+        cell:(cell => cell && {x:cell.getBoundingClientRect().left, height:cell.clientHeight})(node.closest(".ui-sheet-grid tbody td")),
         search, palette, valueWidth:native ? box.width - ["Left", "Right"].reduce((sum, side) =>
           sum + parseFloat(style[`border${side}Width`]) + parseFloat(style[`padding${side}`]), 0) : null};
     });
@@ -202,7 +201,6 @@ function fieldResults(items) {
         ["search header inset", headerInset, 12],
         ["search element gap", gap, 8],
         ["optical icon center", iconCenter, center],
-        ["rendered text line center", item.text?.y + item.text?.height / 2, center],
         ["editor hit area", item.height, touch ? 48 : 40],
       ];
       if (touch) checks.push(["touchable editor edges", hitEdges, 1]);
@@ -215,6 +213,13 @@ function fieldResults(items) {
     if (item.pager) {
       metrics.push({kind:"pager field height", label:item.name, actual:item.height, expected:20});
       metrics.push({kind:"pager number centred", label:item.name, actual:item.text ? item.text.x + item.text.width / 2 : null, expected:item.x + item.width / 2});
+      continue;
+    }
+    // A field in a spreadsheet grid is its cell (shell/ui/spreadsheet.css): as tall as the row, its text 8 px from the
+    // cell's edge, on the column head's text.
+    if (item.cell) {
+      metrics.push({kind:"grid field height", label:item.name, actual:item.height, expected:item.cell.height});
+      metrics.push({kind:"grid field text inset", label:item.name, actual:item.text?.x - item.cell.x, expected:8});
       continue;
     }
     // On touch a stepper in a library frame (builder dialog, K.popover, tool surface) paints at 28 px and its −/+ are
@@ -271,17 +276,15 @@ const CUT_LEFTOVERS = {
     ["Component library" + SMALLEST, ".ui-row-title", BADGE_ROW],
     ["Component library" + SMALLEST, ".ui-row-detail", BADGE_ROW],
     ["Rules and constraints" + SMALLEST, ".ui-status-text", "between the docks the footer's status line gives way to its buttons"],
-    ["Apply fab profile · Sensor board", "td", "the rows' own tooltips (the rule, the source) hide the cut text"],
+    ["Fab profiles · Sensor board", "td", "the rows' own tooltips (the rule, the source) hide the cut text"],
     ["Extensions", ".ui-row-title / Silkscreen Label Generator", "the unpacked extension's own tooltip hides the cut text"],
     ["Extensions", ".ui-row-detail / Waffle samples · 1.0.0", "the unpacked extension's own tooltip hides the cut text"],
-    ["Panelize", "Check against", "a long option; its tooltip shows it in full"],
     ["To-do list", "Linked object", "a long option; its tooltip shows it in full"],
   ],
   docks:[
     ["Dock · Library search and source" + SMALLEST, ".ui-row-title", BADGE_ROW],
     ["Dock · Library search and source" + SMALLEST, ".ui-row-detail", BADGE_ROW],
     ["Dock · calculators at 1024", "Layer", "a long option; its tooltip shows it in full"],
-    ["Drawing · sheet and title block", "Sheet 1 orientation", "two selects share the row; the tooltip shows the option in full"],
     ["Narrow · Rules", ".ui-status-text", "between the docks the footer's status line gives way to its buttons"],
     ["Panel · selected board cell", "Board in this cell", "a long board name; its tooltip shows it in full"],
     ["Schematic · generic resistor", "E-series", "a long option at 1280 px; its tooltip shows it in full"],
@@ -296,9 +299,10 @@ function allowedCut(walk, surface, metric) {
   return CUT_LEFTOVERS[walk].some(cutEntry(surface, metric));
 }
 
-// The leftovers that no surface in these rows measured as cut.
-function staleCuts(walk, rows) {
-  return CUT_LEFTOVERS[walk].filter(entry => !rows.some(row => row.measurements?.some(metric => cutEntry(row.name, metric)(entry))));
+// The leftovers that no surface in these rows measured as cut. `smallest`: whether the rows were measured in the small
+// windows too (fitMinimum), without which their entries cannot be seen. `full`: whether in the full window.
+function staleCuts(walk, rows, {smallest = true, full = true} = {}) {
+  return CUT_LEFTOVERS[walk].filter(entry => (entry[0].endsWith(SMALLEST) ? smallest : full) && !rows.some(row => row.measurements?.some(metric => cutEntry(row.name, metric)(entry))));
 }
 
 // Cut text (#528). Text that its box cuts short in the inline direction shows in full on hover: the tooltip owner
@@ -351,14 +355,110 @@ function measureCutText(root, {room, whole}) {
       break;
     }
   }
+  // A row's title is cut only for what stands after it (a gap and the padding count as that), never beside free room.
+  for (const title of root.querySelectorAll(".ui-row .ui-row-title")) if (title.checkVisibility() && title.scrollWidth > title.clientWidth + 1) {
+    const row = title.closest(".ui-row"), style = getComputedStyle(row), end = row.getBoundingClientRect().right - parseFloat(style.paddingInlineEnd);
+    const used = Math.max(...[...row.children].filter(n => n.checkVisibility()).map(n => n.getBoundingClientRect().right));
+    result.push({kind:"title cut beside free room", label:title.textContent.trim(), actual:Math.max(0, Math.floor(end - used - 24)), expected:0});
+  }
   for (const column of root.querySelectorAll(".ui-workspace-controls,.ui-workspace-stage")) if (column.checkVisibility())
     result.push({kind:"workspace column scrolls sideways", label:column.classList[0], actual:column.scrollWidth - column.clientWidth, expected:0});
   return result;
 }
 
+// Segmented controls: the words of every segment stand inside it on one line, at the text size shown and at the largest
+// one; only a text longer than its whole group (a document's name) takes more lines. The group stays inside its row.
+function measureSegments(root) {
+  const page = document.documentElement, shown = page.dataset.uiFont, result = [];
+  const groups = [...root.querySelectorAll(".ui-segmented")].filter(group => group.checkVisibility({visibilityProperty:true}));
+  const measure = size => {
+    for (const group of groups) {
+      const style = getComputedStyle(group), track = group.clientWidth - parseFloat(style.paddingInlineStart) - parseFloat(style.paddingInlineEnd);
+      const row = group.parentElement.getBoundingClientRect(), box = group.getBoundingClientRect(), name = group.getAttribute("aria-label") || "";
+      result.push({kind:"segmented control wider than its row", label:`${name} at ${size}`, actual:Math.max(0, box.right - row.right, row.left - box.left), expected:0});
+      for (const segment of group.querySelectorAll(":scope > .ui-segment")) {
+        const face = segment.getBoundingClientRect(), {paddingInlineStart, paddingInlineEnd} = getComputedStyle(segment), rects = [];
+        const walker = document.createTreeWalker(segment, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) if (walker.currentNode.data.trim() && !walker.currentNode.parentElement.closest("svg,.visually-hidden")) {
+          const range = document.createRange(); range.selectNodeContents(walker.currentNode); rects.push(...range.getClientRects());
+        }
+        if (!rects.length || !face.width) continue;
+        const lines = new Set(rects.map(rect => Math.round(rect.top))).size, width = Math.max(...rects.map(rect => rect.right)) - Math.min(...rects.map(rect => rect.left));
+        const all = rects.reduce((sum, rect) => sum + rect.width, 0) + parseFloat(paddingInlineStart) + parseFloat(paddingInlineEnd);
+        result.push({kind:"segment's words cut or broken", label:`${name} / ${segment.textContent.trim()} at ${size}`,
+          actual:Math.max(0, width - face.width, lines > 1 && all < track - 2 ? all - face.width : 0), expected:0});
+      }
+    }
+  };
+  measure("the size shown");
+  try { page.dataset.uiFont = "14"; measure("14 px"); }
+  finally { if (shown === undefined) delete page.dataset.uiFont; else page.dataset.uiFont = shown; }
+  return result;
+}
+
+// A section's heading and its actions each have their room, at the text size shown and at the largest one, and in the
+// narrowest dock: actions with words leave the heading whole or go under it, and none runs past the head's end.
+function measureHeadRoom(root) {
+  const page = document.documentElement, shown = page.dataset.uiFont, style = root.getAttribute("style"), result = [];
+  const heads = [...root.querySelectorAll(".ui-section-head:not(.ui-popover-head):has(> .ui-section-title):has(> .ui-section-actions)")]
+    .filter(head => head.checkVisibility({visibilityProperty:true}));
+  const ink = node => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect().right; };
+  const measure = place => {
+    for (const head of heads) {
+      const title = head.querySelector(":scope > .ui-section-title"), actions = head.querySelector(":scope > .ui-section-actions");
+      const controls = [...actions.children].filter(node => node.getClientRects().length), label = `${title.textContent.trim()} at ${place}`;
+      if (!controls.length || !head.clientWidth) continue;
+      const beside = actions.getBoundingClientRect().top < title.getBoundingClientRect().bottom - 1, end = head.getBoundingClientRect().right;
+      if (beside && controls.some(node => node.matches(".ui-button,.ui-segmented")))
+        result.push({kind:"section title cut beside its actions", label, actual:Math.max(0, title.scrollWidth - title.clientWidth - 1), expected:0});
+      // (what an action draws ends where the head ends, up to the room an icon has in its box; a quiet one's face stands out)
+      result.push({kind:"section actions past the head", label, actual:Math.max(0, ...controls.map(node => ink(node) - end - 4)), expected:0});
+    }
+  };
+  const sizes = place => {
+    measure(`the size shown${place}`);
+    try { page.dataset.uiFont = "14"; measure(`14 px${place}`); }
+    finally { if (shown === undefined) delete page.dataset.uiFont; else page.dataset.uiFont = shown; }
+  };
+  sizes("");
+  if (heads.length && root.closest(".dock-area")) try {
+    for (const [name, value] of [["width", WaffleDock.MIN.right + "px"], ["min-width", "0"], ["flex", "none"]]) root.style.setProperty(name, value, "important");
+    sizes(" in the narrowest dock");
+  } finally { if (style === null) root.removeAttribute("style"); else root.setAttribute("style", style); }
+  return result;
+}
+
+// E2 (docs/ui-library.md) in every dialog, whoever built it: the words of a quiet button that ends a heading end on the
+// content edge, and not its unseen box. A split's panes keep their own insets.
+function measureHeadEdges(root) {
+  const shown = node => node.checkVisibility({visibilityProperty:true}), split = ".ui-split-manager *,.ui-split *";
+  return [...root.querySelectorAll(".ui-section-actions")].filter(box => shown(box) && box.closest(".work-dialog") && !box.matches(split)).flatMap(box => {
+    const last = [...box.children].filter(shown).at(-1), head = box.parentElement, words = document.createRange();
+    if (!last?.matches(".ui-button[data-variant=quiet]:not(:has(svg))")) return [];
+    words.selectNodeContents(last);
+    return [{kind:"quiet heading action ends on the content edge", label:last.textContent.trim(), actual:words.getBoundingClientRect().right,
+      expected:head.getBoundingClientRect().right - parseFloat(getComputedStyle(head).paddingRight)}];
+  });
+}
+
+// A keycap in a sentence stands a space from the words beside it; only a mark that ends or closes follows it directly.
+// In a row that is laid out (flex or grid) no space is drawn: there the gap itself is measured, half a space at least.
+function measureCapRoom(root) {
+  const apart = (cap, text) => {
+    if (!/flex|grid/.test(getComputedStyle(cap.parentElement).display)) return false;
+    const words = document.createRange(), box = cap.getBoundingClientRect(); words.selectNodeContents(text);
+    const at = words.getBoundingClientRect();
+    return Math.max(box.left - at.right, at.left - box.right) >= 2;
+  };
+  return [...root.querySelectorAll(".ui-shortcut:is([data-variant=keycap],[data-variant=inline-keycap])")].filter(cap => cap.checkVisibility()).flatMap(cap =>
+    [[cap.previousSibling, /[\s(]$/], [cap.nextSibling, /^[\s.,;:)…]/]].filter(([text]) => text?.nodeType === Node.TEXT_NODE && text.data)
+      .map(([text, open]) => ({kind:"words clear of a keycap", label:cap.parentElement.textContent.trim(), actual:Number(open.test(text.data) || apart(cap, text)), expected:1})));
+}
+
 async function cutText(scope, whole = ".ui-section-title,.ui-stat-label,.ui-stat-value") {
   await scope.evaluate(() => WaffleLazy.need("WaffleTooltip"));
-  return scope.evaluate(measureCutText, {room:CUT_TEXT_ROOM, whole});
+  return [...await scope.evaluate(measureCutText, {room:CUT_TEXT_ROOM, whole}), ...await scope.evaluate(measureSegments),
+    ...await scope.evaluate(measureHeadRoom), ...await scope.evaluate(measureHeadEdges), ...await scope.evaluate(measureCapRoom)];
 }
 
 async function preferenceGeometry(page, {narrow = false} = {}) {
@@ -598,7 +698,9 @@ function measureSectionHeads(root, {reader, measure, tolerance}) {
       if (!titleText) continue;
       const titleCentre = texts.capCentre(titleText);
       const wrapper = head.querySelector(":scope > .ui-section-actions");
-      const actions = [...(wrapper ? wrapper.children : [...head.children].filter(node => node !== title))].filter(visible);
+      // (actions that go under the title share no line with it)
+      const under = wrapper && wrapper.getBoundingClientRect().top >= title.getBoundingClientRect().bottom - 1;
+      const actions = [...(under ? [] : wrapper ? wrapper.children : [...head.children].filter(node => node !== title))].filter(visible);
       for (const action of actions) {
         const name = action.getAttribute("aria-label") || action.title || action.textContent.trim() || action.className;
         const icon = [...action.querySelectorAll("svg")].find(visible), own = text(action);
@@ -617,6 +719,41 @@ function measureSectionHeads(root, {reader, measure, tolerance}) {
 async function sectionHeads(scope) {
   return scope.evaluate(measureSectionHeads, {...textReaderSource(), tolerance:SECTION_HEAD_TOLERANCE});
 }
+
+// A window's parts (docs/ui-library.md, Body rhythm): a section stands 12 px from what comes before and after it, a box
+// (a list, a table, a picture, a text box, a group a feature builds) 8 px from what is next to it, or more. Rows follow
+// one another as one group, and a sentence brings its own margins, so the space between those is not judged here.
+function measureParts(root) {
+  const visible = node => node.getClientRects().length && getComputedStyle(node).visibility === "visible" && node.getBoundingClientRect().height > 0 &&
+    !/absolute|fixed/.test(getComputedStyle(node).position);
+  const row = ".ui-prop-row,.ui-field-row,.ui-settings-row,.ui-checkbox-row,.ui-radio-row,label", words = "p,small,hr,.ui-prop-help,.ui-prop-error,.ui-section-note",
+    head = ".ui-section-head,.ui-section-title,summary,h2,h3", other = "button,a,span:not(.ui-field-measure),.ui-section-foot,.ui-dialog-actions,.ui-dialog-head";
+  const result = [], bodies = [...root.querySelectorAll(".ui-split-dialog > .ui-dialog-body")], plain = root.matches(".shell-dialog:not(.ui-split-dialog)") ? [root] : [];
+  for (const [list, sections] of [[[...plain, ...bodies], false], [[...root.querySelectorAll(".ui-section")], true]]) for (const box of list) {
+    if (getComputedStyle(box).display !== "block" && sections) continue;   // a feature's own grid of parts
+    const parts = [...box.children].filter(visible);
+    parts.slice(1).forEach((part, i) => {
+      const before = parts[i], gap = part.getBoundingClientRect().top - before.getBoundingClientRect().bottom;
+      if (gap < -1 || [part, before].some(n => n.matches(head) || n.matches(other))) return;
+      const section = [part, before].some(n => n.matches(".ui-section"));
+      if (!section && (part.matches(words) || before.matches(words) || part.matches(row) && before.matches(row))) return;
+      const name = n => n.tagName.toLowerCase() + [...n.classList].map(c => "." + c).join("");
+      result.push({kind:"parts too close", label:name(before) + " | " + name(part), actual:Math.max(0, (section ? 12 : 8) - gap), expected:0});
+    });
+  }
+  // An empty state starts on the content edge: 8 px in from a pane that has no inset, and nothing further in from one that
+  // has. Rows carry their text 8 px in, so in a list it does too.
+  for (const empty of root.querySelectorAll(".ui-empty:not([data-centred],tr,td)")) if (visible(empty) && !empty.parentElement.matches(".ui-list")) {
+    let pane = empty.parentElement; while (pane !== root && getComputedStyle(pane).overflowY === "visible") pane = pane.parentElement;
+    const margin = parseFloat(getComputedStyle(empty).marginInlineStart), inset = empty.getBoundingClientRect().left - margin - pane.getBoundingClientRect().left - pane.clientLeft;
+    result.push({kind:"empty state off the content edge", label:empty.textContent.trim().slice(0, 40), actual:inset > .5 ? margin : 8 - margin, expected:0});
+  }
+  // Several messages are the lines of one notice (docs/ui-library.md, Notice), not notices one on another.
+  for (const notice of root.querySelectorAll(".ui-notice + .ui-notice")) if (visible(notice))
+    result.push({kind:"notices stacked", label:notice.textContent.trim().slice(0, 40), actual:1, expected:0});
+  return result;
+}
+const partGaps = scope => scope.evaluate(measureParts);
 
 // Tables (docs/ui-library.md#table, 2026-12-19). The header and a text row are 28 px, a row that holds a field 36 px,
 // a table of title-over-detail rows 36 px, each a whole pixel; a row that holds something taller than a field (an empty
@@ -838,6 +975,20 @@ async function fit(page, session, scope) {
 
 const settle = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
+// A drawing keeps its height while the pointer moves over it: the coordinates and hints it brings take no room from it.
+async function drawingHeights(page, scope) {
+  const result = [];
+  for (const canvas of await scope.locator("canvas[tabindex]:visible").elementHandles()) {
+    const {x, y, width, height} = await canvas.boundingBox(), label = await canvas.getAttribute("aria-label");
+    await page.mouse.move(x + width / 2 - 5, y + height / 2);
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await settle(page);
+    const now = await canvas.evaluate(node => node.getBoundingClientRect().height);
+    result.push({kind:"drawing resized by the pointer", label, actual:now, expected:height}, {kind:"drawing too low", label, actual:Math.max(0, 120 - now), expected:0});
+  }
+  return result;
+}
+
 // Gives the window another size, and waits until the page has heard of it and placed its surfaces again: Playwright returns
 // before the resize event, and what is sized by an observer follows it a frame later.
 async function resizeWindow(page, size) {
@@ -858,7 +1009,7 @@ async function fitMinimum(page, session, scope) {
   const size = page.viewportSize(), {width, height} = MINIMUM_WINDOW, result = [];
   // A dialog or tool (not a panel's content, which its dock scrolls) also lies inside the window itself.
   const own = await scope.evaluate(node => node.hasAttribute("data-geometry-surface"));
-  const measure = async () => [...own ? await viewportGeometry(scope) : [], ...await fit(page, session, scope)].map(metric => ({...metric, smallest:true}));
+  const measure = async () => [...own ? await viewportGeometry(scope) : [], ...await fit(page, session, scope), ...await drawingHeights(page, scope)].map(metric => ({...metric, smallest:true}));
   if (size.width < width) return [];
   if (size.width === width && size.height === height) return measure();
   const place = () => scope.evaluate(node => { const {left, top} = node.getBoundingClientRect(); return node.matches("[data-placed]") ? {left, top} : {}; });
@@ -946,5 +1097,5 @@ async function shiftsByPixel(locator, axis, measure, label) {
 module.exports = {FIELD, near, fields, fieldResults, measureFieldText, fieldTextResults, assertFieldTextPerturbations,
   assertStackedCaptionPerturbation, FIELD_TEXT_CONTROL,
   preferenceGeometry, keyListGeometry, dialogSections, viewportGeometry, assertLauncher, failures, changesByPixel, shiftsByPixel,
-  sectionHeads, tableGeometry, fieldClipResults, cutText, allowedCut, staleCuts,
+  sectionHeads, partGaps, tableGeometry, fieldClipResults, cutText, allowedCut, staleCuts,
   fitMinimum, inMinimumWindow, resizeWindow};

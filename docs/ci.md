@@ -3,7 +3,7 @@
 Waffle EDA's CI splits work between **GitHub-hosted** standard runners and optional **self-hosted**
 hardware runners:
 
-- **GitHub-hosted** (`ubuntu-24.04`, `macos-15`, `windows-latest`): static checks, Rust/WebAssembly
+- **GitHub-hosted** (`ubuntu-24.04`, `macos-15`, `xcode-27`, `windows-latest`): static checks, Rust/WebAssembly
   kernels, JavaScript/Node/MCP suites, format equivalency, Altium fidelity, WebKitGTK and `.deb`
   packaging, headless browser suites, five-minute editing suite, native macOS/Windows builds, and
   all release packaging jobs. These run on every push to `main` and every pull request (including
@@ -87,39 +87,58 @@ Record the OS, package hashes, versions before and after, any refusal or recover
 
 | Platform | Automated coverage | Check on the release platform |
 | --- | --- | --- |
-| macOS | `sh native/tests/updater/run.sh` exercises worker swaps with short waits. Add `--host` in a logged-in session for the signed WebKit install, rollback and restart lock. | Try a translocated copy and an Applications folder the account cannot write. Both should offer Download. Leave a test editor running through the initial quit timeout and the worker's additional ten minutes. Check the alert and unchanged installation. |
+| macOS | `sh native/tests/updater/run.sh` exercises worker swaps with short waits. Add `--host` in a logged-in session for the signed WebKit install, rollback, restart lock and a quit while the restart question is up. | Try a translocated copy and an Applications folder the account cannot write. Both should offer Download. Leave a test editor running through the initial quit timeout and the worker's additional ten minutes. Check the alert and unchanged installation, then force quit the editor and open Waffle with the alert still up. |
 | Windows portable ZIP | `dotnet run --project native/windows/tests -c Release` exercises the shared core. | Run the packaged application on Windows with Smart App Control enabled. Record any prompt or block and check recovery, retained settings and WebView2 data. |
 | Linux Debian package | `python3 -B native/tests/self_update.py` on Linux with dpkg checks the sealed package and a private package database. | Use a desktop session with polkit. Dismiss the prompt once, then authorise the install. Check the installed version with `dpkg-query -W waffle-eda` after install and rollback. |
 
 ### Protect the update key
 
-Use a passphrase-encrypted Ed25519 file on a dedicated signing account. Keep the signer off CI. Before provisioning and before each release, check repository and organisation runner registrations and local services, including launch agents. No runner should use the signing account, share its files or run on the signing machine. Keep PR code, builds, workflows, Actions secrets and shared backups away from the key. [GitHub warns that untrusted jobs can persist on self-hosted runners](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners). `keygen` and `sign` refuse nonempty `CI` or `GITHUB_ACTIONS` to catch accidental use. A job with account access can bypass that check.
+Neither the update key nor where it is kept is final. For now, use a passphrase-encrypted Ed25519 file on a dedicated signing account. Keep the signer off CI. Before provisioning and before each release, check repository and organisation runner registrations and local services, including launch agents. No runner should use the signing account, share its files or run on the signing machine. Keep PR code, builds, workflows, Actions secrets and shared backups away from the key. [GitHub warns that untrusted jobs can persist on self-hosted runners](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners). `keygen` and `sign` refuse nonempty `CI` or `GITHUB_ACTIONS` to catch accidental use. A job with account access can bypass that check.
 
-Use a trusted OpenSSL 3 or later with Ed25519. The script checks `PATH`, then Homebrew, or uses `WAFFLE_OPENSSL` when set. For the conversion below, set `WAFFLE_OPENSSL` to the absolute path of that executable. The macOS system LibreSSL cannot sign these manifests. Use a unique, randomly generated passphrase, entered only at the hidden prompt. `--key` and `WAFFLE_UPDATE_KEY` take a **file path**. Keep the key outside checkouts and synced folders, in a private directory (0700) with owner-only file access (0600). Check ACLs too.
+Use a trusted OpenSSL 3 or later with Ed25519. The script checks `PATH`, then Homebrew, or uses `WAFFLE_OPENSSL` when set. For the conversion below, set `WAFFLE_OPENSSL` to the absolute path of that executable. The macOS system LibreSSL cannot sign these manifests. Use a unique, randomly generated passphrase, entered only at the hidden prompt. `--key` and `WAFFLE_UPDATE_KEY` take a **file path**. Keep the key outside checkouts and synced folders, in a private directory (0700) with owner-only file access (0600). The script doesn't check ACLs: on macOS, `ls -lde` on the directory and `ls -le` on the file should show no entries.
 
-**Encrypt an existing key without changing the pin.** If exposure is suspected, follow the incident steps below. Otherwise, on the isolated signer, set `old` to the existing file path. Use a fresh directory and [OpenSSL PKCS#8 conversion](https://docs.openssl.org/3.0/man1/openssl-pkcs8/#examples). Stop if the directory exists or any step fails.
+**Make a key.** Run `mkdir -m 700 "$HOME/.waffle-signing"`, then `python3 scripts/release-manifest.py keygen "$HOME/.waffle-signing/update.pem"`, and record the public key it prints.
+
+**Encrypt an existing key without changing the pin.** If exposure is suspected, follow the incident steps below. Otherwise, on the isolated signer, set `old` to the existing file path. This uses [OpenSSL PKCS#8 conversion](https://docs.openssl.org/3.0/man1/openssl-pkcs8/#examples), which asks for the new passphrase twice, then once more to read the result back. It worked only if the last line starts with `Converted.` After a failure the original is untouched and the new directory is gone. A directory that already exists stops the block: find out what it holds first.
 
 ```sh
 (
   set -euC
   umask 077
   dir="$HOME/.waffle-signing"
+  test -r "$old"
+  "$WAFFLE_OPENSSL" version
   mkdir "$dir"
+  trap 'rm -f "$dir/update.pem" "$dir/old.pub" "$dir/current.pub"; rmdir "$dir"' EXIT
+  trap 'exit 1' INT
   "$WAFFLE_OPENSSL" pkcs8 -topk8 -v2 aes-256-cbc -iter 1000000 -in "$old" > "$dir/update.pem"
   "$WAFFLE_OPENSSL" pkey -in "$old" -pubout -outform DER > "$dir/old.pub"
   "$WAFFLE_OPENSSL" pkey -in "$dir/update.pem" -pubout -outform DER > "$dir/current.pub"
   cmp "$dir/old.pub" "$dir/current.pub"
+  trap - EXIT
+  echo "Converted. Public key: $(tail -c 32 "$dir/current.pub" | od -An -v -tx1 | tr -d ' \n')"
 )
 ```
 
-Confirm that the public keys match. Test signing a private copy of the last approved manifest and verify against the installed pin. Keep an encrypted offline backup with recovery access held separately. Have the designated backup custodian restore and repeat the test before retiring any original. Account for all old plaintext copies, including snapshots and backups. Legacy unencrypted PKCS#8 files trigger a warning during migration. Re-encryption cannot undo prior disclosure.
+Compare the printed public key with the installed pin. Test signing a private copy of the last approved manifest, outside the release folder because `sign` replaces the `.sig` beside it, and check it with `verify --public` and the installed pin. Keep an encrypted offline backup with recovery access held separately. Have the designated backup custodian restore and repeat the test before retiring any original. Opening the file is not enough: a damaged one can accept the passphrase and sign as another key. Account for all old plaintext copies, including snapshots and backups. Legacy unencrypted PKCS#8 files trigger a warning during migration. Re-encryption cannot undo prior disclosure.
 
 ### Rotate the update key
 
-1. While the current key is trusted and available, record its public pin from a verified installed build. Agree on the handover release, how long it remains latest and the recovery channel. Create the next key with `python3 scripts/release-manifest.py keygen "$HOME/.waffle-signing/next.pem"`. Back it up and test recovery. Commit only its printed public key on the exact `PUBLIC_KEY` line in `app/shell/workbench/update-check.js`. Run `python3 scripts/compat-guard.py --check`.
-2. Build a higher-version handover release with the **new pin** and the existing macOS identity. Inspect each package's embedded pin. Sign its manifest with the **old key**. Verify with `python3 scripts/release-manifest.py verify --public "$old_pin" "$manifest"`. The new checkout's default verification should reject this signature.
+A build reads the feed only when its `update-check.js` has both a `PUBLIC_KEY` and a `RELEASE_REPOSITORY`. Until such a build is published, change the pin in an ordinary release and skip these steps.
+
+1. While the current key is trusted and available, set `old_pin` to the public pin of a verified installed build (the `PUBLIC_KEY` line of its `update-check.js`). Agree on the handover release, how long it remains latest and the recovery channel. Create the next key with `python3 scripts/release-manifest.py keygen "$HOME/.waffle-signing/next.pem"`. Back it up and test recovery. Commit only its printed public key on the exact `PUBLIC_KEY` line in `app/shell/workbench/update-check.js`. Run `python3 scripts/compat-guard.py --check`.
+2. Build a higher-version handover release with the **new pin** and the existing macOS identity. In the release folder on the build Mac, check that each package embeds the new pin, because `compat-guard.py` also accepts the old one:
+
+   ```sh
+   page=app/shell/workbench/update-check.js
+   unzip -p Waffle-*-macOS.zip "Waffle.app/Contents/Resources/$page" | grep "const PUBLIC_KEY"
+   unzip -p Waffle-*-windows.zip "$page" | grep "const PUBLIC_KEY"
+   tar -xOf waffle-eda_*_all.deb data.tar.gz | tar -xzOf - "./usr/share/waffle/$page" | grep "const PUBLIC_KEY"
+   ```
+
+   Sign its manifest with the **old key**, still `update.pem`. Verify with `python3 scripts/release-manifest.py verify --public "$old_pin" "$manifest"`. Without `--public`, `verify` in the new checkout must say `signature INVALID`. If it says `signature OK`, the new key signed the handover and every installed copy would refuse it.
 3. Rehearse both hops before publication. An old installation must accept the handover, then the handover must accept a higher version signed with the new key and reject old-key signatures. Test on every supported host. The handover itself can report an invalid signature while the old-signed manifest is latest.
-4. Publish the handover, announce the deadline, then switch signing to the new file and verify with the new pin. The feed reads only `releases/latest`. Anyone who misses the handover or rolls back past it needs a manually installed, independently verified build. Preserve the handover downloads and instructions. Retire old key copies and access after the agreed recovery window. Record public pins, versions, custodians and restore-test dates separately from secrets.
+4. Publish the handover with the key change, the deadline and reinstall instructions in its release notes, then switch signing to the new file and verify with the new pin. Rename `update.pem` to `retired.pem`, then `next.pem` to `update.pem`, the name the release steps use. The feed reads only `releases/latest`. Anyone who misses the handover or rolls back past it needs a manually installed, independently verified build. Preserve the handover downloads and instructions. Retire old key copies and access after the agreed recovery window. Record public pins, versions, custodians and restore-test dates separately from secrets.
 
 **Loss or suspected compromise.** Pause publication, isolate the signer and assess access to the key, backups, releases and signing identities. For loss alone restore a trusted backup and verify its pin. Without a trusted old key there is no safe in-app handover. Notify users independently to stop using the old feed, distribute a clean build with a new pin and authenticate it through an independent trusted channel. A compromised key cannot establish trust in its successor.
 
@@ -213,6 +232,8 @@ drops it.
 
 The other checks with a baseline are in `tests/core/`; each file's header states its rules. They are `guarded-edits.cjs`,
 `code-size.cjs`, `layer-direction.cjs` (shared and kernel code may not gain uses of the shell or a package),
+`shell-direction.cjs` (shell code may not gain uses of a package, dual-layer globals in shell and packages are locked,
+and `WaffleKernelHost` ports must have providers and list any package-provided port asked by shell),
 `kernel-levels.cjs` (calls inside `app/kernel/` may not gain uses of a higher kernel level) and
 `headless-code.cjs` (a script that MCP or a worker loads may not gain uses of page code).
 
@@ -229,6 +250,7 @@ runner such as `tests/integration-browser.cjs`). Maintenance lints read the file
 imports count. Add a new suite to the step where its neighbours run; a suite that is run only by hand (it needs a
 corpus, an installed tool or a Python package no CI image has, or it only measures) goes in `MANUAL` with the reason.
 An entry that CI now runs, or that matches no unrun suite, fails too.
+The check also fails when a group of `tests/integration-browser.cjs` is not in exactly one job of `ci.yml`.
 
 ### Live window equals a fresh open
 
@@ -269,21 +291,23 @@ All three use the disk-backed host double in `tests/support/browser-folder-host.
 
 ## What runs where
 
-**macOS (GitHub-hosted `macos-15` + optional self-hosted `[self-hosted, macOS, ARM64, atrium]`)**, via `scripts/ci-local.sh`:
+**macOS (GitHub-hosted `macos-15` and `xcode-27` + optional self-hosted `[self-hosted, macOS, ARM64, atrium]`)**, via `scripts/ci-local.sh`:
 
-Hosted jobs (`macos-jsc`, `macos-core`, and `macos-e2e-click` in `ci.yml`, plus `altium-fidelity.yml`) run:
+Hosted jobs (`macos-jsc` and `macos-mcp`, sharded `1/2`, `2/2`, `macos-core`, and `macos-e2e-click` in `ci.yml`, plus `altium-fidelity.yml`) run the
+list below. `macos-core` and the release's `macos` job use the `xcode-27` image (macOS 27): `native/macos` needs the macOS 27 SDK, which the
+`macos-15` and `macos-26` images do not have.
 
-- JS suites under JavaScriptCore (`scripts/test-jsc.sh`). Only failures not listed in `tests/known-failures.txt` fail the job.
+- JS suites under JavaScriptCore (`scripts/test-jsc.sh`), each shard as two halves side by side. Only failures not listed in `tests/known-failures.txt` fail the job. `WAFFLE_SHARD=K/N` runs one part of the `jsc` or `mcp` step. The suite runners divide only a whole list: a suite asked for by name runs in every shard.
 - `tests/automation/mcp.py`, `mcp_runner.py`, `headless-parity.py`, `eco-e2e.py`.
 - **Format Equivalency (`equiv`, alias `e2e`)** covers import, edit round-trip, pour fidelity, and mutation self-tests across five sub-stages (fast tier runs offline on vendored fixtures; full tier adds the fetched pinned corpora under `~/.cache/waffle/altium-fidelity` and optional `WAFFLE_E2E_PRIVATE`):
 
 | Sub-stage | Entry point | Scope & fast vs. full tier |
 |---|---|---|
-| Source Census | `tests/e2e/census.cjs` | Independent readers list every object and field in KiCad, Altium, and Eagle boards and in KiCad and Altium schematics; each must be held by the imported model, named in the Import Report, or declared outside a design's meaning (`tests/e2e/census-known-failures.json`). Fast tier (default) runs vendored fixtures; `--tier full` adds cached corpora. |
+| Source Census | `tests/e2e/census.cjs` | Independent readers list every object and field in KiCad, Altium, Eagle, and EasyEDA (Standard and Pro) boards, in KiCad, Altium, EasyEDA, and OrCAD Capture schematics, and in KiCad, Altium, and Eagle component libraries; each must be held by the imported model, named in the Import Report and counted in `tests/e2e/census-reported.json`, or declared outside a design's meaning. A design format in `app/translators.json` that Waffle imports without a census, or without a written reason in `census.cjs`, fails. Losses known but not settled are in `tests/e2e/census-known-failures.json`. The fast tier (default) runs vendored fixtures; CI runs `--tier full`, which adds the cached corpora. `tests/formats/census-round-trip.cjs` takes the same census after an export and a second import (EasyEDA): what the first import held must be held again or named in the export report. |
 | Import-to-Output Pipeline | `tests/e2e/run.py` + `tests/e2e/pipeline.cjs`; offline: `tests/integration/e2e-fidelity.cjs` | Checks an unedited import against an independent reader, ERC/DRC, the original tool's fabrication outputs (including IPC-2581, Gerber X2 attributes, and BOM quantities and MPNs), 2D copper renders, a native `.waffle` round-trip, and a foreign round trip (export to the source's own format, import that export: same model, byte-identical re-export, same outputs, deterministic export) (`tests/e2e/known-failures.json`). The JSON report records each stage's wall time, CPU time and peak resident size. `e2e-fidelity.cjs` runs the same pipeline on the PiDP-11 copy vendored in `tests/fixtures` (no cache, no Python; it runs under `scripts/test-jsc.sh`). `run.py --tier full` (the default; `--fetch` downloads) checks the pinned Altium and KiCad corpora; `run.py --tier fast` checks only PiDP-11, from the same fixture cache; `run.py --folder DIR` runs every project folder under DIR (a manual aid, not gated by the known failures of the corpus). See below for `--update-limits`. |
 | Edit Round-Trip | `tests/e2e/edit-flow.py` | Edits each board through the MCP server (slide a via, drag, rotate, flip, duplicate, route), saves back as KiCad, Eagle XML, and Altium source copy, and verifies every saved file with the independent readers and outputs (`tests/e2e/edit-known-failures.json`). It also moves a schematic part and checks each saved schematic with `tests/e2e/sch-oracle.cjs`: components, pins, power-port directions, nets and the file's own structure (Eagle `<pinref>`s, ground glyphs, Altium record frames). Fast tier (default) runs vendored KiCad, Altium, and Eagle boards; `--tier full --fetch` adds pinned corpora (not gated yet). |
 | Pour Oracle | `tests/formats/pour-oracle.cjs --require-corpus` | Repours PiDP-11 (fast tier omits `--require-corpus`) and the fetched Altium and KiCad corpora against the copper fills stored by the original tools. |
-| Equivalency Mutation Self-Test | `--mutations` (`run.py`, `edit-flow.py`) & `tests/formats/census-*-rules.cjs` | `--mutations` injects model, source, and saved-file mutations during `equiv`; `census-altium-rules.cjs`, `eagle-census-rules.cjs`, `census-kicad-rules.cjs`, and the schematic `census-kicad-sch-rules.cjs` and `census-altium-sch-rules.cjs` run under JS unit suites (`scripts/test-jsc.sh` / `node`) to prove census rules turn red when equivalence breaks. |
+| Equivalency Mutation Self-Test | `--mutations` (`run.py`, `edit-flow.py`) & `tests/formats/census-*-rules.cjs` | `--mutations` injects model, source, and saved-file mutations during `equiv`; `census-altium-rules.cjs`, `eagle-census-rules.cjs`, `easyeda-census-rules.cjs`, `census-kicad-rules.cjs`, and the schematic `census-kicad-sch-rules.cjs`, `census-altium-sch-rules.cjs` and `census-orcad-rules.cjs` run under JS unit suites (`scripts/test-jsc.sh` / `node`) to prove census rules turn red when equivalence breaks. |
 
 Two things are called the fast tier of the import-to-output pipeline. `tests/integration/e2e-fidelity.cjs` is the offline one: it reads the vendored PiDP-11 files, needs no fixture cache and runs with the JavaScriptCore suites. `python3 -B tests/e2e/run.py --tier fast` is the `run.py` runner limited to PiDP-11: it reads the pinned copy from the fixture cache, prints the same report as the full tier and takes the same flags. With `--mutations` on a subset (`--tier fast` or `--only`), a mutation that fits none of the boards that ran is noted rather than failed (the full tier still fails a mutation that applies nowhere, a stale selector), but at least one must apply. The gates' own self-test, `tests/e2e/test-gates.cjs`, runs in `node tests/run.cjs` and at the start of `equiv`.
 
@@ -304,10 +328,10 @@ Self-hosted macOS jobs (`macos-interactive` in `ci.yml` and `performance.yml`, e
 **Linux (GitHub-hosted `ubuntu-24.04`)**, via `scripts/ci/setup-linux-hosted.sh` and `scripts/ci/linux-steps.sh` (local containerized runs use `scripts/ci-linux.sh` and `scripts/ci/linux.Dockerfile`):
 
 - `linux-static-rust`: `static` (including `--since-main` baseline ratchets and TypeScript type check) and `rust` (`cargo test` + reproducible `app/engine-core.js`).
-- `linux-node` (sharded `1/2`, `2/2`): `node` (standalone CommonJS and native Node suites).
+- `linux-node` (sharded `1/3`, `2/3`, `3/3`): `node` (standalone CommonJS and native Node suites).
 - `linux-mcp-native`: `mcp` (against JavaScriptCore-GTK and Node) and `native` (Python syntax, imports, `native/tests/*.py`).
 - `linux-webkitgtk-deb`: `webkitgtk` (web view smoke test, `native/linux/waffle.py` under Xvfb, UI probes with real X input), `deb` (build and inspect), and `deb-install` (`sudo dpkg -i` and installed native smoke tests).
-- `linux-browser-suites` (sharded `1/3`, `2/3`, `3/3`) and `linux-browser-integration` (sharded by group): Chromium reachability, click-through, standalone browser suites, `integration-browser`, `palette-actions.browser`, and `browser-format-2-git` (with `WAFFLE_SKIP_PERF=1` and `WAFFLE_SKIP_GPU=1` so strict frame-budget probes and macOS-calibrated GPU pixel checks stay on dedicated hardware). `integration-browser` runs each step in a process and browser of its own, carries on after a failure and ends with the names of the failed steps. `node tests/integration-browser.cjs --list-steps` prints the groups and steps. `--group NAME` runs one group and `--step NAME` one step. The browser suites use `playwright-core` from the lockfile. The folder Git suite opens a real Git fixture in Chromium and its exit status directly determines its result.
+- `linux-browser-suites` (sharded `1/5` to `5/5`) and `linux-browser-integration` (split by group): Chromium reachability, click-through, standalone browser suites, `integration-browser`, `palette-actions.browser`, and `browser-format-2-git` (with `WAFFLE_SKIP_PERF=1` and `WAFFLE_SKIP_GPU=1` so strict frame-budget probes and macOS-calibrated GPU pixel checks stay on dedicated hardware). `integration-browser` runs each step in a process and browser of its own, carries on after a failure and ends with the names of the failed steps. `node tests/integration-browser.cjs --list-steps` prints the groups and steps. `--group NAME` runs one group and `--step NAME` one step. Each entry of the job's matrix in `ci.yml` names its groups, and `tests/maintenance/ci-suites.py` fails when a group is in no entry or in two. A group that comes near the step's 30 minutes is split in `tests/integration-browser.cjs`, and the new group gets an entry; the limit stays. The browser suites use `playwright-core` from the lockfile. The folder Git suite opens a real Git fixture in Chromium and its exit status directly determines its result. The interface font is Inter (`scripts/ci/interface-fonts.conf`); the setup fails when Chromium paints another.
 - `editing-suite.yml`: five-minute Chromium editing suite (`editing-suite` step; `soak` alias kept for `scripts/ci-linux.sh`).
 
 **Windows (GitHub-hosted `windows-latest` + optional self-hosted `[self-hosted, Windows, X64, atrium]`)**:
@@ -493,7 +517,7 @@ When adding work, use its existing command, scheduler, worker or transaction bou
 **Release** (`release.yml`, all jobs on GitHub-hosted runners):
 
 - `privacy` (`ubuntu-24.04`, `release` environment) verifies the pinned `scripts/check-public-tree.py` digest and scans the exact commit/tag before any build runs.
-- `macos` (`macos-15`) generates the worker, extension, locale and other runtime assets, checks freshness and shortcut documentation, then builds:
+- `macos` (`xcode-27`) generates the worker, extension, locale and other runtime assets, checks freshness and shortcut documentation, then builds:
   - `Waffle-<version>.dmg` (drag to Applications, with a "Read Me First.txt" for the first, unnotarised launch) and its `.sha256`, from `scripts/build-dmg.sh`;
   - `Waffle-<version>-macOS.zip` from the same step, the disk image's app (ad hoc signed here, so it doesn't install itself; signed release builds come from the build Mac, above);
   - the cross-built `Waffle-<version>-windows.zip`;
@@ -550,7 +574,7 @@ Repository settings to apply:
 3. **Settings › Actions › General › Workflow permissions.** Choose **Read repository contents and packages permissions**, and leave **Allow GitHub Actions to create and approve pull requests** off.
 4. **Settings › Environments.** Create `release` and add yourself as a required reviewer, so publishing a draft needs a click. Required reviewers on private repositories need a paid plan; without one the environment still names the job.
 5. **Rulesets.**
-   - Protect `main`: require pull requests and the GitHub-hosted status checks (`Linux static & Rust (x64)`, `Linux Node suites (1/2)`, `Linux Node suites (2/2)`, `Linux MCP & native (x64)`, `Linux WebKitGTK & .deb (x64)`, `Linux browser suites (1/3..3/3)`, `Linux browser integration (projects-audits, interaction, interface-palette)`, `macOS JavaScriptCore suites (arm64)`, `macOS core & packaging (arm64)`, `macOS e2e & click-through (arm64)`, `Windows build & host tests (x64)`).
+   - Protect `main`: require pull requests and the GitHub-hosted status checks (`Linux static & Rust (x64)`, `Linux Node suites (1/3..3/3)`, `Linux MCP & native (x64)`, `Linux WebKitGTK & .deb (x64)`, `Linux browser suites (1/5..5/5)`, each `Linux browser integration (...)`, `macOS JavaScriptCore suites (1/2, 2/2)`, `macOS MCP (1/2, 2/2)`, `macOS core & packaging (arm64)`, `macOS e2e & click-through (arm64)`, `Windows build & host tests (x64)`).
    - Restrict who can create `v*` tags, because tags start release builds.
 6. **Variables.** Set `MACOS_RUNNER=true` only while a self-hosted Mac runner is online, and `WINDOWS_RUNNER=true` only while a self-hosted Windows runner is online.
 

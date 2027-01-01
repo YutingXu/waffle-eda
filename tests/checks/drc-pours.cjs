@@ -326,7 +326,7 @@ test("the check counts the copper regions it can read, and none while a rule que
   // (a scope whose compiler is not loaded: WaffleRules.compiled().waiting)
   const waiting = type => ({...R.compiled(d,{rules:rules(0)}),waiting:new Set([type])});
   const pending = observePourWork(d, rules(0), {...options,compiled:waiting("clearance")});
-  assert.deepEqual(pending.result,{violations:[],checked:0,ms:0,pending:true});
+  assert.deepEqual({...pending.result,ms:0},{violations:[],checked:0,ms:0,pending:true});   // (ms: the clock's)
   assert.deepEqual(pending.counts,{extract:0,contours:0,grids:0});
   assert.equal(observePourWork(d, rules(0), {...options,compiled:waiting("width")}).result.checked,2,"a rule it does not read holds nothing up");
 });

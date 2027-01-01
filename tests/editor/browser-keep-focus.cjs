@@ -39,6 +39,83 @@ const show = process.argv.includes("--show");
       }), {"the same one, moved with its row": "b:Up", "the next one in the row when it is off now": "b:Down", "the one before it at the end of the row": "a:Up", "the one now in the place of a row that is gone": "c:Up",
         "the last one": "a:Down", "the container": "container", "a field": "a:Name", selection: [2, 4], "one that the rebuild chose": "b:Down", "a focus elsewhere": ":Other"});
     });
+    // The timer that ends a press, the click, then the timer that pays what is owed: a busy page puts them in this order.
+    await test("a click after its press has ended draws at once", async () => assert.deepEqual(await page.evaluate(async () => {
+      const box = document.body.appendChild(document.createElement("div")), drawn = [];
+      const draw = () => { box.innerHTML = "<input><button>Remove</button>"; box.lastChild.onclick = () => drawn.push(WaffleUIKit.redraw(box, draw, () => ["one"])); };
+      WaffleUIKit.redraw(box, draw, () => ["one"]);
+      const press = type => box.lastChild.dispatchEvent(new PointerEvent(type, {bubbles: true}));
+      press("pointerdown"); press("pointerup");
+      await new Promise(done => setTimeout(() => { box.lastChild.click(); done(); }));
+      box.remove(); return drawn;
+    }), [true]));
+
+    // The menus are as if they still loaded, until menusLoad() in the page.
+    const holdMenus = () => page.evaluate(() => {
+      const menus = WaffleContextMenu, lazy = WaffleLazy;
+      const loaded = new Promise(done => { globalThis.menusLoad = () => { globalThis.WaffleContextMenu = menus; globalThis.WaffleLazy = lazy; done(menus); }; });
+      globalThis.WaffleContextMenu = undefined; globalThis.WaffleLazy = {...lazy, need: names => names === "WaffleContextMenu" ? loaded : lazy.need(names)};
+    });
+    // A pour that finishes, or an edit of another window, draws a panel again under the menu of one of its buttons.
+    await test("a menu stays with its button", async () => {
+      await page.evaluate(() => WaffleLazy.need(["WaffleUIKit", "WaffleContextMenu"]));
+      for (const how of ["redraw", "keepFocus"]) {
+        await page.evaluate(how => {
+          const K = WaffleUIKit, box = globalThis.menuBox = document.body.appendChild(document.createElement("div"));
+          const draw = () => box.replaceChildren(K.button("Other"), K.menuButton("More", [K.button("One"), K.button("Two")]));
+          box.style.cssText = "position:fixed;left:300px;top:300px;z-index:9";
+          globalThis.drawMenuBox = () => how === "redraw" ? K.redraw(box, draw, () => [menuBox.subject || "one"]) : K.keepFocus(box, draw); drawMenuBox();
+          box.lastChild.focus();
+        }, how);
+        await page.keyboard.press("ArrowDown");
+        const menu = page.getByRole("menu", {name: "More"}); await menu.waitFor();
+        const now = () => page.evaluate(() => [WaffleContextMenu.isOpen(), menuBox.lastChild.getAttribute("aria-expanded"), document.activeElement === menuBox.lastChild]);
+        await page.evaluate(() => { const old = menuBox.lastChild; drawMenuBox(); if (old === menuBox.lastChild) throw Error("not drawn again"); });
+        assert.deepEqual(await now(), [true, "true", false], how); await page.keyboard.press("Escape");
+        assert.deepEqual(await now(), [false, "false", true], how + ", after Escape");
+        // Another object of the same name is shown: the menu is about the one before, so it closes.
+        if (how === "redraw") {
+          await page.keyboard.press("ArrowDown"); await menu.waitFor();
+          await page.evaluate(() => { menuBox.subject = "two"; drawMenuBox(); }); await page.waitForTimeout(50);
+          assert.equal((await now())[0], false, "another subject");
+        }
+        // Pressed while the menus still load: the button that takes its place opens the menu, unless it is another object's.
+        for (const subject of how === "redraw" ? ["two", "three"] : ["two"]) {
+          await holdMenus(); await page.evaluate(() => menuBox.lastChild.focus());
+          await page.keyboard.press("ArrowDown");
+          await page.evaluate(subject => { const old = menuBox.lastChild; menuBox.subject = subject; drawMenuBox(); if (old === menuBox.lastChild) throw Error("not drawn again"); menusLoad(); }, subject);
+          await page.waitForTimeout(50);
+          assert.deepEqual((await now()).slice(0, 2), subject === "two" ? [true, "true"] : [false, "false"], how + ", pressed before the menus are there: " + subject);
+          if (subject === "two") await page.keyboard.press("Escape");
+        }
+        await page.evaluate(() => menuBox.remove());
+      }
+      // The press is the button's alone, and never another button's of the same name: a row whose click draws the list again
+      // does not get it, and the second button, off while it loads, does not open the first one's menu.
+      assert.deepEqual(await page.evaluate(async () => {
+        const K = WaffleUIKit, menus = WaffleContextMenu, box = document.body.appendChild(document.createElement("div")), out = [];
+        const more = entry => K.menuButton("More", [K.button(entry)]), settled = () => new Promise(done => setTimeout(done, 50));
+        let draws = 0;
+        const list = () => { draws++; const row = document.createElement("div"); row.onclick = () => K.keepFocus(box, list); row.append(more("In a row")); box.replaceChildren(row); };
+        const pair = off => { const second = more("Second"); second.disabled = off; box.replaceChildren(more("First"), second); };
+        list(); box.querySelector("button").click(); await settled(); out.push(menus.isOpen(), draws); menus.close();
+        pair(false); box.lastChild.click(); K.keepFocus(box, () => pair(true)); await settled(); out.push(menus.isOpen());
+        for (const off of [true, false]) {
+          pair(false); box.lastChild.click(); box.lastChild.disabled = true; K.keepFocus(box, () => pair(off)); await settled(); out.push(menus.isOpen());
+        }
+        menus.close(); box.remove();
+        return out;
+      }), [true, 2, false, false, false], "one press, one button");
+    });
+
+    // A button of the frame gives the drawing the keyboard, but for the menu it opens: one that still loads is not open.
+    await test("a menu button of the frame pressed twice while its menu loads", async () => {
+      await page.evaluate(() => WaffleLazy.need("WaffleContextMenu")); await holdMenus();
+      const zoom = page.locator("#zoom-value"); await zoom.click(); await zoom.click();
+      await page.evaluate(() => menusLoad()); await page.waitForTimeout(50);
+      assert.deepEqual(await page.evaluate(() => [WaffleContextMenu.isOpen(), document.activeElement.localName, document.querySelector("#zoom-value").getAttribute("aria-expanded"), document.querySelector("#zoom-value").hasAttribute("aria-busy")]),
+        [false, "canvas", "false", false]);
+    });
 
     const field = () => page.evaluate(() => { const a = document.activeElement; return a.getAttribute("aria-label") || a.localName; });
     // Properties: a value given with Tab builds the panel again a frame later, and the next field keeps the keyboard and what
@@ -50,14 +127,16 @@ const show = process.argv.includes("--show");
           const p = Waffle.project("Tab", []), b = p.documents.find(d => d.kind === "pcb"); b.outline = [[0, 0], [40, 0], [40, 40], [0, 40]]; b.items.push({id: "one", kind, x: 5, y: 5, ...shape});
           await WaffleLazy.need("WaffleNumericFields"); await WaffleNavHost.openProject(p); await WaffleNavHost.selectDocument(b.id); WaffleNavHost.select(["one"]); WaffleNavHost.flushChrome();
         }, [kind, shape]);
-        const names = kind === "via" ? ["X (mm)", "Y (mm)", "Locked"] : ["Text height (mm)", "Stroke width (mm)", "Rotation (°)"];
+        const names = kind === "via" ? ["X (mm)", "Y (mm)", "Net"] : ["Text height (mm)", "Stroke width (mm)", "top left"];
         await page.locator('#inspector input[aria-label="' + names[0] + '"]').click();
         for (const [at, value] of [[1, "7.25"], [2, "3.125"]]) {
           await page.keyboard.press("ControlOrMeta+A"); await page.keyboard.type(value, {delay}); await page.waitForTimeout(pause); await page.keyboard.press("Tab");
           if (pause) { await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))); if (await field() !== names[at]) lost.push(kind + ": after " + names[at - 1] + " the keyboard is on " + await field()); }
         }
-        await page.waitForTimeout(100);
-        const got = await page.evaluate(() => { const i = WaffleNavHost.doc().items[0]; return i.kind === "via" ? [i.x, i.y] : [i.size, i.width]; });
+        const given = () => { const i = WaffleNavHost.doc().items[0]; return i.kind === "via" ? [i.x, i.y] : [i.size, i.width]; };
+        // (A field reads what was typed as an expression and gives it after.)
+        await page.waitForFunction("(" + given + ")().join() === '7.25,3.125'").catch(() => {});
+        const got = await page.evaluate(given);
         if (got.join() !== "7.25,3.125") lost.push(kind + ": typed 7.25 and 3.125, got " + got.join(" and "));
       }
       assert.deepEqual(lost, []);
@@ -130,20 +209,16 @@ const show = process.argv.includes("--show");
     });
     await test("changes in the shortcuts dialog, one after another", async () => {
       await clean(); await page.waitForTimeout(80); await page.evaluate(() => { WaffleKeymap.resetAll(); WaffleKeymap.setPreset("altium"); WaffleKeymap.setBindings("save", [{key: "F9"}, {key: "F8"}]); WaffleKeymap.open({}); });
-      const at = () => page.evaluate(() => { const a = document.activeElement; return (a.closest("tr")?.dataset.command || "") + ":" + (a.getAttribute("aria-label") || a.className); }), save = page.locator('.keymap-dialog tr[data-command="save"]');
-      await save.locator(".km-add").focus(); await page.keyboard.press("Enter"); await page.keyboard.press("F7"); await page.keyboard.press("Enter"); assert.match(await at(), /^save:Add a key for /);
+      const at = () => page.evaluate(() => { const a = document.activeElement, row = a.closest("tr")?.dataset; return (row?.command || row?.more || "") + ":" + (a.getAttribute("aria-label") || a.className); }), save = page.locator('.keymap-dialog tr[data-command="save"]');
+      await save.locator(".km-add").focus(); await page.keyboard.press("Enter"); await page.keyboard.press("F7"); await page.keyboard.press("Enter"); assert.match(await at(), /^save:Where .*F7 works for /);
       await save.locator(".ui-shortcut-edit").first().focus(); await page.keyboard.press("Enter"); await page.keyboard.press("F6"); await page.keyboard.press("Enter"); assert.match(await at(), /^save:Change .*F6/);
       await page.keyboard.press("Enter"); await page.keyboard.press("Escape"); assert.match(await at(), /^save:Change .*F6/);
       await save.locator(".ui-chip-remove").first().focus(); await page.keyboard.press("Enter"); assert.match(await at(), /^save:Remove F8/);
-      await save.locator(".km-ctx").first().focus(); await page.keyboard.press("Enter"); await page.keyboard.type("pcb"); await page.keyboard.press("Enter"); await page.waitForTimeout(150); assert.match(await at(), /^save:Edit the context of /);
-      await page.keyboard.press("Enter"); await page.keyboard.type(" "); await page.keyboard.press("ControlOrMeta+a"); await page.keyboard.type("schematic");
-      await page.locator('.keymap-dialog tr[data-command="undo"] .km-ctx').first().click(); await page.waitForTimeout(200);
-      assert.equal(await page.locator('.keymap-dialog tr[data-command="undo"] .km-when input').count(), 1, "one click goes from a context to the next");
-      await page.keyboard.press("Escape"); await save.locator(".km-ctx").first().focus();
-      await page.keyboard.press("Enter"); await page.evaluate(() => WaffleKeymap.addBinding("undo", "Ctrl+Alt+7")); await page.waitForTimeout(150);
-      await page.keyboard.type(" && !placing"); await page.keyboard.press("Enter"); await page.waitForTimeout(150);
-      assert.ok(await page.evaluate(() => WaffleKeymap.bindingsFor("save").some(b => /!placing/.test(b.when))), "a change of the key map leaves a context that is being typed");
-      assert.match(await page.locator('.keymap-dialog tr[data-command="undo"]').textContent(), /7/, "and shows when it is done");
+      await page.evaluate(() => WaffleKeymap.addBinding("save", "F5")); await page.locator('.keymap-dialog [data-more="save"] .ui-chip-remove').last().focus(); await page.keyboard.press("Enter"); assert.match(await at(), /^save:Remove F/, "the last shortcut gone, the keyboard stays with the command");
+      await save.locator("[data-key=where]").focus(); await page.keyboard.press("Enter"); await page.locator(".nav-menu.action-menu").waitFor(); await page.evaluate(() => WaffleKeymap.addBinding("undo", "Ctrl+Alt+7")); await page.waitForTimeout(150);
+      assert.equal(await page.locator(".nav-menu.action-menu").count(), 1, "a change of the key map leaves an open menu");
+      await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); await page.waitForTimeout(150); assert.match(await at(), /^save:Where .* Schematics$/);
+      assert.match(await page.locator('.keymap-dialog tr[data-more="undo"]').last().textContent(), /7/, "and shows when it is done");
     });
 
     const rules = sel => async () => {

@@ -21,6 +21,7 @@ if (!globalThis.WaffleKernelHost && typeof require === "function") require("../.
 //                                  everything else is shared with the source, so treat the copy as read-only.
 //   forOutput(project, variant?) -> the project itself when nothing changes, else apply()'s copy
 //   includer(project, variant?) -> (item, def) => fitted?   (STEP / 3D include hook)
+//   fitter(project, doc, defs)  -> the same for a board under the active variant; leftOut(...) -> the ids of its parts not fitted
 //   variant argument: undefined = the project's active variant; null or "" = the base design;
 //   otherwise a variant id or name (case-insensitive). An unknown explicit variant throws.
 //
@@ -29,6 +30,7 @@ if (!globalThis.WaffleKernelHost && typeof require === "function") require("../.
 // forOutput(project, options.variant) before generating, or to WaffleBOM.collect / report as
 // settings.variant. BOM views (project.bomViews) may also store `variant`.
 if (!globalThis.Waffle && typeof require === "function") require("../../kernel/model/model.js");
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 globalThis.WaffleVariants = (() => {
   const {LIMIT, sameName, checkEntry, validate, list, find, current} = globalThis.Waffle.variants;
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -245,6 +247,12 @@ globalThis.WaffleVariants = (() => {
     const copy = {...project, documents: project.documents.map(d => ({...d, items: d.items.map(item => copyPart(item, d))}))};
     delete copy.activeVariant;
     copy.variantApplied = variantApplied;
+    globalThis.Waffle?.attachProject?.(copy);
+    globalThis.WaffleSignals?.attach(copy);
+    for (let i = 0; i < project.documents.length; i++) {
+      const d = project.documents[i];
+      if (d?.kind === "pcb") globalThis.WaffleCopper?.shareCopper?.(copy.documents[i], d, project, copy);
+    }
     return copy;
   }
   function forOutput(project, variant) {
@@ -262,6 +270,13 @@ globalThis.WaffleVariants = (() => {
       if (e?.params) return overrideState(project, defs, item, null, e, null).dnp;
     } : null, v || undefined);
     return item => !excluded(item);
+  }
+  // (item) => fitted? for the parts of a board under the active variant. project: null for a board on its own.
+  const fitter = (project, doc, defs) => includer(project || {documents: [doc], library: [...defs.values()]}, undefined, defs);
+  // The ids of the parts of a board that are not fitted.
+  function leftOut(project, doc, defs) {
+    const fits = fitter(project, doc, defs);
+    return doc.items.filter(i => i.kind === "part" && !fits(i)).map(i => i.id);
   }
   function activeOrApplied(project, variant) {
     if (!project) return null;
@@ -325,6 +340,15 @@ globalThis.WaffleVariants = (() => {
     if (!e || e.fitted === false || !e.alternate?.def) return null;
     const ad = lookupDef(project, defs, e.alternate.def);
     return ad && ad.id !== item.def ? ad : null;
+  }
+  // The definitions the active variant fits in place of the board's own, whether or not the library has them.
+  function alternates(project, doc, variant) {
+    const v = activeOrApplied(project, variant), ids = new Set();
+    if (v) for (const i of doc?.items || []) {
+      const e = i.kind === "part" && partEntry(v, i);
+      if (e && e.fitted !== false && e.alternate?.def) ids.add(e.alternate.def);
+    }
+    return ids;
   }
   // Stable key for 3D mesh cache invalidation when active variant swaps alternate 3D models or heights.
   function modelSignature(project, doc, variant) {
@@ -410,7 +434,18 @@ globalThis.WaffleVariants = (() => {
     while (taken(name)) name = (clean(base).slice(0, LIMIT.name - 4) || "Variant") + " " + (++n);
     return name;
   }
-  function create(project, {name, description, from} = {}) {
+  // What a variant chose for the rows of a product (choices, assembly-rows.js) goes with it: to a copy (to), or away (null). touched: as in
+  // setParts, for the callers that keep an undo journal.
+  function carryChoices(project, from, to, touched) {
+    const fields = [];
+    for (const [key, row] of Object.entries(project)) if (key.startsWith("assembly.") && obj(row?.choices) && Object.hasOwn(row.choices, from)) {
+      const {choices: {[from]: choice, ...rest}, ...bare} = row, choices = to === null ? rest : {...row.choices, [to]: structuredClone(choice)};
+      project[key] = Object.keys(choices).length ? {...row, choices} : bare;
+      fields.push(key);
+    }
+    touched?.push(FIELDS, ...(fields.length ? [{fields}] : []));
+  }
+  function create(project, {name, description, from} = {}, touched) {
     if (list(project).length >= LIMIT.variants) throw Error("At most " + LIMIT.variants + " variants are supported.");
     const src = from != null ? find(project, from) : null;
     const v = {id: newId(), name: uniqueName(project, name || (src ? src.name + " copy" : "Variant " + (list(project).length + 1))), parts: src ? JSON.parse(JSON.stringify(src.parts || {})) : {}};
@@ -418,12 +453,13 @@ globalThis.WaffleVariants = (() => {
     if (d) v.description = String(d).slice(0, LIMIT.description);
     if (!Array.isArray(project.variants)) project.variants = [];
     project.variants.push(v);
+    if (src) carryChoices(project, src.id, v.id, touched); else touched?.push(FIELDS);
     bumpVariant(v);
     return v;
   }
-  const duplicate = (project, id, name) => {
+  const duplicate = (project, id, name, touched) => {
     const src = find(project, id) || fail(id);
-    return create(project, {name: name || src.name + " copy", from: src.id});
+    return create(project, {name: name || src.name + " copy", from: src.id}, touched);
   };
   function fail(id) { throw Error("There is no assembly variant called " + id + "."); }
   function rename(project, id, {name, description} = {}) {
@@ -439,12 +475,13 @@ globalThis.WaffleVariants = (() => {
     bumpVariant(v);
     return v;
   }
-  function remove(project, id) {
+  function remove(project, id, touched) {
     const v = find(project, id);
     if (!v) return false;
     project.variants = project.variants.filter(x => x !== v);
     if (project.activeVariant === v.id) delete project.activeVariant;
     if (!project.variants.length) delete project.variants;
+    carryChoices(project, v.id, null, touched);
     bumpVariant(v);
     return true;
   }
@@ -595,8 +632,8 @@ globalThis.WaffleVariants = (() => {
     return false;
   }
 
-  const exported = Object.freeze({validate, list, find, current, resolve, apply, forOutput, appliedParameters, appliedDescription, includer,
-    signature, displayPair, displayItem, displayDef, modelDef, modelSignature, compare, rows, keyOf, partEntry, baseDnp,
+  const exported = Object.freeze({validate, list, find, current, resolve, apply, forOutput, appliedParameters, appliedDescription, includer, fitter, leftOut,
+    signature, displayPair, displayItem, displayDef, modelDef, alternates, modelSignature, compare, rows, keyOf, partEntry, baseDnp,
     create, duplicate, rename, remove, setActive, setParts, parseParams, formatParams, notFittedBoxes, paint, LIMIT,
     // for the dialog and the status bar (variants-ui.js)
     FIELDS, uniqueName, entryOf, natural, mayBeDnp});

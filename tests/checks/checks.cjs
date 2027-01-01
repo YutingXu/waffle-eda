@@ -107,7 +107,6 @@ test("the store publishes lazily and filters by document, source, domain and sev
   K.violations({doc: "b1"}); assert.equal(calls, 2, "conversion is cached until the next publish");
   assert.equal(K.publish("b1", "drc", list, adapt), false, "the same list publishes nothing");
   assert.deepEqual(K.violations({severity: "warning"}).map(v => v.check), ["layout.unrouted"]);
-  const s = K.summary({doc: "b1"}); assert.equal(s.error, 1); assert.equal(s.warning, 1);
   K.publish("project", "erc", [{class: "Warning", check: "unconnectedPins", text: "Unconnected pin U1-1", documentId: "s1", objectId: "u1", point: [0, 0]}], m => WaffleERCFindings.fromERC(m));
   assert.equal(K.violations({domain: "schematic"}).length, 1); assert.equal(K.violations({doc: "s1"}).length, 1);
   K.clear("b1"); assert.equal(K.violations({domain: "layout"}).length, 0);
@@ -222,7 +221,7 @@ test("waived board violations are neither problems nor counted, and are listed o
   const dv = {type: "clearance", ruleName: "Clearance", id: "t1", otherId: "t2", actual: .1, required: .2, limit: "min", at: [1, 1], title: "t1 ↔ t2"}, a = v => WaffleDRCFindings.fromDRC(v, "b");
   K.publish("b", "drc", [], a);
   K.publish("b", "drc-waived", [{...dv, waived: {id: "w1", note: "ok"}}], a, {waived: true});
-  assert.equal(K.violations({}).length, 0); assert.equal(K.summary({}).error, 0);
+  assert.equal(K.violations({}).length, 0);
   assert.equal(K.violations({waived: true}).length, 1); assert.equal(K.violations({source: "drc-waived"}).length, 1);
   assert.equal(K.violations({waived: "only"}).length, 1); assert.equal(K.problemReport({documents: []}).waived.length, 1);
   K.clear();
@@ -665,6 +664,33 @@ test("after an edit the findings of a document that left go, and the layers are 
     emit("change"); assert.equal(on("pc"), 0, "an unrecorded change of the document list is looked at");
   } finally {
     WaffleFollow.reset(); K.clear(); U.reset(); globalThis.setTimeout = setTimer; globalThis.clearTimeout = clearTimer; delete globalThis.WafflePower;
+  }
+});
+
+test("the status bar says beside its count which documents have not been checked yet, until each of them has", () => {
+  const board = {kind: "pcb", id: "b", name: "Board", items: [{id: "v1", kind: "via"}]}, more = {...board, id: "c", name: "Carrier"}, blank = {...board, id: "e", name: "Empty", items: []};
+  const line = {dataset: {}, setAttribute() {}, addEventListener() {}}, saved = globalThis.document, view = globalThis.WaffleDRCView, text = () => line.textContent;
+  try {
+    U.reset(); WaffleFollow.reset(); K.clear(); listeners.clear();
+    const host = harness({value: {format: "atrium", name: "Status", library: [], documents: [board, more, blank]}}, {value: []}); // attached as a page has it
+    globalThis.document = {getElementById: id => id === "status-problems" ? line : null, addEventListener() {}, removeEventListener() {}};
+    globalThis.WaffleDRCView = {enabled: () => true, status: () => null}; // no pass under way
+    K.attach(host);
+    assert.deepEqual([text(), line.dataset.state], ["0 problems · 2 documents to check", "hint"], "nothing is not known to be good; an empty document has nothing to check");
+    const checked = id => { for (const engine of ["drc", "insights"]) K.publish(id, engine, [], v => v); emit("panes"); };
+    checked("b"); assert.equal(text(), "0 problems · Carrier to check");
+    checked("c"); assert.deepEqual([text(), line.dataset.state], ["0 problems", "ok"]);
+    // An edit made while a board is out of view takes its findings back, until a check answers for the board as it is now.
+    K.publish("c", "drc", [], v => v, {pending: true}); emit("panes"); assert.deepEqual([text(), line.dataset.state], ["0 problems · Carrier to check", "hint"]);
+    checked("c");
+    // What an imported board has set for Check Design alone is named beside the count, and is no longer once that has run.
+    more.ruleCheckSelection = {online: ["width", "holeToHole", "courtyard"], batch: ["width"]};
+    const named = () => (emit("panes"), [text(), K.leftText(K.listed(host.project()).left)]), left = "Check Design adds Hole To Hole Clearance of Carrier";
+    assert.deepEqual(named(), ["0 problems", left]); assert.ok(line.title.includes(left));
+    K.publish("c", "drc-net", [], v => v, {batch: true}); assert.deepEqual(named(), ["0 problems", ""]);
+  } finally {
+    globalThis.WaffleDRCView = view; globalThis.document = saved; if (!saved) delete globalThis.document;
+    WaffleFollow.reset(); K.clear(); U.reset();
   }
 });
 

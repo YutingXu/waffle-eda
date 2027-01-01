@@ -7,10 +7,13 @@ module.exports = function fakePrefsApi(container, P) {
   const doc = container.ownerDocument;
   const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = String(text); return n; };
   const button = (label, run, title) => { const b = el("button", "ui-button", label); b.type = "button"; b.onclick = run; if (title) b.title = title; return b; };
-  const kit = {empty({title, text}) { const e = el("div", "ui-empty"); e.append(el("p", "ui-empty-title", title), el("p", null, text)); return e; }};
   return {
     el,
-    kit: () => kit,
+    facts(group, {title, text}) {
+      const list = el("ul", "ui-list"), none = el("div", "ui-empty");
+      list.setAttribute("role", "list"); none.append(el("p", "ui-empty-title", title), el("p", null, text)); group.append(list, none);
+      return rows => { list.replaceChildren(...rows.map(parts => el("li", null, parts.join(": ")))); list.hidden = !rows.length; none.hidden = !!rows.length; };
+    },
     headAction(label, run, title) { const b = button(label, run, title); b.dataset.variant = "quiet"; return b; },
     group(parent, title, {actions = [], note} = {}) {
       const sec = el("section", "ui-settings-group"), h = el("h3", "ui-settings-group-title", title);

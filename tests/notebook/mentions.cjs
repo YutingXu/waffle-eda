@@ -346,5 +346,25 @@ require("../support/async-suite.cjs")(async () => {
     if (prevDesktop === undefined) delete globalThis.WaffleLinksDesktop; else globalThis.WaffleLinksDesktop = prevDesktop;
     if (prevButterEditor === undefined) delete globalThis.WaffleButterEditor; else globalThis.WaffleButterEditor = prevButterEditor;
   }
+  // R10: WaffleMentionsParse.matchTrigger, quoted mentions in links.js (without WaffleMentions), and quoted re-annotation
+  {
+    const MP = globalThis.WaffleMentionsParse;
+    assert.deepEqual(MP.matchTrigger('Check @"Power St'), {query: "Power St", length: 10, quoted: true});
+    assert.deepEqual(MP.matchTrigger("Check @R1"), {query: "R1", length: 3, quoted: false});
+    assert.equal(MP.matchTrigger("mail a@b"), null);
+    const {project: qp, schMain: qSch, r1: qR1, u1: qU1, todo: qTodo} = makeProject();
+    qSch.name = "Power Stage";
+    qTodo.widget.state.rows.push({id: "row-quoted", text: 'See @"Power Stage" and @"R1" plus @"U1.1"', done: false});
+    const prevM = globalThis.WaffleMentions;
+    try {
+      delete globalThis.WaffleMentions;
+      const idx = Links.fromProject(qp);
+      assert.ok(idx.backlinks({projectId: qp.id, objectId: qSch.id}).some(b => b.source.objectId === qTodo.id && b.field === "mention"),
+        "links.js indexes quoted @\"Power Stage\" mention without WaffleMentions");
+      assert.ok(idx.backlinks({projectId: qp.id, objectId: qR1.id}).some(b => b.source.objectId === qTodo.id && b.field === "mention"));
+    } finally { globalThis.WaffleMentions = prevM; }
+    AN.prepare(qp, {changes: [{id: qR1.id, current: "R1", proposed: "R77"}, {id: qU1.id, current: "U1", proposed: "U9"}]}, {}).execute();
+    assert.equal(qTodo.widget.state.rows.find(r => r.id === "row-quoted").text, 'See @"Power Stage" and @R77 plus @U9.1');
+  }
   console.log("PASS mentions unit: people, completion ranking, targets, live note fields, pin/sheet follow, todo backlinks, atomic swap re-annotation, multi-sheet isolation, cold-start reveal");
 });

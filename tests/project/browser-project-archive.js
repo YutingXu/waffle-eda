@@ -147,7 +147,6 @@ module.exports=async function portable(browser,{instrumentOnly=false}={}){
       const firstSave=commits;await page.evaluate(()=>WaffleNavHost.saveAll());assert.equal(commits,firstSave);unchanged(destination);
       const count=exportCount;await action("save-project-zip");await page.waitForFunction(n=>globalThis.testArchiveCount>n,count);
       const offlineGrant=nextGrant();picked="zip";await action("open");
-      await page.getByRole("button",{name:"Extract and open…",exact:true}).click();
       assert.deepEqual(await opened(offlineGrant),[2,2,20,62,92,255,1]);
       const offline=path.dirname(extracted);unchanged(offline);
       assert.equal(await exportedAngle(),"12.1234567894");
@@ -263,15 +262,12 @@ module.exports=async function portable(browser,{instrumentOnly=false}={}){
       h.edit(()=>{track.width+=0.1;},"Change track width",[track.id],{documents:[doc.id],items:[track.id]});
     });
     const version=page.locator('dialog[open][aria-label="Use saved project"]');
-    // Alternatives, the dismiss, then the primary; focus starts on Cancel, so Enter and Escape both cancel.
+    // Alternatives, the dismiss, then the primary, where the focus starts. Escape and Cancel leave the project unzipped.
     await action("save-project-zip");
     assert.deepEqual(await version.getByRole("button").allTextContents(),["Zip last saved","Cancel","Save all and zip"]);
-    for(const key of ["Enter","Escape"]){
-      if(!await version.isVisible())await action("save-project-zip");
-      assert.equal(await version.getByRole("button",{name:"Cancel",exact:true}).evaluate(b=>b===document.activeElement),true);
-      await page.keyboard.press(key);await version.waitFor({state:"hidden"});
-      assert.equal(exportCount,2,key+" leaves the project unzipped");assert.equal(await page.evaluate(()=>WaffleNavHost.isDirty()),true);
-    }
+    assert.equal(await version.getByRole("button",{name:"Save all and zip",exact:true}).evaluate(b=>b===document.activeElement),true);
+    await page.keyboard.press("Escape");await version.waitFor({state:"hidden"});
+    assert.equal(exportCount,2,"Escape leaves the project unzipped");assert.equal(await page.evaluate(()=>WaffleNavHost.isDirty()),true);
     await action("save-project-zip");await version.getByRole("button",{name:"Cancel",exact:true}).click();
     await version.waitFor({state:"hidden"});assert.equal(exportCount,2);
     await action("save-project-zip");await version.getByRole("button",{name:"Zip last saved",exact:true}).click();
@@ -282,7 +278,6 @@ module.exports=async function portable(browser,{instrumentOnly=false}={}){
     await action("save-project-zip");await exportsAtLeast(5);
     // Select the untouched first export. The later width edit can legitimately repour copper.
     zip=first;picked="zip";await action("open");
-    await page.getByRole("button",{name:"Extract and open…",exact:true}).click();
     await page.waitForFunction(()=>globalThis.WaffleNavHost.folderProject()?.grant==="grant-1");
     assert.deepEqual(fs.readFileSync(path.join(path.dirname(extracted),logical)),input);
     assert.equal(fs.readFileSync(path.join(path.dirname(extracted),".waffle/.gitignore"),"utf8"),custom);

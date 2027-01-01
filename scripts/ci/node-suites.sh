@@ -4,31 +4,39 @@
 # The inventory exits 1 on any failure. CI filters known failures with scripts/ci/check-results.py node LOG.
 # Usage: scripts/ci/node-suites.sh [name ...]   Env: NODE_TEST_TIMEOUT seconds per suite (default 300)
 #        SKIP="name ..." suites to leave out (integration-browser runs in the browser image).
+#        WAFFLE_SHARD=K/N runs every Nth suite from the Kth on; suites asked for by name all run.
+#        WAFFLE_ASSETS_READY=1 when prepare-assets.py has run (two runs side by side must not write them under each other).
 #        ATRIUM_TEST_FIXTURES=/directory for the three UI suites using external Altium files.
 fixture_dir=${ATRIUM_TEST_FIXTURES:-}
 case $fixture_dir in ""|/*) ;; *) fixture_dir="$PWD/$fixture_dir" ;; esac
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root" || exit 2
 command -v node >/dev/null || { echo "node not found" >&2; exit 2; }
-python3 -B "$root/scripts/prepare-assets.py" || exit 2
+[ -n "${WAFFLE_ASSETS_READY:-}" ] || python3 -B "$root/scripts/prepare-assets.py" || exit 2
 suite_paths=$(python3 -B "$root/tests/support/suite-paths.py" node "$@") || exit 2
 
-# live-operations is longer than the limit in one process: its four parts (PART) run side by side, each with the limit.
+# live-operations and live-operations-more hold half of the ways each. The quarters (PART) of a half run side by side,
+# each with the limit.
 run_live_operations() {
+  live_suite=$1; shift
   parts_dir=$(mktemp -d) || return 1
-  part_pids='' parts_result=0
-  for part in 1 2 3 4; do
-    PART=$part/4 timeout "${NODE_TEST_TIMEOUT:-300}" node "$1" > "$parts_dir/$part" 2>&1 & part_pids="$part_pids $!"
+  part_pids='' parts_result=0 parts_late=''
+  for part in "$@"; do
+    PART=$part/4 timeout "${NODE_TEST_TIMEOUT:-300}" node "$live_suite" > "$parts_dir/$part" 2>&1 & part_pids="$part_pids $!:$part"
   done
   for pid in $part_pids; do
-    wait "$pid" || parts_result=$?
+    wait "${pid%:*}" && continue
+    parts_result=$?
+    # The pair a stopped part was in (it prints each as it begins) goes last.
+    [ "$parts_result" -ne 124 ] || parts_late="${parts_late:+$parts_late; }part ${pid#*:}, $(grep '^[0-9]* s: ' "$parts_dir/${pid#*:}" | tail -n 1)"
   done
   cat "$parts_dir"/*; rm -r "$parts_dir"
+  [ -z "$parts_late" ] || echo "$parts_late"
   return "$parts_result"
 }
 
 shard_idx=0 shard_total=0 shard_seen=0
-if [ -n "${WAFFLE_SHARD:-}" ]; then
+if [ -n "${WAFFLE_SHARD:-}" ] && [ $# -eq 0 ]; then
   case "$WAFFLE_SHARD" in
     */*) ;;
     *) echo "node-suites: invalid WAFFLE_SHARD=$WAFFLE_SHARD (expected K/N)" >&2; exit 2 ;;
@@ -82,7 +90,9 @@ while IFS= read -r f <&3; do
       while IFS= read -r line; do printf '%s\n' "$line"; printf '    %s\n' "$line" >&2; done)
     rc=${out##*exit }; out=${out%exit *}
   elif [ "$n" = live-operations ]; then
-    out=$(run_live_operations "$f" 2>&1); rc=$?
+    out=$(run_live_operations "$f" 1 3 2>&1); rc=$?
+  elif [ "$n" = live-operations-more ]; then
+    out=$(run_live_operations "$f" 2 4 2>&1); rc=$?
   else
     case $f in
       *.py) set -- python3 -B "$f" ;;
@@ -92,7 +102,8 @@ while IFS= read -r f <&3; do
   fi
   case $rc in
     0) echo "ok    $n"; continue ;;
-    124) detail="timed out after ${NODE_TEST_TIMEOUT:-300}s" ;;
+    124)
+      detail="timed out after ${NODE_TEST_TIMEOUT:-300}s; last: $(printf '%s\n' "$out" | awk 'NF {last = $0} END {print substr(last, 1, 240)}')" ;;
     *)
       detail=$(printf '%s\n' "$out" | sed -n 's/^FAIL \([0-9]* of [0-9]* steps: \)/\1/p')   # integration-browser names its failed steps
       [ -n "$detail" ] || detail=$(printf '%s\n' "$out" | awk '

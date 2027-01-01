@@ -7,9 +7,9 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 ## Design
 
 - **File and edit commands** use the familiar Mac shortcuts, including ⌘S for Save, ⇧⌘S for Save As, ⌘Z for Undo and ⇧⌘Z for Redo.
-- **⌘K and ⇧⌘P open Quick Search.** ⌘K also begins two-step shortcuts such as ⌘K, ⌘T. Once Quick Search opens, press Command with the next key to complete the shortcut, or type to search.
-- **One letter per tool, as in Figma** (V select, H hand, R route, W wire, P place, N net label, T text, M measure, L layers, C comment). Hold **Space** to pan in any tool. The letters show in menus, toolbar tooltips and the cheat sheet (⌘?), whose *Single keys* group lists them first.
-- **No two-key Altium sequences.** What Altium puts on P …, T …, D … sequences is on a letter, a ⌘ chord, a ⌘K chord, a menu or Quick Search.
+- **⌘K and ⇧⌘P open Quick search.** ⌘K also begins two-step shortcuts such as ⌘K, ⌘T. Once Quick search opens, press Command with the next key to complete the shortcut, or type to search.
+- **One letter per tool, as in Figma** (V select, H hand, R route, W wire, P place, N net label, T text, M measure, L layers, C comment). Hold **Space** to pan in any tool. The letters show in menus, toolbar tooltips and the shortcut reference (⌘?), whose *Single keys* group lists them first.
+- **No two-key Altium sequences.** What Altium puts on P …, T …, D … sequences is on a letter, a ⌘ chord, a ⌘K chord, a menu or Quick search.
 - **Nothing macOS keeps for itself** (the list under *Left off* below; tests/editor/keymap.cjs checks every key of every binding against it). No ⌘ arrows either: on a PC they would be Ctrl arrows, which macOS uses for Spaces.
 - **On Windows and Linux, Ctrl stands in for ⌘** (`Mod`), so the preset works there unchanged; it is not Mac-only. Ctrl+` (console) stays on Control everywhere because ⌘` cycles windows on macOS. Alt+letter (align) may open a menu on a Windows host with native menu mnemonics; Waffle's web menus have none.
 - **Context, not modes.** One key can mean two things only in contexts that never overlap: R routes, but rotates while you place or move a part; V selects, but adds a via while routing; arrows nudge a selection, step the cursor while placing and pan otherwise. The preset has no conflicts on PC or Mac (tests/editor/keymap.cjs).
@@ -25,11 +25,11 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Mod+P` | Print… | Always | macOS: Print stays standard. Quick open moves to ⇧⌘O. |
 | `Mod+W` | Close document tab | Always | Tabbed Mac apps (Safari, Xcode): ⌘W closes the tab, in every context (a placement is cancelled first), so it never reaches the window's Close and quits. |
 | `Mod+Shift+T` | Reopen closed document tab | Always | Safari and browsers: reopen the closed tab. |
-| `Mod+K` | Show all commands (quick search) | Always | Linear, Raycast, Figma, Slack: ⌘K is Quick Search. It opens at once; the next ⌘ key runs a ⌘K chord (VS Code style). (Lead of the ⌘K chords.) |
-| `Mod+Shift+P` | Show all commands (quick search) | Always | VS Code alias for Quick Search. |
-| `F1` | Show all commands (quick search) | Always | Open Quick Search. |
+| `Mod+K` | Show all commands | Always | Linear, Raycast, Figma, Slack: ⌘K is Quick search. It opens at once; the next ⌘ key runs a ⌘K chord (VS Code style). (Lead of the ⌘K chords.) |
+| `Mod+Shift+P` | Show all commands | Always | VS Code alias for Quick search. |
+| `F1` | Show all commands | Always | Open Quick search. |
 | `/` | Quick search… | Always | Search everything (commands, objects, documents). |
-| `Mod+Shift+O` | Quick open (documents and recent files)… | Always | Xcode: Open Quickly. |
+| `Mod+Shift+O` | Quick open… | Always | Xcode: Open Quickly. |
 | `Mod+Z` | Undo | Always | macOS: Undo. |
 | `Mod+Shift+Z` | Redo | Always | macOS: Redo. |
 | `Mod+Y` | Redo | Always | PC fallback: Ctrl+Y redo (⌘Y is free on macOS). |
@@ -38,25 +38,25 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Mod+C` | Copy | Always | macOS: Copy. |
 | `Mod+V` | Paste | Always | macOS: Paste. |
 | `Mod+Shift+V` | Paste special… | Always | Paste Special (Mac apps use ⇧⌘V for a special paste). |
-| `Mod+Alt+V` | Clipboard history (paste an earlier copy)… | Always | Clipboard history: the visual clipboard. |
+| `Mod+Alt+V` | Clipboard history… | Always | Clipboard history: the visual clipboard. |
 | `Mod+A` | Select all | Always | macOS: Select All. |
 | `Mod+Shift+A` | Deselect all | Always | Deselect (Illustrator, Affinity). |
 | `Mod+D` | Duplicate | Always | Figma, Sketch: Duplicate. |
 | `Backspace` | Retract last routing click | While routing or while drawing corners | Delete the selection; while routing, retract the last click. |
 | `Delete` | Retract last routing click | While routing or while drawing corners | As Backspace. |
-| `Backspace` | Delete selection | Not placing, something selected or with a point to take back | Delete the selection; while routing, retract the last click. |
-| `Delete` | Delete selection | Not placing, something selected or with a point to take back | As Backspace. |
+| `Backspace` | Delete selection | No tool active, something selected or with a point to take back | Delete the selection; while routing, retract the last click. |
+| `Delete` | Delete selection | No tool active, something selected or with a point to take back | As Backspace. |
 | `Escape` | Cancel / end current stage | Always | Cancel or end the current stage; again returns to Select. |
 | `Mod+F` | Find in project… | Always | macOS: Find. Finds in the project: designators, nets, pins, labels and text. |
 | `Mod+Shift+F` | Find and replace text… | Always | VS Code, Xcode: find in project (find and replace across documents). |
-| `Mod+E` | Find similar objects… | Either on boards or on schematics, something selected, not placing | macOS: Use Selection for Find. Here: find objects similar to the selection. |
-| `Mod+L` | Jump to location… | Not placing | Safari: the location bar; Xcode: go to line. Idle: jump to a location. While placing or routing: type the next point. |
-| `Mod+L` | Coordinate entry (x X Y, ix, iy)… | While placing | Safari: the location bar; Xcode: go to line. Idle: jump to a location. While placing or routing: type the next point. |
+| `Mod+E` | Find similar objects… | Either on boards or on schematics, something selected, no tool active | macOS: Use Selection for Find. Here: find objects similar to the selection. |
+| `Mod+L` | Jump to location… | No tool active | Safari: the location bar; Xcode: go to line. Idle: jump to a location. While placing or routing: type the next point. |
+| `Mod+L` | Coordinate entry… | While a tool is active | Safari: the location bar; Xcode: go to line. Idle: jump to a location. While placing or routing: type the next point. |
 | `Mod+G` | Create union from selection | On boards, something selected | Figma, Sketch: Group. Boards: create a union. Waffle has no incremental find, so Find Next has nothing to repeat. |
 | `Mod+Shift+G` | Break union | On boards, something selected | Figma, Sketch: Ungroup (break the union). |
 | `Mod+Shift+L` | Lock selection | On boards, something selected | Figma: Lock. |
 | `Mod+Alt+Shift+L` | Unlock selection | On boards, something selected | Unlock (Waffle keeps Lock and Unlock separate). |
-| `Enter` | Rename designator or net | Canvas focused, something selected, not placing, no keyboard cursor | Finder: Return renames. With a selection, Enter edits its designator or net; while placing, it places at the keyboard cursor. |
+| `Enter` | Rename designator or net | Canvas focused, something selected, no tool active, no keyboard cursor | Finder: Return renames. With a selection, Enter edits its designator or net; while placing, it places at the keyboard cursor. |
 | `Alt+A` | Align left | Something selected | Figma: align left. |
 | `Alt+D` | Align right | Something selected | Figma: align right. |
 | `Alt+W` | Align top | Something selected | Figma: align top. |
@@ -66,36 +66,36 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Alt+Shift+H` | Distribute horizontally | Something selected | Distribute horizontally (Figma's ⌃⌥H would be AltGr on European PC layouts). |
 | `Alt+Shift+V` | Distribute vertically | Something selected | Distribute vertically. |
 | `Alt+G` | Align to grid | Something selected | Align to grid. |
-| `R` | Rotate anticlockwise | Selection can rotate, not routing, either while moving or placing objects or while placing | Route (Figma-style tool letter). While placing or moving something that rotates, R rotates it. |
-| `Shift+R` | Rotate clockwise | Selection can rotate, not routing, either while moving or placing objects or while placing | Rotate the other way while placing; routing conflict mode while routing. |
+| `R` | Rotate anticlockwise | Selection can rotate, not routing, either while moving or placing objects or while a tool is active | Route (Figma-style tool letter). While placing or moving something that rotates, R rotates it. |
+| `Shift+R` | Rotate clockwise | Selection can rotate, not routing, either while moving or placing objects or while a tool is active | Rotate the other way while placing; routing conflict mode while routing. |
 | `Mod+R` | Rotate anticlockwise | Selection can rotate, not routing | Rotate the selection without picking it up. |
 | `Mod+Shift+R` | Rotate clockwise | Selection can rotate, not routing | Rotate the selection clockwise. |
-| `F` | Flip to other side | On boards, outside 3D view, either something selected or while moving or placing objects | KiCad: F flips a part to the other side. In 3D, flip the view (L flips the part). |
-| `L` | Flip to other side | On boards, in 3D view, either something selected or while moving or placing objects | Layers (View Configuration). In 3D with something selected, L flips it to the other side, as in the Altium-style set, because F flips the view there. |
-| `Shift+H` | Mirror horizontally | On schematics, either something selected or while placing or while moving or placing objects | Figma: flip horizontal (schematic mirror X). |
-| `Shift+V` | Mirror vertically | On schematics, either something selected or while placing or while moving or placing objects | Figma: flip vertical (schematic mirror Y); on boards, the via tool; while routing, the via size chooser. |
+| `F` | Flip to other side | On boards, outside the 3D view, either something selected or while moving or placing objects | KiCad: F flips a part to the other side. In 3D, flip the view (L flips the part). |
+| `L` | Flip to other side | On boards, in the 3D view, either something selected or while moving or placing objects | Layers (View configuration). In 3D with something selected, L flips it to the other side, as in the Altium-style set, because F flips the view there. |
+| `Shift+H` | Mirror horizontally | On schematics, either something selected or while a tool is active or while moving or placing objects | Figma: flip horizontal (schematic mirror X). |
+| `Shift+V` | Mirror vertically | On schematics, either something selected or while a tool is active or while moving or placing objects | Figma: flip vertical (schematic mirror Y); on boards, the via tool; while routing, the via size chooser. |
 | `V` | Select tool | Not routing | Figma: V is the move/select tool. While routing, V adds a via (KiCad). |
 | `H` | Pan tool | Always | Figma: H is the hand tool. |
-| `R` | Route | Not placing, not moving or placing objects | Route (Figma-style tool letter). While placing or moving something that rotates, R rotates it. |
-| `W` | Route | Not placing, not moving or placing objects | Wire (both editors run the route tool). While routing, W chooses the track width. |
-| `P` | Place component | Not placing | Place a component from the library. |
-| `Shift+P` | Place polygon pour… | On boards, not placing | Boards: polygon pour. Sheets: power port. |
-| `Shift+P` | Place power port… | On schematics, not placing | Boards: polygon pour. Sheets: power port. |
-| `N` | Place label | On schematics, not placing | Sheets: net label. Boards: show unrouted connections. |
-| `N` | Show unrouted connections | On boards, not placing | Sheets: net label. Boards: show unrouted connections. |
-| `T` | Place text string… | On schematics, not placing | Text (sheets: text string; boards: string). |
-| `T` | Place label | On boards, not placing | Text (sheets: text string; boards: string). |
-| `J` | Place junction | On schematics, not placing | Junction. |
-| `B` | Place bus | On schematics, not placing | Bus. |
-| `Shift+V` | Place via | On boards, not placing | Figma: flip vertical (schematic mirror Y); on boards, the via tool; while routing, the via size chooser. |
-| `D` | Interactive differential pair routing | On boards, not placing | Differential pair routing. |
-| `U` | Interactive length tuning | On boards, not placing | Length tuning (tune). |
-| `Shift+U` | Interactive diff pair length tuning | On boards, not placing | Differential pair length tuning. |
-| `M` | Measure distance | Not placing | Measure. While routing, M cycles the corner mode (90°, 45°, free). |
-| `Shift+M` | Measure primitives (edge-to-edge clearance) | On boards, not placing | Measure clearance between primitives. |
-| `L` | View configuration… | On boards, not placing, unless in 3D view and either something selected or while moving or placing objects | Layers (View Configuration). In 3D with something selected, L flips it to the other side, as in the Altium-style set, because F flips the view there. |
-| `C` | Annotate mode (comment on objects and areas) | Not placing | Figma: C is comments (annotate mode). |
-| `Shift+L` | Lasso select | Not placing | Lasso select. |
+| `R` | Route | No tool active, not moving or placing objects | Route (Figma-style tool letter). While placing or moving something that rotates, R rotates it. |
+| `W` | Route | No tool active, not moving or placing objects | Wire (both editors run the route tool). While routing, W chooses the track width. |
+| `P` | Place component | No tool active | Place a component from the library. |
+| `Shift+P` | Place polygon pour | On boards, no tool active | Boards: polygon pour. Sheets: power port. |
+| `Shift+P` | Place power port | On schematics, no tool active | Boards: polygon pour. Sheets: power port. |
+| `N` | Place label | On schematics, no tool active | Sheets: net label. Boards: show unrouted connections. |
+| `N` | Show unrouted connections | On boards, no tool active | Sheets: net label. Boards: show unrouted connections. |
+| `T` | Place text string… | On schematics, no tool active | Text (sheets: text string; boards: string). |
+| `T` | Place label | On boards, no tool active | Text (sheets: text string; boards: string). |
+| `J` | Place junction | On schematics, no tool active | Junction. |
+| `B` | Place bus | On schematics, no tool active | Bus. |
+| `Shift+V` | Place via | On boards, no tool active | Figma: flip vertical (schematic mirror Y); on boards, the via tool; while routing, the via size chooser. |
+| `D` | Interactive differential pair routing | On boards, no tool active | Differential pair routing. |
+| `U` | Interactive length tuning | On boards, no tool active | Length tuning (tune). |
+| `Shift+U` | Interactive diff pair length tuning | On boards, no tool active | Differential pair length tuning. |
+| `M` | Measure distance | No tool active | Measure. While routing, M cycles the corner mode (90°, 45°, free). |
+| `Shift+M` | Measure primitives | On boards, no tool active | Measure clearance between primitives. |
+| `L` | View configuration… | On boards, no tool active, unless in the 3D view and either something selected or while moving or placing objects | Layers (View configuration). In 3D with something selected, L flips it to the other side, as in the Altium-style set, because F flips the view there. |
+| `C` | Annotate mode | No tool active | Figma: C is comments (annotate mode). |
+| `Shift+L` | Lasso select | No tool active | Lasso select. |
 | `G` | Next snap spacing | Always | Next snap grid. |
 | `Shift+G` | Previous snap spacing | Always | Previous snap grid. |
 | `Shift+C` | Clear filter and net highlight | Always | Clear the filter and net highlight. |
@@ -109,32 +109,32 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `PageDown` | Zoom out at cursor | Always | Zoom out at the cursor. |
 | `Mod+[` | Previous view | Always | Safari, Finder, Xcode: Back (view history). |
 | `Mod+]` | Next view | Always | Forward (view history). |
-| `Alt+Left` | Previous view | Outside 3D view | Previous view, where the layout has no [ key (German, French). |
-| `Alt+Right` | Next view | Outside 3D view | Next view, as ⌥←. |
+| `Alt+Left` | Previous view | Outside the 3D view | Previous view, where the layout has no [ key (German, French). |
+| `Alt+Right` | Next view | Outside the 3D view | Next view, as ⌥←. |
 | `]` | Next layer | On boards, not tuning | Figma: ] and [ move through layers. Next copper layer (also while routing). |
 | `[` | Previous layer | On boards, not tuning | Previous copper layer. |
 | `*` | Next signal layer | On boards | Next signal layer (Altium's numpad *). |
-| `1` | Board planning mode | On boards, not routing, not tuning, not placing | Board planning mode. |
-| `2` | 2D layout mode | On boards, not routing, not tuning, not placing | 2D layout. While routing, add a via (Altium 2). |
-| `3` | 3D layout mode | On boards, not routing, not tuning, not placing | 3D view. While routing, next track width. |
-| `0` | 3D: view from top | On boards, in 3D view | 3D: view from the top. |
-| `9` | 3D: view from bottom | On boards, in 3D view | 3D: view from the bottom. |
-| `F` | 3D: flip board | On boards, in 3D view | KiCad: F flips a part to the other side. In 3D, flip the view (L flips the part). |
+| `1` | Board planning mode | On boards, not routing, not tuning, no tool active | Board planning mode. |
+| `2` | 2D layout mode | On boards, not routing, not tuning, no tool active | 2D layout. While routing, add a via (Altium 2). |
+| `3` | 3D layout mode | On boards, not routing, not tuning, no tool active | 3D view. While routing, next track width. |
+| `0` | 3D: view from top | On boards, in the 3D view | 3D: view from the top. |
+| `9` | 3D: view from bottom | On boards, in the 3D view | 3D: view from the bottom. |
+| `F` | 3D: flip board | On boards, in the 3D view | KiCad: F flips a part to the other side. In 3D, flip the view (L flips the part). |
 | `Mod+B` | Projects panel | Always | VS Code, Xcode: toggle the left side bar (Projects). |
 | `Mod+Alt+I` | Properties panel | Always | Safari, Chrome: ⌥⌘I is the inspector. Properties panel. |
 | `Mod+I` | Properties panel | Always | Finder: Get Info. Properties panel. |
 | `Mod+J` | Messages panel | Always | VS Code: toggle the bottom panel (Messages). |
 | `Mod+\` | Split editor / close split | Always | VS Code: split the editor. |
-| `Mod+Alt+\` | Split with counterpart (board or schematic) | Always | Split with the counterpart (board beside its schematic). |
+| `Mod+Alt+\` | Split with counterpart | Always | Split with the counterpart (board beside its schematic). |
 | `` Ctrl+` `` | Toggle the scripting console | Always | VS Code: the terminal (scripting console). ⌘` is macOS window cycling, so this stays on Control. |
 | `Mod+Shift+E` | Focus the projects panel | Always | VS Code: Explorer (Projects). |
 | `Mod+Shift+X` | Show extensions | Always | VS Code: Extensions. |
-| `Ctrl+Tab` | Next document (quick switcher) | Always | Safari: next tab. |
-| `Ctrl+Shift+Tab` | Previous document (quick switcher) | Always | Safari: previous tab. |
-| `Mod+}` | Next document (quick switcher) | Always | Safari, Xcode, Terminal: ⌘} next tab. |
-| `Mod+Shift+]` | Next document (quick switcher) | Always | As ⌘}. |
-| `Mod+{` | Previous document (quick switcher) | Always | Safari, Xcode, Terminal: ⌘{ previous tab. |
-| `Mod+Shift+[` | Previous document (quick switcher) | Always | As ⌘{. |
+| `Ctrl+Tab` | Next document | Always | Safari: next tab. |
+| `Ctrl+Shift+Tab` | Previous document | Always | Safari: previous tab. |
+| `Mod+}` | Next document | Always | Safari, Xcode, Terminal: ⌘} next tab. |
+| `Mod+Shift+]` | Next document | Always | As ⌘}. |
+| `Mod+{` | Previous document | Always | Safari, Xcode, Terminal: ⌘{ previous tab. |
+| `Mod+Shift+[` | Previous document | Always | As ⌘{. |
 | `Mod+1` | Go to document tab 1 | Always | Safari, Chrome: ⌘1…⌘8 go to that tab, ⌘9 to the last. |
 | `Mod+2` | Go to document tab 2 | Always | Tab 2, as ⌘1. |
 | `Mod+3` | Go to document tab 3 | Always | Tab 3, as ⌘1. |
@@ -144,22 +144,22 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Mod+7` | Go to document tab 7 | Always | Tab 7, as ⌘1. |
 | `Mod+8` | Go to document tab 8 | Always | Tab 8, as ⌘1. |
 | `Mod+9` | Go to the last document tab | Always | The last tab (Safari, Chrome). |
-| `Mod+?` | Keyboard cheat sheet (overlay) | Always | macOS Help shortcut: the keyboard cheat sheet. |
-| `Mod+Shift+/` | Keyboard cheat sheet (overlay) | Always | As ⌘?. |
+| `Mod+?` | Shortcut reference | Always | macOS Help shortcut: the shortcut reference. |
+| `Mod+Shift+/` | Shortcut reference | Always | As ⌘?. |
 | `Mod+'` | Next violation | On boards | Xcode: ⌘' next issue (next DRC violation). |
 | `Mod+"` | Previous violation | On boards | Xcode: ⌘" previous issue. |
 | `Mod+Shift+'` | Previous violation | On boards | As ⌘". |
 | `Mod+K` `Mod+T` | Colour theme… | Always | VS Code: color theme. |
 | `Mod+K` `Mod+S` | Keyboard shortcuts… | Always | VS Code: keyboard shortcuts. |
-| `Mod+K` `Mod+Z` | Zen mode (maximise the canvas) | Always | Zen mode (VS Code uses ⌘K Z; here every second key takes ⌘). |
+| `Mod+K` `Mod+Z` | Zen mode | Always | Zen mode (VS Code uses ⌘K Z; here every second key takes ⌘). |
 | `Mod+K` `Mod+U` | Toggle units (mil / mm) | Always | Units (mm / mil). |
 | `Mod+K` `Mod+G` | Choose snap spacing… | Always | Choose the snap grid. |
 | `Mod+K` `Mod+Shift+G` | Toggle visible grid | Always | Show or hide the grid. |
 | `Mod+K` `Mod+R` | Design rules… | Always | Design rules. |
 | `Mod+K` `Mod+L` | Layer stack manager… | On boards | Layer stack manager. |
-| `Mod+K` `Mod+D` | Design rule check… | Always | Design rule check. |
-| `Mod+K` `Mod+E` | Validate project (compile) | Always | Compile (electrical rules). |
-| `Mod+K` `Mod+P` | Update PCB document (ECO)… | Always | Update the PCB from the schematics (ECO). |
+| `Mod+K` `Mod+D` | Design rule check | Always | Design rule check. |
+| `Mod+K` `Mod+E` | Validate project | Always | Compile (electrical rules). |
+| `Mod+K` `Mod+P` | Update PCB document… | Always | Update the PCB from the schematics (ECO). |
 | `Mod+K` `Mod+B` | Bill of materials… | Always | Bill of materials. |
 | `Mod+K` `Mod+A` | Annotate schematics… | On schematics | Annotate schematics. |
 | `Mod+K` `Mod+X` | Cross probe to the other document | Always | Cross probe to the other document. |
@@ -190,33 +190,33 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `]` | Length tuning: sawtooth rounding + | While length tuning | Figma: ] and [ move through layers. Next copper layer (also while routing). |
 | `Shift+Space` | Corner mode while moving | Either while dragging or while moving or placing objects, not routing, nothing to rotate | While routing: which end the corner goes on (Altium's Space; Space pans here). While dragging: corner mode. |
 | `Tab` | Properties of the moving object | Canvas focused, while a tool or a drag is under way, tool has no properties, not tuning | Properties of the active tool or the object being placed (routing width, via, component, net label, port); while length tuning, tuning properties. |
-| `Left` | Nudge selection left | Canvas focused, something selected, not placing | Figma: arrows nudge the selection. While placing: step the cursor. Nothing selected: pan. |
-| `Shift+Left` | Nudge selection left ×10 | Canvas focused, something selected, not placing | ×10. |
-| `Left` | Step cursor left | Canvas focused, while placing | Figma: arrows nudge the selection. While placing: step the cursor. Nothing selected: pan. |
-| `Shift+Left` | Step cursor left ×10 | Canvas focused, while placing | ×10. |
-| `Left` | Pan view left | Canvas focused, nothing selected, not placing | Figma: arrows nudge the selection. While placing: step the cursor. Nothing selected: pan. |
-| `Shift+Left` | Pan view left (fast) | Canvas focused, nothing selected, not placing | ×10. |
-| `Right` | Nudge selection right | Canvas focused, something selected, not placing | As ←. |
-| `Shift+Right` | Nudge selection right ×10 | Canvas focused, something selected, not placing | ×10. |
-| `Right` | Step cursor right | Canvas focused, while placing | As ←. |
-| `Shift+Right` | Step cursor right ×10 | Canvas focused, while placing | ×10. |
-| `Right` | Pan view right | Canvas focused, nothing selected, not placing | As ←. |
-| `Shift+Right` | Pan view right (fast) | Canvas focused, nothing selected, not placing | ×10. |
-| `Up` | Nudge selection up | Canvas focused, something selected, not placing | As ←. |
-| `Shift+Up` | Nudge selection up ×10 | Canvas focused, something selected, not placing | ×10. |
-| `Up` | Step cursor up | Canvas focused, while placing | As ←. |
-| `Shift+Up` | Step cursor up ×10 | Canvas focused, while placing | ×10. |
-| `Up` | Pan view up | Canvas focused, nothing selected, not placing | As ←. |
-| `Shift+Up` | Pan view up (fast) | Canvas focused, nothing selected, not placing | ×10. |
-| `Down` | Nudge selection down | Canvas focused, something selected, not placing | As ←. |
-| `Shift+Down` | Nudge selection down ×10 | Canvas focused, something selected, not placing | ×10. |
-| `Down` | Step cursor down | Canvas focused, while placing | As ←. |
-| `Shift+Down` | Step cursor down ×10 | Canvas focused, while placing | ×10. |
-| `Down` | Pan view down | Canvas focused, nothing selected, not placing | As ←. |
-| `Shift+Down` | Pan view down (fast) | Canvas focused, nothing selected, not placing | ×10. |
+| `Left` | Nudge selection left | Canvas focused, something selected, no tool active | Figma: arrows nudge the selection. While placing: step the cursor. Nothing selected: pan. |
+| `Shift+Left` | Nudge selection left ×10 | Canvas focused, something selected, no tool active | ×10. |
+| `Left` | Step cursor left | Canvas focused, while a tool is active | Figma: arrows nudge the selection. While placing: step the cursor. Nothing selected: pan. |
+| `Shift+Left` | Step cursor left ×10 | Canvas focused, while a tool is active | ×10. |
+| `Left` | Pan view left | Canvas focused, nothing selected, no tool active | Figma: arrows nudge the selection. While placing: step the cursor. Nothing selected: pan. |
+| `Shift+Left` | Pan view left (fast) | Canvas focused, nothing selected, no tool active | ×10. |
+| `Right` | Nudge selection right | Canvas focused, something selected, no tool active | As ←. |
+| `Shift+Right` | Nudge selection right ×10 | Canvas focused, something selected, no tool active | ×10. |
+| `Right` | Step cursor right | Canvas focused, while a tool is active | As ←. |
+| `Shift+Right` | Step cursor right ×10 | Canvas focused, while a tool is active | ×10. |
+| `Right` | Pan view right | Canvas focused, nothing selected, no tool active | As ←. |
+| `Shift+Right` | Pan view right (fast) | Canvas focused, nothing selected, no tool active | ×10. |
+| `Up` | Nudge selection up | Canvas focused, something selected, no tool active | As ←. |
+| `Shift+Up` | Nudge selection up ×10 | Canvas focused, something selected, no tool active | ×10. |
+| `Up` | Step cursor up | Canvas focused, while a tool is active | As ←. |
+| `Shift+Up` | Step cursor up ×10 | Canvas focused, while a tool is active | ×10. |
+| `Up` | Pan view up | Canvas focused, nothing selected, no tool active | As ←. |
+| `Shift+Up` | Pan view up (fast) | Canvas focused, nothing selected, no tool active | ×10. |
+| `Down` | Nudge selection down | Canvas focused, something selected, no tool active | As ←. |
+| `Shift+Down` | Nudge selection down ×10 | Canvas focused, something selected, no tool active | ×10. |
+| `Down` | Step cursor down | Canvas focused, while a tool is active | As ←. |
+| `Shift+Down` | Step cursor down ×10 | Canvas focused, while a tool is active | ×10. |
+| `Down` | Pan view down | Canvas focused, nothing selected, no tool active | As ←. |
+| `Shift+Down` | Pan view down (fast) | Canvas focused, nothing selected, no tool active | ×10. |
 | `Space` | Pan (hold and drag) | Always | Figma: hold Space and move to pan, in every tool. |
-| `Enter` | Place at cursor | Canvas focused, while placing | Finder: Return renames. With a selection, Enter edits its designator or net; while placing, it places at the keyboard cursor. |
-| `Enter` | Select at cursor | Canvas focused, not placing, keyboard cursor shown, with the Select tool | Finder: Return renames. With a selection, Enter edits its designator or net; while placing, it places at the keyboard cursor. |
+| `Enter` | Place at cursor | Canvas focused, while a tool is active | Finder: Return renames. With a selection, Enter edits its designator or net; while placing, it places at the keyboard cursor. |
+| `Enter` | Select at cursor | Canvas focused, no tool active, keyboard cursor shown, with the Select tool | Finder: Return renames. With a selection, Enter edits its designator or net; while placing, it places at the keyboard cursor. |
 | `Shift+F10` | Object context menu | Canvas focused | Context menu (Windows convention). |
 | `ContextMenu` | Object context menu | Canvas focused | Context menu key. |
 
@@ -238,11 +238,11 @@ Module commands keep their own keys, except that Interactive bus routing moves f
 | ⌃←, ⌃→, ⌃↑, ⌃↓ | Mission Control and Spaces. (So nothing uses ⌘ arrows either: on a PC they would be Ctrl arrows.) |
 | F-keys | Mac keyboards make them media keys; the Allegro-like preset is the function-key profile. |
 | Two-key Altium sequences (P W, T D …) | The point of this preset; rare commands are ⌘K chords or the palette instead. |
-| ⌘1…⌘9 selection memory, J 1…9 saved views | ⌘1…⌘9 are document tabs here. Selection memory and saved views stay on Window › Selection memory and the palette. |
+| ⌘1…⌘9 selection memory, J 1…9 saved views | ⌘1…⌘9 are document tabs here. Selection memory and saved views stay on Window › Panels › Selection memory and the palette. |
 | ⌘G Find Next | Waffle's find opens a list; there is no incremental find to repeat, so ⌘G groups as in Figma. |
 | ⇧⌘1 / ⇧1 zoom to fit (Figma) | Shift+digit types a different character on each layout; ⌘0 fits. |
 | F2 rename | Return renames, as in Finder. |
-| Move object, Move selection and Drag (M M, M S, M D) | No free letter fits: M measures and V selects. Drag with the mouse to move. The commands stay in Quick Search, and Move object on the Active bar. |
+| Move object, Move selection and Drag (M M, M S, M D) | No free letter fits: M measures and V selects. Drag with the mouse to move. The commands stay in Quick search, and Move object on the Active bar. |
 | Ctrl+W route, Ctrl+M measure, Ctrl+H select net | Altium-isms on Control; R, M and the palette replace them. |
 
 Never bound (checked by tests/editor/keymap.cjs): `Meta+H`, `Alt+Meta+H`, `Meta+M`, `Alt+Meta+M`, `Meta+Q`, `Shift+Meta+Q`, `Ctrl+Meta+Q`, `Meta+Tab`, `Shift+Meta+Tab`, `Meta+Space`, `Ctrl+Meta+Space`, `Alt+Meta+Space`, `Ctrl+Meta+F`, `Alt+Meta+Escape`, `Shift+Meta+Escape`, `` Meta+` ``, `` Shift+Meta+` ``, `Shift+Meta+3`, `Shift+Meta+4`, `Shift+Meta+5`, `Alt+Meta+D`, `Ctrl+Left`, `Ctrl+Right`, `Ctrl+Up`, `Ctrl+Down`, `F11`.

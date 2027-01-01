@@ -2,7 +2,7 @@
 // The one lasting worker of a service that holds state (app/shell/loader-workers/job-host.js lasting), on stand-ins for
 // its worker: each way it can be lost, for each of the three recoveries. Whatever happens, every request ends, and once.
 // (Each service has its own suite with its real worker: folder-worker-loss.cjs, and *-worker-loss.cjs beside this file.)
-const assert = require("node:assert/strict");
+const {assert, withOwnTime} = require("../support/kernel-test.cjs");
 require("../../app/shell/problems-diagnostics/diagnostics.js");
 require("../../app/shell/loader-workers/job-host.js");
 const F = WaffleFaults, H = WaffleJobHost, warn = console.warn;
@@ -42,7 +42,7 @@ function make({recovery = "rebuild", restarts = 1, ...options} = {}) {
   return {worker, log, faults, ios, block: n => { blocked = n; }, retried: () => retried, alive: () => ios.filter(io => io.alive).length};
 }
 
-require("../support/async-suite.cjs")(async () => {
+require("../support/async-suite.cjs")(() => withOwnTime(async () => {
   for (const later of [false, true]) {
     const t = make({later}), {worker, log, faults} = t;
     assert.deepEqual(await Promise.all([worker.run("a"), worker.run("b")]), ["a!", "b!"]);
@@ -262,4 +262,4 @@ require("../support/async-suite.cjs")(async () => {
   }
   console.warn = warn;
   console.log("lasting-worker: ok");
-});
+}));

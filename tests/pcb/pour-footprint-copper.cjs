@@ -184,4 +184,159 @@ test("a saved board's joined tab is current, and a pad that changes net makes it
   assert.deepEqual(P.stale(doc, again.defs, {project: saved}), ["pour"]);
   fill(again);for (const at of b.points) assert.ok(!covered(again, at) && gap(again, at) >= GAP - 1e-3);
 });
+
+test("mirrored parts pour, clear, bound and invalidate at mirrored coordinates", () => {
+  const arcPts = [];
+  for (let i = 0; i <= 8; i++) { const a = (i / 8) * Math.PI / 2; arcPts.push([4 + Math.cos(a), 5 - Math.sin(a)]); }
+  const fp = {
+    name: "AsymMirror",
+    pads: [pad("1", 2, 0)],
+    shapes: [
+      region(rect(3, -1, 6, 1)),
+      {kind: "circle", layer: "Top", x: 5, y: -4, r: .7, width: .2},
+      {kind: "path", layer: "Top", width: .3, points: arcPts, arc: {kind: "arc", c: [4, 5], r: 1, start: 0, end: 90, ccw: true}},
+      region(rect(7, -1, 9, 1), {keepout: true}),
+      {kind: "path", layer: "Top", width: 0, closed: true, cutout: true, points: rect(7, 2, 9, 4)}
+    ]
+  };
+  for (const angle of [0, 90]) {
+    const project = Waffle.project("Mirrored pour"), doc = project.documents.find(d => d.kind === "pcb");
+    project.library.push({id: "asym", name: "asym", footprint: Waffle.clone(fp)});
+    doc.outline = rect(0, 0, 40, 40);
+    doc.items = [
+      Object.assign(P.make(rect(1, 1, 39, 39), {layer: "Top", net: "OTHER", clearance: GAP, connectStyle: "direct", removeDeadCopper: false}), {id: "pour"}),
+      {id: "part", kind: "part", def: "asym", ref: "U1", value: "", x: 20, y: 20, angle, layer: "Top", mirror: true, pinNets: {1: "A"}}
+    ];
+    WaffleSignals.attach(project);
+    const defs = new Map(project.library.map(d => [d.id, d]));
+    const part = doc.items[1], unmirrored = {...part, mirror: false};
+    const b = {project, doc, defs};
+    fill(b);
+    const locals = [[4.5, 0], [5, -4], [4.7, 4.3], [8, 0], [8, 3]];
+    const box = I.itemBox(part, defs);
+    for (const loc of locals) {
+      const mPt = Waffle.world(loc, part), uPt = Waffle.world(loc, unmirrored);
+      assert.equal(covered(b, mPt), false, `angle=${angle} mirrored point ${loc} -> ${mPt} must be cleared`);
+      assert.equal(covered(b, uPt), true, `angle=${angle} unmirrored ghost ${loc} -> ${uPt} must stay filled`);
+      assert.ok(mPt[0] >= box[0] - 1e-6 && mPt[0] <= box[2] + 1e-6 && mPt[1] >= box[1] - 1e-6 && mPt[1] <= box[3] + 1e-6,
+        `angle=${angle} itemBox ${JSON.stringify(box)} must contain mirrored point ${JSON.stringify(mPt)}`);
+    }
+    assert.deepEqual(P.stale(doc, defs, {project}), [], `angle=${angle} fresh after fill`);
+    const sigMirrored = WafflePCBPours.signature(doc, defs, project);
+    part.mirror = false;
+    assert.notEqual(WafflePCBPours.signature(doc, defs, project), sigMirrored, `angle=${angle} WafflePCBPours.signature must change when item.mirror toggles`);
+    assert.deepEqual(P.stale(doc, defs, {project}), ["pour"], `angle=${angle} pour must become stale when item.mirror toggles`);
+  }
+});
+
+test("itemBox covers mirrored offset padStack and custom polygon pads, and mirror:false matches mirror:undefined", () => {
+  // 1. Format-2 saved-signature compat: mirror: undefined and mirror: false produce identical signatures
+  const fpCompat = {name: "CompatFP", pads: [pad("1", 2, 0)], shapes: [region(rect(3, -1, 5, 1))]};
+  const projC = Waffle.project("MirrorCompat"), docC = projC.documents.find(d => d.kind === "pcb");
+  projC.library.push({id: "cfp", name: "cfp", footprint: Waffle.clone(fpCompat)});
+  docC.outline = rect(0, 0, 40, 40);
+  docC.items = [
+    Object.assign(P.make(rect(1, 1, 39, 39), {layer: "Top", net: "OTHER", clearance: GAP, connectStyle: "direct", removeDeadCopper: false}), {id: "pour"}),
+    {id: "part", kind: "part", def: "cfp", ref: "U1", value: "", x: 20, y: 20, angle: 0, layer: "Top", pinNets: {1: "A"}}
+  ];
+  WaffleSignals.attach(projC);
+  const defsC = new Map(projC.library.map(d => [d.id, d]));
+  fill({project: projC, doc: docC, defs: defsC});
+  const sigUndef = WafflePCBPours.signature(docC, defsC, projC);
+  docC.items[1].mirror = false;
+  assert.equal(WafflePCBPours.signature(docC, defsC, projC), sigUndef, "mirror:false must match mirror:undefined in WafflePCBPours.signature");
+  assert.deepEqual(P.stale(docC, defsC, {project: projC}), [], "mirror:false must not falsely mark saved board stale");
+  docC.items[1].mirror = true;
+  assert.notEqual(WafflePCBPours.signature(docC, defsC, projC), sigUndef, "mirror:true must differ from mirror:false");
+  assert.deepEqual(P.stale(docC, defsC, {project: projC}), ["pour"], "mirror:true must invalidate pour");
+
+  // 2. itemBox covers mirrored padStack[k].x/y offsets & p.poly / row.poly vertices and invalidates adjacent pours
+  const fpOff = {
+    name: "OffsetPadFP",
+    pads: [
+      {number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Multi", drill: .4,
+        stackMode: "full", padStack: {Top: {x: 8, y: 0, w: 1.5, h: 1.5, shape: "rect"}, Bottom: {x: 0, y: 0, w: 1, h: 1, shape: "rect"}}},
+      {number: "2", x: 0, y: 0, w: 1, h: 1, shape: "custom", layer: "Top", poly: [[4, -1], [7, -1], [7, 1], [4, 1]]}
+    ],
+    shapes: []
+  };
+  for (const angle of [0, 90]) {
+    const project = Waffle.project("OffsetBox"), doc = project.documents.find(d => d.kind === "pcb");
+    project.library.push({id: "off", name: "off", footprint: Waffle.clone(fpOff)});
+    doc.outline = rect(0, 0, 50, 50);
+    // Place pour ONLY over the mirrored offset padStack location (near world([8,0], mirrored part))
+    const partRef = {id: "part", kind: "part", def: "off", ref: "U1", value: "", x: 25, y: 25, angle, layer: "Top", mirror: true, pinNets: {1: "A", 2: "A"}};
+    const mStack = Waffle.world([8, 0], partRef), mPoly = Waffle.world([7, 0], partRef);
+    doc.items = [
+      Object.assign(P.make(rect(mStack[0] - 2, mStack[1] - 2, mStack[0] + 2, mStack[1] + 2), {layer: "Top", net: "OTHER", clearance: GAP, connectStyle: "direct", removeDeadCopper: false}), {id: "pour"}),
+      partRef
+    ];
+    WaffleSignals.attach(project);
+    const defs = new Map(project.library.map(d => [d.id, d]));
+    const box = I.itemBox(partRef, defs);
+    for (const pt of [mStack, mPoly]) {
+      assert.ok(pt[0] >= box[0] - 1e-6 && pt[0] <= box[2] + 1e-6 && pt[1] >= box[1] - 1e-6 && pt[1] <= box[3] + 1e-6,
+        `angle=${angle} itemBox ${JSON.stringify(box)} must contain mirrored offset point ${JSON.stringify(pt)}`);
+    }
+    fill({project, doc, defs});
+    // Custom-poly pad must NOT be culled short by pc.w/pc.h: other-net copper must clear Pad 2's custom polygon!
+    for (const loc of [[6.5, 0], [6, 0]]) {
+      const polyInside = Waffle.world(loc, partRef); // at angle=0: [18.5, 25] and [19, 25]
+      assert.equal(covered({doc}, polyInside), false, `angle=${angle} custom-poly pad point ${JSON.stringify(polyInside)} must be cleared by other-net pour`);
+    }
+    const drcViolations = WaffleDRCPours.verify(doc, defs, WaffleRules.defaults(), {project}).violations;
+    assert.deepEqual(drcViolations.map(v => v.title), [], `angle=${angle} 0 WaffleDRCPours violations over offset custom-poly pad`);
+    assert.ok(P.affected(doc, ["part"], defs, {project}).includes("pour"), `angle=${angle} affected() must include pour over mirrored offset padStack`);
+    partRef.mirror = false;
+    assert.deepEqual(P.stale(doc, defs, {project}), ["pour"], `angle=${angle} toggling mirror must stale pour over mirrored offset padStack`);
+  }
+
+  // 3. Standalone pad with custom poly and offset padStack: itemBox, clearance (no cull short), and pour signature / stale invalidation
+  const lonePad = {id: "lp", kind: "pad", x: 10, y: 10, w: 1, h: 1, shape: "custom", layer: "Top", net: "A",
+    poly: [[5, -1], [8, -1], [8, 1], [5, 1]],
+    padStack: {Top: {x: 22, y: 10, w: 2, h: 2, shape: "rect"}}};
+  const lBox = I.itemBox(lonePad, new Map());
+  assert.ok(lBox[0] <= 2 && lBox[2] >= 23, `standalone pad itemBox ${JSON.stringify(lBox)} must cover custom poly and offset padStack`);
+
+  // Standalone custom-poly pad WITHOUT padStack override: other-net pour over poly reach [15..18, 9..11] must clear it
+  {
+    const project = Waffle.project("StandaloneCustomPoly"), doc = project.documents.find(d => d.kind === "pcb");
+    doc.outline = rect(0, 0, 40, 40);
+    const padOnly = {id: "lp2", kind: "pad", x: 10, y: 10, w: 1, h: 1, shape: "custom", layer: "Top", net: "A",
+      poly: [[5, -1], [8, -1], [8, 1], [5, 1]]};
+    doc.items = [
+      Object.assign(P.make(rect(14, 7, 24, 13), {layer: "Top", net: "OTHER", clearance: GAP, connectStyle: "direct", removeDeadCopper: false}), {id: "pour"}),
+      padOnly
+    ];
+    WaffleSignals.attach(project);
+    const defs = new Map();
+    fill({project, doc, defs});
+    assert.equal(covered({doc}, [16.5, 10]), false, "standalone custom-poly pad must not be culled short by other-net pour");
+    assert.deepEqual(WaffleDRCPours.verify(doc, defs, WaffleRules.defaults(), {project}).violations.map(v => v.title), [], "0 WaffleDRCPours violations on standalone custom-poly pad");
+    assert.deepEqual(P.stale(doc, defs, {project}), [], "fresh after fill");
+
+    // Mutating lonePad.poly in place must invalidate both WafflePCBPours.signature and WafflePolygonPour.stale()
+    const sig1 = WafflePCBPours.signature(doc, defs, project);
+    padOnly.poly[1][0] = 9;
+    padOnly.poly[2][0] = 9;
+    assert.notEqual(WafflePCBPours.signature(doc, defs, project), sig1, "in-place mutation of standalone pad poly must change WafflePCBPours.signature");
+    assert.deepEqual(P.stale(doc, defs, {project}), ["pour"], "in-place mutation of standalone pad poly must stale pour");
+
+    // Refill, then replace padOnly.poly with a new array -> must also invalidate signature & stale()
+    fill({project, doc, defs});
+    assert.deepEqual(P.stale(doc, defs, {project}), [], "fresh after refill");
+    const sig2 = WafflePCBPours.signature(doc, defs, project);
+    padOnly.poly = [[5, -1], [7, -1], [7, 1], [5, 1]];
+    assert.notEqual(WafflePCBPours.signature(doc, defs, project), sig2, "replacing standalone pad poly must change WafflePCBPours.signature");
+    assert.deepEqual(P.stale(doc, defs, {project}), ["pour"], "replacing standalone pad poly must stale pour");
+
+    // Format-2 compat: standalone pad without poly (undefined vs null) keeps identical signatures
+    delete padOnly.poly;
+    padOnly.shape = "rect";
+    fill({project, doc, defs});
+    const sigNoPoly = WafflePCBPours.signature(doc, defs, project);
+    padOnly.poly = null;
+    assert.equal(WafflePCBPours.signature(doc, defs, project), sigNoPoly, "poly:null matches poly:undefined in WafflePCBPours.signature");
+  }
+});
 console.log(passed + " pour-footprint-copper tests passed");

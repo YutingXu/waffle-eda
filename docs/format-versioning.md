@@ -77,7 +77,7 @@ The immutable `schematic-curves` project carries the optional schematic fields t
 keeps as ordinary item and shape values: a symbol circle, a symbol editor arc, ellipses
 (`ellipse {a, b, sweep}`) and Bézier curves (`bezier {controlPoints}`) beside their points, a sheet
 arc in the board form, and the signal, polarity, tags, netClass and diffPair directive fields on wires
-and net labels. Releases 0.8.0 to 0.8.9 open, draw and re-save it with those fields intact.
+and net labels. Releases 0.8.0 to 0.8.10 open, draw and re-save it with those fields intact.
 [Physical project](../tests/fixtures/format-2/schematic-curves) · [Curves](../app/packages/schematic-authoring/sch-curves.js)
 
 The immutable `auto-junctions` project carries the optional junction field `auto: true`, which marks a junction
@@ -96,6 +96,15 @@ reader without them keeps them as ordinary values, shows stored poses alike and 
 parts half a turn off, as it always did.
 [Physical project](../tests/fixtures/format-2/flipped-models) · [Models on flipped parts](../app/kernel/model/model.js)
 
+The immutable `turned-over-footprints` project carries the optional field `turnedOver: true` on a definition whose bottom
+footprint was turned over left to right and which mirrors no other definition, as EAGLE and EasyEDA Standard boards import.
+An EAGLE import also writes `false`, for a package that was not turned over: without the field, the side of its parts tells.
+A flip here turns a footprint over the same way and is known by `mirrorOf`. Altium, KiCad and EasyEDA Pro turn it over top
+to bottom, which is half a turn round from that, so the field decides the rotation that files for them, pick and place
+files and fabrication data state. The geometry is stored as drawn either way. Releases 0.8.0 to 0.8.9 open, draw and re-save
+the project with the field intact, and state those rotations half a turn off, as they always did.
+[Physical project](../tests/fixtures/format-2/turned-over-footprints) · [Sides and rotations](../app/kernel/model/model.js)
+
 The immutable `folded-bends` project carries the optional field `bendAngle` on a bend of `stackup.bends`. A bend's
 `angle` is a fold from -180° to 180°, up when positive, and is stored as every clockwise angle is, in [0, 360): 270° for a
 fold of 90°, 90° for one of -90°. That says the direction of every fold but a half turn, so a half turn down is stored with
@@ -110,6 +119,18 @@ larger rule gap applies, a rule that goes below another replaces it, and the pou
 KiCad zone does. Releases 0.8.0 to 0.8.8 open and re-save the project with the field intact;
 they refill such a pour with its own clearance alone, and their check of the copper reports where a rule asks for more.
 [Physical project](../tests/fixtures/format-2/pour-minimum-clearance) · [Pours](../app/packages/pcb-pours/polygon-pour.js)
+
+The immutable `altium-details` project carries the optional field `sourceDetailVersion: 1` on a sheet and a board. An Altium
+import writes it since it reads details that earlier imports left out or read otherwise, among them: the alternate functions of a
+pin and the switches of its own text places, the fill, colours and text height of a text frame, a colour or pin type that the file leaves
+out because it is 0, texts in the record of another part of a component, mask openings set by a rule, the colours and loss
+tangents of the layer stack, and the colours of nets. A copy of the original Altium file compares the design with the same
+reading, so a design without the field copies as 0.8.10 read it ([stored imports](../tests/fixtures/altium/reads-0.8.10)). When a
+release has the field, a reading that changes later needs a new field and a stored import of that release. Releases 0.8.0 to 0.8.10 open, check and re-save the project with the field and the details
+intact, but refuse an Altium copy where the details differ from their own reading. The other fields of this kind (`sourceSheetVersion`, `sourceRecordVersion` and
+their like) must not get a new value: a release that does not know the value opens the file, and then refuses the design in
+every function that checks the whole model.
+[Physical project](../tests/fixtures/format-2/altium-details) · [Altium copies](../app/packages/translator-worker/source-copy.js)
 
 A layer stack edit in an older release loses flex data. Releases 0.8.0 to 0.8.8 keep the whole stack through every other
 edit of the board. Saving their Layer Stack Manager writes a stack of what they know, which leaves out free-standing
@@ -215,7 +236,7 @@ Stored values from a newer build retain their original data when this build cann
 | Key map | `atrium-keys` 1 | Unversioned files read as 1. `bindings` holds each changed command's whole key list in the chosen set, as Waffle 0.8.7 and earlier read it. `changes` holds the keys added and removed, which apply in every set, and counts while its copy of the list still equals `bindings`. Opening a file never writes it. A newer version's file is refused on import and left unchanged in the store. |
 | Theme | `atrium-theme` 1 | files without the key read as 1; newer refused |
 | Workspace layouts | `v: 1` in each layout | unversioned layouts normalised to 1 |
-| Library folder index | 4 | Version 1 remains readable offline. Versions 1 to 3 are rescanned into version 4, which keeps each definition’s lifecycle state. Rescanning a folder rebuilds its search metadata and commits the new index atomically. A newer index stays intact. |
+| Library folder index | 7 | Version 1 remains readable offline. Versions 1 to 6 are rescanned into version 7, which keeps each definition’s lifecycle state and the names and unused symbols of EAGLE libraries. Rescanning a folder rebuilds its search metadata and commits the new index atomically. A newer index stays intact. |
 | Clipboard history | `atrium-clip-history` 1 | the storage key carries the version, so versions never overwrite each other |
 | Extension manifest | `apiVersion` 1 | an unsupported apiVersion is refused by name; an installed extension this build can't load stays in the index (`atrium.extensions.v1`) unchanged |
 | MCP proposals | `atrium-ai` | Accepted for a native project only with its saved folder base. |

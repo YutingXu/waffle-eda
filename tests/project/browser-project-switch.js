@@ -267,6 +267,15 @@ async function views(browser) {
     const manager = page.locator(".cm-tool:has(.cm-search)"), cell = manager.locator("td.editable").first();
     await manager.waitFor();
     const column = await cell.getAttribute("data-c"), row = await cell.evaluate(td => td.parentElement.dataset.key);
+    // A key that comes right after the second click opens the field, and the double-click does not start it again.
+    assert.equal(await cell.evaluate(async td => {
+      const grid = td.closest(".ui-sheet-wrap");
+      td.dispatchEvent(new MouseEvent("click", {bubbles: true, detail: 2}));
+      grid.dispatchEvent(new KeyboardEvent("keydown", {key: "7", bubbles: true}));
+      await new Promise(r => setTimeout(r, 50));
+      return grid.querySelector("[data-grid-editing]")?.value;
+    }), "7", "the typed value stays in its field");
+    await page.keyboard.press("Escape");
     await cell.dblclick();
     await page.keyboard.type("0.33");
     assert.equal(await manager.locator("[data-grid-editing]").inputValue(), "0.33", "a cell is being edited");
@@ -359,6 +368,7 @@ async function delayedDialogs(page) {
           const id = board.items.find(i => i.kind === "part").id;
           h.select([id], id);
           h.act("copy");
+          while (!h.clipboard()) await new Promise(requestAnimationFrame);   // (the first copy loads its code)
         }
         let resume;
         globalThis.WaffleLazy = {...lazy, need:(name, opts) => name === "WaffleUIKit"
@@ -416,6 +426,9 @@ async function workbench(page) {
     if (owner === other) throw Error("Expected distinct project sessions");
     await WafflePrefs.set("butter.datasheets", true);
     await lazy.need(["WaffleCatalogue", "WaffleBoardShapeUI", "WaffleDatasheetReader", "WaffleEditorWorkflows"]);
+    // Discard import data is offered while the project retains some.
+    const reports = await lazy.need("WaffleImportReports");
+    globalThis.WaffleImportReports = {...reports, retained: () => [{}]};
     const archive = {save: () => calls.push("save"), discard: () => calls.push("discard")};
     for (const switchProject of [true, false]) {
       await h.activateProject(owner);
@@ -439,6 +452,8 @@ async function workbench(page) {
       if (catalogue) { calls.push("catalogue"); catalogue.close(); }
       if (switchProject && calls.length) throw Error("Replayed on the copy: " + calls);
     }
+
+    globalThis.WaffleImportReports = reports;
 
     // A different selected part can reuse the very same Datasheet row.
     const reader = WaffleDatasheetReader;

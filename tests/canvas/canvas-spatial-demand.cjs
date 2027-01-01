@@ -133,7 +133,8 @@ assert.equal(view.internals().cache.index, index);
 const work = new Map();
 let workId = 0;
 const previousIdle = globalThis.WaffleIdle;
-globalThis.WaffleIdle = {idle(fn) {work.set(++workId,fn);return workId;},cancel(id) {work.delete(id);}};
+const setIdle = v => { globalThis.WaffleIdle = v; globalThis.WaffleKernelHost?.provide?.("idle", v); };
+setIdle({idle(fn) {work.set(++workId,fn);return workId;},cancel(id) {work.delete(id);}});
 try {
   const artwork = [];
   const context = new Proxy({}, {get:(target,key)=>target[key] ?? ((...args)=>artwork.push([key,...args]))});
@@ -198,7 +199,7 @@ try {
   assert.deepEqual(viewport.query(b,defs,area),[]);
   viewport.onRepaint(null);
   assert.equal(work.size,0,"a closed pane cancels its unfinished grid");
-} finally { globalThis.WaffleIdle = previousIdle; }
+} finally { setIdle(previousIdle); }
 
 // A tuning commit reshapes its track and stores a meander record (the first one creates the
 // length-tuning store). The scene keeps its cache and takes the track as an item change.
@@ -235,6 +236,7 @@ try {
   const work = new Map(), previous = globalThis.WaffleIdle;
   let n = 0;
   globalThis.WaffleIdle = {idle(fn) {work.set(++n,fn);return n;},cancel(id) {work.delete(id);}};
+  globalThis.WaffleKernelHost?.provide?.("idle", globalThis.WaffleIdle);
   try {
     const ctx = new Proxy({}, {get:(target,key)=>target[key] ?? (()=>{})});
     const view = WaffleCanvas.create({isConnected:true,getContext:()=>ctx,getBoundingClientRect:()=>({width:800,height:600})});
@@ -246,7 +248,7 @@ try {
     run({didTimeout:true,timeRemaining:()=>0});
     assert.ok(c.index || c.preparation.next > 32,"a timed-out idle callback prepares more than one batch of 32 objects");
     view.onRepaint(null);
-  } finally { globalThis.WaffleIdle = previous; }
+  } finally { globalThis.WaffleIdle = previous; globalThis.WaffleKernelHost?.provide?.("idle", previous); }
 }
 
 // Compare unjournaled edits and Undo with a new exact canvas while idle preparation is held.
@@ -256,6 +258,7 @@ require("../../app/kernel/transactions/undo-store.js");
   let id = 0;
   const mockIdle = {idle(fn) {jobs.set(++id, fn); return id;}, cancel(job) {jobs.delete(job);}};
   globalThis.WaffleIdle = mockIdle;
+  globalThis.WaffleKernelHost?.provide?.("idle", mockIdle);
   const prevSched = U.scheduler(mockIdle);
   function canvasView() {
     const artwork = [];
@@ -331,6 +334,7 @@ require("../../app/kernel/transactions/undo-store.js");
     U.reset();
     U.scheduler(prevSched);
     globalThis.WaffleIdle = previous;
+    globalThis.WaffleKernelHost?.provide?.("idle", previous);
   }
 }
 
@@ -469,6 +473,7 @@ require("../../app/shell/canvas-host/canvas-board-batches.js");
     // A change to one overlapping batch must keep tied layers in fresh encounter order.
     const idle = globalThis.WaffleIdle;
     globalThis.WaffleIdle = {idle:()=>1,cancel:()=>{}};
+    globalThis.WaffleKernelHost?.provide?.("idle", globalThis.WaffleIdle);
     try {
       const edited = Waffle.sheet("pcb","Overlapping batched layers");
       const a = stroke("a","Mechanical 15"), b = stroke("b","Mechanical"), c = stroke("c",a.layer);
@@ -504,6 +509,7 @@ require("../../app/shell/canvas-host/canvas-board-batches.js");
       staged.view.onRepaint(null);
     } finally {
       globalThis.WaffleIdle = idle;
+      globalThis.WaffleKernelHost?.provide?.("idle", idle);
     }
   } finally {
     globalThis.Path2D = previousPath;

@@ -139,12 +139,12 @@ const sourceFiles = select("source").map(f => ({name:f.name, bytes:read(f)}));
 const initial = importProject(sourceFiles, "use"), {p, info} = initial;
 const board = p.documents.find(d => d.kind === "pcb"), sheets = p.documents.filter(d => d.kind === "schematic");
 const boardInput = sourceFiles.find(f => /\.pcbdoc$/i.test(f.name));
-const unmodified = WaffleIO.read(boardInput.name, boardInput.bytes);
-const streams = WaffleIO.streams(boardInput.bytes);
+const unmodified = WaffleAltiumIO.read(boardInput.name, boardInput.bytes);
+const streams = WaffleAltiumIO.streams(boardInput.bytes);
 assert.equal(p.documents.filter(d => d.kind === "pcb").length, 1);
 assert(sheets.length && board.items.length && sheets.every(d => d.items.length), "empty or substituted source document");
 const manifest = sourceFiles.find(f => /\.PrjPcb$/i.test(f.name));
-const listed = WaffleIO.read(manifest.name, manifest.bytes).manifest.paths.map(n => path.win32.basename(n).toLowerCase());
+const listed = WaffleAltiumIO.read(manifest.name, manifest.bytes).manifest.paths.map(n => path.win32.basename(n).toLowerCase());
 const sourceNames = new Set(sourceFiles.map(f => f.name.toLowerCase()));
 assert(listed.filter(n => /\.(schdoc|pcbdoc)$/i.test(n)).every(n => sourceNames.has(n)), "missing source document named by Altium");
 const missingLibraries = new Set(listed.filter(n => /\.(pcblib|schlib)$/i.test(n) && !sourceNames.has(n))).size;
@@ -152,7 +152,8 @@ const before = inventory(p, initial.report);
 const command = (op, args, body) => JSON.parse(WaffleHeadless(JSON.stringify({op, args}), body));
 command("load", {digest:fixture.revision}, JSON.stringify(p));
 const erc = command("erc", {limit:0});
-const results = command("drc", {document_id:board.id, limit:0});
+// Every check, not only those the source's own batch run selects: a check left out must not read as clean.
+const results = command("drc", {document_id:board.id, limit:0, all_checks:true});
 const drc = {};
 // Individual result rows are paged. The per-rule totals include every finding.
 for (const rule of results.rules) drc[rule.type] = (drc[rule.type] || 0) + rule.count;

@@ -102,9 +102,10 @@ globalThis.WaffleImportExport = (() => {
     "import_feature.outputJob": "Output job",
     "import_feature.bomView": "BOM view",
     "import_feature.reusableLayoutBlock": "Reusable layout block",
+    "import_feature.netColour": "Net colour",
     "import_feature.reviewThread": "Review thread",
     "import_feature.reviewReply": "Review reply",
-    "import_feature.ruleCompanion": "Rule companion",
+    "import_feature.rulesFile": "Rules file",
     "import_feature.layer": "Layer",
     "import_feature.footprintArtwork": "Footprint artwork",
     "import_feature.symbolArtwork": "Symbol artwork",
@@ -155,8 +156,8 @@ globalThis.WaffleImportExport = (() => {
     "stepbody":"import_feature.stepBody", "stepsidecar":"import_feature.stepSidecar", "3dbody":"import_feature.3dBody",
     "filledcopperregion":"import_feature.filledCopperRegion", "schematicpackageassociation":"import_feature.schematicPackageAssociation", "padnetassignment":"import_feature.padNetAssignment",
     "offsheetconnectordirection":"import_feature.offSheetConnectorDirection", "assemblyvariant":"import_feature.assemblyVariant", "outputjob":"import_feature.outputJob",
-    "bomview":"import_feature.bomView", "reusablelayoutblock":"import_feature.reusableLayoutBlock", "reviewthread":"import_feature.reviewThread",
-    "reviewreply":"import_feature.reviewReply", "rulecompanion":"import_feature.ruleCompanion", "layer":"import_feature.layer",
+    "bomview":"import_feature.bomView", "reusablelayoutblock":"import_feature.reusableLayoutBlock", "netcolour":"import_feature.netColour", "reviewthread":"import_feature.reviewThread",
+    "reviewreply":"import_feature.reviewReply", "rulesfile":"import_feature.rulesFile", "rulecompanion":"import_feature.rulesFile", "layer":"import_feature.layer",
     "footprint":"import_feature.footprint", "component":"import_feature.part", "copperpolygon":"import_feature.polygon",
     "footprintartwork":"import_feature.footprintArtwork", "symbolartwork":"import_feature.symbolArtwork", "textdelimiter":"import_feature.textDelimiter",
     "symbolmirror":"import_feature.symbolMirror", "padshape":"import_feature.padShape", "padoutline":"import_feature.padOutline",
@@ -229,7 +230,7 @@ globalThis.WaffleImportExport = (() => {
     }
     return null;
   }
-  async function resolveBinaryOriginal(session, doc, groups, signal) {
+  async function resolveBinaryOriginal(session, doc, groups, signal, pickFile) {
     let cache = sessionOriginals.get(session);
     if (!cache) sessionOriginals.set(session, cache = new Map());
     if (cache.has(doc.id)) return cache.get(doc.id);
@@ -260,7 +261,7 @@ globalThis.WaffleImportExport = (() => {
       }
     }
     signal?.throwIfAborted();
-    const picked = await G.WaffleIO?.pickFile?.([doc.kind === "pcb" ? ".PcbDoc" : ".SchDoc"]);
+    const picked = await pickFile?.([doc.kind === "pcb" ? ".PcbDoc" : ".SchDoc"]);
     if (!picked) return null;
     const raw = await readOriginalBytes(picked);
     if (!raw) throw Error("Could not read the selected binary original file.");
@@ -367,7 +368,7 @@ globalThis.WaffleImportExport = (() => {
     return !!await service?.forgetImportExport?.(targetRequest(session));
   }
   const bytes = f => f.bytes || new TextEncoder().encode(f.text);
-  async function run({session,project,getProject,choice,signal,isCurrent,anchor,onStatus}) {
+  async function run({session,project,getProject,choice,signal,isCurrent,anchor,onStatus,pickFile}) {
     const imported = source(session);
     if (!imported) return {status:"unavailable",reason:t("import_export.sourceMissing")};
     if (!descriptor(imported.id)) return {status:"unavailable",reason:t("import_export.noWriter")};
@@ -388,20 +389,28 @@ globalThis.WaffleImportExport = (() => {
       if (!current()) return stale();
       activeProject = getProject?.() || project;
     }
-    const revision = session.revision?.(), reviewed = () => current() && revision === session.revision?.();
+    let revision = session.revision?.();
+    const reviewed = () => current() && revision === session.revision?.();
     let groups = G.WaffleImportReports?.provenance?.() ?? session.entry.provenance;
     const binaryDoc = binaryAltiumDocument(session, activeProject, groups);
     const singleBoard = !binaryDoc ? singleKicadBoard(session, activeProject) : null;
     let plan;
     if (binaryDoc) {
-      const original = await resolveBinaryOriginal(session, binaryDoc, groups, signal);
+      const original = await resolveBinaryOriginal(session, binaryDoc, groups, signal, pickFile);
       if (!original) return {status:"cancelled"};
       if (!reviewed()) return stale();
       plan = await prepare({project:activeProject,format:"altium-source-copy",scope:"document",documentId:binaryDoc.id,original,provenance:groups,signal});
       if (plan.details?.binding) {
         if (!reviewed()) return stale();
-        await G.WaffleImportReports?.bindSource?.(activeProject, binaryDoc, plan.details.binding);
-        groups = G.WaffleImportReports?.provenance?.() ?? session.entry.provenance;
+        const reports = G.WaffleImportReports;
+        if (reports?.bindSource) {
+          let boundRevision;
+          try { boundRevision = await reports.bindSource(activeProject, binaryDoc, plan.details.binding); }
+          catch (error) { if (!reviewed()) return stale(); throw error; }
+          if (boundRevision !== undefined && session.revision) revision = boundRevision;
+        }
+        if (!reviewed()) return stale();
+        groups = reports?.provenance?.() ?? session.entry.provenance;
         activeProject = getProject?.() || activeProject;
         plan = await prepare({project:activeProject,format:"altium-source-copy",scope:"document",documentId:binaryDoc.id,original,provenance:groups,signal});
       }

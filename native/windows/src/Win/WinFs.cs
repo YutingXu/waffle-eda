@@ -100,14 +100,6 @@ namespace Waffle.Windows
             }
         }
 
-        static bool IsLinkTag(SafeFileHandle h)
-        {
-            Native.FILE_ATTRIBUTE_TAG_INFO tag;
-            if (!Native.GetFileInformationByHandleEx(h, Native.FileAttributeTagInfo, out tag, (uint)Marshal.SizeOf(typeof(Native.FILE_ATTRIBUTE_TAG_INFO))))
-                return true; // unknown: treat as a link
-            return (tag.Attributes & Native.FILE_ATTRIBUTE_REPARSE_POINT) != 0 && (tag.ReparseTag & Native.IO_REPARSE_TAG_NAME_SURROGATE) != 0;
-        }
-
         public RegularRead ReadRegular(string path, long cap, bool singleLink = false)
         {
             string firstId;
@@ -173,13 +165,13 @@ namespace Waffle.Windows
             return temporary;
         }
 
-        public void AtomicWrite(string path, byte[] bytes, bool privateFile, DateTime? modifiedUtc = null, bool collaborationLock = false)
+        public string StageLock(string path, byte[] bytes) => WriteTemporary(path, bytes, false, collaborationLock: true);
+
+        public void CommitStaged(string temporary, string path)
         {
-            var temporary = WriteTemporary(path, bytes, privateFile, collaborationLock);
             bool moved = false;
             try
             {
-                if (modifiedUtc.HasValue) File.SetLastWriteTimeUtc(temporary, modifiedUtc.Value);
                 // MoveFileEx replaces a link at the destination rather than writing through it, and
                 // MOVEFILE_WRITE_THROUGH returns only once the rename is on the drive.
                 // Antivirus and indexers hold files briefly, so retry a sharing violation a few times.
@@ -194,17 +186,34 @@ namespace Waffle.Windows
             finally { if (!moved) Native.DeleteFileW(temporary); }
         }
 
+        public void AtomicWrite(string path, byte[] bytes, bool privateFile, DateTime? modifiedUtc = null, bool collaborationLock = false)
+        {
+            var temporary = WriteTemporary(path, bytes, privateFile, collaborationLock);
+            try
+            {
+                if (modifiedUtc.HasValue) File.SetLastWriteTimeUtc(temporary, modifiedUtc.Value);
+            }
+            catch { Native.DeleteFileW(temporary); throw; }
+            CommitStaged(temporary, path);
+        }
+
         public bool AtomicCreate(string path, byte[] bytes)
         {
-            var temporary = WriteTemporary(path, bytes, false);
+            var temporary = WriteTemporary(path, bytes, false, collaborationLock: true);
             bool moved = false;
             try
             {
                 // Without MOVEFILE_REPLACE_EXISTING the rename fails if anything (even a link) is at the name.
-                if (Native.MoveFileExW(temporary, path, Native.MOVEFILE_WRITE_THROUGH)) { moved = true; return true; }
-                int error = Marshal.GetLastWin32Error();
-                if (error == Native.ERROR_ALREADY_EXISTS || error == Native.ERROR_FILE_EXISTS) return false;
-                throw Failure(error == 5 ? "Waffle does not have permission to create that file." : "Could not create the file.");
+                // Antivirus and indexers briefly hold newly created files on Windows, so retry sharing/access errors.
+                for (int attempt = 0; ; attempt++)
+                {
+                    if (Native.MoveFileExW(temporary, path, Native.MOVEFILE_WRITE_THROUGH)) { moved = true; return true; }
+                    int error = Marshal.GetLastWin32Error();
+                    if (error == Native.ERROR_ALREADY_EXISTS || error == Native.ERROR_FILE_EXISTS) return false;
+                    if (attempt >= 4 || (error != 5 && error != 32))
+                        throw Failure(error == 5 ? "Waffle does not have permission to create that file." : "Could not create the file.");
+                    Thread.Sleep(60);
+                }
             }
             finally { if (!moved) Native.DeleteFileW(temporary); }
         }

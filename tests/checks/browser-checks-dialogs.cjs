@@ -2,6 +2,7 @@
 // The checks dialogs through the real app (one builder, one language): what each one's actions do to the design and
 // what Enter, Escape and the first focus do.
 //   - Suggested fixes: the rows preview, Enter or a click applies the chosen fix as one edit, Escape applies nothing.
+//   - A violation explained: Fix… stands beside Close when the violation has a fix, and opens it.
 //   - Waive violation and DRC waivers: Waive stores the note, Cancel nothing; Apply to takes every problem of the rule at
 //     one part; a row's Remove removes that waiver and keeps the dialog open; Enter on a row removes nothing.
 //   - Testpoint manager: Enter in the filter assigns nothing; Auto-assign assigns; Close closes.
@@ -80,7 +81,7 @@ async function confirmBulk(page, owner, label, title, read, {change, restore, re
   const before = await read(), initial = await steps();
   await action.click();
   const cancel = ask.getByRole("button", {name: "Cancel"});
-  assert.ok(await focused(page, cancel), "Cancel has the opening focus");
+  assert.ok(await focused(page, ask.getByRole("button", {name: label, exact: true})), "the primary has the opening focus: Undo brings the edit back");
   await cancel.click();
   await ask.waitFor({state: "detached"});
   assert.deepEqual(await read(), before, label + " leaves the board unchanged on Cancel");
@@ -146,6 +147,26 @@ async function fixes(browser) {
     await page.keyboard.press("Escape");
     const narrow = () => page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "track" && i.width < .1).length);
     await walks(page, async () => { await offer(); await pop.locator(".ui-row").first().waitFor(); }, narrow, 1, "Suggested fixes");
+    // The explanation offers what can be done from it, and only that.
+    const explain = async type => {
+      await page.evaluate(type => {
+        const h = WaffleNavHost, id = h.currentId(), v = type ? {...window.__v, type} : window.__v, view = window.__view ||= WaffleDRCView;
+        globalThis.WaffleDRCView = {...view, violations: () => [v]};
+        return WaffleLazy.need("WaffleContextMenu").then(() => h.act("drc-explain"));
+      }, type);
+      const dialog = page.locator("dialog.shell-dialog[open]");
+      await dialog.waitFor();
+      return {dialog, buttons: await dialog.locator(".ui-dialog-actions button").allTextContents()};
+    };
+    const plain = await explain("holeToHole");
+    assert.deepEqual(plain.buttons, ["Design rules…", "Close"], "no Fix… for a violation without one");
+    await page.keyboard.press("Escape");
+    const {dialog: fixable, buttons} = await explain();
+    assert.deepEqual(buttons, ["Design rules…", "Close", "Fix…"]);
+    await fixable.getByRole("button", {name: "Fix…", exact: true}).click();
+    await pop.waitFor();
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => { globalThis.WaffleDRCView = window.__view; });
     assert.deepEqual(page.errors, []);
     console.log("PASS suggested fixes: one title, the measurement, rows with verdicts, Escape and Enter");
   } finally { await page.close(); }
@@ -303,7 +324,7 @@ async function inspector(browser) {
       const launch = () => {
         open();
         globalThis.WaffleMessages = null;
-        click("Show in Messages");
+        click("Show in messages");
         globalThis.WaffleMessages = {...messages, revealProblem:v => { if (v === finding) reveals++; return true; }};
         click("Waive…");
       };
@@ -644,8 +665,32 @@ async function constraintManager(browser) {
     await tool.waitFor({state: "detached"});
     const rules = () => page.evaluate(() => WaffleRules.effective(WaffleNavHost.doc(), WaffleNavHost.project()).list.length);
     await walks(page, async () => { await open(); await tool.waitFor(); }, rules, 0, "Constraint manager");
+    // With many nets only the grid scrolls, under a wheel too, and rows fill it wherever it stands; an empty sheet says so.
+    await page.evaluate(() => { const h = WaffleNavHost; h.edit(() => { for (let i = 0; i < 100; i++) h.doc().items.push({id: "qa-net" + i, kind: "track", layer: "Top", net: "QA" + i, width: .2, points: [[2, 2 + i / 10], [3, 2 + i / 10]]}); }, "Add nets"); });
+    await open(); await tool.waitFor();
+    const grid = tool.locator(".ui-sheet-wrap").first(), box = await tool.locator(".ui-tool-content").boundingBox();
+    await page.mouse.move(box.x + 200, box.y + box.height - 40); await page.mouse.wheel(0, 1500);
+    await page.waitForFunction(() => document.querySelector(".cm-tool .ui-sheet-wrap").scrollTop > 1000);
+    const under = await grid.evaluate(n => { const r = n.getBoundingClientRect(); return [90, r.height / 2 + 20, r.height - 12].map(y => !!document.elementFromPoint(r.x + 60, r.y + y)?.closest("tr[data-r]")); });
+    assert.deepEqual(under, [true, true, true], "rows fill the grid after a scroll");
+    assert.equal(await tool.locator(".ui-tool-content").evaluate(n => n.scrollHeight - n.clientHeight), 0, "the tool itself does not scroll");
+    for (const tab of await tool.locator(".cm-tab").all()) { await tab.click();
+      const [rows, empty] = await tool.evaluate(n => ["tr[data-r], .cm-mtx", ".ui-empty"].map(s => [...n.querySelectorAll(s)].filter(e => e.checkVisibility()).length));
+      assert.equal(empty, rows ? 0 : 1, "an empty state exactly where there are no rows: " + await tab.textContent());
+      assert.ok(await tool.getByRole("tabpanel", {name: await tab.textContent(), exact: true}).isVisible(), "the sheet shown is the tab's panel"); }
+    // The keyboard stays in an empty state while the design changes, and goes to the grid when its rows come.
+    const edit = net => page.evaluate(net => { const h = WaffleNavHost; h.edit(() => { h.doc().items.push({id: "qa-more" + net, kind: "track", layer: "Top", net, width: .2, points: [[4, 2], [5, 2]]}); }, "Add a net"); }, net);
+    const keyboard = () => page.evaluate(() => { const n = document.activeElement; return n.matches(".ui-sheet-wrap") ? "grid" : n.textContent.trim().slice(0, 20); });
+    await tool.getByRole("tab", {name: "xSignals", exact: true}).click();
+    const make = tool.getByRole("button", {name: "xSignals…", exact: true}); await make.focus(); await edit("QAX");
+    await page.waitForTimeout(300);
+    assert.equal(await keyboard(), "xSignals…", "an edit leaves the keyboard on the empty tab's command");
+    await tool.getByRole("tab", {name: "Nets", exact: true}).click();
+    await tool.locator(".cm-search").fill("no such net");
+    const all = tool.getByRole("button", {name: "Show all rows", exact: true}); await all.press("Enter"); await all.waitFor({state: "detached"});
+    assert.equal(await keyboard(), "grid", "Show all rows gives the keyboard to the rows");
     assert.deepEqual(page.errors, []);
-    console.log("PASS constraint manager: dock tab and badge, sentence-case sheets, units in cells, Escape, key walks");
+    console.log("PASS constraint manager: dock tab and badge, sentence-case sheets, units in cells, Escape, key walks, 100 nets, empty sheets");
   } finally { await page.close(); }
 }
 

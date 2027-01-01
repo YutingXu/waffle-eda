@@ -10,7 +10,7 @@
 globalThis.WaffleInputDiagnostics = (() => {
   const LIMIT = 20;
   let open = null;
-  const el = (tag, text, cls) => { const n = document.createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; };
+  const el = (tag, text) => Object.assign(document.createElement(tag), {textContent: text});
   const pad = (s, n) => String(s).padEnd(n) + " ";
   const known = (value, values) => values.includes(value) ? value : "other";
   const counted = n => Number.isSafeInteger(n) && n > 1 ? " ×" + Math.min(n, 1000) : "";
@@ -60,32 +60,23 @@ globalThis.WaffleInputDiagnostics = (() => {
     if (open?.open) { open.querySelector("[role=log]")?.focus(); return open; }
     const focusMoved = WaffleNavHost.watchFocus(), K = await WaffleLazy.need("WaffleUIKit");
     if (open?.open) return open;
-    // The builder's plain frame, adopted by hand because WaffleShell.dialog opens only modals and this one stays
-    // open beside the canvas.
-    const d = el("dialog", null, "input-diagnostics-dialog"), title = el("h2", "Input diagnostics");
-    const detail = el("p", "Touch, click, drag and scroll on a sheet or board to see the latest 20 events and how they were handled.");
     const log = K.codeBlock("");
     log.classList.add("input-diagnostics-log");
     log.setAttribute("role", "log"); log.setAttribute("aria-label", "Input events"); log.tabIndex = 0;
     const page = pageRecorder(), bridge = globalThis.WaffleHost?.inputDiagnostics;
     let host = null, timer = 0, fetching = false, frozen = false, stopped = false;
-    const pause = K.button("Pause", {run: () => {
+    const pause = {label: "Pause", role: "utility", run: () => {
       frozen = !frozen;
-      pause.textContent = frozen ? "Resume" : "Pause";
+      pause.button.textContent = frozen ? "Resume" : "Pause";
       clearTimeout(timer);
       if (!frozen) poll();
-    }});
-    const share = K.button("Preview shareable report…", {run: () => {
-      closePanel();
+      return false;
+    }};
+    const share = {label: "Preview shareable report…", role: "utility", run: () => {
+      stop();
+      d.close();
       globalThis.WaffleNavHost?.act?.("crash-diagnostics");
-    }});
-    const close = K.button("Close", {variant: "primary", run: closePanel});
-    const foot = el("div", null, "work-actions"), start = el("div", null, "ui-split-foot-start"), end = el("div", null, "ui-split-foot-end");
-    start.append(pause, share); end.append(close); foot.append(start, end);
-    d.append(title, detail, log, foot);
-    globalThis.WaffleShell?.adoptDialog?.(d, {title, body: [detail, log], actions: foot, modeless: true, scope: "app", initialFocus: close});
-    // Bottom right, clear of the canvas centre; the editor stays usable underneath.
-    d.style.cssText = "position:fixed;inset:auto 16px 16px auto;margin:0;z-index:50";
+    }};
     /** @param {"start" | "read"} [operation] */
     const poll = async (operation = "read") => {
       if (stopped || frozen || fetching || !d.open) return;
@@ -103,14 +94,12 @@ globalThis.WaffleInputDiagnostics = (() => {
       if (globalThis.__waffleInputTrace === page.trace) delete globalThis.__waffleInputTrace;
       try { await bridge?.("stop"); } catch { /* older or closed host */ }
     }
-    function closePanel() {
-      stop();
-      d.close();
-    }
     globalThis.__waffleInputTrace = page.trace;
-    d.addEventListener("beforetoggle", event => { if (event.newState === "closed") stop(); });
-    d.onclose = () => { stop(); d.remove(); if (open === d) open = null; };
-    document.body.append(d); if (focusMoved()) d.setAttribute("open", ""); else d.show(); open = d; poll("start");
+    // Bottom right (style.css), clear of the canvas centre; the editor stays usable underneath.
+    const d = open = WaffleShell.dialog({title: "Input diagnostics", scope: "app", modeless: true, focusMoved, className: "input-diagnostics-dialog",
+      body: [el("p", "Touch, click, drag and scroll on a sheet or board to see the latest 20 events and how they were handled."), log],
+      actions: [pause, share, {label: "Close", role: "dismiss"}], initialFocus: log, onClose: () => { stop(); if (open === d) open = null; }});
+    poll("start");
     return d;
   }
   globalThis.WaffleNavHost?.registerAction?.("input-diagnostics", show);

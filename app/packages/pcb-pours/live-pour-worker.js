@@ -136,7 +136,7 @@
     board = message.board; defs = new Map(); positions = null; order++; pending = specPending = previousCopper = incoming = null; mirrorSignatures = boardText = null;
     // A board sent whole again keeps its pours' sessions for the refill that follows (refill).
     carried = area?.sessions;
-    area = {sessions:new Map(), dirtyBoxes:[], changedItems:new Set()};
+    area = {sessions:new Map(), dirtyBoxes:[], changedItems:new Set(), next:area?.next || []}; // (next: a board sent whole within a chain of jobs goes on with it.)
     changesFrom = null;
     // A new mirror: no earlier position can be read from it.
     history.length = 0; floor = wasPos = ++position; versions = keyVersions = null;
@@ -550,6 +550,7 @@
     if (!value) return;
     // Nothing was solved: as after a cancelled refill, the next one signs and solves in full.
     if (value.engine) {forget(); G.postMessage({type:"result", id, result:value, signed:G.WaffleLayers.signed.pairs()}); return;}
+    area.next = value.next || [];
     P._internal.boundSessions(area.sessions, SESSION_BYTES, value.ids);
     if (components.size || solvers) {
       // Components of pours the board no longer has.
@@ -657,7 +658,8 @@
           Object.assign(d, m.fields);
           const meta = docMeta.get(d); if (meta) meta.outer++; outerVer++; versions = keyVersions = null;
           unlist();
-        } else if (m.type === "drc") {
+        } else if (m.type === "models") G.WafflePartModels.learn(m.rows, G.WaffleSTEPImport);
+        else if (m.type === "drc") {
           const doc = project.documents[board], ids = area.changedItems;
           previousCopper = incoming = null;
           if (m.incremental) changesFrom ??= m.from;

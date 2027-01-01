@@ -21,7 +21,7 @@ const {readFileSync} = require("node:fs"), text = new Map(), own = [], names = n
 // The variable or property a collection is made for, read from the line that makes it.
 function name() {
   const line = new Error().stack.split("\n")[3] || "", at = /([^( ]+):(\d+):(\d+)\)?$/.exec(line);
-  if (!at || !/\/app\//.test(at[1])) return null;
+  if (!at || !/[\\/]app[\\/]/.test(at[1])) return null;
   let lines = text.get(at[1]);
   if (!lines) text.set(at[1], lines = readFileSync(at[1], "utf8").split("\n"));
   const own = /([\w$]+)\s*(?:\|\|)?[=:]\s*(?:[^=,;]*\|\|)?$/.exec(lines[at[2] - 1].slice(0, at[3] - 1))?.[1] || "line " + at[2];

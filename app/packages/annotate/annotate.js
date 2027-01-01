@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleMentionsParse && typeof require === "function") require("../../shared/encoding-crypto/mentions-parse.js");
 // Annotate Schematics (Altium: Tools » Annotation » Annotate Schematics…).
 // plan() is pure: it proposes designators from a project and options without
 // touching the model. prepare() turns an accepted plan into a single mutation,
@@ -101,8 +102,8 @@ globalThis.WaffleAnnotate=(()=>{
       if(!list)followers.set(e.ch.masterPartId,list=[]);
       list.push(e);
     }
-    const syncOne=(m,f,d,tracker,joinedOwner=null)=>{
-      f.proposed=d;
+    const syncOne=(m,f,d,tracker,joinedOwner=null,refIdx=null)=>{
+      if(refIdx)refIdx.set(f,d);else f.proposed=d;
       if(pending(d)){
         f.link=null;f.unitChanged=false;if(f.autoUnit)f.unit=1;
         return;
@@ -112,20 +113,22 @@ globalThis.WaffleAnnotate=(()=>{
       if(joinedOwner){
         const omId=joinedOwner!==true?byId.get(joinedOwner.id)?.ch?.masterId:null;
         const peerId=omId?f.ch.channel.members?.[omId]:null;
-        const peer=peerId?byId.get(peerId):all.find(o=>o!==f&&o.def===f.def&&o.item.channel===f.item.channel&&upper(o.active?o.proposed:o.current)===upper(d));
+        const pool=refIdx?refIdx.get(upper(d)):all;
+        let peer=peerId?byId.get(peerId):null;
+        if(!peer&&pool)for(const o of pool)if(o!==f&&o.def===f.def&&o.item.channel===f.item.channel&&upper(o.active?o.proposed:o.current)===upper(d)&&(!peer||o.ord<peer.ord))peer=o;
         ownerLink=peer?.link||peer?.item?.link||null;
       }
       f.link=ownerLink&&ownerLink!==f.item.link?ownerLink:null;
       if(tracker)tracker.reserve(d,f,!joinedOwner);
     };
-    const syncFollowers=(m,tracker,joinedOwner=null)=>{
+    const syncFollowers=(m,tracker,joinedOwner=null,refIdx=null)=>{
       if(!CH||!m)return;
       for(const f of followers.get(m.id)||[]){
         const d=CH.deriveChannelRef(f.ch.group,f.ch.channel,m.proposed,f.defn,f.current,f.cfg.suffix);
-        if(d!=null)syncOne(m,f,d,tracker,joinedOwner);
+        if(d!=null)syncOne(m,f,d,tracker,joinedOwner,refIdx);
       }
     };
-    const pickChannelRef=(e,prefix,suffix,start,tracker,counters)=>{
+    const pickChannelRef=(e,prefix,suffix,start,tracker,counters,refIdx=null)=>{
       const ch=e.ch.group,key=ch.id+"\u0000"+upper(prefix)+"\u0000"+upper(suffix)+"\u0000"+start;
       const list=followers.get(e.id)||[];
       let n=counters.get(key)||start;
@@ -134,9 +137,10 @@ globalThis.WaffleAnnotate=(()=>{
         if(tracker.used.has(upper(mRef)))continue;
         const derived=list.map(f=>[f,CH.deriveChannelRef(f.ch.group,f.ch.channel,mRef,f.defn,f.current,suffix)]);
         if(derived.some(([,r])=>r&&tracker.used.has(upper(r))))continue;
-        e.proposed=mRef;counters.set(key,n+1);tracker.reserve(mRef,e,true);
+        if(refIdx)refIdx.set(e,mRef);else e.proposed=mRef;
+        counters.set(key,n+1);tracker.reserve(mRef,e,true);
         for(const [f,r] of derived)if(r!=null){
-          f.proposed=r;
+          if(refIdx)refIdx.set(f,r);else f.proposed=r;
           if(e.unit!=null&&(f.unit!==e.unit||f.autoUnit&&e.unitChanged)){f.unit=e.unit;f.unitChanged=true;}
           if(!pending(r))tracker.reserve(r,f,true);
         }
@@ -193,7 +197,7 @@ globalThis.WaffleAnnotate=(()=>{
         entries.push(e);
       }
       entries.sort(cmp);
-      for(const e of entries){all.push(e);if(e.listed)listed.push(e);}
+      for(const e of entries){e.ord=all.length;all.push(e);if(e.listed)listed.push(e);}
     }
     const ch=channelPlanState(all,listed);
     const active=listed.filter(e=>e.active),fixed=all.filter(e=>!e.active);
@@ -219,8 +223,18 @@ globalThis.WaffleAnnotate=(()=>{
       for(const e of all)if(e.ch?.role==="master"&&e.ch.mode!=="sequence"&&pending(e.proposed))ch.syncFollowers(e);
       // Every numbered designator outside the run, and every proposal already
       // numbered inside it, is reserved across all sheets.
-      const tracker=A.packageTracker(),counters=new Map();
-      for(const e of all){const ref=e.active?e.proposed:e.current;if(!pending(ref))tracker.reserve(ref,e);}
+      const tracker=A.packageTracker(),counters=new Map(),byRef=new Map();
+      const addRef=(e,k)=>{if(!k)return;let s=byRef.get(k);if(!s)byRef.set(k,s=new Set());s.add(e);};
+      for(const e of all){const ref=e.active?e.proposed:e.current;if(!pending(ref))tracker.reserve(ref,e);addRef(e,upper(ref));}
+      const refIdx={
+        get:k=>byRef.get(k),
+        set(e,next){
+          const oldK=upper(e.active?e.proposed:e.current);
+          e.proposed=next;
+          const newK=upper(e.active?e.proposed:e.current);
+          if(oldK!==newK){byRef.get(oldK)?.delete(e);addRef(e,newK);}
+        }
+      };
       tracker.finalize();
       for(const e of active){
         if(ch.follows(e)){
@@ -229,9 +243,10 @@ globalThis.WaffleAnnotate=(()=>{
             const d=ch.CH.deriveChannelRef(e.ch.group,e.ch.channel,m.proposed,e.defn,e.current,e.cfg.suffix);
             if(d!=null&&(pending(e.proposed)||e.proposed!==d)){
               const k=upper(d);
-              const holders=tracker.used.has(k)?all.filter(o=>o!==e&&upper(o.active?o.proposed:o.current)===k):[];
+              const holders=[];
+              if(tracker.used.has(k))for(const o of byRef.get(k)||[])if(o!==e)holders.push(o);
               const cand=m.unit!=null?{...e,unit:m.unit}:e;
-              if(k===upper(e.proposed)||!holders.length||joins(holders,cand))ch.syncOne(m,e,d,tracker,holders.length?true:null);
+              if(k===upper(e.proposed)||!holders.length||joins(holders,cand))ch.syncOne(m,e,d,tracker,holders.length?true:null,refIdx);
             }
           }
           continue;
@@ -246,17 +261,17 @@ globalThis.WaffleAnnotate=(()=>{
           if(fit){
             if(fit.unit!==e.unit||e.autoUnit){e.unit=fit.unit;e.unitChanged=true;}
             if(fit.pkg.part?.link&&fit.pkg.part.link!==e.item.link)e.link=fit.pkg.part.link;
-            e.proposed=fit.pkg.ref;tracker.reserve(fit.pkg.ref,e);
-            if(e.ch?.role==="master"&&e.ch.mode!=="sequence")ch.syncFollowers(e,tracker,fit.pkg.part||true);
+            refIdx.set(e,fit.pkg.ref);tracker.reserve(fit.pkg.ref,e);
+            if(e.ch?.role==="master"&&e.ch.mode!=="sequence")ch.syncFollowers(e,tracker,fit.pkg.part||true,refIdx);
             continue;
           }
         }
         const start=e.cfg.startIndex||1;
-        if(ch.CH&&e.ch?.role==="master"&&e.ch.mode!=="sequence"){ch.pickChannelRef(e,prefix,suffix,start,tracker,counters);continue;}
+        if(ch.CH&&e.ch?.role==="master"&&e.ch.mode!=="sequence"){ch.pickChannelRef(e,prefix,suffix,start,tracker,counters,refIdx);continue;}
         const key=upper(prefix)+"\u0000"+upper(suffix)+"\u0000"+start;
         let n=counters.get(key)||start;
         while(tracker.used.has(upper(prefix+n+suffix)))n++;
-        e.proposed=prefix+n+suffix;counters.set(key,n+1);tracker.reserve(e.proposed,e,true);
+        refIdx.set(e,prefix+n+suffix);counters.set(key,n+1);tracker.reserve(e.proposed,e,true);
       }
     }
 
@@ -326,14 +341,30 @@ globalThis.WaffleAnnotate=(()=>{
         if(refs[0]!==bp.ref)renames.set(bp.id,refs[0]);
       }
       // Drop renames that would duplicate a board designator. Dropping one can
-      // expose another (a partial swap), so repeat until stable.
-      for(let changed=true;changed;){
-        changed=false;const seen=new Map();
-        for(const p of parts){const k=upper(renames.get(p.id)??p.ref);if(!seen.has(k))seen.set(k,[]);seen.get(k).push(p);}
-        for(const [k,group] of seen){
-          if(group.length<2)continue;
-          for(const p of group)if(renames.has(p.id)){issues.add(board.name+": renaming "+p.ref+" to "+renames.get(p.id)+" would duplicate designator "+k+".");renames.delete(p.id);changed=true;}
+      // expose another (a partial swap), so propagate colliding buckets in O(N).
+      const buckets=new Map();
+      const bucketOf=k=>{let b=buckets.get(k);if(!b)buckets.set(k,b={fixed:0,renamed:[]});return b;};
+      for(const p of parts){
+        const has=renames.has(p.id),b=bucketOf(upper(has?renames.get(p.id):p.ref));
+        if(has)b.renamed.push(p);else b.fixed++;
+      }
+      let dirty=[];
+      for(const [k,b] of buckets)if(b.renamed.length&&b.fixed+b.renamed.length>=2)dirty.push(k);
+      while(dirty.length){
+        const nextDirty=new Set();
+        for(const k of dirty){
+          const b=buckets.get(k);
+          if(!b||!b.renamed.length||b.fixed+b.renamed.length<2)continue;
+          const evicted=b.renamed;b.renamed=[];
+          for(const p of evicted){
+            issues.add(board.name+": renaming "+p.ref+" to "+renames.get(p.id)+" would duplicate designator "+k+".");
+            renames.delete(p.id);
+            const origK=upper(p.ref),ob=bucketOf(origK);
+            ob.fixed++;
+            if(ob.renamed.length&&ob.fixed+ob.renamed.length>=2)nextDirty.add(origK);
+          }
         }
+        dirty=[...nextDirty];
       }
       for(const p of parts)if(renames.has(p.id))rows.push({board:board.id,boardName:board.name,targetId:p.id,link:p.link,before:p.ref,after:renames.get(p.id)});
     }
@@ -517,12 +548,13 @@ globalThis.WaffleAnnotate=(()=>{
 
     const accept={label:"Annotate",role:"primary",default:false,run:()=>{acceptChanges();return false;}};
     const eco={label:"Review board ECO…",role:"utility",
-      title:"Engineering Change Order (ECO): the list of changes to apply to the board. Compares linked schematic parts with the board and applies the differences.",
+      title:"Engineering change order (ECO): the list of changes to apply to the board. Compares linked schematic parts with the board and applies the differences.",
       run:()=>{const target=ctx.project.documents.find(b=>b.id===state.board)||A.currentBoard(ctx.project,ctx.doc);queueMicrotask(()=>Promise.resolve(WaffleECOView.open({...ctx,doc:target})).catch(e=>ctx.info?.(e.message)));}};
     const actions=[...(globalThis.WaffleECOView&&boards.length?[eco]:[]),{label:"Close",role:"dismiss"},accept];
     const dialog=WaffleShell.dialog({title:"Annotate schematics",size:"large",labelWidth:120,body:[split],actions,initialFocus:order.querySelector("select")});
     const say=text=>dialog.update({status:text});
 
+    const NO_ROWS="No parts in the selected sheets and scope.";
     let result=null,job=null,known=ctx.revision?.(),counts="";
     const stale=()=>ctx.isCurrent?.()===false;
     // Undo or edits elsewhere change the project behind the dialog.
@@ -530,7 +562,16 @@ globalThis.WaffleAnnotate=(()=>{
     function options(action){
       return {order:state.order,matching:state.matching,action,sheets:state.sheets,proposed:state.proposed,locks:state.locks,selected};
     }
-    // The footer status shows the counts; a message about the last step takes its place until the next refresh.
+    // The footer status shows the counts, or why there is nothing to accept and what makes work; a message about the
+    // last step takes its place until the next refresh.
+    function nothingToDo(pendingCount){
+      if(!result.rows.length)return NO_ROWS;
+      // The duplicates of the whole project, and the listed parts among them; those left are on sheets or parts out of the run.
+      const twice=result.duplicates.length,wrong=result.rows.filter(r=>r.duplicate||pending(r.proposed)),free=wrong.some(r=>r.duplicate&&!r.locked);
+      if(!pendingCount&&!free)return wrong.length?"The parts to renumber are locked. Clear a lock to change them.":
+        twice?"The duplicates are on sheets or parts left out. Include them under Sheets to annotate.":"Every part in the list is numbered. There is nothing to change.";
+      return [pendingCount&&pendingCount+" unannotated",twice&&twice+" duplicated"].filter(Boolean).join(" · ")+". Press "+(free?"Reset duplicates, then ":"")+"Update change list.";
+    }
     function refresh(action,text=""){
       message=text;known=ctx.revision?.();
       try{
@@ -553,7 +594,7 @@ globalThis.WaffleAnnotate=(()=>{
         tr.append(...cells);frag.append(tr);
       }
       body.replaceChildren(frag);
-      if(!result.rows.length){const tr=node("tr"),td=node("td");td.colSpan=4;td.append(K.empty({text:"No parts in the selected sheets and scope."}));tr.append(td);body.append(tr);}
+      if(!result.rows.length){const tr=node("tr"),td=node("td");td.colSpan=4;td.append(K.empty({text:NO_ROWS}));tr.append(td);body.append(tr);}
       const pendingCount=result.rows.filter(r=>!r.locked&&pending(r.proposed)).length;
       const lockCount=result.rows.filter(r=>r.locked).length;
       counts=plural(result.rows.length, "part")+" · "+result.changes.length+" to change"+(lockCount?" · "+lockCount+" locked":"")+
@@ -571,9 +612,10 @@ globalThis.WaffleAnnotate=(()=>{
       if(issues.length){const ul=node("ul",null,"ann-issues");for(const m of issues)ul.append(node("li",m));issueBox.append(K.section(issues.length+" note"+(issues.length===1?"":"s"),{collapsible:true,open:false},ul));}
       const work=job?job.schematic.length+job.locks:0;
       if(stale())message="The project changed outside this dialog. Close and reopen Annotate schematics.";
+      if(!work)counts=nothingToDo(pendingCount);
       say(message||counts);
       accept.button.disabled=!job||!work||stale();
-      accept.button.title=job&&work?job.schematic.length+" schematic"+(job.board.length?" and "+job.board.length+" board":"")+(job.schematic.length+job.board.length===1?" designator change":" designator changes")+". ECO = Engineering Change Order: the same renaming is recorded as a list of changes for the board, so the board can follow.":"No changes to accept";
+      accept.button.title=job&&work?job.schematic.length+" schematic"+(job.board.length?" and "+job.board.length+" board":"")+(job.schematic.length+job.board.length===1?" designator change":" designator changes")+". ECO = engineering change order: the same renaming is recorded as a list of changes for the board, so the board can follow.":counts;
     }
     function acceptChanges(){
       if(!job)return;
@@ -696,7 +738,9 @@ globalThis.WaffleAnnotate=(()=>{
       if(owners&&(!changed||[...owners].some(id=>!changed.has(id))))globalMap.set(k,null);
     }
     if(!globalMap.size&&!byDoc.size)return;
-    const rx=/(^|[^\w@])@([\p{L}\p{N}][\p{L}\p{N}._-]{0,39})/gu;
+    const MP=globalThis.WaffleMentionsParse;
+    const rx=MP ? MP.MENTION : /(^|[^\w@])@(?:"([^"\n\r]{1,80})"|([\p{L}\p{N}][\p{L}\p{N}._-]{0,39}))/gu;
+    const fmt=name=>MP ? MP.formatMention(name) : (/^[\p{L}\p{N}](?:[\p{L}\p{N}._-]{0,38}[\p{L}\p{N}])?$/u.test(name) ? "@"+name : '@"'+name+'"');
     const lookupRename=(docId,token)=>{
       const k=token.toLowerCase();
       if(docId){
@@ -708,12 +752,12 @@ globalThis.WaffleAnnotate=(()=>{
     };
     const rewrite=(text,docId)=>{
       if(typeof text!=="string"||!text.includes("@"))return text;
-      return text.replace(rx,(full,pre,raw)=>{
-        const token=raw.replace(/[._-]+$/,""),suffix=raw.slice(token.length);
+      return text.replace(rx,(full,pre,quoted,raw)=>{
+        const token=quoted!=null?quoted.trim():raw.replace(/[._-]+$/,""),suffix=quoted!=null?"":raw.slice(token.length);
         const direct=lookupRename(docId,token);
-        if(direct)return pre+"@"+direct+suffix;
+        if(direct)return pre+fmt(direct)+suffix;
         const dot=token.lastIndexOf(".");
-        if(dot>0){const head=token.slice(0,dot),rest=token.slice(dot),mapped=lookupRename(docId,head);if(mapped)return pre+"@"+mapped+rest+suffix;}
+        if(dot>0){const head=token.slice(0,dot),rest=token.slice(dot),mapped=lookupRename(docId,head);if(mapped)return pre+fmt(mapped+rest)+suffix;}
         return full;
       });
     };

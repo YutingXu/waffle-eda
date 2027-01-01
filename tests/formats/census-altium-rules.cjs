@@ -11,6 +11,8 @@
 // 3. The importer: mechanical layers above 16 keep their layer and their name, a track's and an arc's union word
 //    put them in a union, and a component's Footprint parameter rows are counted in the notes.
 //
+// 4. Libraries: the same for a PcbLib, with a binary one made here.
+//
 // Fixtures: tests/fixtures/altium/pidp11-io-expander (PiDP-11 I/O Expander, BSD-2-Clause) and pairs-xsignals.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const root = path.join(__dirname, "../..");
@@ -32,14 +34,14 @@ const copy = v => (ArrayBuffer.isView(v) ? v.slice() : Array.isArray(v) ? v.map(
 // Run the census on a copy, changed by edit(entries, imported, board6 fields).
 function census(board, edit) {
   const entries = copy(board.entries), imported = copy(board.imported);
-  if (edit) edit(entries, imported, entries.find(e => e.kind === "Board6").fields);
+  if (edit) edit(entries, imported, entries.find(e => e.kind === "Board6")?.fields);
   return C.account(entries, imported, board.files);
 }
 const dropNote = (imported, re) => {
   const keep = n => !re.test(n);
   imported.report.notes = (imported.report.notes || []).filter(keep);
   imported.model.importNotes = (imported.model.importNotes || []).filter(keep);
-  const doc = pcbOf(imported); doc.notes = doc.notes.filter(keep);
+  const doc = pcbOf(imported); if (doc) doc.notes = doc.notes.filter(keep);
 };
 function rejects(board, id, edit, how = "lost") {
   const r = rowOf(census(board, edit), id);
@@ -78,6 +80,7 @@ assert.equal(metric("pidp", "Models/<n>").held, 12);
 // ---------------------------------------------------------------- 2. each comparison rejects a value
 const {pidp, pairs} = boards;
 const key = (fields, re) => Object.keys(fields).find(k => re.test(k)) || assert.fail("no field " + re);
+rejects(boards.pidp, "Board6.3DCONFIGURATION", (e, imported) => { pcbOf(imported).stackup.layers.findLast(l => l.type === "Overlay").color = "#123456"; });
 rejects(pidp, "Models/<n>", (e, i) => { for (const m of pcbOf(i).bodyModels) delete m.zlib; });
 rejects(pidp, "Board6.V9_MASTERSTACK_NAME", (e, i, b) => { b.V9_MASTERSTACK_NAME = "Rigid core"; });
 rejects(pidp, "Board6.V9_SUBSTACK<n>_SERVICE", (e, i, b) => { b.V9_SUBSTACK0_SERVICE = "TRUE"; });
@@ -133,10 +136,117 @@ rejects(pidp, "PrimitiveParameters/PRIMITIVEID.VARIANTGUID", e => { e.find(x => 
 rejects(pidp, "PrimitiveParameters/PRIMITIVEID.APPURTENANCE", e => {
   const h = e.find(x => x.kind === "PrimitiveParameters/PRIMITIVEID" && x.fields.APPURTENANCE); Object.assign(h.fields, {APPURTENANCE:"Footprint", VARIANTGUID:"Footprint", COUNT:"1"}); });
 
+// A board made for the settings that no vendored board has. J1 is flipped, without a footprint name and, on the board, named j1; a pour
+// takes its neck width from a rule; a power net's rule comes from the schematic; a clearance rule for one net is not imported; an
+// internal plane has its pullback, the tracks that outline it and a split plane; one track has its own mask opening, one that of the rules; two
+// components are one of the schematic, on a sheet that is repeated; a dimension has a string. maskRule: the board has a mask rule for all objects.
+const make = (maskRule, more = {}) => {
+  const R = WaffleAltiumRecords, text = rows => R.concatBytes(rows.map(r => R.textBlock("|" + r)));
+  const wide = (i, s) => { const b = Buffer.alloc(10 + 2 * s.length); b.writeUInt32LE(i, 0); b.writeUInt32LE(2 + 2 * s.length, 4); b.write(s, 8, "utf16le"); return b; };
+  const rules = [["Clearance", "Top gap", 3, "DifferentNets", "OnLayer('Top Layer')|GAP=12mil"], ["Clearance", "One net", 2, "SameNetOnly", "All|GAP=5mil|DEFINEDBYLOGICALDOCUMENT=TRUE"], ["Clearance", "Gap", 1, "DifferentNets", "All|GAP=8mil"],
+    ["SupplyNets", "Supply", 1, "AnyNet", "InNet('GND')|VOLTAGE= 0.000|DEFINEDBYLOGICALDOCUMENT=TRUE"],
+    ...(maskRule ? [["SolderMaskExpansion", "Mask", 1, "AnyNet", "All|EXPANSION=3mil"]] : [])];
+  const plane = "PLANE1PULLBACK=30mil|PLANE1PULLBACK.LAYER=PLANE1|PLANE2PULLBACK=20mil|V9_STACK_LAYER5_NAME=Ground|V9_STACK_LAYER5_LAYERID=16842753|V9_STACK_LAYER5_PULLBACKDISTANCE=30mil|LAYER_V8_5NAME=Ground|LAYER_V8_5LAYERID=16842753|LAYER_V8_5PULLBACKDISTANCE=30mil";
+  const edge = [[0, 0], [1000, 0], [1000, 1000], [0, 1000]], corners = pts => pts.map(([x, y], i) => "KIND" + i + "=0|VX" + i + "=" + x + "mil|VY" + i + "=" + y + "mil").join("|");
+  const mil = ([x, y]) => [x * .0254, -y * .0254], PLANE = 39, TOP = 1;
+  // A round pad with a round hole that has the block of a slot and a corner radius, which it does not use.
+  const pad = R.padRecord({x:3, y:-20, drill:.5, number:"1"}, {top:{w:1, h:1, shape:"roundrect", roundrectRadiusRatio:.25}}, 74, {net:0});
+  pad.fill(0, pad.length - 596 + 532, pad.length - 596 + 564);
+  const streams = {
+    Board6:text([corners(edge) + "|LAYER1NAME=Top Layer|LAYER1PREV=0|LAYER1NEXT=39|LAYER39NAME=Ground|LAYER39PREV=1|LAYER39NEXT=32|LAYER32NAME=Bottom Layer|LAYER32PREV=39|LAYER32NEXT=0|" + plane]),
+    Nets6:text(["NAME=GND|COLOR=255|OVERRIDECOLORFORDRAW=TRUE"]),
+    Components6:text(["LAYER=TOP|X=500mil|Y=500mil|ROTATION=0|PATTERN=|SOURCEDESIGNATOR=J1|FLIPPED=TRUE|FLIPPINGCHANGED=TRUE|COMPONENTKIND=0|COMPONENTKINDVERSION2=0|COMPONENTKINDVERSION3=1",
+      ...["R1A", "R1_CH2"].map((_, n) => "LAYER=TOP|X=" + (600 + 100 * n) + "mil|Y=800mil|ROTATION=0|PATTERN=R0402|SOURCEDESIGNATOR=R1|SOURCEUNIQUEID=\\CH" + n + "\\PARTONE")]),
+    Polygons6:text(["LAYER=TOP|NET=0|POLYGONTYPE=Polygon|KEEPOUT=FALSE|UNIONINDEX=0|REMOVENECKS=TRUE|NECKWIDTHTHRESHOLD=5mil|NECKWIDTHFROMRULE=TRUE|" + corners([[100, 100], [300, 100], [300, 300], [100, 300]]),
+      "LAYER=PLANE1|NET=0|POLYGONTYPE=Split Plane|" + corners([[500, 500], [900, 500], [900, 900], [500, 900]])]),
+    Rules6:R.concatBytes(rules.map(([kind, name, priority, nets, scope]) => R.concatBytes([new Uint8Array([{Clearance:0, SolderMaskExpansion:10}[kind] ?? 60, 0]),
+      R.textBlock("RULEKIND=" + kind + "|NAME=" + name + "|ENABLED=TRUE|PRIORITY=" + priority + "|NETSCOPE=" + nets + "|LAYERKIND=SameLayer|SCOPE2EXPRESSION=All|SCOPE1EXPRESSION=" + scope)]))),
+    Tracks6:R.concatBytes([R.trackRecord(mil([100, 500]), mil([300, 500]), TOP, .25, {net:0}), ...edge.map((a, i) => R.trackRecord(mil(a), mil(edge[(i + 1) % 4]), PLANE, 1.524, {poly:0xfffe})), R.trackRecord(mil([100, 600]), mil([300, 600]), TOP, .25, {net:0})]),
+    Texts6:R.concatBytes(["j1", "R1A", "R1_CH2"].map((text, n) => R.textRecord({text, x:12, y:-12 - 2 * n, size:1, width:.1}, 33, n, "designator", {owner:n}))),
+    Pads6:pad,
+    Regions6:R.contourRecord(11, TOP, [[[700, 100], [800, 100], [800, 200]].map(mil)], null, "V7_LAYER=TOP|NAME= |KIND=0|SUBPOLYINDEX=-1|UNIONINDEX=0|ARCRESOLUTION=0.5mil|ISSHAPEBASED=FALSE|CAVITYHEIGHT=0mil", false, {net:0}),
+    WideStrings6:Buffer.concat(["j1", "R1A", "R1_CH2", "5.38 (cm)"].map((s, n) => wide(n, s))),
+    Dimensions6:text(["OBJECTID=13|DIMENSIONKIND=6"]),
+    ExtendedPrimitiveInformation:text(["PRIMITIVEINDEX=0|PRIMITIVEOBJECTID=Track|TYPE=Mask|SOLDERMASKEXPANSIONMODE=Manual|SOLDERMASKEXPANSION_MANUAL=4mil|PASTEMASKEXPANSIONMODE=None",
+      "PRIMITIVEINDEX=5|PRIMITIVEOBJECTID=Track|TYPE=Mask|SOLDERMASKEXPANSIONMODE=Rule|PASTEMASKEXPANSIONMODE=Rule",
+      "PRIMITIVEINDEX=0|PRIMITIVEOBJECTID=Region|TYPE=Mask|SOLDERMASKEXPANSIONMODE=Manual|SOLDERMASKEXPANSION_MANUAL=5mil|PASTEMASKEXPANSIONMODE=None"]),
+    ...more,
+  };
+  const cfb = CFB.utils.cfb_new();
+  for (const [name, data] of Object.entries(streams)) CFB.utils.cfb_add(cfb, "/" + name + "/Data", data);
+  // (The writer of the compound file signs it with a stream of its own.)
+  const files = [{name:"Made.PcbDoc", bytes:new Uint8Array(CFB.write(cfb, {type:"array"}))}];
+  return {files, entries:C.census(files).filter(e => !/Sh33tJ5$/.test(e.kind)), imported:WaffleTranslators.import(files, {name:"made", source_rules:"use"})};
+};
+const made = make(true);
+{
+  const rows = census(made), bad = rows.filter(r => !r.pass), m = id => rowOf(rows, id).metric;
+  assert.deepEqual(bad.map(r => r.id + " " + (r.detail || [])[0]), [], "every row of the made board is accounted for");
+  assert.equal(m("Rules6/RULEKIND=Clearance").held, 2, "the clearance rule for one net is not imported");
+  assert.equal(m("Rules6/RULEKIND=Clearance.PRIORITY").held, 2);
+  for (const id of ["Components6.FLIPPED", "Polygons6.NECKWIDTHFROMRULE", "Rules6/RULEKIND=SupplyNets.DEFINEDBYLOGICALDOCUMENT", "WideStrings6"])
+    assert.equal(m(id).reported, 1, id + " is reported");
+  assert.deepEqual([m("Components6.SOURCEDESIGNATOR").held, m("Components6.SOURCEDESIGNATOR").reported], [2, 1], "R1A and R1_CH2 are R1 of a repeated sheet");
+  const of = (e, kind) => e.find(x => x.kind === kind).fields, item = (i, test) => pcbOf(i).items.find(test), ground = i => pcbOf(i).stackup.layers.find(l => l.type === "Plane");
+  const list = i => i.model.rules.list, voidOf = i => item(i, x => x.planeVoid), [opened, ruled] = [.1016, .0762].map(v => i => item(i, x => x.kind === "track" && Math.abs(x.maskExpansion - v) < 1e-6));
+  const reject = (id, edit) => rejects(made, id, edit);
+  // A note that is gone, or that counts fewer records than the source has, reports nothing.
+  for (const [id, note] of [["Components6.FLIPPED", /without a change of side/], ["Components6.SOURCEDESIGNATOR", /another designator/], ["Polygons6.NECKWIDTHFROMRULE", /neck width from a design rule/],
+    ["Rules6/RULEKIND=SupplyNets.DEFINEDBYLOGICALDOCUMENT", /takes from the schematic/]]) reject(id, (e, i) => dropNote(i, note));
+  reject("Components6.FLIPPED", e => { e.push({...e.find(x => x.kind === "Components6"), id:"Components6/Data#1"}); });
+  reject("Components6.SOURCEDESIGNATOR", (e, i) => { item(i, x => x.kind === "part").ref = "J2"; });
+  reject("Components6.SOURCEDESIGNATOR", e => { e.filter(x => x.kind === "Components6")[2].fields.SOURCEUNIQUEID = "\\CH1\\PARTTWO"; });
+  reject("Components6.PATTERN", (e, i) => { for (const d of i.model.library) d.footprint.name = "Box"; });
+  for (const k of ["COMPONENTKIND", "COMPONENTKINDVERSION<n>"]) reject("Components6." + k, (e, i) => { delete item(i, x => x.kind === "part").componentKind; });
+  reject("Rules6/RULEKIND=Clearance.PRIORITY", (e, i) => { const [a, b] = list(i).filter(r => r.type === "clearance" && r.origin?.kind === "import"); [a.priority, b.priority] = [b.priority, a.priority]; });
+  reject("Rules6/RULEKIND=Clearance.PRIORITY", (e, i) => { const own = list(i).filter(r => r.type === "clearance" && r.origin?.kind === "import"); own.sort((a, b) => b.priority - a.priority)[0].priority++; });
+  reject("Tracks6.POLYGON", (e, i) => { delete voidOf(i).planeVoid; });
+  reject("Tracks6.POLYGON", (e, i) => { ground(i).pullback = .254; });
+  for (const f of ["PLANE<n>PULLBACK", "V9_STACK_LAYER<n>_PULLBACKDISTANCE", "LAYER_V8_<n>PULLBACKDISTANCE"]) reject("Board6." + f, (e, i) => { ground(i).pullback = .254; });
+  for (const f of ["PLANE<n>PULLBACK", "V9_STACK_LAYER<n>_PULLBACKDISTANCE", "LAYER_V8_<n>PULLBACKDISTANCE"]) reject("Board6." + f, (e, i) => { item(i, x => x.powerPlane).boardClearance = .508; });
+  for (const [f, k, v] of [["SLOTSIZE", "slotLength", 2], ["SLOTROTATION", "slotAngle", 45], ["TOPCORNERRADIUS", "roundrectRadiusRatio", .25]])
+    reject("Pads6." + f, (e, i) => { item(i, x => x.kind === "pad")[k] = v; });
+  for (const f of ["COLOR", "OVERRIDECOLORFORDRAW"]) for (const colours of [undefined, {GND:"#0000ff"}]) reject("Nets6." + f, (e, i) => { pcbOf(i).netColors = colours; });
+  reject("Nets6.COLOR", e => { of(e, "Nets6").OVERRIDECOLORFORDRAW = "FALSE"; });   // the copper has the layer's colour
+  reject("Polygons6.KEEPOUT", (e, i) => { item(i, x => x.kind === "polygon" && !x.powerPlane).cutout = true; });
+  reject("Polygons6.UNIONINDEX", (e, i) => { item(i, x => x.kind === "polygon" && !x.powerPlane).unionId = "union:another"; });
+  reject("Board6.PLANE<n>PULLBACK.LAYER", (e, i, b) => { b["PLANE1PULLBACK.LAYER"] = "PLANE2"; });
+  reject("WideStrings6", e => { e.splice(e.findIndex(x => x.kind === "Dimensions6"), 1); });
+  reject("WideStrings6", e => { e.push({kind:"WideStrings6", id:"WideStrings6/Data#2", fields:{INDEX:2, TEXT:"a second"}, extra:{}}); });
+  reject("ExtendedPrimitiveInformation.SOLDERMASKEXPANSION_MANUAL", (e, i) => { opened(i).maskExpansion = .2; });
+  reject("ExtendedPrimitiveInformation.SOLDERMASKEXPANSIONMODE", (e, i) => { delete opened(i).maskExpansion; });
+  reject("ExtendedPrimitiveInformation.SOLDERMASKEXPANSION_MANUAL", (e, i) => { delete item(i, x => x.maskExpansion === .127).maskExpansion; });  // of the region
+  reject("ExtendedPrimitiveInformation.PASTEMASKEXPANSIONMODE", (e, i) => { opened(i).pasteExpansion = 0; });
+  // An opening that follows the rules has the value of the board's rule for all objects, or Altium's default without one.
+  const plain = make(false), byRule = (i, mm) => item(i, x => x.kind === "track" && x.maskExpansion === mm && x.pasteExpansion === 0);
+  assert.ok(byRule(made.imported, .0762) && byRule(plain.imported, .1016));
+  for (const [board, wrong] of [[made, .1016], [plain, .0762]])
+    rejects(board, "ExtendedPrimitiveInformation.SOLDERMASKEXPANSIONMODE", (e, i) => { item(i, x => x.kind === "track" && x.pasteExpansion === 0).maskExpansion = wrong; });
+  reject("ExtendedPrimitiveInformation.PASTEMASKEXPANSIONMODE", (e, i) => { ruled(i).pasteExpansion = .1; });
+  reject("ExtendedPrimitiveInformation.SOLDERMASKEXPANSIONMODE", (e, i) => { delete ruled(i).maskExpansion; });
+  reject("ExtendedPrimitiveInformation.TYPE", e => { of(e, "ExtendedPrimitiveInformation").TYPE = "Glue"; });
+  reject("ExtendedPrimitiveInformation", e => { of(e, "ExtendedPrimitiveInformation").PRIMITIVEINDEX = "9"; });
+}
+
 // ---------------------------------------------------------------- 3. the importer
+// The notes name the settings of the made board that Waffle does not keep, with their number, and none of them for a board without.
+{
+  const said = ["Components mirrored without a change of side in Altium, a mark Waffle does not keep. Their pads are mirrored as in Altium; check that the real part fits them (1).", "Components with another designator on the board than in the schematic, where the board's is kept (1).",
+    "Pours that take their neck width from a design rule in Altium, kept as a fixed width (1)."];
+  const notes = pcbOf(made.imported).notes, other = pcbOf(pidp.imported).notes;
+  for (const n of said) assert.ok(notes.includes(n) && !other.some(o => o.startsWith(n.slice(0, 40))), n);
+  // Only the rules that become rules of the board are counted, and none where the import leaves the source rules out.
+  const directive = "Design rules that Altium takes from the schematic, kept as rules of the board alone (1).";
+  const kept = WaffleTranslators.import(made.files, {name:"made", source_rules:"keep"});
+  assert.deepEqual([made.imported, kept].map(i => i.model.importNotes.filter(n => /takes from the schematic/.test(n))), [[directive], []]);
+  // A row of the mask settings is reported only when it is not read, or reaches no object.
+  const omitted = (type, index = 0) => WafflePCB.read("Made.PcbDoc", new Map([...WaffleAltiumIO.streams(made.files[0].bytes), ["extendedprimitiveinformation/data",
+    WaffleAltiumRecords.textBlock("|PRIMITIVEINDEX=" + index + "|PRIMITIVEOBJECTID=Track|TYPE=" + type + "|SOLDERMASKEXPANSIONMODE=Manual|SOLDERMASKEXPANSION_MANUAL=4mil")]])).documents[0].notes.some(n => /^Mask and paste openings of single objects .* \(1\)\.$/.test(n));
+  assert.deepEqual([omitted("Mask"), omitted("Glue"), omitted("Mask", 6)], [false, true, true]);
+}
 // A component's Footprint parameter rows are not kept; the notes count them.
 {
-  const name = "PiDP11IOExpander.PcbDoc", streams = WaffleIO.streams(pidp.files[0].bytes), enc = new TextEncoder();
+  const name = "PiDP11IOExpander.PcbDoc", streams = WaffleAltiumIO.streams(pidp.files[0].bytes), enc = new TextEncoder();
   const frame = text => { const b = enc.encode(text + "\0"), out = new Uint8Array(4 + b.length); new DataView(out.buffer).setUint32(0, b.length, true); out.set(b, 4); return out; };
   const extra = [frame("|PRIMITIVEID=FPROW|ID=Component#0|APPURTENANCE=Footprint|VARIANTGUID=Footprint|COUNT=1"), frame("|NAME=Courtyard Clearance|VALUE=0.25mm")];
   const before = streams.get("primitiveparameters/data"), joined = new Uint8Array(before.length + extra.reduce((n, b) => n + b.length, 0));
@@ -150,11 +260,11 @@ rejects(pidp, "PrimitiveParameters/PRIMITIVEID.APPURTENANCE", e => {
 // no object changes its id. A footprint track's and a footprint arc's (u32 at 48) unions are counted in the notes. The u16 at
 // 45 of an arc is a polygon outline's sub-polygon index, not a union. (Every arc of this board belongs to a footprint.)
 {
-  const name = "PiDP11IOExpander.PcbDoc", plain = WafflePCB.read(name, WaffleIO.streams(pidp.files[0].bytes)).documents[0];
+  const name = "PiDP11IOExpander.PcbDoc", plain = WafflePCB.read(name, WaffleAltiumIO.streams(pidp.files[0].bytes)).documents[0];
   const free = key => plain.items.filter(i => i.sourceRecord?.startsWith(key + "#")).map(i => +i.sourceRecord.split("#")[1]);
-  const all = key => { const d = WaffleIO.streams(pidp.files[0].bytes).get(key), v = new DataView(d.buffer, d.byteOffset, d.byteLength), out = [];
+  const all = key => { const d = WaffleAltiumIO.streams(pidp.files[0].bytes).get(key), v = new DataView(d.buffer, d.byteOffset, d.byteLength), out = [];
     for (let pos = 0; pos < d.length; pos += 5 + v.getUint32(pos + 1, true)) out.push(pos); return out; };   // [type][u32 length][record]
-  const streams = WaffleIO.streams(pidp.files[0].bytes), word = (key, at, records, value) => {
+  const streams = WaffleAltiumIO.streams(pidp.files[0].bytes), word = (key, at, records, value) => {
     const data = new Uint8Array(streams.get(key)), v = new DataView(data.buffer), starts = all(key);
     for (const n of records) v.setUint32(starts[n] + 5 + at, value, true);
     streams.set(key, data);
@@ -175,13 +285,15 @@ rejects(pidp, "PrimitiveParameters/PRIMITIVEID.APPURTENANCE", e => {
 {
   const source = ["RECORD=Board|VX0=0mm|VY0=0mm|VX1=20mm|VY1=0mm|VX2=20mm|VY2=20mm|VX3=0mm|VY3=20mm|LAYER_V8_0NAME=Rear Fab|LAYER_V8_0LAYERID=16908311|LAYER_V8_0MECHENABLED=TRUE",
     "RECORD=Component|ID=0|LAYER=TOP|PATTERN=Box|SOURCEDESIGNATOR=U1|X=10mm|Y=10mm|ROTATION=0",
+    "RECORD=Polygon|LAYER=TOP|POLYGONTYPE=Polygon|REMOVENECKS=TRUE|NECKWIDTHTHRESHOLD=5mil|NECKWIDTHFROMRULE=TRUE|KIND0=0|VX0=1mm|VY0=2mm|KIND1=0|VX1=5mm|VY1=2mm|KIND2=0|VX2=5mm|VY2=5mm",
     "RECORD=Track|LAYER=MECHANICAL23|X1=1mm|Y1=1mm|X2=5mm|Y2=1mm|WIDTH=0.2mm",
     "RECORD=ComponentBody|COMPONENT=0|LAYER=MECHANICAL23|V7_LAYER=MECHANICAL23|BODYPROJECTION=0|IDENTIFIER=Box|MODELID=box|MODEL.MODELTYPE=0|MODEL.EXTRUDED.MINZ=0mm|MODEL.EXTRUDED.MAXZ=2mm" +
       "|VX0=8mm|VY0=8mm|VX1=12mm|VY1=8mm|VX2=12mm|VY2=12mm|VX3=8mm|VY3=12mm"].join("\r\n");
-  const doc = WaffleIO.read("m.PcbDoc", new TextEncoder().encode(source)).documents[0];
+  const doc = WaffleAltiumIO.read("m.PcbDoc", new TextEncoder().encode(source)).documents[0];
   const bodies = doc.items.flatMap(i => i.bodies3d || []);
   assert.deepEqual(bodies.map(b => b.layer), ["MECHANICAL23"]);
-  assert.deepEqual(doc.items.filter(i => i.kind !== "part").map(i => i.layer), ["MECHANICAL23"]);
+  assert.deepEqual(doc.items.filter(i => i.kind !== "part").map(i => i.layer), ["Top", "MECHANICAL23"]);
+  assert.ok(doc.notes.includes("Pours that take their neck width from a design rule in Altium, kept as a fixed width (1)."), "a text board's pours have the notes of a binary one's");
   assert.ok(!doc.layerNames?.["Mechanical 23"] && !doc.layerNames?.MECHANICAL23);
   assert.ok(doc.notes.includes("Objects on Altium mechanical layers above 16 keep their source layer name: MECHANICAL23 \"Rear Fab\" (2). " +
     "Waffle's Mechanical 17 to 19 are other formats' adhesive, margin and glue layers."), doc.notes.join("\n"));
@@ -220,5 +332,104 @@ rejects(pidp, "PrimitiveParameters/PRIMITIVEID.APPURTENANCE", e => {
   assert.deepEqual(bad.map(r => r.id), [], "every row is accounted for: " + bad.map(r => r.id + " " + (r.detail || [])[0]).join("; "));
   assert.equal(rowOf(rows, "ComponentBodies6.V7_LAYER").metric.reported, 23);
   rejects(high, "ComponentBodies6.V7_LAYER", (e, i) => dropNote(i, /above 16 keep their source layer name/));
+}
+// ---------------------------------------------------------------- 4. libraries
+// A binary library with what the vendored ones, which are text, do not have: layers with names, mask openings of single
+// objects, an authored contour, a pad stack, locks, unions and 3D bodies.
+function binaryLibrary() {
+  const R = WaffleAltiumRecords, mm = v => (v / .0254).toFixed(4) + "mil", byte = R.pcbLayerToByte, text = o => R.textBlock(Object.entries(o).map(([k, v]) => "|" + k + "=" + v).join(""));
+  const contour = (type, layer, ring, props, head) => R.contourRecord(type, byte(layer), [ring], null, Object.entries(props).map(([k, v]) => k + "=" + v).join("|"), false, head);
+  // Mechanical 23 has no byte of its own: the record has Mechanical 16's, and its V7 layer ID says which.
+  const high = R.trackRecord([-3, 3], [3, 3], byte("Mechanical 16"), .1);
+  new DataView(high.buffer, high.byteOffset).setUint32(5 + 41, 0x1020000 + 23, true);
+  const box = [[-3, -3], [3, -3], [3, 3], [-3, 3]];
+  // A half disc: three lines and the arc on its right, which the stored outline draws as chords.
+  const arc = Array.from({length: 17}, (_, i) => [1 + Math.cos((i / 16 - .5) * Math.PI), Math.sin((i / 16 - .5) * Math.PI)]);
+  const edges = {KIND0: 0, VX0: mm(0), VY0: mm(-1), KIND1: 1, VX1: mm(1), VY1: mm(-1), CX1: mm(1), CY1: mm(0), SA1: 270, EA1: 90, R1: mm(1), KIND2: 0, VX2: mm(1), VY2: mm(1), KIND3: 0, VX3: mm(0), VY3: mm(1)};
+  const primitives = [
+    R.padRecord({number: "1", x: -2, y: 0, angle: 0, drill: .5, plated: true, tent: {top: true}}, {top: {w: 1, h: 1, shape: "round"}, mid: {w: .8, h: .9, shape: "rect"}, bottom: {w: 1.2, h: 1.1, shape: "octagon"}, tmb: true}, 74),
+    R.padRecord({number: "2", x: 2, y: 0, angle: 0, drill: 0, maskExpansion: .07, pasteExpansion: -.03, tent: {bottom: true}}, {top: {w: 1, h: 1, shape: "rect"}}, byte("Top")),
+    R.trackRecord([-1, 2], [1, 2], byte("Top"), .2, {locked: true}), high,
+    R.trackRecord([-3, -3], [3, -3], byte("Mechanical 15"), .1),
+    contour(11, "Top", [[0, -1], ...arc, [0, 1]], {V7_LAYER: "TOP", NAME: " ", KIND: 0, SUBPOLYINDEX: -1, UNIONINDEX: 0, ARCRESOLUTION: "0.5mil", ISSHAPEBASED: "TRUE", CAVITYHEIGHT: "0mil", MAINCONTOURVERTEXCOUNT: 4, ...edges}),
+    contour(11, "Top", [[4, 4], [5, 4], [5, 5], [4, 5]], {V7_LAYER: "TOP", NAME: " ", KIND: 0, SUBPOLYINDEX: -1, UNIONINDEX: 0, ARCRESOLUTION: "0.5mil", ISSHAPEBASED: "FALSE", CAVITYHEIGHT: "0mil", KEEPOUTRESTRICTIONS: 1}, {keepout: true}),
+    contour(12, "Mechanical 15", box, {V7_LAYER: "MECHANICAL15", NAME: " ", KIND: 0, SUBPOLYINDEX: -1, UNIONINDEX: 0, ARCRESOLUTION: "0.5mil", ISSHAPEBASED: "FALSE", STANDOFFHEIGHT: "0mil", OVERALLHEIGHT: "40mil", BODYPROJECTION: 0,
+      BODYCOLOR3D: 255, BODYOPACITY3D: 1, IDENTIFIER: "66,111,120", MODELID: "{11111111-1111-4111-8111-111111111111}", "MODEL.MODELTYPE": 0, "MODEL.2D.X": "0mil", "MODEL.2D.Y": "0mil", "MODEL.2D.ROTATION": 0, "MODEL.3D.ROTX": 0, "MODEL.3D.ROTY": 0, "MODEL.3D.ROTZ": 0,
+      "MODEL.3D.DZ": "0mil", "MODEL.EXTRUDED.MINZ": "0mil", "MODEL.EXTRUDED.MAXZ": "40mil", "MODEL.SNAPCOUNT": 1, "MODEL.S0X": "1mil", "MODEL.S0Y": "2mil", "MODEL.S0Z": "3mil", BODYOVERRIDECOLOR: "TRUE"}, {locked: true}),
+    R.arcRecord([0, 3], .5, 0, 180, byte("Top"), .2), R.fillRecord(-1, -2, 1, -2.5, 0, byte("Top")), R.trackRecord([-1, 4], [1, 4], byte("Top"), .2), R.trackRecord([-1, 5], [1, 5], byte("Top paste"), .2)];
+  const name = "BIN", layer = n => "LAYER" + (56 + n), settings = {KIND: "Protel_Advanced_PCB_Library", VERSION: "3.00", [layer(15) + "NAME"]: "Assembly top", [layer(15) + "MECHENABLED"]: "TRUE", [layer(15) + "MECHKIND"]: "AssemblyTop",
+    [layer(14) + "NAME"]: "Nothing here", [layer(14) + "MECHENABLED"]: "TRUE", LAYER_V8_0NAME: "Glue", LAYER_V8_0LAYERID: 0x1020000 + 23, LAYER_V8_0MECHENABLED: "TRUE"};
+  const masks = [{PRIMITIVEINDEX: 2, PRIMITIVEOBJECTID: "Track", TYPE: "Mask", SOLDERMASKEXPANSIONMODE: "Manual", SOLDERMASKEXPANSION_MANUAL: "4mil", PASTEMASKEXPANSIONMODE: "None"},
+    ...[[5, "Region"], [8, "Arc"], [9, "Fill"], [10, "Track"], [11, "Track"]].map(([index, kind]) => ({PRIMITIVEINDEX: index, PRIMITIVEOBJECTID: kind, TYPE: "Mask", SOLDERMASKEXPANSIONMODE: "None", PASTEMASKEXPANSIONMODE: "Manual", PASTEMASKEXPANSION_MANUAL: "-2mil"}))];
+  const cfb = CFB.utils.cfb_new(), put = (at, bytes) => CFB.utils.cfb_add(cfb, "/" + at, bytes);
+  put("FileHeader", R.textBlock("PCB 6.0 Binary Library File"));
+  put("Library/Header", R.u32Bytes(1));
+  put("Library/Data", R.concatBytes([text(settings), R.u32Bytes(1), R.shortStringBlock(name)]));
+  put(name + "/Header", R.u32Bytes(primitives.length));
+  put(name + "/Parameters", text({PATTERN: name, HEIGHT: "40mil", DESCRIPTION: "Made for the census", COMPONENTKIND: 5, SMARTUNIONSSTORAGE: "1", ITEMGUID: "", REVISIONGUID: ""}));
+  put(name + "/WideStrings", R.textBlock("|"));
+  put(name + "/Data", R.concatBytes([R.shortStringBlock(name), ...primitives]));
+  put(name + "/ExtendedPrimitiveInformation/Header", R.u32Bytes(masks.length));
+  put(name + "/ExtendedPrimitiveInformation/Data", R.concatBytes(masks.map(text)));
+  put(name + "/SharedUnion", R.textBlock("|ID=1"));
+  const files = [{name: "Binary.PcbLib", bytes: new Uint8Array(CFB.write(cfb, {type: "array"}))}];
+  return {files, entries: C.census(files).filter(e => !e.id.endsWith("Sh33tJ5")) /* the mark of the file writer */, imported: WaffleTranslators.import(files, {name: "binary library", source_rules: "use"})};
+}
+{
+  const lib = load("altium-lib-census"), binary = binaryLibrary();
+  for (const [name, board] of Object.entries({lib, pair: load("altium-lib-pair"), footprints: load("altium-lib-footprints"), binary})) {
+    const bad = census(board).filter(r => !r.pass);
+    assert.deepEqual(bad.map(r => r.id + " " + (r.detail || [])[0]), [], name + ": every row is accounted for");
+  }
+  const own = (i, name) => i.model.library.map(d => d.footprint).find(f => f?.name === name), pad = (i, name, n) => own(i, name).pads.find(p => p.number === n);
+  const shape = (i, test) => own(i, "BIN").shapes.find(test), def = i => i.model.library.find(d => d.footprint?.name === "BIN");
+  for (const [board, id, edit] of [
+    [lib, "Footprint.PATTERN", i => { own(i, "PADS").name = "PAD"; }],
+    [lib, "Footprint.DESCRIPTION", i => { own(i, "DRAWN").description = "Pins that the footprint numbers otherwise"; }],
+    [lib, "Footprint.HEIGHT", i => { delete own(i, "PADS").height; }],
+    [lib, "Pads6", i => { pad(i, "PADS", "1").x += .1; }],
+    [lib, "Pads6.HOLESHAPE", i => { delete pad(i, "PADS", "4").slotLength; }],
+    [lib, "Vias6.DIAMETER", i => { for (const p of own(i, "PADS").pads) if (!p.number) p.w = p.h = p.diameter = 1; }],
+    [lib, "Texts6.WIDTH", i => { own(i, "DRAWN").shapes.find(s => s.kind === "text").width = .3; }],
+    [binary, "Footprint.COMPONENTKIND", i => { delete def(i).componentKind; }],
+    [binary, "Footprint.SMARTUNIONSSTORAGE", i => dropNote(i, /Smart unions of library footprints/)],
+    [binary, "SharedUnion", i => { for (const k of i.report.kinds) k.references = (k.references || []).filter(r => r.source.object !== "bin/sharedunion"); }],
+    [binary, "Pads6.TENTINGTOP", i => { delete pad(i, "BIN", "1").tent; }],
+    [binary, "Pads6.TENTINGBOTTOM", i => { delete pad(i, "BIN", "2").tent; }],
+    [binary, "Pads6.SOLDERMASKEXPANSION_MANUAL", i => { delete pad(i, "BIN", "2").maskExpansion; }],
+    [binary, "Pads6.PASTEMASKEXPANSION_MANUAL", i => { pad(i, "BIN", "2").pasteExpansion = 0; }],
+    [binary, "Pads6.MIDXSIZE", i => { pad(i, "BIN", "1").padStack.Mid.w = 1; }],
+    [binary, "Pads6.MIDYSIZE", i => { pad(i, "BIN", "1").padStack.Mid.h = 1; }],
+    [binary, "Pads6.BOTXSIZE", i => { pad(i, "BIN", "1").padStack.Bottom.w = 1; }],
+    [binary, "Pads6.BOTYSIZE", i => { pad(i, "BIN", "1").padStack.Bottom.h = 1; }],
+    [binary, "Pads6.MIDSHAPE", i => { pad(i, "BIN", "1").padStack.Mid.shape = "round"; }],
+    [binary, "Pads6.BOTSHAPE", i => { pad(i, "BIN", "1").padStack.Bottom.shape = "rect"; }],
+    [binary, "Tracks6.V7_LAYER", i => { shape(i, s => s.layer === "MECHANICAL23").layer = "Mechanical 16"; }],
+    [binary, "Tracks6.V7_LAYER", i => dropNote(i, /above 16 keep their source layer name/)],
+    [binary, "Tracks6.LOCKED", i => dropNote(i, /Locks on primitives inside components not kept/)],
+    [binary, "Library/Layer.NAME", i => dropNote(i, /Names of the library's mechanical layers/)],
+    [binary, "Library/Layer.MECHKIND", i => dropNote(i, /Mechanical layer kinds are not kept/)],
+    [binary, "ExtendedPrimitiveInformation.SOLDERMASKEXPANSION_MANUAL", i => { delete shape(i, s => s.maskExpansion).maskExpansion; }],
+    ...[s => s.arc, s => s.regionShape && s.pasteExpansion, s => s.fill && !s.regionShape && s.pasteExpansion, s => !s.arc && !s.fill && s.pasteExpansion].flatMap(test => [[binary, "ExtendedPrimitiveInformation.PASTEMASKEXPANSION_MANUAL", i => { shape(i, test).pasteExpansion = 0; }],
+      [binary, "ExtendedPrimitiveInformation.PASTEMASKEXPANSIONMODE", i => { delete shape(i, test).pasteExpansion; }]]),
+    [binary, "Regions6.MAINCONTOURVERTEXCOUNT", i => { shape(i, s => s.regionShape).regionShape.contour.pop(); }],
+    [binary, "Regions6.R<n>", i => { const c = shape(i, s => s.regionShape).regionShape.contour; c.splice(c.findIndex(g => g.kind === "arc"), 1, {kind: "line", a: [1, 1], b: [1, -1]}); }],
+    [binary, "Regions6.SA<n>", i => { const arc = shape(i, s => s.regionShape).regionShape.contour.find(g => g.kind === "arc"); [arc.start, arc.end] = [arc.end, arc.start]; }],
+    [binary, "Regions6.EA<n>", i => { const arc = shape(i, s => s.regionShape).regionShape.contour.find(g => g.kind === "arc"); arc.ccw = !arc.ccw; }],
+    [binary, "Regions6.VX<n>", i => { for (const g of shape(i, s => s.regionShape).regionShape.contour) if (g.a) g.a[0] += .1; }],
+    [binary, "Regions6.KEEPOUTRESTRICTIONS", i => { for (const s of own(i, "BIN").shapes) if (s.keepoutRestrictions) s.keepoutRestrictions = 31; }],
+    [binary, "ComponentBodies6.LOCKED", i => dropNote(i, /Locks on 3D bodies in the library/)],
+    [binary, "ComponentBodies6.MODEL.SNAPCOUNT", i => dropNote(i, /Snap points of 3D bodies/)],
+    [binary, "ComponentBodies6.MODEL.S<n>X", i => dropNote(i, /Snap points of 3D bodies/)],
+    [binary, "ComponentBodies6.BODYOVERRIDECOLOR", i => dropNote(i, /colour replaces the colours of their model/)],
+  ]) rejects(board, id, (e, i) => edit(i));
+  // Written again, the footprint's region keeps its arc.
+  const again = WaffleTranslators.import(WaffleTranslators.export("altium", binary.imported.model, {scope: "libraries", name: "Again"}).files, {name: "again", source_rules: "use"});
+  const edgesOf = i => shape(i, s => s.regionShape?.contour.some(g => g.kind === "arc")).regionShape.contour;
+  assert.deepEqual(edgesOf(again), edgesOf(binary.imported));
+  // An object on a paste layer is the opening itself, and a library says once that it has unions.
+  assert.ok(!binary.imported.model.importNotes.some(n => /openings of single objects/.test(n)));
+  assert.equal(shape(binary.imported, s => s.layer === "Top paste").pasteExpansion, undefined);
+  assert.equal(binary.imported.model.importNotes.filter(n => /Unions of footprint primitives.*\(1\)/.test(n)).length, 1);
 }
 console.log("PASS Altium census rules: " + Object.values(ROWS).flat().length + " rows accounted for on the vendored boards; each new comparison rejects a changed value");

@@ -78,6 +78,7 @@ class Probes:
         self.view.connect("context-menu", self.on_context_menu)
         self.view.connect("load-changed", self.on_load)
         waffle.take_thumb_buttons(Gdk, self.view, step=True)
+        waffle.avoid_view_transitions(WebKit2, self.view)
         self.window = Gtk.Window()
         self.window.set_decorated(False)
         self.window.set_default_size(W, H)
@@ -183,8 +184,13 @@ class Probes:
                     GLib.idle_add(answer, True)
             threading.Thread(target=work, daemon=True).start()
         elif op in ("shot", "pixels", "ink-raster"):
-            self.view.get_snapshot(WebKit2.SnapshotRegion.VISIBLE, WebKit2.SnapshotOptions.NONE, None,
-                                   lambda view, task: answer(self.snapshot_done(op, args, view, task)))
+            def taken(view, task):
+                try:
+                    result = self.snapshot_done(op, args, view, task)
+                except Exception as error:  # without an answer the page would wait until UI_TIMEOUT
+                    result = {"error": repr(error)}
+                answer(result)
+            self.view.get_snapshot(WebKit2.SnapshotRegion.VISIBLE, WebKit2.SnapshotOptions.NONE, None, taken)
         else:
             answer(self.handle(op, args))
         return True

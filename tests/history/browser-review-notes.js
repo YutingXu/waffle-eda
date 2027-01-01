@@ -82,14 +82,14 @@ async function test(browser) {
       await page.evaluate(()=>WaffleNavHost.act("undo"));assert.deepEqual((await anchor()).at,before.at);
       step("checklist");await insert(page,"Review checklist");const cid=await page.evaluate(()=>WaffleNavHost.selection()[0]);
       const check=panel.getByRole("checkbox",{name:"Review item",exact:true});
-      await check.check();await panel.getByRole("button",{name:"Open in Comments",exact:true}).click();
+      await check.check();await panel.getByRole("button",{name:"Open in comments",exact:true}).click();
       const reopen=page.getByRole("button",{name:"Reopen",exact:true});await reopen.click();await check.waitFor();assert.equal(await check.isChecked(),false);
       await panel.getByRole("button",{name:"Edit checklist",exact:true}).click();
       const widget=page.locator("dialog.sw-editor");
-      // A new item is named in place (Enter keeps "New item"); its detail heading carries Create Review thread.
+      // A new item is named in place (Enter keeps "New item"); its detail heading carries Create review thread.
       await widget.getByRole("button",{name:"Add item",exact:true}).click();await widget.getByRole("textbox",{name:"Item",exact:true}).first().press("Enter");
       await widget.getByRole("checkbox",{name:"New item"}).waitFor();
-      await widget.getByRole("button",{name:"Create Review thread"}).click();
+      await widget.getByRole("button",{name:"Create review thread"}).click();
       await page.waitForFunction(id=>WaffleNavHost.doc().items.find(i=>i.id===id).widget.state.rows.every(r=>r.threadId),cid);
       await widget.getByRole("button",{name:"Close",exact:true}).click();
       step("sketch");await insert(page,"Sketch");

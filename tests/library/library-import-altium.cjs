@@ -7,7 +7,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs");
 for (const m of ["shared/encoding-crypto/vendor/cfb.min", "model", "parts", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "source-file", "io", "library-import-altium", "library-store", "library-panel"]) require(require("../support/app-source-paths.cjs").appFile(m));
 const A = Waffle, P = WaffleLibraryImportAltium, S = WaffleLibraryStore;
 const dir = __dirname + "/../fixtures/library/";
-const read = names => names.map(n => { const bytes = new Uint8Array(fs.readFileSync(dir + n)); return {name: n, sha256: WaffleSourceFile.sha256(bytes), library: WaffleIO.read(n, bytes).library}; });
+const read = names => names.map(n => { const bytes = new Uint8Array(fs.readFileSync(dir + n)); return {name: n, sha256: WaffleSourceFile.sha256(bytes), library: WaffleAltiumIO.read(n, bytes).library}; });
 
 {
   const files = read(["Lab.SchLib", "Lab.PcbLib"]);

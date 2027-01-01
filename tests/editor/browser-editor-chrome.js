@@ -51,7 +51,7 @@ async function measure(page,{peers = 0} = {}) {
       ".dock-tab-more", ".editor-tabbar .split-button", ".editor-tabbar [data-close-tab]",
       "#navigator .pane-heading button", "#properties .pane-heading button", ".view-palette button"];
     const labeledIconHosts = [".appbar .brand", "#collab-share", ".status-grid",
-      ".document-tab", ".project-tree > summary", ".tree-folder > summary", "#documents .doc-row"];
+      ".document-tab", ".project-tree > summary", "#documents .doc-row"];
     const icons = [...iconHosts.flatMap(selector=>all(selector,node=>icon(node,true))),
       ...labeledIconHosts.flatMap(selector=>all(selector,node=>icon(node,false)))].filter(Boolean);
     const triangle = one("#tools .has-flyout");
@@ -65,9 +65,8 @@ async function measure(page,{peers = 0} = {}) {
     const projectTitle = box(projectTab) ? projectTab : projectHeading?.querySelector("h2");
     const tabRow = one(".editor-tabbar");
     const strip = one(".layer-bar"), activeLayer = one('.layer-tab.copper[aria-pressed="true"]');
-    const tree = all(".project-tree > summary,.tree-folder > summary,#documents .doc-row",node => {
-      const depth = node.matches(".doc-row") ? 2 + Number(node.dataset.depth || 0) :
-        node.parentElement.classList.contains("project-tree") ? 0 : 1;
+    const tree = all(".project-tree > summary,#documents .doc-row",node => {
+      const depth = node.matches(".doc-row") ? 1 + Number(node.dataset.depth || 0) : 0;
       const label = node.querySelector(".tree-label");
       const glyph = [...node.querySelectorAll(".tree-icon,svg.icon")].find(item=>!item.classList.contains("tree-chevron") && box(item));
       const row = box(node), parent = box(one(".panel-projects .panel-body"));
@@ -329,12 +328,12 @@ function geometryProblems(m) {
   check(equalPaletteColor(m.indicators.tool,m.indicators.strong),"active tool uses the filled accent",m.indicators.tool);
   check(m.activeToolInk==="rgb(255, 255, 255)","active tool foreground is white",m.activeToolInk);
 
-  check(m.tree.length>=4,"real tree rows are present",m.tree.length);
+  check(m.tree.length>=3,"real tree rows are present",m.tree.length);
   const depthX = new Map();
   for (const row of m.tree) {
-    rect(row.row,null,24,"tree depth "+row.depth+" row");
+    rect(row.row,null,m.coarse ? 36 : 24,"tree depth "+row.depth+" row");
     rect(row.glyph,16,16,"tree depth "+row.depth+" icon");
-    if (row.depth<2) rect(row.chevron,12,12,"tree depth "+row.depth+" chevron");
+    if (!row.document) rect(row.chevron,12,12,"tree depth "+row.depth+" chevron");
     check(!!row.label,"tree depth "+row.depth+" has a label");
     if (row.label) {
       if (depthX.has(row.depth)) dimension(row.label.x,depthX.get(row.depth),"tree level "+row.depth+" x alignment");
@@ -346,8 +345,10 @@ function geometryProblems(m) {
     }
   }
   const depths = [...depthX].sort((a,b)=>a[0]-b[0]);
-  check(depths.length>=3,"the tree exercises three rendered depths",depths);
-  for (let i=1;i<depths.length;i++) dimension(depths[i][1]-depths[i-1][1],14*(depths[i][0]-depths[i-1][0]),"tree depth step");
+  check(depths.length>=2,"the tree exercises the project and its documents",depths);
+  // A level is 12px in from the arrow of the one above, to the middle of its own arrow or icon; its name is 12px on.
+  const arrow = m.tree.find(row=>!row.document)?.chevron;
+  for (const [depth,x] of depths) if (depth) dimension(x-arrow?.x-arrow?.w/2,12*depth+12,"tree depth step");
   const documents = m.tree.filter(row=>row.document);
   check(documents.some(row=>row.selected) && documents.some(row=>!row.selected) &&
     new Set(documents.map(row=>row.weight)).size===1,"selected and inactive tree rows share a weight",documents.map(row=>row.weight));
@@ -499,6 +500,22 @@ async function switchTo(page,kind,touch = false) {
   else await target.click();
   await page.waitForFunction(kind=>document.body.dataset.kind===kind && WaffleNavHost.doc().kind===kind,kind);
   await settle(page);
+}
+
+// data-scope alone decides which tools and rows a kind of document shows, however often its tab is left and chosen again.
+async function scopePerKind(page) {
+  await page.evaluate(async () => {
+    await WaffleLazy.need(["WafflePanel","WaffleDrawing"]);
+    const host = WaffleNavHost, project = host.project();
+    for (const doc of [WafflePanel.create(project),WaffleDrawing.create(project)])
+      host.edit(() => {project.documents.push(doc);},undefined,[{doc,items:[],fields:true}]);
+  });
+  for (const kind of ["panel","drawing","schematic","panel","pcb","drawing","schematic"]) {
+    await switchTo(page,kind);
+    const wrong = await page.evaluate(kind => [...document.querySelectorAll("#tools > [data-scope],.menubar .menu-items > [data-action][data-scope]")]
+      .filter(n => n.hidden === WaffleNavCommon.inScope(n.dataset.scope,kind)).map(n => n.dataset.action + (n.hidden ? " hidden" : " shown")),kind);
+    assert.deepEqual(wrong,[],"tools and rows on a " + kind);
+  }
 }
 
 async function menuScopeRefresh(page) {
@@ -733,7 +750,7 @@ async function menuCheckboxes(browser,url) {
       const P = await WaffleLazy.need("WafflePrefs");
       P.set("butter.datasheets", true);
     });
-    await page.waitForFunction(()=>!!document.querySelector('#sub-window-panels [data-dock-target="datasheet"]'));
+    await page.waitForFunction(()=>!!document.querySelector('#sub-window-panels [data-dock-target="datasheet"]:not([hidden])'));
     const datasheetState = await page.evaluate(()=>{
       const n = document.querySelector('#sub-window-panels [data-dock-target="datasheet"]');
       return [n.getAttribute("role"), n.getAttribute("aria-checked"), n.getAttribute("data-checked")];
@@ -1017,6 +1034,17 @@ async function insertClearOfMinimap(page) {
     await show(false);
     const closed = await state();
     check(every(closed.insert) && closed.right === 12 && closed.bottom === 12, kind+" with the minimap closed, Insert is back in its corner", closed);
+    const face = await page.evaluate(() => ["#editor-panes > .palette-insert-launch", "#tools"].map(s => {
+      const css = getComputedStyle(document.querySelector(s)); return [css.backgroundColor, css.borderTopColor, css.boxShadow].join();
+    }));
+    check(face[0] === face[1], kind+" Insert has the canvas tool bar's solid face", face);
+    if (kind !== "pcb") continue;
+    const inView = async on => {
+      await page.evaluate(on => WaffleNavHost.act(on ? "view-3d" : "view-2d"), on);
+      await page.waitForFunction(on => !!document.querySelector("#editor-panes .ui-viewport-layer:not([hidden])") === on, on);
+      return page.locator("#editor-panes > .palette-insert-launch").isVisible();
+    };
+    check(await inView(true) === false && await inView(false), "Insert leaves the 3D view and returns with the board");
   }
   // Full motion: the move is a translate transition over --motion-base on --ease-standard.
   await page.emulateMedia({reducedMotion:"no-preference"});
@@ -1046,6 +1074,8 @@ module.exports = async function editorChrome(browser,{report} = {}) {
       page.on("pageerror", error=>errors.push(error.message));
       page.on("console", message=>{if (message.type()==="error") errors.push(message.text());});
       await page.addInitScript(()=>{Object.defineProperty(navigator,"platform",{value:"MacIntel"});});
+      // A list that 0.8.9 stored, when these titles had other capitals.
+      if (theme==="dark") await page.addInitScript(()=>{if (location.protocol==="file:") localStorage.setItem("atrium.collapsed-sections",'["Selection Filter","Board"]');});
       try {
         await page.goto(url);
         await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
@@ -1053,7 +1083,7 @@ module.exports = async function editorChrome(browser,{report} = {}) {
         await page.evaluate(theme=>WaffleTheme.set({preset:theme,followSystem:false},{persist:false}),theme);
         const selectionFilter = page.locator("#inspector .pcb-edit-filter-section .section-toggle");
         await selectionFilter.waitFor();
-        assert.equal(await selectionFilter.getAttribute("aria-expanded"), "false", "Properties initially collapses the Selection Filter");
+        assert.equal(await selectionFilter.getAttribute("aria-expanded"), "false", "the Selection filter is collapsed at first, and as the user left it");
         await selectionFilter[touch ? "tap" : "click"]();
         assert.equal(await selectionFilter.getAttribute("aria-expanded"), "true");
         let reference;
@@ -1088,6 +1118,7 @@ module.exports = async function editorChrome(browser,{report} = {}) {
           await controlsWork(page);
           await zeroProblems(page);
           await menuScopeRefresh(page);
+          await scopePerKind(page);
           tested.actions=["Search","Open","Save","Undo","Redo","Share","Preferences","Selection chip","Snap","PCB layers","Zero problems"];
         }
         if (theme==="light" && !touch) tested.nativeSearch=await verifyNativeSearch(browser,{width,height},errors);

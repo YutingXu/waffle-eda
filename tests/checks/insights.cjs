@@ -7,7 +7,7 @@
 // Run: scripts/test-jsc.sh insights   (or node tests/checks/insights.cjs)
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "spatial", "connectivity", "sch-objects", "pcb-pours", "pcb-appearance", "stackup", "impedance", "rigid-flex", "altium-rules", "net-intent", "signals", "rules",
-  "board-shape", "viastack", "polygon-pour", "pdn", "ipc2152", "si", "return-path", "erc", "design-query", "undo-store", "edit-summary", "insights", "insights-pcb", "insights-sch", "problem-marks", "insights-findings", "checks", "insights-ui"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "board-shape", "viastack", "polygon-pour", "pdn", "ipc2152", "si", "return-path", "erc", "design-query", "undo-store", "edit-summary", "insights", "insights-pcb", "insights-sch", "nav-common", "problem-marks", "insights-findings", "checks", "insights-ui"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../pcb/dense-board.js");
 const A = Waffle, I = WaffleInsights, S = WaffleStackup, R = WaffleRules, PP = WafflePolygonPour, U = WaffleUndoStore, J = WaffleJournal;
 const now = () => globalThis.performance?.now?.() ?? Date.now();
@@ -91,6 +91,31 @@ test("neck: a pour narrowing to 0.3 mm between two wide areas; none in a solid p
   r = again.next(); while (!r.done) r = again.next();
   assert.equal(r.value.insights.length, 1);
   assert.ok(now() - t0 < 50, "memoised re-run is quick");
+  // Oversized curved pour (> cell budget at 0.5 mm): skipped from exact ring bounds without
+  // expanding true arcs, and re-checked when the width threshold grows so it fits in budget.
+  const bigDoc = board([poly("GND", "Bottom", rect(1, 1, 200, 200), {removeDeadCopper: false}), via("SIG", 50, 50), via("SIG", 51.3, 50)]);
+  bigDoc.outline = rect(0, 0, 202, 202);
+  poured(bigDoc);
+  assert.ok(WafflePCBPours.heldField(bigDoc.pcbDrawing.pours[0], "arcs")?.arcs || bigDoc.pcbDrawing.pours[0].arcs?.length, "oversized pour has true arcs");
+  const origSteps = WafflePCBPours.contourRingsSteps, origEdges = WafflePCBPours.contourEdges;
+  let arcCalls = 0;
+  WafflePCBPours.contourRingsSteps = function* (...a) { arcCalls++; return yield* origSteps.apply(this, a); };
+  WafflePCBPours.contourEdges = function (...a) { arcCalls++; return origEdges.apply(this, a); };
+  try {
+    const skipped = I.analyze(project(bigDoc), bigDoc, defs, {checks: ["neck"]});
+    assert.equal(skipped.insights.length, 0);
+    assert.ok(skipped.notes.some(n => /too large to check for necks/i.test(n)), "reports oversized pour as skipped");
+    assert.equal(arcCalls, 0, "oversized curved pour never expands true arcs");
+    // Curved neck inside budget: expands true arcs via contourRingsSteps (not contourEdges) and finds the neck.
+    const curvedNeck = poured(board([poly("GND", "Bottom", rect(2, 2, 46, 22), {removeDeadCopper: false}),
+      via("SIG", 24, 6, {diameter: 11.2, drill: 1}), via("SIG", 24, 18, {diameter: 11.2, drill: 1})]));
+    const foundCurved = run(curvedNeck, "neck");
+    assert.equal(foundCurved.length, 1, "curved antipad neck is found");
+    assert.ok(arcCalls > 0, "in-budget curved pour expands true arcs");
+  } finally {
+    WafflePCBPours.contourRingsSteps = origSteps;
+    WafflePCBPours.contourEdges = origEdges;
+  }
 });
 
 test("returnPlane: a high-speed track over a split, a void, and a layer change without a stitching via (with its fix)", () => {
@@ -489,6 +514,9 @@ test("decap: the nearest decoupling capacitor 20 mm from a power pin; 2 mm is fi
   const mk = x => board([part("U1", "ic8", 10, 10, {"1": "3V3", "2": "GND", "3": "SIG"}), part("C1", "c0402", x, 10, {"1": "3V3", "2": "GND"})]);
   const [d] = pair("decap", mk(30), mk(12));
   assert.match(d.message, /C1/);
+  // The near one does not count when it is not fitted.
+  const bare = mk(12); bare.items[1].dnp = true; bare.items.push(part("C2", "c0402", 30, 10, {"1": "3V3", "2": "GND"}));
+  assert.match(run(bare, "decap")[0].message, /C2/);
   // The key survives moving both parts together (a block move) and changes when the cap moves away.
   const a = mk(30), b = mk(30);
   b.items[0].id = a.items[0].id; b.items[1].id = a.items[1].id;

@@ -142,7 +142,7 @@ globalThis.WaffleDRCFixesUI = (() => {
       // describe() titles a marker "<rule name> · <rule kind>": the kind once when the rule has no name of its own.
       const [name, kind] = (md?.title || v.ruleName || v.type).split(" · ");
       pop = K.popover({title: kind && kind !== name ? name + " · " + kind : name, body: [K.statusLine(md?.measured || v.detail || "", {tone: "danger"}), list],
-        status: "Hover to preview · click to apply (one undo step)", onClose: () => closePop({restoreFocus: true})});
+        status: document.documentElement.dataset.pointer === "touch" ? "Tap to apply (one undo step)" : "Hover to preview · click to apply (one undo step)", onClose: () => closePop({restoreFocus: true})});
       pop.classList.add("drc-fix-pop"); pop.setAttribute("aria-label", "Suggested fixes"); pop.removeAttribute("aria-labelledby");
       // Tab stays in the popover (its × and the fix list) until it closes: the library popover leaves it to the page.
       pop.addEventListener("keydown", e => {
@@ -179,17 +179,16 @@ globalThis.WaffleDRCFixesUI = (() => {
     globalThis.WaffleNavCommon?.toast?.(still ? "Fix applied; still violating" : "Fixed · " + (v.ruleName || v.type), {kind: still ? "warn" : "ok"});
   }
   // Messages rows: a "Fix" button on DRC rows that have one.
-  let observed = null, decorated = {rows: null, byNo: new Map()};
+  const NUMBERED = new WeakMap(); // a shown list -> its rows by number; it goes with the list, and so do the list's row elements
   function decorate() {
     const M = globalThis.WaffleMessages, tbody = document.querySelector(".msg-panel .msg-grid tbody");
     if (!M || !tbody) return;
-    if (observed !== tbody) { observed = tbody; new MutationObserver(decorate).observe(tbody, {childList: true}); }
     // A row's number belongs to the view it is in (Problems numbers its own rows, not the Log's): look it up in the shown rows.
     const rows = [...tbody.querySelectorAll("tr[data-no]")].filter(tr => !tr.querySelector(".drc-fix-row"));
     if (!rows.length) return;
     const shown = M.shownRows();
-    if (shown !== decorated.rows) decorated = {rows: shown, byNo: new Map(shown.map(m => [m.no, m]))};
-    const byNo = decorated.byNo;
+    let byNo = NUMBERED.get(shown);
+    if (!byNo) NUMBERED.set(shown, byNo = new Map(shown.map(m => [m.no, m])));
     for (const tr of rows) {
       const m = byNo.get(Number(tr.dataset.no));
       if (!m?.drc || !hasFix(m.drc)) continue;
@@ -197,7 +196,7 @@ globalThis.WaffleDRCFixesUI = (() => {
       b.setAttribute("aria-label", "Fix: " + LABEL[m.drc.type]);
       b.onclick = e => { e.stopPropagation(); const r = b.getBoundingClientRect(); globalThis.WaffleDRCMarkers?.zoom?.(host, m.drc); if (!offer(host, m.drc, {x: r.left, y: r.bottom, trigger: b})) host.info("No automatic fix applies to this violation."); };
       b.ondblclick = e => e.stopPropagation();
-      tr.querySelector(".msg-col-text")?.prepend(b);
+      tr.querySelector(".msg-col-text")?.append(b);
     }
   }
   function attach(h) {
@@ -205,9 +204,9 @@ globalThis.WaffleDRCFixesUI = (() => {
     host.addRenderer(d => show && d === show.base ? {overlay} : null);
     host.on?.("document", closePop);
     host.on?.("change", () => { if (pop) closePop(); });
-    if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
-    new MutationObserver(() => { if (document.querySelector(".msg-panel") && !observed) decorate(); }).observe(document.body, {childList: true});
-    decorate();
+    if (typeof document === "undefined") return;
+    document.addEventListener("waffle-message-rows", decorate); // (messages.js painted rows)
+    globalThis.WaffleMessages?.repaint();
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
 

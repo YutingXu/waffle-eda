@@ -101,7 +101,7 @@ const A = Waffle, AR = WaffleAltiumRecords, X = WaffleAltiumExport;
     "|RECORD=1|LIBREFERENCE=DUAL_OP|PARTCOUNT=3|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1|LOCATION.X=100|LOCATION.Y=100|UNIQUEID=COMP0001",
     "|RECORD=2|OWNERINDEX=1|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|ELECTRICAL=0|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=90|LOCATION.Y=105|NAME=IN+|DESIGNATOR=1|SWAPIDPIN=IN|SWAPIDPART=G1\u00a6&\u00a61",
     "|RECORD=2|OWNERINDEX=1|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|ELECTRICAL=0|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=90|LOCATION.Y=95|NAME=IN-|DESIGNATOR=2|SWAPIDPIN=IN|SWAPIDPART=G1\u017d&\u017d2",
-    "|RECORD=2|OWNERINDEX=1|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|ELECTRICAL=2|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=110|LOCATION.Y=100|NAME=OUT|DESIGNATOR=3|SWAPIDPART=G1\u00a6&\u00a6",
+    "|RECORD=2|OWNERINDEX=1|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|ELECTRICAL=2|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=110|LOCATION.Y=100|NAME=OUT|DESIGNATOR=3|SWAPIDPART=G1\u00a6&\u00a6|PINDEFINEDFUNCTIONSCOUNT=3|PINDEFINEDFUNCTION1=OUT|PINDEFINEDFUNCTION2=ALERT|PINDEFINEDFUNCTION3=SHDN",
     "|RECORD=2|OWNERINDEX=1|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|ELECTRICAL=7|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=100|LOCATION.Y=110|NAME=VCC|DESIGNATOR=8|SWAPIDPART=\u00a6&\u00a61",
     "|RECORD=2|OWNERINDEX=1|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|ELECTRICAL=7|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=100|LOCATION.Y=90|NAME=GND|DESIGNATOR=4|SWAPIDPART=0\u00a6&\u00a61",
     "|RECORD=34|OWNERINDEX=1|OWNERPARTID=-1|LOCATION.X=100|LOCATION.Y=120|TEXT=U1|NAME=Designator",
@@ -150,7 +150,7 @@ const A = Waffle, AR = WaffleAltiumRecords, X = WaffleAltiumExport;
     assert.ok(!l.includes("SWAPIDPART="), "placeholder pins omit SWAPIDPART on export: " + l);
   }
 
-  const reRead = WaffleIO.read(exported.name, exported.bytes);
+  const reRead = WaffleAltiumIO.read(exported.name, exported.bytes);
   const reDoc = reRead.documents[0];
   const reU1 = reDoc.items.find(i => i.kind === "part" && i.ref === "U1");
   const reD1 = reRead.library.find(d => d.id === reU1.def);
@@ -160,6 +160,8 @@ const A = Waffle, AR = WaffleAltiumRecords, X = WaffleAltiumExport;
   assert.equal(pin(reD1, "2").partSwapSeq, "2");
   assert.equal(pin(reD1, "3").partSwapGroup, "G1");
   assert.equal(pin(reD1, "3").partSwapSeq, undefined);
+  // The functions of a pin that its name leaves out are its alternates, in an import and after an export.
+  assert.deepEqual([d1, reD1].map(d => pin(d, "3").alternates), [["ALERT", "SHDN"], ["ALERT", "SHDN"]]);
   assert.equal(pin(reD1, "8").partSwapGroup, undefined);
   assert.equal(pin(reD1, "4").partSwapGroup, undefined);
 }
@@ -278,7 +280,7 @@ const A = Waffle, AR = WaffleAltiumRecords, X = WaffleAltiumExport;
   }];
 
   const schLib = X.exportSchLib(p, {name: "SwapPartLib"});
-  const back = WaffleIO.read(schLib.name, schLib.bytes);
+  const back = WaffleAltiumIO.read(schLib.name, schLib.bytes);
   assert.equal(back.library.length, 2);
 
   const amp = back.library.find(d => d.name === "DUAL_AMP_SWAP");

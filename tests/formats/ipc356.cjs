@@ -13,7 +13,7 @@ for (const m of [
   "pcb-appearance", "pcb-draw", "pcb-pours", "zip", "vectorize", "pcb-text-rich", "pcb-text",
   "designator-place", "stackup", "impedance", "rules", "project-rules", "viastack",
   "board-shape", "board-shape-sources", "board-shape-editing", "rigid-flex", "polygon-pour",
-  "drc-pours", "variants", "bom", "fab-outputs", "ipc356", "sha256", "panel", "output-jobs",
+  "drc-pours", "variants", "bom", "fab-outputs", "ipc356", "sha256", "board-edit", "panel", "output-jobs",
   "release", "source-file", "translator-table", "translator-registry",
   "translator-provenance", "translator-manufacturing", "translators"
 ]) require(appFile(m + ".js"));
@@ -29,7 +29,8 @@ function assertStrict80(text) {
     assert.equal(r.length, 80, "Record line " + r.line + " length must be 80");
     assert.equal(r.raw.slice(17, 20), "   ", "cols 18-20 blank");
     assert.equal(r.raw[71], " ", "col 72 blank");
-    assert.equal(r.raw.slice(74, 80), "      ", "cols 75-80 blank");
+    if (r.code === "307") assert.match(r.raw.slice(74, 80), /^L\d{2}L\d{2}$/, "307 cols 75-80 LxxLyy");
+    else assert.equal(r.raw.slice(74, 80), "      ", "cols 75-80 blank");
   }
   return chk;
 }
@@ -439,6 +440,13 @@ function assertStrict80(text) {
   assert.equal(j1_1.padX.raw, 1800, "THT pad flash matched for panel instance 1");
   assert.equal(j1_2.padX.raw, 1800, "THT pad flash matched for panel instance 2");
   assert.equal(res.stats.components, 4, "2 instances x 2 components = 4 distinct panel components");
+
+  // A bare-board test has no use for the V-score lines, which the other formats of the same panel tell about.
+  const scored = WafflePanel.create(p, {name: "Scored", board: pcb.id, rows: 1, cols: 2, separation: "vscore"});
+  p.documents.push(scored);
+  const vm = WafflePanel.analyse(p, scored.id), vscore = list => list.filter(w => /V-score/.test(w)).length;
+  assert.equal(vscore(F.warnings(vm)), 1);
+  assert.equal(vscore(I.build(p, vm.doc, {date, model: vm}).warnings), 0);
 
   // Mirrored backdrill flips from bottom-backdrilled (A01) to top-backdrilled (A02)!
   const bd1 = recs.find(r => r.isVia && r.net === "B1_CLK_VERY_LONG_SIGNAL");

@@ -460,10 +460,10 @@ module.exports = async function gerberTools(browser) {
     assert.match(diffMetrics, /XOR area/, "displays XOR area");
 
     // Cycle all 5 view modes and confirm Baseline (A) and Target (B) composited canvases render in GPU mode
-    for (const label of ["Side by side", "Onion skin", "Swipe", "Blink", "XOR Diff"]) {
+    for (const label of ["Side by side", "Onion skin", "Swipe", "Blink", "XOR diff"]) {
       await page.locator(".gd-root").getByRole("radio", {name: label}).click();
       await page.waitForTimeout(80);
-      if (label !== "XOR Diff") {
+      if (label !== "XOR diff") {
         const beforeState = await page.evaluate(() => {
           const d = WaffleGerberDiff.current();
           const c = d.composite("before"), ctx = c.getContext("2d");
@@ -490,7 +490,7 @@ module.exports = async function gerberTools(browser) {
           }
           return {renderer: d.renderer(), nonEmpty};
         });
-        assert.ok(xorState.nonEmpty > 0, "XOR Diff renders visible pixels in GPU mode");
+        assert.ok(xorState.nonEmpty > 0, "XOR diff renders visible pixels in GPU mode");
       }
     }
 

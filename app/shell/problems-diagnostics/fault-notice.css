@@ -1,2 +1,0 @@
-/* The notice of failed background work is a floating library notice; this places it, above the recovery warning's place. */
-.fault-notice {position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:var(--z-float)}

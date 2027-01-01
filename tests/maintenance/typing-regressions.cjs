@@ -26,8 +26,10 @@ class FakeNode {
   contains(node) { return this.all().includes(node); }
   getClientRects() { return [this.getBoundingClientRect()]; }
   get parentElement() { return this.parentNode; }
+  get rows() { return this.children.filter(c => c.tagName === "TR"); } // (of a <tbody>)
   append(...nodes) { for (const n of nodes) { const c = typeof n === "string" ? Object.assign(new FakeNode("#text"), {_text: n}) : n; c.remove?.(); c.parentNode = this; this.children.push(c); } }
   prepend(...nodes) { const old = this.children; this.children = []; this.append(...nodes); this.children.push(...old); }
+  after(...nodes) { const all = this.parentNode.children, rest = all.splice(all.indexOf(this) + 1); this.parentNode.append(...nodes); all.push(...rest); }
   replaceChildren(...nodes) { for (const c of this.children) c.parentNode = null; this.children = []; this._text = ""; this.append(...nodes); }
   remove() { if (this.parentNode) { this.parentNode.children = this.parentNode.children.filter(c => c !== this); this.parentNode = null; } }
   replaceWith(...nodes) {
@@ -83,6 +85,7 @@ function installDOM() {
     createElement: create, createElementNS: (_, t) => create(t), createTextNode: t => Object.assign(new FakeNode("#text"), {nodeType: 3, _text: t}),
     querySelector: selector => body.querySelector(selector), querySelectorAll: selector => body.querySelectorAll(selector), getElementById: () => null, addEventListener() {}, removeEventListener() {}};
   globalThis.getComputedStyle = () => ({visibility: "visible"});
+  globalThis.MutationObserver ||= class { observe() {} };
   globalThis.Option = class extends FakeNode { constructor(text, value) { super("option"); this.textContent = text; this.value = value; } };
   return body;
 }
@@ -104,15 +107,13 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
   const keymap = globalThis.WaffleKeymap; globalThis.WaffleNavHost = {units: () => "mm"};
   for (const mac of [false, true]) {
     keymap.setPlatform(mac);
-    const bindings = [{key: "Mod+S", when: "", index: 0, row: {key: "Mod+S", when: ""}}];
+    const save = keymap.command("save"), bindings = keymap.table().byCommand.get("save");
     const added = [];
     const api = {
       ...keymap,
       presets: () => [{id: "atrium", title: "Waffle"}], setPreset() {}, resetAll() {}, conflicts: () => [],
-      table: () => ({byCommand: new Map([["save", bindings]])}),
-      commands: () => [{id: "save", title: "Save", category: "File", when: ""}],
-      kinds: () => ({schematic: true, pcb: true}), describeWhen: w => w || "",
-      replaceBinding: (id, row, text) => { assert.deepEqual(row, bindings[0].row, "the edit names the stored binding"); return added.push(text); },
+      table: () => ({all: bindings, byCommand: new Map([["save", bindings]])}), commands: () => [save],
+      replaceBinding: (id, row, text) => { assert.deepEqual(row, {key: bindings[0].row.key, when: ""}, "the edit names the stored binding"); return added.push(text); },
       addBinding: (id, text) => added.push(text), removeBinding() {}, setWhen() {}, resetCommand() {}, onChange: () => () => {},
       importJSON: () => [], exportJSON: () => "{}"};
     const I = {setOpen() {}, presetName: () => "atrium", presetTitle: () => "Waffle", userCount: () => 0,
@@ -130,7 +131,7 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
     recording.dispatch("keydown", {key: "k", code: "KeyK", ctrlKey: !mac, metaKey: mac});
     const chord = recording.children[0].children[0];
     assert.equal(chord.tagName, "KBD");
-    assert.deepEqual(chord.querySelectorAll(".ui-shortcut-visual").map(node=>node.textContent), [mac ? "⌘" : "Ctrl", "K"],
+    assert.equal(chord.querySelectorAll(".ui-shortcut-visual").map(node=>node.textContent).join(""), mac ? "⌘K" : "Ctrl+K",
       "the recorded chord uses the platform renderer");
     assert.equal(chord.querySelector(".shortcut-spoken").textContent, mac ? "Command+K" : "Control+K");
     recording.dispatch("keydown", {key: "Enter", code: "Enter"});

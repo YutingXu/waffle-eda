@@ -80,7 +80,7 @@ class Authoring(unittest.TestCase):
         empty_project(path)
         t = self.server(path).tool
         listed = {x["name"] for x in self.server(path).request("tools/list", {})["tools"]}
-        self.assertTrue({"find_parts", "add_library_part", "place_part", "connect", "export_netlist", "import_netlist", "multi_route"} <= listed)
+        self.assertTrue({"find_parts", "add_library_part", "place_part", "connect_pins", "export_netlist", "import_netlist", "multi_route"} <= listed)
 
         # Browse all parts with {} (no query/match required).
         all_parts = t("find_parts", {"limit": 5})
@@ -197,7 +197,7 @@ class Authoring(unittest.TestCase):
         s = self.server(path, allow_write=False)
         t = s.tool
         # No write without --allow-write: the mode is absent from the schema and refused when given.
-        for name in ("place_part", "connect", "import_netlist", "multi_route", "pipeline"):
+        for name in ("place_part", "connect_pins", "import_netlist", "multi_route", "pipeline"):
             schema = next(x for x in s.request("tools/list", {})["tools"] if x["name"] == name)["inputSchema"]
             self.assertEqual(schema["properties"]["mode"]["enum"], ["proposal"], name)
         self.assertIn("--allow-write", t("place_part", {"def": "std-r", "x": 0, "y": 0, "mode": "write"}, error=True))
@@ -364,7 +364,7 @@ class Authoring(unittest.TestCase):
         t = s.tool
         schemas = {x["name"]: x["inputSchema"] for x in s.request("tools/list", {})["tools"]}
         schemas.update((c["command"], c["schema"]) for c in t("list_commands", {"detail": "full"})["commands"])
-        for name in ("place_part", "place_generic_part", "rotate", "mirror", "edit_components"):
+        for name in ("place_part", "place_generic_part", "rotate", "mirror", "set_values"):
             self.assertEqual(schemas[name]["properties"]["split_wire"]["type"], "boolean", name)
 
         def command(name, args):
@@ -520,6 +520,10 @@ class Authoring(unittest.TestCase):
             s = self.server(path, allow_write=True).tool
             s("stackup_propose", {"preset": "4", "drill_pairs": [{"from": top, "to": inner}], "mode": "write"})
             self.assertEqual(s("stackup_get")["drill_pairs"], [{"from": "Top", "to": "Inner 1"}], top)
+            painted = lambda color: [dict(l, color=color) if l["type"] == "Overlay" else l for l in s("stackup_get")["layers"]]  # noqa: E731
+            self.assertIn("Give it as #rrggbb", s("stackup_propose", {"layers": painted("yellow"), "mode": "write"}, error=True))
+            s("stackup_propose", {"layers": painted("#e3c52b"), "mode": "write"})
+            self.assertEqual({l["color"] for l in s("stackup_get")["layers"] if l["type"] == "Overlay"}, {"#e3c52b"})
             self.assertIn("A drill pair needs two copper layers", s("stackup_propose", {"preset": "4", "drill_pairs": [{"from": top, "to": "Nonsense"}], "mode": "write"}, error=True))
             layers = [dict(l, source={"Top": top, "Bottom": "Bottom"}[l["key"]]) if l.get("key") else l for l in s("stackup_get")["layers"] if l.get("key") not in ("Inner 1", "Inner 2")]
             layers = [{k: v for k, v in l.items() if k in ("type", "name", "thickness", "source")} for l in layers if l["type"] != "Dielectric"]

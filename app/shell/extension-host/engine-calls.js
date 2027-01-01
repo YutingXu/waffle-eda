@@ -52,7 +52,8 @@ globalThis.WaffleEngineCalls = (() => {
           holding: {id: "engine-calls", owner: "extensions",
             of: () => WaffleNavHost.project(),
             bytes: () => 40e6 + 4e3 * (WaffleNavHost.project()?.documents?.reduce((n, d) => n + (d.items?.length || 0), 0) || 0)}});
-        await copy.ready(signal);
+        const project = WaffleNavHost.project();
+        await copy.ready(signal, {shapes: !!asked.shapes?.(globalThis[asked.engine], {project, doc: input.document ? WaffleAPICalls.documentById(project, input.document) : null}, input.options)});
         signal.throwIfAborted();
         return await use(copy.run("api." + method, {...input, files: WaffleLazy.loadedFiles()}));
       } finally { end(); }

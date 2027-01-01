@@ -3,7 +3,7 @@
 // splits, return-path vias, the crosstalk model against its formula, diff-pair coupling, the
 // MCP op and speed on the 25k-object benchmark board.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "stackup", "impedance", "rigid-flex", "altium-rules", "net-intent", "signals", "rules", "si"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "stackup", "impedance", "rigid-flex", "altium-rules", "net-intent", "signals", "rules", "variants", "si"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../pcb/dense-board.js");
 const S = WaffleStackup, I = WaffleImpedance, R = WaffleRules, SI = WaffleSI;
 const close = (a, b, tol, m) => assert.ok(Math.abs(a - b) <= tol, (m || "") + " " + a + " differs from " + b);
@@ -26,8 +26,13 @@ const defs = new Map();
   assert.equal(n.events.length, 0, "a solid plane has no reference events");
   close(n.zMin, want, .01, "Z = WaffleImpedance microstrip");
   close(n.zMax, want, .01);
-  assert.equal(n.target, 50); assert.equal(n.source, "default");
-  close(n.worstDev, (want - 50) / 50 * 100, .01, "deviation from the default target");
+  // No rule or person gave a target: the impedance is shown, not judged, and the report says so.
+  const open = SI.analyze(doc, defs);
+  assert.deepEqual([n.target, n.source, n.worstDev, n.status], [null, "none", null, "ok"]);
+  assert.ok(!open.violations.some(v => v.kind === "impedance") && open.notes.some(x => /^1 net has no impedance target/.test(x)), String(open.notes));
+  const given = SI.analyzeNet(SI.context(doc, defs, {target: 50}), "SIG");
+  assert.deepEqual([given.target, given.source], [50, "given"]);
+  close(given.worstDev, (want - 50) / 50 * 100, .01, "deviation from the given target");
   // Impedance over a hatched reference is solved for a solid plane, and the report says so.
   const report = fillMode => SI.analyze(board([{...poly("g1", "GND", "Inner 1", 0, 0, 60, 40), fillMode}, poly("g2", "GND", "Inner 2", 0, 0, 60, 40), track("t1", "SIG", "Top", .2, [[5, 5], [25, 5]])]), defs);
   assert.deepEqual(report("hatched").notes.filter(x => /hatched/.test(x)), ["The reference copper on Inner 1 is hatched. Impedance is calculated for a solid plane, so the real impedance is higher."]);
@@ -199,6 +204,10 @@ for (const layers of [S.preset("6").layers, S.build(["Signal", "Signal", "Signal
   const cap = {id: "c1", kind: "part", ref: "C7", def: "x", x: 23, y: 6, angle: 0, pinNets: {1: "GND", 2: "VCC"}};
   n = SI.analyzeNet(SI.context(board([...mixed, cap]), defs, {}), "SIG");
   assert.equal(n.returns[0].kind, "capacitor"); assert.equal(n.returns[0].by, "C7");
+  // One that is not fitted carries no return current.
+  const open = board([...mixed, {...cap, dnp: true}]);
+  n = SI.analyzeNet(SI.context(open, defs, {project: projectOf(open)}), "SIG");
+  assert.equal(n.returns[0].kind, "net-change");
   // Top → Inner 2 sharing Inner 1? (Top refs Inner 1; a Top-to-Top via has no layer change.)
 }
 
@@ -503,7 +512,7 @@ for (const layers of [S.preset("6").layers, S.build(["Signal", "Signal", "Signal
     gapMin: .1, gapPreferred: .15, gapMax: .2, maxUncoupled: 3, layers: {}});
   const doc = board([poly("g1", "GND", "Inner 1", 0, 0, 60, 40), poly("g2", "GND", "Inner 2", 0, 0, 60, 40),
     track("p1", "USB_P", "Top", .15, [[0, 10], [20, 10]]), track("n1", "USB_N", "Top", .15, [[0, 10.3], [12, 10.3], [12, 14], [20, 14]])]);
-  const rep = SI.analyze(doc, defs, {project: projectOf(doc, rules)});
+  const rep = SI.analyze(doc, defs, {project: projectOf(doc, rules), diffTarget: 100});
   const p = rep.pairs.find(x => x.name === "USB");
   assert.ok(p, "pair analysed");
   close(p.lengthP, 20, 1e-6); close(p.lengthN, 12 + 3.7 + 8, 1e-6); close(p.skew, 3.7, 1e-6);
@@ -577,5 +586,22 @@ for (const layers of [S.preset("6").layers, S.build(["Signal", "Signal", "Signal
   SI.analyzeNet(SI.context(doc, own, {project: p}), "SIG");
   assert.equal(R.compiled(doc, {defs: own, project: p}), compiled, "the context compiled the rules once more");
   U.reset();
+}
+// ---- published SI piece / event / diff-pair coordinates do not alias live item.points ----------
+{
+  const dpRules = R.create();
+  dpRules.diffPairs = [{name: "DP", positive: "DP_P", negative: "DP_N"}];
+  const tp = track("dp", "DP_P", "Top", .2, [[5, 10], [40, 10]]), tn = track("dn", "DP_N", "Top", .2, [[5, 10.35], [15, 10.35], [15, 12], [25, 12], [25, 10.35], [40, 10.35]]);
+  const doc = board([poly("g1", "GND", "Inner 1", 0, 0, 20, 40), poly("g2", "GND", "Inner 1", 24, 0, 60, 40), tp, tn]);
+  const res = SI.analyzeNet(SI.context(doc, defs, {project: projectOf(doc, dpRules)}), "DP_P");
+  assert.ok(res.events.length > 0 && res.diff?.runs.length > 0, "has return-path events and uncoupled diff-pair runs");
+  const snapPieces = JSON.stringify([...res.results.values()].flat().map(p => [p.a, p.b]));
+  const snapEvents = JSON.stringify(res.events.map(e => e.at));
+  const snapRuns = JSON.stringify(res.diff.runs.map(r => [r.a, r.b, r.points]));
+  for (const pt of tp.points) { pt[0] += 7; pt[1] += 3; }
+  for (const pt of tn.points) { pt[0] += 7; pt[1] += 3; }
+  assert.equal(JSON.stringify([...res.results.values()].flat().map(p => [p.a, p.b])), snapPieces, "in-place point edit must not mutate published piece endpoints");
+  assert.equal(JSON.stringify(res.events.map(e => e.at)), snapEvents, "in-place point edit must not mutate published event positions");
+  assert.equal(JSON.stringify(res.diff.runs.map(r => [r.a, r.b, r.points])), snapRuns, "in-place point edit must not mutate published diff-pair run coordinates");
 }
 console.log("si ok");

@@ -122,13 +122,13 @@ async function denseBoard(browser) {
     const project = H.project(), board = project.documents.find(d => d.kind === "pcb");
     await H.selectDocument(board.id);
     await H.act("drc");
-    for (let n = 0; n < 150 && !(globalThis.WaffleChecks?.summary?.()?.total > 0); n++) await wait(200);
+    for (let n = 0; n < 150 && !(globalThis.WaffleChecks?.listed(project).total > 0); n++) await wait(200);
     await wait(2000);
     // Properties for a part, a via, a track and the board's overview.
     for (const kind of ["part", "via", "track", null]) { const o = kind && board.items.find(i => i.kind === kind); H.select(o ? [o.id] : []); H.flushChrome(); await wait(200); }
     const sample = board.items.filter((_, j) => j % 16 === 0);
     globalThis.__closed = {project: new WeakRef(project), board: new WeakRef(board), items: sample.map(i => new WeakRef(i)), name: project.name};
-    return {items: board.items.length, problems: globalThis.WaffleChecks?.summary?.()?.total || 0, sample: sample.length};
+    return {items: board.items.length, problems: WaffleChecks.listed(project).total, sample: sample.length};
   });
   assert.equal(shown.items, 1600);
   assert.ok(shown.problems > 0, "DRC has findings on the benchmark board");

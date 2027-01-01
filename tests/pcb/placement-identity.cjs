@@ -42,7 +42,7 @@ function assertNewInstance(copy, source) {
 // A binary Altium import supplies the real source IDs that Update PCB reads.
 {
   const name = "PiDP11IOExpander.PcbDoc";
-  const project = importedProject(WaffleIO.read(name, new Uint8Array(fixture(`altium/pidp11-io-expander/${name}`))));
+  const project = importedProject(WaffleAltiumIO.read(name, new Uint8Array(fixture(`altium/pidp11-io-expander/${name}`))));
   const [board] = project.documents;
   const source = board.items.find(item => item.kind === "part" && item.ref === "R7");
   const definition = defsOf(project).get(source.def), original = A.clone(source);
@@ -109,7 +109,7 @@ function assertNewInstance(copy, source) {
   A.validate(project);
 }
 
-// Descriptive fields (source, description, keywords) match when one side lacks them; two definitions
+// Descriptive fields (source, description, keywords, footprint filters) match when one side lacks them; two definitions
 // that both have one and differ stay two.
 {
   const project = importedProject(WaffleKiCadImport.readBoard("Described.kicad_pcb", `(kicad_pcb (version 20240108)
@@ -130,6 +130,8 @@ function assertNewInstance(copy, source) {
   assert.equal(project.library.length, 2);
   assert.notEqual(placedDef(blockOf({parameters:{Keywords:"second"}})), own.id, "different keywords too");
   assert.equal(project.library.length, 3);
+  own.parameters = {...own.parameters, "Footprint filters":"D_*"};
+  assert.equal(placedDef(blockOf({parameters:{Keywords:"first"}})), own.id, "a block from before the filters were kept reuses the board's");
   A.validate(project);
 }
 

@@ -24,7 +24,7 @@ globalThis.WaffleBOMUI = (() => {
     manufacturer: 130, mpn: 180, supplier: 110, supplierPn: 140, stock: 80, price: 80, lifecycle: 90, dnp: 56, document: 150};
   const SEVERE = new Set(["duplicate", "out-of-stock", "obsolete", "eol"]);
   const DNP_HELP = "DNP means do not populate: the part stays in the design but is not fitted on the assembled board, so it is left out of the lines. " +
-    "Mark parts in the DNP column, with a DNP parameter, or as Not Fitted in a variant.";
+    "Mark parts in the DNP column, with a DNP parameter, or as Not fitted in a variant.";
   const PANEL_MIN = 200, PANEL_MAX = 520;
   // Lines up to this many render at once, so scrolling never touches the DOM; longer lists render a
   // window of rows with a screenful of slack each side, replaced only when the view leaves it.
@@ -37,7 +37,7 @@ globalThis.WaffleBOMUI = (() => {
     "bom.hint.region": "Suggestions for line {line}",
     "bom.hint.apply": "Apply",
     "bom.hint.dismiss": "Dismiss",
-    "bom.hint.show": "Show in Optimise",
+    "bom.hint.show": "Show in optimise",
     "bom.hint.close": "Close suggestions",
     "bom.hint.changes": "Changes",
     "bom.hint.why": "Why",
@@ -49,7 +49,7 @@ globalThis.WaffleBOMUI = (() => {
     "bom.hint.heading": "Hints",
     "bom.hint.setting": "Show optimiser hints in the lines",
     "bom.hint.restore_all": "Show dismissed hints again ({count})",
-    "bom.hint.hidden": "Hidden in Lines",
+    "bom.hint.hidden": "Hidden in lines",
     "bom.hint.restore": "Show again",
     "bom.hint.detail": "{suggestions} · {key} opens them",
     "bom.hint.keys": "{key} or {escape} closes",
@@ -669,7 +669,7 @@ globalThis.WaffleBOMUI = (() => {
       if (!extend) state.anchor = null; else if (!state.anchor) state.anchor = {...state.active};
       state.active = {r, c}; clamp();
       // Keep the active row in view.
-      const y = yOf(state.active.r), h = gridWrap.clientHeight - 2 * rowH;
+      const y = yOf(state.active.r), h = Math.max(0, gridWrap.clientHeight - (thead.getBoundingClientRect?.().height || 0) - rowH);
       if (y < gridWrap.scrollTop) gridWrap.scrollTop = y;
       else if (y > gridWrap.scrollTop + h) gridWrap.scrollTop = y - h;
       const x = cols.slice(0, state.active.c).reduce((n, k) => n + widthOf(k), leadW()), w = widthOf(cols[state.active.c] || {});
@@ -733,7 +733,7 @@ globalThis.WaffleBOMUI = (() => {
     // ---------------------------------------------------------- hints
     // Optimiser suggestions inline: a marker on each line a suggestion concerns, a strip under the
     // line (click the marker, or the shortcut on the focused row) with what changes, why, the
-    // guarantee, and Apply / Dismiss / Show in Optimise. The analysis runs when the editor is idle,
+    // guarantee, and Apply / Dismiss / Show in optimise. The analysis runs when the editor is idle,
     // never while a cell is being edited, once per undo revision (or content key).
     const EMPTY = new Map();
     let stripFresh = false;

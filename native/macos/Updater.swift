@@ -798,7 +798,9 @@ enum UpdateRestart {
             while kill(editor, 0) == 0 && ProcessInfo.processInfo.systemUptime < limit { Thread.sleep(forTimeInterval: 0.2) }
             if kill(editor, 0) != 0, errno == ESRCH, !running(location.app, editor),
                (try? launch(location.app, arguments: ["--waffle-update-failed", detail])) != nil { return 1 }
-            if let reportFailure { reportFailure(detail) } else { presentFailure(detail) }
+            // Still running, its windows locked for the restart: only quitting it by force gets the person back to work.
+            let told = kill(editor, 0) == 0 ? "Waffle still hasn’t quit, so the update was not installed. Force Quit Waffle, open it again and check for updates." : detail
+            if let reportFailure { reportFailure(told) } else { presentFailure(told) }
             return 1
         }
 
@@ -848,13 +850,11 @@ enum UpdateRestart {
         }
     }
 
-    @MainActor private static func presentFailure(_ detail: String) {
-        let application = NSApplication.shared
-        application.setActivationPolicy(.accessory)
-        application.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.messageText = "Waffle couldn't install the update."
-        alert.informativeText = detail
-        alert.runModal()
+    /// The system shows this alert. With an NSApplication the worker would be a running Waffle to macOS: Finder and the
+    /// Dock would open nothing, and otherInstance would refuse the next install, until the alert is answered.
+    private static func presentFailure(_ detail: String) {
+        var response: CFOptionFlags = 0
+        CFUserNotificationDisplayAlert(0, kCFUserNotificationCautionAlertLevel, nil, nil, nil,
+                                       "Waffle couldn't install the update." as CFString, detail as CFString, nil, nil, nil, &response)
     }
 }

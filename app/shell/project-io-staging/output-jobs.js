@@ -28,7 +28,7 @@ if (!globalThis.WaffleKernelHost && typeof require === "function") require("../.
 // Fabrication
 //   gerber    Gerber X2 + Excellon (WaffleFabOutputs options: units, format, origin,
 //             layers, profileWidth, maskExpansion, pasteExpansion, tentVias, overrideExpansions,
-//             drillUnits, drillFormat, drillOrigin) plus profileOnly (false), drill (true), readme (true),
+//             drillUnits, drillFormat, drillOrigin, x3) plus profileOnly (false), drill (true), readme (true),
 //             pack ("" or a zip name template, e.g. "{stem}-Gerber.zip")
 //   ipc2581   IPC-2581 rev C (default) / rev B: specRevision C|B, units mm|in, impedance (opt-in Specs)
 //   ipc356    IPC-D-356A bare-board test netlist: units mm|in, origin, tentVias, includeUnplated,
@@ -78,14 +78,16 @@ globalThis.WaffleOutputJobs = (() => {
       ["origin","Origin","select",ORIGINS], ["omitUnconnectedMidLayerPads","Omit isolated inner-layer pads","bool",false],
       ["name","File name","text","","Template ending in .tgz"]]},
     gerber: {label: "Gerber and drill", folder: "Gerber", fields: [
-      ["units", "Units", "select", [["mm", "Millimetres"], ["in", "Inches"]]], ["format", "Format", "select", [["", "Default (6 decimals)"], ["4:6", "4:6"], ["3:6", "3:6"], ["2:6", "2:6 (inch)"],
+      ["units", "Units", "select", [["mm", "Millimetres"], ["in", "Inches"]]], ["format", "Format", "select", [["", "Default (4:6, or 2:6 in inches)"], ["4:6", "4:6"], ["3:6", "3:6"], ["2:6", "2:6 (inch)"],
         ["4:4", "4:4 (metric, legacy)"], ["4:3", "4:3 (metric, legacy)"], ["2:5", "2:5 (inch, legacy)"], ["2:4", "2:4 (inch, legacy)"]]],
       ["origin", "Origin", "select", ORIGINS],
       ["profileWidth", "Profile stroke width (mm)", "number", .1, "Width of the line along the board edge and cutouts.", {step: "any", min: "0"}],
       ["profileOnly", "Plot the board profile only", "bool", false],
       ["omitUnconnectedMidLayerPads", "Omit isolated inner-layer pads", "bool", false],
       ["tentVias", "Tent vias", "bool", true], ["maskExpansion", "Mask expansion (mm)", "number", .1016], ["pasteExpansion", "Paste expansion (mm)", "number", 0],
-      ["overrideExpansions", "Override rule expansions", "bool", false], ["drill", "Drill files", "bool", true],
+      ["overrideExpansions", "Override rule expansions", "bool", false],
+      ["x3", "Component files (Gerber X3)", "bool", false, "The place, rotation, pins and part number of every fitted component, one file per side, and a job file."],
+      ["drill", "Drill files", "bool", true],
       ["drillUnits", "Drill units", "select", [["mm", "Millimetres"], ["in", "Inches"]]],
       ["drillOrigin", "NC drill origin", "select", [["shared", "Use shared origin"], ...ORIGINS]], ["readme", "Fabrication readme", "bool", true],
       ["pack", "Zip Gerber and drill as", "text", "", "Empty: separate files. Example: {stem}-Gerber.zip"]]},
@@ -93,10 +95,10 @@ globalThis.WaffleOutputJobs = (() => {
       ["style", "Layout", "select", [["altium", "Altium-style CSV"], ["jlc", "JLCPCB CPL format"], ["macrofab", "MacroFab CSV"], ["eurocircuits", "Eurocircuits CPL"]]],
       ["units", "Units", "select", [["mm", "Millimetres"], ["mil", "Mils"]]],
       ["origin", "Origin", "select", ORIGINS],
-      ["centroid", "Centroid", "select", [["pad-bbox", "Pad extents (IPC-7351)"], ["pad-mean", "Pad center mean"], ["pad-area", "Pad area weighted"], ["origin", "Footprint origin"]]],
+      ["centroid", "Centroid", "select", [["pad-bbox", "Pad extents (IPC-7351)"], ["pad-mean", "Pad centre mean"], ["pad-area", "Pad area weighted"], ["origin", "Footprint origin"]]],
       ["padFilter", "Pads used", "select", [["electrical", "Electrical pads (SMD + plated THT)"], ["smd", "Prefer SMD pads"], ["all", "All pads (including mechanical)"]]],
       ["assembler", "Assembler offsets", "select", [["none", "None (footprint orientation)"], ["jlcpcb", "JLCPCB SMT"], ["pcbway", "PCBWay SMT"], ["macrofab", "MacroFab (IPC-7351B)"], ["eurocircuits", "Eurocircuits (IPC-7351B)"], ["ipc-7351", "Generic IPC-7351B"], ["custom", "Custom"]]],
-      ["bottomConvention", "Bottom-side rotation", "select", [["", "From assembler profile"], ["top-view", "Top-view CCW (Altium / JLCPCB / PCBWay)"], ["bottom-view-mirror", "Bottom-view CCW mirrored (IPC-7351B / Eurocircuits / MacroFab)"], ["bottom-view-x", "Bottom-view X-mirror (180° − top CCW)"], ["top-view-add180", "Top-view + 180°"]]],
+      ["bottomConvention", "Bottom-side rotation", "select", [["", "From assembler profile"], ["top-view", "Top-view CCW"], ["bottom-view-mirror", "Bottom-view CCW (180° − top-view)"], ["top-view-add180", "Top-view + 180°"]]],
       ["rotationOverrides", "Part overrides", "text", "", "e.g. U1:+90, SOT-23*:+180, fp:0603:centroid=origin"],
       ["provenance", "Include provenance columns", "bool", false, "Adds centroid delta and rotation offset columns to the CSV"],
       ["name", "File name", "text", "", "Template; empty uses the default name"]]},
@@ -112,7 +114,7 @@ globalThis.WaffleOutputJobs = (() => {
     ipc2581: {label: "IPC-2581", folder: "IPC-2581", fields: [
       ["specRevision", "Revision", "select", [["C", "Revision C (IPC-2581C)"], ["B", "Revision B (IPC-2581B)"]]],
       ["units", "Units", "select", [["mm", "Millimetres"], ["in", "Inches"]]],
-      ["impedance", "Impedance specs", "bool", false, "Tags controlled-impedance tracks with impedance Specs"]]},
+      ["impedance", "Impedance specs", "bool", false, "Tags controlled-impedance tracks with impedance specs"]]},
     ipc356: {label: "IPC-D-356A test netlist", folder: "Test", fields: [
       ["units", "Units", "select", [["mm", "Millimetres (0.001 mm)"], ["in", "Inches (0.0001 in)"]]],
       ["origin", "Origin", "select", ORIGINS],
@@ -140,7 +142,7 @@ globalThis.WaffleOutputJobs = (() => {
     notes: {label: "Order notes", folder: "", needs: "WafflePanel", fields: [
       ["vendor", "Fab", "select", [["", "From the fab profile"], ["JLCPCB", "JLCPCB"], ["PCBWay", "PCBWay"]]], ["name", "File name", "text", "", "Template; empty uses {stem}-Order-Notes.txt"]]},
     bomcost: {label: "BOM cost", folder: "Reports", fields: [
-      ["boards", "Boards built", "count", 1, "Quantity the cost is worked out for"], ["format", "Format", "select", [["html", "HTML"], ["csv", "CSV"]]],
+      ["boards", "Boards built", "count", 1, "Quantity the cost is worked out for; of a panel, the number of panels"], ["format", "Format", "select", [["html", "HTML"], ["csv", "CSV"]]],
       ["currency", "Currency", "text", "", "Shown beside prices, e.g. USD"]]},
     readme: {label: "README and checksums", folder: "", fields: [["sums", "SHA256SUMS file", "bool", true]]}
   });
@@ -224,6 +226,8 @@ globalThis.WaffleOutputJobs = (() => {
       while (ids.has(oid)) oid = id();
       ids.add(oid);
       const c = {id: oid, kind: o.kind, enabled: o.enabled !== false, options: plain(o.options) ? cleanValue(o.options, 0) : {}};
+      // One convention had two names (pick-and-place.js bottomConventionOf).
+      if (c.options.bottomConvention === "bottom-view-x") c.options.bottomConvention = "bottom-view-mirror";
       const variant = o.options?.variant;
       if (variant === null || variant === "") c.options.variant = variant;
       else if (variant !== undefined) {
@@ -307,10 +311,11 @@ globalThis.WaffleOutputJobs = (() => {
   };
   const layout = vendor => globalThis.WaffleFabProfiles?.outputLayout?.(vendor) || FALLBACK_LAYOUTS[vendor];
   const o = (kind, options = {}, extra = {}) => ({id: kind + (extra.n || ""), kind, enabled: true, options, ...extra});
-  function vendorSet(name, vendor, profile, more) {
+  const vendorWords = vendor => "The files " + vendor + " asks for, laid out flat for its upload form. " + (layout(vendor).notes || []).join(" ");
+  const orderName = vendor => vendor + " order";
+  function vendorSet(vendor, more) {
     const L = layout(vendor);
-    return {name, preset: true, fabProfile: profile, package: {mode: "vendor", vendor},
-      description: "The files " + vendor + " asks for, laid out flat for its upload form. " + (L.notes || []).join(" "),
+    return {name: orderName(vendor), preset: true, package: {mode: "vendor", vendor}, description: vendorWords(vendor),
       folder: "{project}-{rev}-" + vendor + "-{date}", zip: false, outputs: [
         o("drc", {failOver: 0, format: "html"}),
         o("gerber", {units: L.gerberUnits || "mm", drillUnits: L.drillUnits || "mm", readme: false, pack: L.gerberZip, ...(L.x2 != null ? {x2: L.x2} : {})}, {folder: ""}),
@@ -323,8 +328,8 @@ globalThis.WaffleOutputJobs = (() => {
   // Release presets, in the order the Release page lists them. Each is a template: running it
   // changes nothing; editing one and saving makes a project job set ("from" names the preset).
   const PRESETS = () => [
-    vendorSet("JLCPCB order", "JLCPCB", "jlcpcb-2l", []),
-    vendorSet("PCBWay order", "PCBWay", "pcbway-standard", [o("assembly", {top: true, bottom: true}, {folder: ""})]),
+    vendorSet("JLCPCB", []),
+    vendorSet("PCBWay", [o("assembly", {top: true, bottom: true}, {folder: ""})]),
     {name: "Generic fab + assembly", description: "Gerber X2, drill, IPC-2581, BOM, pick and place and assembly drawings for any board house, with the DRC and ERC gates.",
       folder: "{project}-{rev}-{date}", package: {mode: "zip"}, outputs: [
         o("erc", {failOver: 0, level: "Error"}), o("drc", {failOver: 0}), o("gerber"), o("ipc2581"),
@@ -409,6 +414,12 @@ globalThis.WaffleOutputJobs = (() => {
     if (project !== ctx.project || options.source !== "pcb" || (options.board ?? options.pair) !== ctx.board?.id) return B.collect(project, options);
     return ctx.pcbBOM ??= B.collect(project, options);
   }
+  // The parts a BOM lists. A panel has those of each of its boards, from the board layouts unless a view says otherwise.
+  function listedBOM(ctx, options) {
+    if (ctx.panel) options.source ??= "pcb";
+    if (!ctx.panel || ctx.sourceBoards.length < 2) return collectBOM(ctx, ctx.project, options);
+    return WaffleBOM.combine(ctx.sourceBoards.map(b => collectBOM(ctx, ctx.project, {...options, board: b.id})));
+  }
   // The documents and parts a job covers: its named board's (Waffle.coverage), else the whole project's.
   const covered = ctx => ctx.covered ??= Waffle.coverage(ctx.project, ctx.namedBoard ? ctx.board : null);
   const documentsOf = (ctx, kind) => ctx.project.documents.filter(d => d.kind === kind && covered(ctx).hasDocument(d));
@@ -425,8 +436,7 @@ globalThis.WaffleOutputJobs = (() => {
       pcbway: [["designator", "Designator"], ["quantity", "Qty"], ["manufacturer", "Manufacturer"], ["mpn", "Mfg Part #"], ["comment", "Description / Value"], ["footprint", "Package/Footprint"]]}[style];
     if (layout) { settings.columns = layout.map(c => c[0]); settings.titleBlock = false; settings.showDnp = false; }
     const merged = WaffleBOM.viewSettings(ctx.project, settings);
-    if (ctx.panel) merged.source ??= "pcb";
-    const collected = collectBOM(ctx, ctx.project, merged);
+    const collected = listedBOM(ctx, merged);
     // The optional supplier column also participates in a saved view's text filter.
     if (style === "jlc" && collected.params?.includes("JLC PART TYPE")) {
       merged.columns = [...merged.columns, "p:JLC PART TYPE"];
@@ -434,7 +444,12 @@ globalThis.WaffleOutputJobs = (() => {
     }
     if (ctx.date) merged.now = ctx.date.toISOString();
     const {rows, report} = WaffleBOM.prepareReport(ctx.project, merged, collected);
-    const warnings = ctx.panel ? WafflePanel.panelBom(ctx.project, ctx.panel, report, ctx.board, rows) : [];
+    let warnings = [];
+    if (ctx.panel) {
+      const panel = WafflePanel.panelBom(ctx.project, ctx.panel, report, rows, ctx.board);
+      warnings = panel.warnings;
+      report.totalParts = collected.parts.reduce((n, p) => n + (panel.boards.get(p.scope || ctx.board.id)?.length || 0), 0);
+    }
     return {style, layout, collected, rows, report, warnings};
   }
   // Check each enabled BOM, including output-specific population and view overrides.
@@ -457,30 +472,30 @@ globalThis.WaffleOutputJobs = (() => {
   // Keep the compact release record tied to the exact rows that were rendered.
   function bomSnapshot(rows) {
     const result = [];
-    for (const {refs, parts, dnp} of rows) {
+    for (const {refs, partRefs, parts, dnp} of rows) {
       // A saved view can group different parts by footprint alone. Never assign
-      // the first MPN to its neighbours. Panel refs are consecutive per part.
-      const first = parts[0], copies = refs.length / parts.length;
+      // the first MPN to its neighbours.
+      const first = parts[0];
       const record = (part, ids) => [ids.join(","), part.comment, part.footprint, part.mpn || "", dnp ? 1 : 0];
       if (parts.every(p => p.comment === first.comment && p.footprint === first.footprint && p.mpn === first.mpn))
         result.push(record(first, refs));
-      else parts.forEach((part, i) => result.push(record(part, refs.slice(i * copies, (i + 1) * copies))));
+      else parts.forEach((part, i) => result.push(record(part, partRefs?.[i] ?? [refs[i]])));
       if (result.length > 2000) return null;
     }
     return result;
   }
   function preparation(ctx) {
-    const F = need("WaffleFabOutputs", "Fabrication output (fab-outputs.js)");
+    const F = need("WaffleFabOutputs", "Fabrication output");
     return ctx.preparation ??= F.createPreparation();
   }
   function panelPreparation(ctx) {
-    need("WafflePanel", "Panelization (panel.js)");
+    need("WafflePanel", "Panelization");
     return preparation(ctx).panelInputs(ctx.project, ctx.panel.id, {date:ctx.date, provenance:ctx.provenance});
   }
   function fabModel(ctx, omitUnconnectedMidLayerPads = false) {
     const prep = preparation(ctx), options = {omitUnconnectedMidLayerPads, provenance:ctx.provenance};
     if (ctx.panel) {
-      need("WafflePanel", "Panelization (panel.js)");
+      need("WafflePanel", "Panelization");
       return prep.panel(ctx.project, ctx.panel.id, {...options,date:ctx.date}).fm;
     }
     return prep.board(ctx.project, ctx.board, {
@@ -501,9 +516,11 @@ globalThis.WaffleOutputJobs = (() => {
     if (opt.format !== "json" && globalThis.WaffleDRC?.report) {
       data = WaffleDRC.report(result, {board: doc.name, project: ctx.project.name, rules: R.effective?.(doc, ctx.project) || null, date: ctx.date});
       if (waived.length && W.reportSection) data = data.replace("</body></html>", W.reportSection(waived) + "</body></html>");
-    } else data = JSON.stringify({board: doc.name, total: result.total, rules: result.rules, notes: result.notes, violations: result.violations.map(v => ({type: v.type, rule: v.ruleName, title: v.title, at: v.at || null})),
+    } else data = JSON.stringify({board: doc.name, total: result.total, ...(!R.fullyChecked(result) && {complete: false}), rules: result.rules, notes: result.notes,
+      ...(result.unassessed?.length && {unassessed: result.unassessed.map(({said, ...u}) => u)}),
+      violations: result.violations.map(v => ({type: v.type, rule: v.ruleName, title: v.title, at: v.at || null})),
       waived: waived.map(({violation: v, waiver: w}) => ({type: v.type, rule: v.ruleName, title: v.title, at: v.at || null, waiver_id: w.id, note: w.note || ""}))}, null, 2) + "\n";
-    return threshold({files: [{name, data}], warnings, summary: count(result.total, "violation") + (waived.length ? " (" + waived.length + " waived)" : "") + ", " + count(result.rules.length, "rule")},
+    return threshold({files: [{name, data}], warnings: [...warnings, ...(result.unassessed || []).map(u => doc.name + ": " + u.text)], summary: count(result.total, "violation") + (waived.length ? " (" + waived.length + " waived)" : "") + ", " + count(result.rules.length, "rule")},
       result.total, opt.failOver, ["rule violation", "rule violations"]);
   }
   const jobFiles = r => r.files.map(f => ({name:f.name, data:f.text ?? f.bytes}));
@@ -513,9 +530,9 @@ globalThis.WaffleOutputJobs = (() => {
       documentId:ctx.board.id, panelId:ctx.panel?.id, include:kinds, profileOnly:opt.profileOnly === true}), r =>
       finish({files:jobFiles(r), warnings:r.details.warnings, parts:r.details.files.find(f => f.kind === "pnp")?.stats.components}));
     const F = WaffleFabOutputs, model = fabModel(ctx,options.omitUnconnectedMidLayerPads === true);
-    const writers = preparation(ctx), plan = F.plan(model,options,undefined,writers);
-    const files = plan.files.filter(f => kinds.includes(f.kind) && (opt.profileOnly !== true || f.layer?.key === "outline"));
-    return finish({files:files.map(f => ({name:f.name, data:F.generate(model,plan,f,writers).content})), warnings:F.warnings(model), parts:WafflePickAndPlace.fittedPlacements(model).length});
+    const writers = preparation(ctx), plan = F.filterPlan(F.plan(model,options,undefined,writers), f => kinds.includes(f.kind) && (opt.profileOnly !== true || f.layer?.key === "outline"));
+    const extraWarnings = [], files = plan.files.map(f => { const r = F.generate(model,plan,f,writers); if (r.warnings?.length) extraWarnings.push(...r.warnings); return {name:f.name, data:r.content}; });
+    return finish({files, warnings:[...new Set([...F.warnings(model), ...(plan.extraWarnings || []), ...extraWarnings])], parts:WafflePickAndPlace.fittedPlacements(model).length});
   }
   const translatedBy = (translator, generate) => Object.assign(generate, {translator});
   const stepFormat = opt => opt.format === "glb" ? "glb" : "step";
@@ -530,7 +547,7 @@ globalThis.WaffleOutputJobs = (() => {
         summary:"Design 8.1 · "+count(stats.layers,"layer")+" · "+count(Object.keys(stats.steps).length,"step")
       });
       if (ctx.translate) return after(ctx.translate(ctx.project,o),r=>done(jobFiles(r),r.details.stats,r.details.warnings));
-      const ODB=need("WaffleODB","ODB++ Design export (odb.js)");
+      const ODB=need("WaffleODB","ODB++ Design export");
       const source=ctx.provenance, sourced=source && !(Array.isArray(source) && !source.length);
       const effective=ctx.panel || sourced ? ctx : variantContext(ctx,opt);
       const model=ctx.panel || sourced ? undefined : fabModel(effective,o.omitUnconnectedMidLayerPads===true);
@@ -549,9 +566,13 @@ globalThis.WaffleOutputJobs = (() => {
         if (opt.drill !== false) kinds.push("drill", "drillmap", "drillreport");
         if (opt.readme !== false) kinds.push("readme");
       }
-      return fabFiles(ctx, opt, kinds, {pnp:false, assemblyTop:false, assemblyBottom:false, readme:kinds.includes("readme")}, r => {
+      // Component files are nothing but attributes, so a set without them (RS-274X alone) cannot have them.
+      const x3 = opt.x3 === true && opt.x2 !== false && opt.profileOnly !== true;
+      if (x3) kinds.push("components");
+      return fabFiles(ctx, opt, kinds, {pnp:false, assemblyTop:false, assemblyBottom:false, readme:kinds.includes("readme"), x3, revision:ctx.vars.rev}, r => {
+        if (opt.x3 === true && opt.x2 === false) r.warnings = [...r.warnings, "The component files were left out: this output writes Gerber without attributes, and they hold nothing else."];
         if (opt.x2 === false) r.files = r.files.map(f => /\.G[A-Z0-9]+$/i.test(f.name) ? {...f, data:stripX2(f.data)} : f);
-        const layers = r.files.filter(f => /\.G[A-Z0-9]+$/i.test(f.name) && !/\.GD1$/i.test(f.name)).length;
+        const layers = r.files.filter(f => /\.G[A-Z0-9]+$/i.test(f.name) && !/\.(GD1|GBR|GBRJOB)$/i.test(f.name)).length;
         const drills = r.files.filter(f => /\.TXT$/.test(f.name)).length;
         if (opt.pack) {
           const zipName = expand(opt.pack, ctx.vars) || "Gerber.zip";
@@ -563,6 +584,7 @@ globalThis.WaffleOutputJobs = (() => {
     }),
     pnp: translatedBy("fabrication", (ctx, opt) => {
       const style = ["altium", "jlc", "macrofab", "eurocircuits"].includes(opt.style) ? opt.style : "altium";
+      const fabProfile = ctx.fabProfile || ctx.vendor && globalThis.WaffleFabProfiles?.ofHouse(ctx.board, ctx.vendor, new Map((ctx.project.library || []).map(d => [d.id, d])))?.id;
       const o = {
         pnp: true,
         pnpUnits: opt.units === "mil" ? "mil" : "mm",
@@ -575,7 +597,7 @@ globalThis.WaffleOutputJobs = (() => {
         ...(opt.angleRange ? {pnpAngleRange: opt.angleRange} : {}),
         ...(opt.rotationOverrides != null ? {pnpRotationOverrides: opt.rotationOverrides} : {}),
         ...(typeof opt.provenance === "boolean" ? {pnpProvenance: opt.provenance} : {}),
-        ...(ctx.fabProfile ? {fabProfile: ctx.fabProfile} : {}),
+        ...(fabProfile ? {fabProfile} : {}),
         readme: false, assemblyTop: false, assemblyBottom: false
       };
       return fabFiles(ctx, {origin:opt.origin}, ["pnp"], o, r => {
@@ -588,7 +610,7 @@ globalThis.WaffleOutputJobs = (() => {
         ({files:r.files, warnings:[], summary:count(r.files.length, "drawing")}));
     }),
     bom(ctx, opt) {
-      const B = need("WaffleBOM", "The bill of materials (bom.js)"), format = ["csv", "xlsx", "html"].includes(opt.format) ? opt.format : "csv";
+      const B = need("WaffleBOM", "The bill of materials"), format = ["csv", "xlsx", "html"].includes(opt.format) ? opt.format : "csv";
       const {style, layout, collected, report: r, rows, warnings} = bomInput(ctx, opt);
       for (const m of collected.mismatches) if (m.kind === "footprint")
         warnings.push(m.ref + " uses footprint " + m.schematic + " on the schematic and " + m.board + " on the PCB.");
@@ -609,16 +631,16 @@ globalThis.WaffleOutputJobs = (() => {
       return {files: [{name, data}], warnings, bom: bomSnapshot(rows), summary: count(r.lineCount, "line") + ", " + count(r.totalParts, "part") + (opt.view ? " (view " + opt.view + ")" : "")};
     },
     step: translatedBy(stepFormat, (ctx, opt) => {
-      const S = need("WaffleSTEP", "3D export (step-export.js)"), o = {format: stepFormat(opt), timestamp: ctx.date.toISOString().slice(0, 19)};
+      const S = need("WaffleSTEP", "3D export"), o = {format: stepFormat(opt), timestamp: ctx.date.toISOString().slice(0, 19)};
       for (const [k, v] of Object.entries({components: "components", copper: "copper", silkscreen: "silk", vias: "vias", generated: "generated", boardColor: "boardColor", minHole: "minHole"}))
         if (opt[k] !== undefined && opt[k] !== null) o[v] = opt[k];
       if (ctx.translate) return after(ctx.translate(ctx.project, {...o, documentId:ctx.board.id, panelId:ctx.panel?.id}), r =>
         ({files:jobFiles(r), warnings:r.details.notes, summary:(o.format === "glb" ? "glTF" : "STEP") + ", " + count(r.details.stats.parts, "component")}));
-      const r = ctx.panel ? need("WafflePanel", "Panelization (panel.js)").step(ctx.project, ctx.panel, o) : S.build(ctx.project, ctx.board, o);
+      const r = ctx.panel ? need("WafflePanel", "Panelization").step(ctx.project, ctx.panel, o) : S.build(ctx.project, ctx.board, o);
       return {files: [{name: r.name, data: r.data}], warnings: r.notes || [], summary: (o.format === "glb" ? "glTF" : "STEP") + ", " + count(r.stats?.parts ?? 0, "component")};
     }),
     kicad: translatedBy("kicad", (ctx, opt) => {
-      const files = [], warnings = [], sheets = opt.sheets === false ? [] : documentsOf(ctx, "schematic");
+      const files = [], warnings = ctx.panel ? ["The KiCad files hold the board " + ctx.board.name + ", not the panel " + ctx.panel.name + "."] : [], sheets = opt.sheets === false ? [] : documentsOf(ctx, "schematic");
       if (ctx.translate) {
         const docs = [ctx.board, ...sheets];
         // Output jobs publish the primary board and sheet documents with their established names.
@@ -643,7 +665,7 @@ globalThis.WaffleOutputJobs = (() => {
         }
         return pending ? {pending:pending.then(finish)} : finish();
       }
-      const K = need("WaffleKiCad", "KiCad export (kicad-export.js)"), b = K.exportBoard(ctx.project, ctx.board.id);
+      const K = need("WaffleKiCad", "KiCad export"), b = K.exportBoard(ctx.project, ctx.board.id);
       files.push({name: b.name, data: b.content}); warnings.push(...(b.diagnostics || []));
       const S = globalThis.WaffleKiCadSchematic, plan = S && sheets.length ? S.exportPlan(ctx.project) : null;
       if (S) for (const d of sheets) {
@@ -655,7 +677,7 @@ globalThis.WaffleOutputJobs = (() => {
       return {files, warnings: [...new Set(warnings)], summary: count(files.length, "file")};
     }),
     ipc2581: translatedBy("ipc2581", (ctx, opt) => {
-      const X = need("WaffleIPC2581", "IPC-2581 export (ipc2581.js)");
+      const X = need("WaffleIPC2581", "IPC-2581 export");
       const o = {date:ctx.date.toISOString(), units:opt.units, impedance:opt.impedance === true, specRevision:opt.specRevision === "B" ? "B" : "C", revision:ctx.vars.rev};
       if (ctx.translate) return after(ctx.translate(ctx.project, {...o, documentId:ctx.board.id, panelId:ctx.panel?.id}), r => {
         const {stats, warnings, revision, check} = r.details;
@@ -670,7 +692,7 @@ globalThis.WaffleOutputJobs = (() => {
         summary: "rev " + r.revision + ": " + count(r.stats.components, "component") + ", " + count(r.stats.pads, "pad") + ", " + count(r.stats.holes, "hole") + ", structural check passed"};
     }),
     ipc356: translatedBy("ipc356", (ctx, opt) => {
-      const X = need("WaffleIPC356", "IPC-D-356 export (ipc356.js)");
+      const X = need("WaffleIPC356", "IPC-D-356 export");
       const o = {date:ctx.date.toISOString(), units:opt.units === "in" ? "in" : "mm", origin:opt.origin,
         tentVias:opt.tentVias, includeUnplated:opt.includeUnplated !== false,
         includeBuriedVias:opt.includeBuriedVias !== false, fileStem:ctx.vars.stem};
@@ -691,7 +713,7 @@ globalThis.WaffleOutputJobs = (() => {
     pdf(ctx, opt) {
       // print.js: schematic sheets and board layer sets drawn by the editor's renderer.
       const Pr = globalThis.WafflePrint;
-      if (!Pr) return {files: [], warnings: [], status: "skipped", message: "PDF output needs the print module (print.js).", summary: "skipped"};
+      if (!Pr) return {files: [], warnings: [], status: "skipped", message: "PDF output needs the print module.", summary: "skipped"};
       const base = opt.name ? expand(opt.name, ctx.vars).replace(/\.pdf$/i, "") : safe(ctx.vars.project);
       const finish = r => {
         const items = (Array.isArray(r) ? r : [r]).filter(Boolean).map((x, i) => x instanceof Uint8Array || str(x)
@@ -706,7 +728,7 @@ globalThis.WaffleOutputJobs = (() => {
     },
     drawing(ctx, opt) {
       const DR = globalThis.WaffleDrawing;
-      if (!DR) return {files: [], warnings: [], status: "skipped", message: "Drawing output needs the drawing module (drawing.js).", summary: "skipped"};
+      if (!DR) return {files: [], warnings: [], status: "skipped", message: "Drawing output needs the drawing module.", summary: "skipped"};
       let want = str(opt.drawings) ? opt.drawings.split(",").map(s => s.trim()).filter(Boolean) : Array.isArray(opt.drawings) ? opt.drawings : [];
       if (!ctx.project.documents.some(d => d.kind === "drawing")) return {files: [], warnings: [], status: "skipped", message: "The project has no drawings.", summary: "skipped"};
       if (!want.length) want = documentsOf(ctx, "drawing").map(d => d.id);
@@ -716,18 +738,18 @@ globalThis.WaffleOutputJobs = (() => {
       return {files: [{name: base + ".pdf", data: r.bytes()}], warnings: r.notes, summary: count(r.pages.length, "page") + ", embedded font"};
     },
     notes(ctx, opt) {
-      const PN = need("WafflePanel", "Order notes (panel.js)"), vendor = opt.vendor || (ctx.fabProfile && layout(ctx.fabProfile)?.vendor) || "";
-      const r = PN.orderNotes(ctx.project, ctx.panel || ctx.board, {board: ctx.board.id, date: ctx.date, vendor, fabProfile: ctx.fabProfile || undefined});
+      const PN = need("WafflePanel", "Order notes"), vendor = opt.vendor || (ctx.fabProfile && layout(ctx.fabProfile)?.vendor) || "";
+      const r = PN.orderNotes(ctx.project, ctx.panel || ctx.board, {board: ctx.namedBoard ? ctx.board.id : undefined, date: ctx.date, vendor, fabProfile: ctx.fabProfile || undefined});
       const name = expand(opt.name || layout(vendor)?.orderNotes || "{stem}-Order-Notes.txt", ctx.vars);
       return {files: [{name, data: r.text}], warnings: [], summary: count(r.facts.layers, "layer") + ", min track " + (r.facts.minTrack ?? "n/a") + " mm" + (ctx.panel ? ", panel " + ctx.panel.name : "")};
     },
     drc(ctx, opt) {
-      const R = need("WaffleRules", "Design rules (rules.js)"), doc = ctx.board;
+      const R = need("WaffleRules", "Design rules"), doc = ctx.board;
       // In the editor, load the optional modules the board's rules are checked with first.
-      return after(globalThis.WaffleDRC?.prepare?.(R.stored(doc, ctx.project) || R.defaults()), () => drcReport(R, ctx, opt));
+      return after(globalThis.WaffleDRC?.prepare?.(R.stored(doc, ctx.project) || R.defaults(), doc), () => drcReport(R, ctx, opt));
     },
     erc(ctx, opt) {
-      const ERC = need("WaffleERC", "The electrical rules check (erc.js)");
+      const ERC = need("WaffleERC", "The electrical rules check");
       const r = ERC.run(ctx.project, {board: covered(ctx).board?.id, ...(ctx.calculationSnapshot && {calculationSnapshot: ctx.calculationSnapshot})});
       const levels = opt.level === "Warning" ? ["Fatal", "Error", "Warning"] : ["Fatal", "Error"];
       const counted = r.messages.filter(m => m.check !== "summary" && levels.includes(m.class));
@@ -735,7 +757,7 @@ globalThis.WaffleOutputJobs = (() => {
       const rows = r.messages.filter(m => m.check !== "summary");
       const data = opt.format === "json" ? JSON.stringify({passed: r.passed, complete:r.complete, diagnostics:r.diagnostics, summary: r.summary, counts: r.counts,
         messages: rows.map(m => ({class: m.class, check: m.check, text: m.text, document: m.documentId ?? null}))}, null, 2) + "\n"
-        : htmlReport("Electrical Rule Check", ctx, r.summary || "", ["Class", "Check", "Message"], rows.map(m => [m.class, m.check, m.text]));
+        : htmlReport("Electrical rule check", ctx, r.summary || "", ["Class", "Check", "Message"], rows.map(m => [m.class, m.check, m.text]));
       return threshold({files: [{name, data}], warnings: [], summary: (opt.level === "Warning" ? count(counted.length, "warning or error", "warnings or errors") : count(counted.length, "error")) + ", " + count(rows.length, "message")}, counted.length, opt.failOver, ["ERC message", "ERC messages"]);
     }
   };
@@ -744,18 +766,19 @@ globalThis.WaffleOutputJobs = (() => {
   const PRICE_KEYS = ["UNIT PRICE", "UNITPRICE", "PRICE", "COST", "UNIT COST"];
   const priceOf = p => { for (const k of PRICE_KEYS) { const v = parseFloat(String(p.params?.[k] ?? "").replace(/[^\d.eE+-]/g, "")); if (Number.isFinite(v) && v >= 0) return v; } return null; };
   GEN.bomcost = (ctx, opt) => {
-    const B = need("WaffleBOM", "The bill of materials (bom.js)"), boards = Math.max(1, Math.min(1e6, Number.isInteger(opt.boards) ? opt.boards : 1));
-    const collected = B.collect(ctx.project, {source: opt.source || undefined, ...bomBoard(ctx)}), rows = B.build(collected, {}).filter(r => !r.dnp);
+    const B = need("WaffleBOM", "The bill of materials"), boards = Math.max(1, Math.min(1e6, Number.isInteger(opt.boards) ? opt.boards : 1));
+    const rows = B.build(listedBOM(ctx, {source: opt.source || undefined, ...bomBoard(ctx)}), {}).filter(r => !r.dnp), what = ctx.panel ? "panel" : "board";
+    if (ctx.panel) need("WafflePanel", "Panelization").panelRows(ctx.project, ctx.panel, rows, ctx.board);
     const cur = str(opt.currency) ? opt.currency.trim().slice(0, 8) : "", money = v => v == null ? "" : (Math.round(v * 10000) / 10000).toFixed(v < 1 ? 4 : 2);
     let total = 0, priced = 0;
     const lines = rows.map(r => {
-      const unit = r.parts.map(priceOf).find(v => v != null) ?? null, qty = r.parts.length * boards, ext = unit == null ? null : unit * qty;
+      const unit = r.parts.map(priceOf).find(v => v != null) ?? null, qty = r.refs.length * boards, ext = unit == null ? null : unit * qty;
       if (ext != null) { total += ext; priced++; }
-      return [r.refs.join(" "), r.values.comment ?? "", r.parts.find(p => p.mpn)?.mpn || "", r.parts.length, qty, money(unit), money(ext)];
+      return [r.refs.join(" "), r.values.comment ?? "", r.parts.find(p => p.mpn)?.mpn || "", r.refs.length, qty, money(unit), money(ext)];
     });
     const missing = rows.length - priced, warnings = missing ? [missing + " of " + rows.length + " BOM line" + (rows.length === 1 ? "" : "s") + " have no unit price (add a \"Unit Price\" parameter, or use BOM › Optimise)."] : [];
-    const head = ["Designators", "Comment", "MPN", "Per board", "Quantity", "Unit price" + (cur ? " (" + cur + ")" : ""), "Extended" + (cur ? " (" + cur + ")" : "")];
-    const summary = (priced ? "total " + money(total) + (cur ? " " + cur : "") + " for " + count(boards, "board") : "no prices") + ", " + priced + "/" + count(rows.length, "line") + " priced";
+    const head = ["Designators", "Comment", "MPN", "Per " + what, "Quantity", "Unit price" + (cur ? " (" + cur + ")" : ""), "Extended" + (cur ? " (" + cur + ")" : "")];
+    const summary = (priced ? "total " + money(total) + (cur ? " " + cur : "") + " for " + count(boards, what) : "no prices") + ", " + priced + "/" + count(rows.length, "line") + " priced";
     const name = safe(ctx.project.name) + " BOM cost." + (opt.format === "csv" ? "csv" : "html");
     const data = opt.format === "csv" ? [head, ...lines, ["Total", "", "", "", "", "", money(total)]].map(r => r.map(c => B.csvCell ? B.csvCell(c) : String(c)).join(",")).join("\r\n") + "\r\n"
       : htmlReport("BOM cost", ctx, summary, head, [...lines, ["Total", "", "", "", "", "", money(total)]]);
@@ -799,7 +822,7 @@ globalThis.WaffleOutputJobs = (() => {
     vars.stem = F?.defaultStem && board ? F.defaultStem(project, board) : vars.board;
     vars.folder = joinPath(expand(set.folder, vars));
     if (panel) vars.panel = panel.name;
-    return {project, ...selected, namedBoard: set.board != null, fabProfile: set.fabProfile || null, date, vars, connections: null,
+    return {project, ...selected, namedBoard: set.board != null, fabProfile: set.fabProfile || null, vendor: set.package?.mode === "vendor" ? set.package.vendor : null, date, vars, connections: null,
       calculationSnapshot: opts.calculationSnapshot, ruleChecks: opts.ruleChecks, preparePDF: opts.preparePDF, pdfProviders: opts.pdfProviders, signal: opts.signal,
       odbEnabled:odbAvailable(opts), provenance:opts.provenance,
 
@@ -811,14 +834,37 @@ globalThis.WaffleOutputJobs = (() => {
     const s = typeof data === "string" ? data : new TextDecoder().decode(data), out = s.replace(/^%T[FAOD][^\n]*\n/gm, "");
     return typeof data === "string" ? out : new TextEncoder().encode(out);
   }
+  // What a board house's layout says of each kind of output.
+  function vendorOptions(vendor) {
+    const L = layout(vendor);
+    return L && {gerber: {pack: L.gerberZip, readme: false, units: L.gerberUnits, drillUnits: L.drillUnits, coverlayMask: L.coverlayMask, x2: L.x2 /* fab-presets */}, bom: {style: L.bom.style, format: L.bom.format, source: "pcb", name: L.bom.name},
+      pnp: {style: L.pnp.style, name: L.pnp.name}, notes: {vendor}, odb:{name:L.odbName||"{stem}-ODB.tgz",units:L.gerberUnits}};
+  }
+  // The set packed another way. For another board house (vendor; without one, the house it has), what it holds as the
+  // first house wants it becomes what the other wants. The user's own choices stay, a house Waffle has no layout for among them.
+  function repack(set, mode, vendor) {
+    const was = set.package?.vendor || set.outputs.find(o => o.kind === "notes")?.options.vendor;
+    const next = {...set, package: packageOf({package: {mode, vendor: vendor || was}}), zip: mode === "zip"}, to = next.package.vendor;
+    if (!to || was === to || !layout(was)) return next;
+    const before = vendorOptions(was), after = vendorOptions(to);
+    for (const k of ["fabProfile", "fabPreset"]) if (layout(set[k])?.vendor === was) delete next[k];
+    if (set.preset && !set.from && set.name === orderName(was)) next.name = orderName(to); // a saved copy of a preset has from
+    if (set.description === vendorWords(was)) next.description = vendorWords(to);
+    next.folder = set.folder.replaceAll(was, to);
+    next.outputs = set.outputs.map(out => {
+      const options = {...out.options};
+      for (const [k, v] of Object.entries(before[out.kind] || {})) if (v !== undefined && options[k] === v) {
+        if (after[out.kind][k] === undefined) delete options[k]; else options[k] = after[out.kind][k];
+      }
+      return {...out, options};
+    });
+    return next;
+  }
   // A vendor package fills in the board house's layout where the set leaves an option or folder unset.
   function vendorFill(set) {
-    if (set.package?.mode !== "vendor") return set;
-    const L = layout(set.package.vendor);
-    if (!L) return set;
-    const fill = {gerber: {pack: L.gerberZip, readme: false, units: L.gerberUnits, drillUnits: L.drillUnits, coverlayMask: L.coverlayMask, x2: L.x2 /* fab-presets */}, bom: {style: L.bom.style, format: L.bom.format, source: "pcb", name: L.bom.name},
-      pnp: {style: L.pnp.style, name: L.pnp.name}, notes: {vendor: set.package.vendor}, odb:{name:L.odbName||"{stem}-ODB.tgz",units:L.gerberUnits}};
-    return {...set, fabProfile: set.fabProfile || ({JLCPCB: "jlcpcb-2l", PCBWay: "pcbway-standard"})[set.package.vendor], outputs: set.outputs.map(out => {
+    const fill = set.package?.mode === "vendor" && vendorOptions(set.package.vendor);
+    if (!fill) return set;
+    return {...set, outputs: set.outputs.map(out => {
       const f = fill[out.kind];
       if (!f) return out;
       const options = {...out.options};
@@ -835,7 +881,7 @@ globalThis.WaffleOutputJobs = (() => {
     return ctx.board && {board: ctx.board, panel: ctx.panel, sourceBoards: ctx.sourceBoards, multiple: selected.length > 1, settle: () => gerberMaskPolicies(ctx, selected)};
   }
   function gerberMaskPolicies(ctx, selected) {
-    const F = need("WaffleFabOutputs", "Fabrication output (fab-outputs.js)");
+    const F = need("WaffleFabOutputs", "Fabrication output");
     const policies = new Map(), labels = selected.map(out => out.label || out.id);
     selected.forEach((out, i) => {
       if (out.options?.profileOnly === true) return;
@@ -1075,7 +1121,7 @@ globalThis.WaffleOutputJobs = (() => {
   WaffleKernelHost.when("model", W => W.registerValidator("outputJobs", {
     project(p, {normalize}) { if (normalize && p.outputJobs != null) p.outputJobs.forEach(j => normalise(j)); }
   }), "validator:outputJobs");
-  return Object.freeze({VERSION, KINDS, ORDER, GROUPS, GATES, VENDORS, odbAvailable, variantRef, packageVariant, groupOf, defaultsOf, normalise, migrate, packageOf, list, find, save, remove, presets, resolve,
+  return Object.freeze({VERSION, KINDS, ORDER, GROUPS, GATES, VENDORS, odbAvailable, variantRef, packageVariant, groupOf, defaultsOf, normalise, migrate, packageOf, repack, list, find, save, remove, presets, resolve,
     expand, joinPath, safe, dateText, sha256, utf8, bytesOf,
     run:(project,ref,opts={})=>measuredBuild(()=>run(project,ref,opts)),
     selection, revisionOf, releaseBOMs, bomSnapshot, drcReportLimit, settle, session, translatedOutput, translatorNeeds, describe, layout, open, gerberMaskContext});

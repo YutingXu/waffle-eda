@@ -73,6 +73,13 @@ namespace Waffle.Windows.Tests
                     return device.ToString("x") + ":" + Marshal.ReadInt64(stat, 8).ToString("x");
                 });
         }
+        public IDisposable PinFolder(string path, out string identity)
+        {
+            if (Windows) return windows.PinFolder(path, out identity);
+            identity = null;
+            try { var held = DirectoryHandle(path); identity = RecoveryIdentity(path); return held; }
+            catch (Exception e) when (e is HostError || e is IOException) { return null; }
+        }
         internal Func<System.Collections.Generic.Dictionary<string, object>, byte[], System.Collections.Generic.Dictionary<string, object>> NotebookDecoder;
         public System.Collections.Generic.Dictionary<string, object> Decode(System.Collections.Generic.Dictionary<string, object> r, byte[] bytes,
             System.Threading.CancellationToken cancellation)

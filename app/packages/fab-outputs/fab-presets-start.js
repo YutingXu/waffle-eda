@@ -1,5 +1,5 @@
 "use strict";
-// New-project step for fab presets: File › New / the start page list JLCPCB 2-, 4- and 6-layer
+// New-project step for fab presets: File › New project / the start page list JLCPCB 2-, 4- and 6-layer
 // boards that start with the preset applied (rules, stack-up, outputs; fab-presets.js). Loaded with
 // templates.js. The preset data loads when a project is created.
 (() => {

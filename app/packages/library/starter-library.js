@@ -75,7 +75,7 @@ globalThis.WaffleStarterLibrary = (() => {
   const TIE = () => two([line([[-G, 0], [G, 0]], {width: .6})]);
   const TP = () => symbol([pin(1, "1", 0, G, "down")], [circle(0, -.8, .8)]);
   // Box symbols from typed pin rows ([number, name, electrical, side?]).
-  const boxed = (rows, title) => L().buildSymbol(L().symbolFromPins(rows.map(([number, name, electrical, side]) => ({number: String(number), name, electrical, ...(side ? {side} : {})})), title ? {title} : {}));
+  const boxed = (rows, title) => L().buildSymbol(L().symbolFromPins(rows.map(([number, name, electrical, side]) => ({number: String(number), name, electrical, ...(name === "NC" ? {noConnect: true} : {}), ...(side ? {side} : {})})), title ? {title} : {}));
   // Dual op amp, two gates (A: 1-3, B: 5-7) sharing the supply pins 4 and 8.
   function dualOpamp() {
     const pins = [], shapes = [];
@@ -140,7 +140,7 @@ globalThis.WaffleStarterLibrary = (() => {
       for (const s of [-1, 1]) pads.push({number: "", x: r6(s * 2.89), y: -2.6, w: .65, h: .65, drill: .65, shape: "round", angle: 0, layer: "Multi", plated: false});
       return fp("USB_C_Receptacle_16P_Generic", pads, [silk([[-4.47, 2.2], [4.47, 2.2]]), courtyard(5.1, 4.6)], 3.3);
     },
-    testpoint: () => fp("TestPoint_Pad_D1.0mm", [smd(1, 0, 0, 1, 1, "round")], [silkCircle(.75), courtyard(.85, .85)]),
+    testpoint: () => fp("TestPoint_Pad_D1.0mm", [smd(1, 0, 0, 1, 1, "round")], [silkCircle(.9), courtyard(1, 1)]),
     hole: (m, drill, pad) => fp("MountingHole_" + m + "_Plated", [{...tht(1, 0, 0, pad, pad, drill)}], [silkCircle(r6(pad / 2 + .15)), courtyard(r6(pad / 2 + .25), r6(pad / 2 + .25))]),
     fiducial: () => fp("Fiducial_1mm_Mask3mm", [{...smd(1, 0, 0, 1, 1, "round"), maskExpansion: 1}], [courtyard(1.6, 1.6)]),
     netTie: () => fp("NetTie_2Pad_0.6mm", [smd(1, -.5, 0, .6, .6, "rect"), smd(2, .5, 0, .6, .6, "rect")],

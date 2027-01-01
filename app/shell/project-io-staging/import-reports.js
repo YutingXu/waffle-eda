@@ -7,7 +7,8 @@ if (!globalThis.WaffleProjectSession && typeof require === "function") require("
 globalThis.WaffleImportReports = (() => {
   const t=globalThis.WaffleI18n?.define({
     "import_report.compare_with_original": "Compare with original",
-    "import_report.reimport_original": "Re-import original…"
+    "import_report.reimport_original": "Re-import original…",
+    "import_report.add_to_library": "Add components to a library…"
   });
   globalThis.WaffleI18n?.scope(".import-report-actions","import_report");
   const sessions = new WeakMap(), visible = new Map(), sourceRows = new WeakMap();
@@ -50,8 +51,10 @@ globalThis.WaffleImportReports = (() => {
     for (const [i, f] of (result.provenance?.files || []).entries()) {
       if (originalFiles[i]?.name === f.name) fileGrants.set(f, originalFiles[i]);
     }
+    // The decoded drawing or design has been used by now. The record keeps the files it came from.
+    const {mechanical, ...provenance} = result.provenance || {};
     const entry = {id: "import-report-" + ++next, scopeId:globalThis.WaffleUUID.next(), documents: [...new Set(documents)], names,
-      report: result.report, provenance: result.provenance, adopted:options.adopt !== false};
+      report: result.report, provenance: result.provenance && provenance, adopted:options.adopt !== false};
     indexDocuments(byDocument,entry);
     sessions.set(session, {...old, all:[...old.all, entry], byDocument});
     if(entry.adopted && entry.provenance?.files?.length)session.folder?.markSidecarsDirty?.();
@@ -87,7 +90,7 @@ globalThis.WaffleImportReports = (() => {
     const content = node("article");
     content.tabIndex = 0;
     content.setAttribute("aria-label", "Import fidelity report");
-    const heading = node("h2", "Import Report"), format = globalThis.WaffleTranslatorRegistry.get(report.translator);
+    const heading = node("h2", "Import report"), format = globalThis.WaffleTranslatorRegistry.get(report.translator);
     content.append(heading, node("p", [format?.label || label(report.translator), names.join(", ")].filter(Boolean).join(" · ")));
     if (entry.adopted && ["altium","kicad"].includes(report.translator) && entry.provenance?.files?.length) {
       const session = host.fileSession();
@@ -100,7 +103,13 @@ globalThis.WaffleImportReports = (() => {
           if (current() && host.fileSession() === session) await archive.useOriginal(entry,id,{host});
         }catch(e){host.info(e.message);}finally{button.disabled=false;}};
         actions.append(button);
-      }content.append(actions);
+      }
+      const save=WaffleLazy.forAction("library-harvest",host.doc()?.kind);
+      if(save && report.translator==="altium"){
+        const button=node("button",t("import_report.add_to_library"));button.type="button";WaffleUI.button(button,"secondary");
+        button.onclick=()=>host.act("library-harvest");actions.append(button);
+      }
+      content.append(actions);
     }
     const warnings = node("section"), table = node("table"), head = node("thead"), columns = node("tr"), body = node("tbody");
     table.append(node("caption", "Translation by object kind"));
@@ -166,7 +175,7 @@ globalThis.WaffleImportReports = (() => {
     if (!visible.has(entry.id)) visible.set(entry.id, {session:host.fileSession()});
     // The tab names the design without its extension so it fits; the tooltip keeps the file name.
     const name = entry.names[0] || "Design";
-    const view = views().open(entry.id, {title: "Import Report · " + name.replace(/\.[A-Za-z0-9]{2,8}$/, ""), tip: "Import Report · " + name, icon: "book",
+    const view = views().open(entry.id, {title: "Import report · " + name.replace(/\.[A-Za-z0-9]{2,8}$/, ""), tip: "Import report · " + name, icon: "book",
       mount: box => render(box, entry), onClose: () => visible.delete(entry.id)});
     view.querySelector("article")?.focus({preventScroll: true});
     return view;
@@ -364,7 +373,7 @@ globalThis.WaffleImportReports = (() => {
     if (!records().length || model === host.project() || !model?.documents?.some(d => d.sourceName || d.sourceRules || d.kicadUuid) &&
         !model?.library?.some(d => d.sourceName || d.source)) return model;
     const [projection] = await globalThis.WaffleLazy.need(["WaffleTranslatorProvenance", "WaffleSignals"]);
-    return projection.separate(Waffle.clone(model), {});
+    return Waffle.attachProject(projection.separate(Waffle.clone(model), {}));
   }
   async function restoreAppearance(project, doc, ctx) {
     const original = await ctx.pickFile([".SchDoc"]);
@@ -393,13 +402,17 @@ globalThis.WaffleImportReports = (() => {
     const values = {sourceSha256: check.sourceSha256};
     if (binding.sourceRules) values.sourceRules = binding.sourceRules;
     const fields = [{type: "document", id: doc.id, values}, ...binding.identities.map(({id, ...v}) => ({type: "item", id, values: v}))];
-    host.edit(() => {
+    let applied = false;
+    const edited = host.edit(() => {
       const old = state(), bound = {...entry, binding:{fields:[...(entry.binding?.fields || []), ...fields]}};
       const byDocument = new Map(old.byDocument);
       for (const id of entry.documents) if (byDocument.get(id) === entry) byDocument.set(id, bound);
       sessions.set(host.fileSession(), {...old, all:old.all.map(r => r === entry ? bound : r), byDocument});
+      applied = true;
     }, "Link Altium source", NOTHING);
+    if (!applied || edited === false) throw Error("Could not link the Altium source because the design cannot be edited.");
     host.fileSession().folder?.markSidecarsDirty?.();
+    return host.revision?.();
   }
   // Reports › Import report, the project's ⋯ menu and the import notice: the document's report, with
   // its boards' source rules and Restore source appearance…, never Properties. A design without a retained

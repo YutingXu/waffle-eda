@@ -2,13 +2,13 @@
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
-const {parseGerber,parseExcellon,holeShapes,bboxOf,compareDrills,flatShapes,rasterize} = require("./gerber-compare.cjs");
-const R = require("../support/odb-read.cjs");
+const {parseExcellon,holeShapes,bboxOf,compareDrills,flatShapes,rasterize} = require("./gerber-compare.cjs");
+const R = require("../support/odb-read.cjs"), parseGerber = text => require("./gerber-compare.cjs").parseGerber(text, {chord: R.CHORD});
 const date = new Date("2026-11-22T12:00:00Z");
 const fixtures = process.argv.includes("--public") || process.argv.includes("--ipc356") ? JSON.parse(fs.readFileSync(0,"utf8")) : null;
 const names = ["uuid-v7","model","parts","source-file","spatial","connectivity","pcb-pours","pcb-appearance","zip",
   "vectorize","pcb-text-rich","pcb-text","stackup","impedance","rigid-flex","rules","viastack","board-shape",
-  "board-shape-editing","board-shape-sources","polygon-pour","bom","netlist","variants","fab-outputs","panel","shared/encoding-crypto/vendor/zipjs-deflate","odb-eda","odb"];
+  "board-shape-editing","board-shape-sources","polygon-pour","bom","netlist","variants","fab-outputs","board-edit","panel","shared/encoding-crypto/vendor/zipjs-deflate","odb-eda","odb"];
 
 if (fixtures) for (const [name, file] of fixtures.modules) {
   if (name === "cfb") globalThis.CFB = require(file);
@@ -376,7 +376,40 @@ function clearAndSplitCutouts() {
   addPos("curved-edge", 72, 32, m => lines(rect(0, 0, 12, 10).map(m)),
     m => [disk(...m([11, 5]), 2.5)],
     [[10, 5], [12.5, 5]], [[2, 2], [2, 8], [8, 1]]);
+  // Stroked split and fully-erased regions (with maskExpansion): strokeOutline must follow carved islands, never bridge
+  // across a splitting cutout or emit strokes around an erased region, and resolved-geometry must assign distinct keys.
+  {
+    const mv = (x, y) => ([px, py]) => [px + x, py + y];
+    const mSplit = mv(92, 32), mErase = mv(108, 32);
+    board.items.push(
+      {id:"stroked-split", kind:"graphic", layer:"Top", fill:true, closed:true, strokeOutline:true, width:.2, maskExpansion:.1,
+        ...makeShape(lines(rect(0, 0, 10, 8).map(mSplit)), [lines(rect(4, -1, 6, 9).map(mSplit))])},
+      {id:"erased-stroked", kind:"graphic", layer:"Top", fill:true, closed:true, strokeOutline:true, width:.2, maskExpansion:.1,
+        ...makeShape(lines(rect(0, 0, 8, 8).map(mErase)), [lines(rect(-1, -1, 9, 9).map(mErase))])}
+    );
+    samples.push(
+      {id:"stroked-split", layer:"Top", open:[[5, 0], [5, 4], [5, 8]].map(mSplit), ink:[[2, 4], [8, 4]].map(mSplit)},
+      {id:"erased-stroked", layer:"Top", open:[[0, 0], [4, 0], [4, 4], [8, 8]].map(mErase), ink:[]}
+    );
+  }
   const {result, model} = verify(project, board), step = result.steps.get("pcb");
+  const maskFilm = F.gerberLayers(model).find(row => row.key === "Top mask");
+  const maskGerber = parseGerber(F.gerber(model, maskFilm, F.settle({date, origin:"absolute"})).content);
+  for (const [format, {shapes}] of [["Gerber mask", maskGerber], ["ODB++ mask", step.layers.get("solder_mask_top")]]) {
+    const lit = ([x, y]) => rasterize(shapes, {x0:x-.005, y0:-y-.005, w:1, h:1, s:.01})[0];
+    assert.deepEqual([[97, 32], [97, 36], [97, 40], [108, 32], [112, 32], [112, 36]].map(lit), [0, 0, 0, 0, 0, 0],
+      format + ": split/erased mask strokes stay open");
+    assert.deepEqual([[94, 36], [100, 36]].map(lit), [1, 1], format + ": split islands open solder mask");
+  }
+  const view = G.WaffleResolvedGeometry.read({kind:"snapshot", project, root:board,
+    revision:{kind:"snapshot", projectId:project.id, rootId:board.id, generation:"split-cutouts"}});
+  const splitFeatures = view.owner({kind:"item", id:"stroked-split", documentId:board.id, instancePath:[]}).features;
+  assert.equal(splitFeatures.filter(f => f.key.role === "drawing" && f.ink.kind === "stroke").length, 2,
+    "resolved geometry emits one distinct outline stroke per carved island");
+  assert.equal(splitFeatures.filter(f => f.key.role === "mask" && f.ink.kind === "stroke").length, 2,
+    "resolved geometry emits one distinct mask stroke per carved island");
+  assert.equal(view.owner({kind:"item", id:"erased-stroked", documentId:board.id, instancePath:[]}).features.length, 0,
+    "resolved geometry emits nothing for a region erased by a cutout");
   const film = F.gerberLayers(model).find(row => row.key === "Top");
   const gerber = parseGerber(F.gerber(model, film, F.settle({date, origin:"absolute"})).content);
   for (const [format, {shapes}] of [["Gerber", gerber], ["ODB++", step.layers.get("top")]]) {
@@ -615,6 +648,13 @@ function panelCheck() {
   });
   const shapes = nonPlatedLayers.flatMap(layer => R.panelLayer(product,layer.name).shapes), expected = holeShapes(nonPlated);
   bitmapDiff({shapes,bbox:bboxOf(shapes)},{shapes:expected,bbox:bboxOf(expected)},"Panel non-plated tooling and slots");
+  // Flipped boards are drawn in the panel step itself, where each keeps nets of its own.
+  Object.assign(panel.panel,{cols:3,cells:{"0,0":{mirror:true},"0,1":{mirror:true}}});
+  const flipped = R.read(G.WaffleODB.build(project,board.id,options).bytes), nets = step => flipped.entries.get("steps/"+step+"/netlists/cadnet/netlist").match(/^\$\d+ \S+/gm).map(row => row.split(" ")[1]).filter(name => name !== "$NONE$");
+  const own = R.read(G.WaffleODB.build(project,board.id,{...options,panelId:undefined}).bytes).entries.get("steps/pcb/netlists/cadnet/netlist").match(/^\$\d+ \S+/gm).length - 1;
+  assert.ok(own > 1); assert.equal(nets("panel").length, 2*own, "two flipped boards, two sets of nets");
+  assert.ok(nets("panel").every(name => /^B[12]_/.test(name)));
+  assert.deepEqual([...flipped.entries].filter(([name]) => /^steps\/panel\/boms\/.+\/bom$/.test(name)).map(([,text]) => (text.match(/^REF R1_[12]$/gm) || []).length).sort(),[0,2],"each variant lists the parts of both");
   console.log("Panel STEP-REPEAT, mixed rotation, rails/cutouts, unplated tooling and four artwork films verified");
 }
 

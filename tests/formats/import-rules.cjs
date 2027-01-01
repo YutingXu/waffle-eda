@@ -12,7 +12,7 @@ globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "polygon-pour", "import-link", "source-file", "sch-import",
   "altium-rules", "pcb-pours", "pcb-import", "io", "connectivity", "query", "net-intent", "signals", "rules", "altium-rule-conversion", "drc", "drc-fixes", "import-rules"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, R = WaffleRules, I = WaffleImportRules, DIR = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
-const name = "PiDP11IOExpander.PcbDoc", r = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
+const name = "PiDP11IOExpander.PcbDoc", r = WaffleAltiumIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
 const p = A.project("PiDP"); p.documents = r.documents; p.library = r.library; WaffleImportLink.reconcile(p, p.documents); A.validate(p);
 const defs = new Map(p.library.map(d => [d.id, d])), pcb = p.documents.find(d => d.kind === "pcb");
 const drc = doc => R.drc(doc, defs, R.stored(doc, p) || R.defaults(), {connections: () => WaffleConnectivity.inspect(doc, defs), project: p});
@@ -24,12 +24,12 @@ assert.deepEqual(I.pending(p).map(x => [x.doc.id, x.count, x.tool]), [[pcb.id, 4
 
 // A raw reader leaves source indexing to the import owner.
 assert.ok(WafflePolygonPour.adopt(pcb,defs,{project:p},false));
-// ---------------------------------------------------------------- Waffle defaults: 54 violations
+// ---------------------------------------------------------------- Waffle defaults: 52 violations
 const before = drc(pcb), byType = t => before.violations.filter(v => v.type === t).length;
-assert.equal(before.total, 54, "defaults: " + JSON.stringify(before.rules.filter(x => x.count).map(x => [x.name, x.count])));
+assert.equal(before.total, 52, "defaults: " + JSON.stringify(before.rules.filter(x => x.count).map(x => [x.name, x.count])));
 assert.equal(byType("clearance"), 52, "0.2 mm default clearance vs the board's 0.1524 mm");
 assert.equal(byType("viaStyle"), 0, "Altium-rounded 0.3 mm via holes pass (10 nm tolerance)");
-assert.equal(byType("unrouted"), 2);
+assert.equal(byType("unrouted"), 0);
 
 // ---------------------------------------------------------------- Use the board's rules: 2 violations
 const out = I.apply(pcb, p, defs);
@@ -46,8 +46,7 @@ const clearance = own.list.filter(x => x.type === "clearance" && x.enabled);
 assert.ok(clearance.some(x => Math.abs(x.gap - 0.1524) < 1e-6), "the board's 6 mil clearance");
 assert.deepEqual(I.pending(p), [], "a board with rules is no longer offered");
 const after = drc(pcb);
-assert.equal(after.total, 2, "own rules: " + JSON.stringify(after.violations.map(v => [v.type, v.title])));
-assert.ok(after.violations.every(v => v.type === "unrouted"), "only the two stubs inside a drill hole remain");
+assert.equal(after.total, 0, "own rules: " + JSON.stringify(after.violations.map(v => [v.type, v.title])));
 // The editor's DRC adds the Missing Courtyard check (drc-fixes.js): the fixture's courtyards are on
 // Mechanical 4, which the board names "Top Courtyard", so no part is reported.
 const parts = pcb.items.filter(i => i.kind === "part" && defs.get(i.def)?.footprint?.pads?.length);
@@ -56,28 +55,28 @@ assert.ok(!parts.every(i => WaffleDRCFixes.hasCourtyard(defs.get(i.def).footprin
 
 // ---------------------------------------------------------------- headless (MCP import_design): nothing inspected the board first
 {
-  const fresh = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name)))), q = A.project("Fresh");
+  const fresh = WaffleAltiumIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name)))), q = A.project("Fresh");
   q.documents = fresh.documents; q.library = fresh.library; WaffleImportLink.reconcile(q, q.documents);  // as MCP import_design assembles it
   const d = q.documents.find(x => x.kind === "pcb"), lib = new Map(q.library.map(x => [x.id, x]));
   const res = I.apply(d, q, lib);
   assert.ok(res.kept === 2 && res.repoured === 0, "the stored fill is adopted under the old rules, then kept under the new ones (Altium poured it under them)");
   assert.deepEqual(WafflePolygonPour.stale(d, lib), []);
   // A pour edited before the rules are adopted is repoured; the other keeps Altium's fill.
-  const edited = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name)))), e = edited.documents.find(x => x.kind === "pcb"), elib = new Map(edited.library.map(x => [x.id, x]));
+  const edited = WaffleAltiumIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name)))), e = edited.documents.find(x => x.kind === "pcb"), elib = new Map(edited.library.map(x => [x.id, x]));
   const eq = A.project("Edited"); eq.documents = edited.documents; eq.library = edited.library; WaffleImportLink.reconcile(eq, eq.documents);
   assert.ok(WafflePolygonPour.adopt(e,elib,{project:eq},false));
   const poly = e.items.find(i => i.kind === "polygon"); poly.clearance = .5;
   const er = I.apply(e, eq, elib);
   assert.ok(er.kept >= 1 && er.repoured > 0 && e.pcbDrawing.pours.some(r => r.polygon === poly.id && r.source !== "altium"), "edited pour repoured: " + JSON.stringify(er));
   assert.deepEqual(WafflePolygonPour.stale(e, elib), []);
-  assert.equal(R.drc(d, lib, R.stored(d, q), {connections: () => WaffleConnectivity.inspect(d, lib), project: q}).total, 2);
+  assert.equal(R.drc(d, lib, R.stored(d, q), {connections: () => WaffleConnectivity.inspect(d, lib), project: q}).total, 0);
 }
 
 // ---------------------------------------------------------------- same as the rules editor's Replace button
 // A later .RUL file can have the same rule names and entirely different clearances.
 // Even after saving the board, only a new pour establishes copper under those constraints.
 {
-  const raw=WaffleIO.read(name,new Uint8Array(fs.readFileSync(path.join(DIR,name)))),project=A.project("External constraints");
+  const raw=WaffleAltiumIO.read(name,new Uint8Array(fs.readFileSync(path.join(DIR,name)))),project=A.project("External constraints");
   project.documents=raw.documents;project.library=raw.library;const board=project.documents[0];
   board.sourceRules=board.sourceRules.map(line=>WaffleAltiumRules.describe(line).name==="Clearance"?line.replace(/\bGAP=[^|]+/,"GAP=25mil"):line);
   board.sourceRulesReplaced=true;
@@ -284,6 +283,7 @@ for(const side of [1,2]){
   assert.equal(R.expansion(doc,"solder",{...via,maskExpansion:-.01},{project}),-.01);
   assert.equal(R.query(doc,"supplyNets",{net:"SENSE"},{project}).voltage,0);
   assert.equal(R.query(doc,"supplyNets",{net:"UNRELATED"},{project}),null);
+  require("../support/app-source-paths.cjs").need("WaffleSTEP");
   const result=R.drc(doc,new Map(),rules,{project,types:["fabricationTestpoint","holeSize","componentHeight","modifiedPolygon"]});
   const which=type=>result.violations.filter(v=>v.type===type).map(v=>v.id);
   assert.deepEqual(which("holeSize"),["np"]);assert.deepEqual(which("componentHeight"),["u"]);
@@ -617,7 +617,7 @@ console.log("PASS imported board rules: PiDP-11 fixture " + before.total + " vio
 
 // A failed compiler load leaves the imported rule offer and source artwork available for retry.
 require("../support/async-suite.cjs")(async () => {
-  const raw = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
+  const raw = WaffleAltiumIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
   const project = A.project("Compiler retry");
   project.documents = raw.documents;
   project.library = raw.library;
@@ -655,7 +655,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(WafflePolygonPour.state(doc, library, {project}), "source");
     assert.deepEqual(copper(), artwork);
     // Pre-adopt with deferRepour keeps stored Altium copper, skips sync repour, and isolates multi-board errors.
-    const rawPre = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
+    const rawPre = WaffleAltiumIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
     const preProj = A.project("PreAdopt"), badBoard = A.sheet("pcb", "Broken");
     badBoard.sourceRules = [src("Width", "Bad", "MINLIMIT=1mil|MAXLIMIT=2mil")];
     preProj.documents = [...rawPre.documents, badBoard]; preProj.library = rawPre.library;

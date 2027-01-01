@@ -643,7 +643,7 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 
   const w3Models = S.all(w3Parsed, "model");
   assert.equal(w3Models.length, 2, "deduped primary.step + second shield.step from bodies3d");
-  const shieldModel = w3Models.find(m => m[1] === "shield.step");
+  const shieldModel = w3Models.find(m => m[1] === "${KIPRJMOD}/shield.step");
   assert.ok(shieldModel, "followed asset.assetId in bodyModels");
   const shieldOff = S.one(S.one(shieldModel, "offset"), "xyz").slice(1).map(Number);
   assert.deepEqual(shieldOff, [3, 4, 0.25], "negated b.at[1] and read minZ fallback");
@@ -893,6 +893,10 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
     assert.match(r.content, /\(layers "F\.Cu" "F\.Mask"\) \(solder_mask_margin 0\.1\)/, "the mask opens along a line of the footprint");
     assert.match(r.content, /\(version 20241229\)/); assert.ok(r.diagnostics.some(d => /mask openings.*KiCad 9.*\(OPEN\)/.test(d)), r.diagnostics.join("\n"));
     assert.equal(LI.readFootprint(r.content, {file: "OPEN.kicad_mod"}).def.footprint.shapes.find(s => s.points && s.layer === "Top").maskExpansion, .1);
+  }
+  {
+    const fp = (name, description) => ({name, description, pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}], shapes: []}), first = fp("A", "First"), def = {id: "D", name: "D", description: "Part", footprint: first, footprints: [first, fp("B", "Second"), fp("C")]};
+    assert.deepEqual(LE.exportModLib([def]).files.map(f => S.val(S.parse(f.content), "descr")), ["First", "Second", "Part"], "each footprint has its own description");
   }
   console.log("PASS pin maps, names, attributes, footprint links and 3D models of a written library");
 }

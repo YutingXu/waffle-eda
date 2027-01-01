@@ -9,8 +9,12 @@ const source = fs.readFileSync(path.join(__dirname, "../bridge.js"), "utf8");
 const appSource = name => fs.readFileSync(path.join(__dirname,"../../app",name),"utf8");
 
 function load({top = true, mac = false, gtk = false, launch = false, workspace = false, input = false, mcpServerPath = null, flags = {}} = {}) {
-  const calls = [], events = [], listeners = [];
-  const webview = {postMessage(s) { calls.push(JSON.parse(s)); }, addEventListener(type, fn) { if (type === "message") listeners.push(fn); }};
+  const calls = [], events = [], listeners = [], sharedListeners = [], releasedBuffers = [];
+  const webview = {
+    postMessage(s) { calls.push(JSON.parse(s)); },
+    addEventListener(type, fn) { if (type === "message") listeners.push(fn); else if (type === "sharedbufferreceived") sharedListeners.push(fn); },
+    releaseBuffer(buf) { releasedBuffers.push(buf); }
+  };
   const windowEvents = new EventTarget(), document = new EventTarget();
   document.hasFocus = () => true;
   if (input) document.documentElement = {dataset:{waffleNativeTitlebar:"macos"}};
@@ -42,7 +46,8 @@ function load({top = true, mac = false, gtk = false, launch = false, workspace =
   }
   vm.runInNewContext(source, context);
   const host = message => mac || gtk ? window.__waffleReceive(message.id,message.result,message.error) : listeners.forEach(fn => fn({data:message}));
-  return {window, windowEvents, calls, events, host, listeners, context, frames, timers,
+  const sharedBuffer = (buffer, additionalData) => sharedListeners.forEach(fn => fn({getBuffer: () => buffer, additionalData}));
+  return {window, windowEvents, calls, events, host, sharedBuffer, releasedBuffers, listeners, context, frames, timers,
     openDialog() { dialog = true; notify?.(); }};
 }
 
@@ -466,9 +471,81 @@ async function updateBridge() {
   assert.deepEqual(said, ["Waffle didn't finish starting after the update."]);
 }
 
+async function sharedBufferReads() {
+  const {window, calls, host, sharedBuffer, releasedBuffers} = load();
+  const api = window.WaffleHost;
+
+  // 1. Buffer arrives BEFORE JSON metadata reply (normal WebView2 order).
+  const req1 = api.folderRead({grant:"g1", lease:"l1", paths:["A.waffle", "Board.wpcb"]});
+  const id1 = calls.at(-1).id;
+  const raw1 = new Uint8Array([10, 20, 30, 40, 50]).buffer;
+  sharedBuffer(raw1, {type:"folderReadBuffer", id:id1, index:0});
+  assert.equal(releasedBuffers.length, 1, "shared buffer is released immediately after copying");
+  assert.equal(releasedBuffers[0], raw1);
+  host({id:id1, result:{files:[
+    {path:"A.waffle", data:"e30=", sha256:"a".repeat(64), length:2},
+    {path:"Board.wpcb", sha256:"b".repeat(64), length:5, __sharedBuffer:0}
+  ]}, error:null});
+  const res1 = await req1;
+  assert.equal(res1.files[0].data, "e30=");
+  assert.equal(res1.files[1].__sharedBuffer, undefined);
+  assert.deepEqual([...res1.files[1].bytes], [10, 20, 30, 40, 50]);
+
+  // 2. JSON metadata reply arrives BEFORE shared buffer (reverse order).
+  const req2 = api.folderRead({grant:"g1", lease:"l1", paths:["B1.wpcb", "B2.wpcb"]});
+  const id2 = calls.at(-1).id;
+  let settled2 = false;
+  req2.then(() => { settled2 = true; });
+  host({id:id2, result:{files:[
+    {path:"B1.wpcb", sha256:"c".repeat(64), length:2, __sharedBuffer:0},
+    {path:"B2.wpcb", sha256:"d".repeat(64), length:3, __sharedBuffer:1}
+  ]}, error:null});
+  await new Promise(r => setImmediate(r));
+  assert.equal(settled2, false, "reply waits until all expected shared buffers arrive");
+  const raw2b = new Uint8Array([7, 8, 9]).buffer;
+  const raw2a = new Uint8Array([1, 2]).buffer;
+  sharedBuffer(raw2b, {type:"folderReadBuffer", id:id2, index:1});
+  await new Promise(r => setImmediate(r));
+  assert.equal(settled2, false, "reply waits for remaining shared buffer");
+  sharedBuffer(raw2a, {type:"folderReadBuffer", id:id2, index:0});
+  const res2 = await req2;
+  assert.deepEqual([...res2.files[0].bytes], [1, 2]);
+  assert.deepEqual([...res2.files[1].bytes], [7, 8, 9]);
+  assert.equal(releasedBuffers.length, 3, "every shared buffer is released");
+
+  // 3. Error reply cleans up any stray state, and a late shared buffer arriving AFTER error
+  // is released immediately without allocating or retaining an orphaned entry.
+  const req3 = api.folderRead({grant:"g1", lease:"l1", paths:["Missing.wpcb"]});
+  const id3 = calls.at(-1).id;
+  host({id:id3, result:null, error:"The project file is missing."});
+  await assert.rejects(req3, /missing/);
+  const lateAfterError = { get byteLength() { throw Error("orphaned buffer must not be copied"); } };
+  sharedBuffer(lateAfterError, {type:"folderReadBuffer", id:id3, index:0});
+  assert.equal(releasedBuffers.length, 4, "late buffer after error is released immediately without copying");
+  assert.equal(releasedBuffers[3], lateAfterError);
+  // Stray buffer for an unknown request ID is also ignored and released; null buffer is tolerated safely.
+  const stray = { get byteLength() { throw Error("stray buffer must not be copied"); } };
+  sharedBuffer(stray, {type:"folderReadBuffer", id:999999, index:0});
+  assert.equal(releasedBuffers.length, 5, "stray buffer for unknown id is released without copying");
+  sharedBuffer(null, {type:"folderReadBuffer", id:999999, index:0});
+  assert.equal(releasedBuffers.length, 5, "null shared buffer does not invoke releaseBuffer");
+
+  // 4. A buffer that cannot be taken ends its read with an error, before or after the reply, and nothing waits for it.
+  const tooLarge = {get byteLength() { throw RangeError("Array buffer allocation failed"); }};
+  for (const buffer of [null, tooLarge]) for (const first of ["buffer", "reply"]) {
+    const read = api.folderRead({grant:"g1", lease:"l1", paths:["Large.wpcb"]}), id = calls.at(-1).id;
+    const send = {buffer: () => sharedBuffer(buffer, {type:"folderReadBuffer", id, index:0}),
+      reply: () => host({id, result:{files:[{path:"Large.wpcb", sha256:"e".repeat(64), length:9, __sharedBuffer:0}]}, error:null})};
+    send[first](); send[first === "buffer" ? "reply" : "buffer"]();
+    await assert.rejects(Promise.race([read, new Promise(r => setTimeout(r, 200))]), /could not be read/);
+  }
+  assert.equal(releasedBuffers.length, 7);
+}
+
 async function main() {
   await launchSettle();
   await updateBridge();
+  await sharedBufferReads();
   await currentFolderActions(false);
   await currentFolderActions(true);
   await typedDrops();
@@ -489,6 +566,18 @@ async function main() {
   assert.equal(calls.at(-1).grant,"current");
   host({id: calls.at(-1).id, result: null, error: "The project file changed on disk."});
   await assert.rejects(failing, /changed on disk/);
+
+  // folderOpenChild: returns child selection on success, propagates structured error.code on refusal.
+  const childOk = api.folderOpenChild({grant:"parent-grant", path:"Card/Card.waffle", projectId:"c1"});
+  assert.equal(calls.at(-1).action, "folderOpenChild");
+  assert.equal(calls.at(-1).grant, "parent-grant");
+  assert.equal(calls.at(-1).path, "Card/Card.waffle");
+  assert.equal(calls.at(-1).projectId, "c1");
+  host({id: calls.at(-1).id, result: {grant:"child-grant", manifest:"Card.waffle", name:"Card", draftScope:"abc"}, error: null});
+  assert.equal((await childOk).grant, "child-grant");
+  const childErr = api.folderOpenChild({grant:"parent-grant", path:"Card/Card.waffle", projectId:"wrong"});
+  host({id: calls.at(-1).id, result: {code:"wrong-project"}, error: "The child project has a different identifier than expected."});
+  await assert.rejects(childErr, err => err.code === "wrong-project" && /different identifier/.test(err.message));
 
   // Library reloads accept Windows drive and UNC paths, never relative or device paths.
   for (const ok of ["C:\\libs\\parts.atrlib", "\\\\server\\share\\parts.atrlib", "/libs/parts.atrlib"]) {
@@ -538,6 +627,16 @@ async function main() {
   offAgent();
   host({type: "agentEvent", event: {type: "exit", turnId: "t1", code: 0}});
   assert.equal(agentEvents.length, 1, "unsubscribed listener stops receiving agentEvent");
+  // Library folders are the same calls on every host. Opening links in the system browser stays off under WebView2.
+  for (const [name, args, fields] of [["chooseLibraryFolder", ["write"], {purpose: "write"}], ["personalLibraryFolder", [true], {create: true}],
+      ["libraryFolderList", ["g"], {grant: "g"}], ["libraryFolderRead", ["g", ["a.kicad_sym"]], {grant: "g", paths: ["a.kicad_sym"]}],
+      ["libraryFolderWrite", ["g", "components/a.json", "{}"], {grant: "g", path: "components/a.json", text: "{}"}], ["forgetLibraryFolder", ["g"], {grant: "g"}]]) {
+    const answer = api[name](...args), {id, ...message} = calls.at(-1);
+    assert.deepEqual(message, {action: name, ...fields});
+    host({id, result: "answer"});
+    assert.equal(await answer, "answer", name);
+  }
+  assert.ok(!("openURL" in api) && !("openKiCadLicence" in api));
   await notebookDrops();
   await performanceBoundaries();
   console.log("Passed GTK/WebView2 launch and WebView2 bridge, including ownership of delayed native drops.");

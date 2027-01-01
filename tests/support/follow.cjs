@@ -49,6 +49,8 @@ function page({runs = false} = {}) {
   globalThis.WaffleIdle ??= {idle: fn => setTimeout(() => fn(p.deadline), 0), cancel: id => clearTimeout(id), afterFrame: fn => setTimeout(fn, 0)};
   globalThis.WafflePower ??= {visible: () => true, efficient: () => false, onChange: () => () => {}};
   if (!globalThis.WaffleDiagnostics) require("../../app/shell/problems-diagnostics/diagnostics.js");
+  if (!globalThis.WaffleKernelHost?.get?.("idle")) globalThis.WaffleKernelHost?.provide?.("idle", globalThis.WaffleIdle);
+  if (!globalThis.WaffleKernelHost?.get?.("power")) globalThis.WaffleKernelHost?.provide?.("power", globalThis.WafflePower);
   globalThis.WaffleFollow = {...F, drive: driver => F.drive({...driver, next: when => { p.asked = when; if (runs && when) setTimeout(() => p.turn(), 0); }})};
   require("../../app/shell/workbench/follow-host.js");
   globalThis.WaffleFollow = F;

@@ -45,11 +45,6 @@ globalThis.WaffleGenericDefinitions = (() => {
     project.componentFamilies.some(f => Array.isArray(f?.members) && f.members.some(m => m?.defId === id));
   const removable = (project, def) => isGeneric(def) && !customised(def) && !familyMember(project, def.id);
 
-  // The parts of the project placed with definition `id`, read whole (when the journal cannot say).
-  function used(project, id) {
-    for (const d of project.documents || []) for (const i of d.items || []) if (i?.kind === "part" && i.def === id) return true;
-    return false;
-  }
   // The objects an edit's hint names, per document: Map document -> [object or id, …], or null when the
   // hint names no objects one by one (nothing declared, or a whole document). doc: the edited document.
   function named(project, touched, doc) {
@@ -77,7 +72,11 @@ globalThis.WaffleGenericDefinitions = (() => {
     if (!journal?.recordedItems) return project.library?.some(isGeneric) ? placed(project) : new Set();
     for (const d of project.documents) if (Array.isArray(d?.items)) journal.recordedItems(project, d);
   }
-  const placed = project => new Set(project.documents.flatMap(d => (d?.items || []).filter(i => i?.kind === "part").map(i => i.def)));
+  const placed = project => {
+    const out = new Set();
+    for (const d of project.documents || []) for (const i of d?.items || []) if (i?.kind === "part") out.add(i.def);
+    return out;
+  };
   // Inside an edit (the journal still holds the project as it was before it): the generic definitions
   // the edit took the last part from, removed from the library and returned. touched is the edit's
   // hint (journal.js); the definitions the named objects were placed with before the edit are the
@@ -110,10 +109,11 @@ globalThis.WaffleGenericDefinitions = (() => {
         }
       }
       unused = new Set();
+      let usedNow = null;
       for (const id of left) {
         if (fresh.has(id)) continue;
         const parts = read ? null : journal.partsOf(project, [id], left, true);
-        if (parts ? !parts.length : !used(project, id)) unused.add(id);
+        if (parts ? !parts.length : !(usedNow ??= placed(project)).has(id)) unused.add(id);
       }
     } else {
       const had = new Set();
@@ -130,14 +130,36 @@ globalThis.WaffleGenericDefinitions = (() => {
   }
   function leave(project, unused) {
     if (!unused.size) return [];
-    const L = project.library, gone = new Set();
-    for (const id of unused) {
-      const def = L.find(d => d?.id === id), own = def?.mirrorOf ? L.find(d => d?.id === def.mirrorOf) : def;
-      if (!own || !removable(project, own)) continue;
-      const both = [own, ...L.filter(d => d?.mirrorOf === own.id)];
-      if (both.every(d => unused.has(d.id) || !used(project, d.id))) for (const d of both) gone.add(d);
+    const L = project.library, gone = new Set(), byId = new Map(), mirrorsByOwn = new Map();
+    for (const d of L) {
+      if (!d) continue;
+      if (d.id != null && !byId.has(d.id)) byId.set(d.id, d);
+      if (d.mirrorOf != null) {
+        let list = mirrorsByOwn.get(d.mirrorOf);
+        if (!list) mirrorsByOwn.set(d.mirrorOf, list = []);
+        list.push(d);
+      }
     }
-    for (let k = L.length - 1; k >= 0; k--) if (gone.has(L[k])) L.splice(k, 1);
+    const familyDefs = new Set();
+    if (Array.isArray(project.componentFamilies)) for (const f of project.componentFamilies) {
+      if (Array.isArray(f?.members)) for (const m of f.members) if (m?.defId != null) familyDefs.add(m.defId);
+    }
+    let usedDefs = null;
+    const isUsed = id => (usedDefs ??= placed(project)).has(id);
+    const seenOwn = new Set();
+    for (const id of unused) {
+      const def = byId.get(id), own = def?.mirrorOf ? byId.get(def.mirrorOf) : def;
+      if (!own || seenOwn.has(own)) continue;
+      seenOwn.add(own);
+      if (!isGeneric(own) || familyDefs.has(own.id) || customised(own)) continue;
+      const mirrors = mirrorsByOwn.get(own.id);
+      const both = mirrors ? [own, ...mirrors] : [own];
+      if (both.every(d => unused.has(d.id) || !isUsed(d.id))) for (const d of both) gone.add(d);
+    }
+    if (!gone.size) return [];
+    let w = 0;
+    for (let r = 0; r < L.length; r++) if (!gone.has(L[r])) L[w++] = L[r];
+    L.length = w;
     return [...gone];
   }
   globalThis.WaffleCommit?.follower({id: "generic-definitions", title: "Generic parts", stage: "library", needs: ["WaffleGenericDefinitions"],

@@ -17,6 +17,14 @@ globalThis.WaffleAltiumRecords = (() => {
   const cp1252 = new TextDecoder("windows-1252"), utf8 = new TextDecoder(), utf8Enc = new TextEncoder();
 
   const dict = obj => Object.freeze(Object.assign(Object.create(null), obj));
+  // The options that read a source again as the import of this design did (the stamps on it, docs/format-versioning.md).
+  function readOptions(doc) {
+    const kind=doc.kind, drawing=kind==="pcb"?doc.pcbDrawing:doc.schDrawing;
+    return {kind,appearance:!!drawing,drillDrawing:!!doc.sourceDrillDrawing,textPlacement:drawing?.textPlacement||false,nativeText:!!drawing?.nativeText,
+      legacyArcPaths:doc.sourceArcVersion!==1,locks:doc.sourceLockVersion===1,unions:doc.sourceUnionVersion===1,smartUnions:doc.sourceMeanderVersion===1,
+      rigidFlex:doc.sourceFlexVersion===1,highLayers:doc.sourceLayerVersion===1,legacySheet:!doc.sourceSheetVersion,detail:doc.sourceDetailVersion===1,fullRecords:doc.sourceRecordVersion||0,
+      bodyGeometry:!!doc.bodyModelVersion,hasOrigin:kind!=="pcb"||Object.hasOwn(doc,"origin")};
+  }
   // Windows-1252 0x80..0x9F Unicode codepoints.
   const CP1252 = dict({
     0x20ac: 0x80, 0x201a: 0x82, 0x192: 0x83, 0x201e: 0x84, 0x2026: 0x85, 0x2020: 0x86, 0x2021: 0x87, 0x2c6: 0x88,
@@ -315,6 +323,13 @@ globalThis.WaffleAltiumRecords = (() => {
     const q = rawQ && rawQ !== "0" ? rawQ : "";
     return g + sep + "&" + sep + q;
   }
+  // A pin's record lists all its functions. Its name shows some of them, joined with "/"; the others are its alternates.
+  const pinAlternates = (r, name) => [...new Set(Object.keys(r).filter(k => /^PINDEFINEDFUNCTION\d+$/.test(k)).map(k => r[k]))].filter(f => f && !name.split("/").includes(f));
+  function pinFunctions({name, alternates}) {
+    if (!alternates?.length) return [];
+    const all = [...new Set([...String(name || "").split("/"), ...alternates])].filter(Boolean);
+    return [["PINDEFINEDFUNCTIONSCOUNT", all.length], ...all.map((f, i) => ["PINDEFINEDFUNCTION" + (i + 1), cleanField(f)])];
+  }
 
   // Bidirectional binary SchLib TPin (RECORD=2, flag=1) codec.
   function readBinaryPin(bytes) {
@@ -469,7 +484,8 @@ globalThis.WaffleAltiumRecords = (() => {
     });
     return p => ends.get(key(p)) || [];
   }
-  // An Altium colour (0x00BBGGRR) from "#rrggbb" (sch-import.js ink reads it back).
+  // "#rrggbb" of an Altium colour (0x00BBGGRR), null when it is none, and back.
+  const colorHex = v => { const n = v === "" ? NaN : Number(v); return Number.isInteger(n) && n >= 0 && n <= 0xffffff ? "#" + [n, n >> 8, n >> 16].map(c => (c & 255).toString(16).padStart(2, "0")).join("") : null; };
   function colorRef(hex, fallback) {
     const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || "");
     return m ? parseInt(m[1], 16) | parseInt(m[2], 16) << 8 | parseInt(m[3], 16) << 16 : fallback;
@@ -692,6 +708,9 @@ globalThis.WaffleAltiumRecords = (() => {
   const cornerPercent = (pad, row) => globalThis.Waffle.padCornerRatio(Number.isFinite(row?.roundrectRadiusRatio) ? row : pad) * 200;
   const padCornerPercent = (pad, row) => Math.min(100, Math.max(0, Math.round(cornerPercent(pad, row))));
   const wholeCornerPercent = (pad, row) => Math.abs(cornerPercent(pad, row) - padCornerPercent(pad, row)) < .005;
+  // A line or arc of a footprint keeps its openings in a stream of its own, which neither writer makes; a filled shape has them in its record.
+  const OPENING_NOTE = "Mask and paste openings of single lines and arcs in a footprint are not written.";
+  const ownOpening = s => s.kind !== "text" && !s.fill && !s.cutout && (Number.isFinite(s.maskExpansion) || Number.isFinite(s.pasteExpansion));
   const CORNER_NOTE = "Rounded pad corners are written as a whole percent, as Altium keeps them.";
   const isRoundRectShape = shape => PAD_SHAPE_TO_BYTE[String(shape || "round").toLowerCase()] === 9;
   // Pads6 legacy shape byte (geom 49 to 51: 1 round, 2 rect, 3 octagonal); a rounded rectangle is
@@ -831,6 +850,22 @@ globalThis.WaffleAltiumRecords = (() => {
     setV7(dv, 226, layerByte);
     return typedRecord(5, geom, shortStringBytes(o.text ?? ""));
   }
+  // An arc's first vertex. An adjacent line retains the shared source vertex. Rounding the center
+  // and radius separately can put its computed location one native tick away.
+  function arcStart(edges, k) {
+    const edge = edges[k], previous = edges[(k + edges.length - 1) % edges.length];
+    const point = globalThis.Waffle.arcPoint(edge, edge.start), end = previous.kind === "line" && previous.b;
+    return end && Math.max(Math.abs(end[0] - point[0]), Math.abs(end[1] - point[1])) <= 2 * MIL / 10000 ? end : point;
+  }
+  // The edges of a contour in text fields; X and Y write a coordinate.
+  function contourFields(segments, X, Y, vertices = null) {
+    return segments.flatMap((g, k) => {
+      const arc = g.kind === "arc", p = vertices?.[k] || (arc ? arcStart(segments, k) : g.a);
+      return [["KIND" + k, arc ? 1 : 0], ["VX" + k, X(p[0])], ["VY" + k, Y(p[1])],
+        ["CX" + k, arc ? X(g.c[0]) : "0mil"], ["CY" + k, arc ? Y(g.c[1]) : "0mil"],
+        ["SA" + k, arc ? g.ccw ? g.start : g.end : 0], ["EA" + k, arc ? g.ccw ? g.end : g.start : 0], ["R" + k, arc ? mil(g.r) : "0mil"]];
+    });
+  }
   // A region (11) or 3D body (12): the header, its properties, then the rings as pairs of doubles. An
   // extended (shape-based) record stores the outer contour as 37-byte edges that may be arcs.
   function contourRecord(type, layerByte, rings, contourSegs, propsStr, extended, head = {}, u = ticks) {
@@ -930,7 +965,9 @@ globalThis.WaffleAltiumRecords = (() => {
   const PAD_SHAPE_TO_BYTE = dict({round: 1, circle: 1, oval: 1, ellipse: 1, rect: 2, rectangle: 2, octagon: 3, octagonal: 3, rounded: 9, roundrect: 9, roundedrect: 9, roundedrectangle: 9});
   function padShapeFromAltium(value) {
     const s = String(value || "").toUpperCase();
-    return /^(1|ROUND|CIRCULAR|CIRCLE|OVAL)$/.test(s) ? "round" : /^(9|ROUNDEDRECTANGLE|ROUNDRECT)$/.test(s) ? "roundrect" : "rect";
+    return /^(1|ROUND|CIRCULAR|CIRCLE|OVAL)$/.test(s) ? "round"
+      : /^(3|OCTAGON|OCTAGONAL)$/.test(s) ? "octagon"
+      : /^(9|ROUNDEDRECTANGLE|ROUNDRECT)$/.test(s) ? "roundrect" : "rect";
   }
 
   // Altium pin electrical types: 0 Input, 1 I/O, 2 Output, 3 Open Collector, 4 Passive, 5 HiZ, 6 Open Emitter, 7 Power.
@@ -957,6 +994,16 @@ globalThis.WaffleAltiumRecords = (() => {
 
   const COMPONENT_KIND_TO_CODE = dict({mechanical: 1, graphical: 2, netTie: 3, netTieNoBom: 4, standardNoBom: 5, jumper: 6});
   const COMPONENT_KIND_FROM_CODE = Object.freeze([null, "mechanical", "graphical", "netTie", "netTieNoBom", "standardNoBom", "jumper"]);
+  // The part of a library that a placed component names as its source, as one key; null when it names none.
+  const libraryPart = (library, part) => library && part ? (String(library).split(/[\\/]/).pop() + "\n" + part).toLowerCase() : null;
+  // The kind of a component of a board, sheet or library, null for a standard one. Kinds from Standard (No BOM) on have a
+  // field of their own, for programs that do not know them.
+  const componentKind = r => COMPONENT_KIND_FROM_CODE[Number(r.COMPONENTKINDVERSION3 ?? r.COMPONENTKINDVERSION2 ?? r.COMPONENTKIND)] || null;
+  // tie: a net tie by its symbol or footprint, also where no kind says so.
+  function componentKindFields(kind, tie = false) {
+    const code = COMPONENT_KIND_TO_CODE[kind] || (tie ? COMPONENT_KIND_TO_CODE.netTie : 0);
+    return !code ? [] : code < 5 ? [["COMPONENTKIND", code]] : [["COMPONENTKIND", 0], [code === 5 ? "COMPONENTKINDVERSION2" : "COMPONENTKINDVERSION3", code]];
+  }
   const DIM_UNIT_TO_ALTIUM = dict({mm: "Millimeters", mil: "Mils", in: "Inches", auto: "Automatic"});
   const DIM_UNIT_FROM_ALTIUM = dict({millimeters: "mm", mils: "mil", inches: "in", automatic: "auto"});
 
@@ -1049,15 +1096,15 @@ globalThis.WaffleAltiumRecords = (() => {
     frame, properties, propertyRecord, asciiPropertyRecord, decodeAsciiUtf8Line, textLine,
     cleanField, record, encodeWideText, decodeWideText, wideStringRows, wideStrings, encodeParamText, decodeParamText,
     concatBytes, u32Bytes, binaryFrame, textBlock, shortStringBytes, shortStringBlock, readShortString,
-    schLibSectionKeys, pcbLibSectionKeys, parseSwapIdPart, formatSwapIdPart, readBinaryPin, writeBinaryPin, modelRecords, componentValue, componentParameters, placedPart, pinLeads, colorRef, lineWidthCode, justCode, textOrient, strokeFields, fillFields, fontTable,
+    schLibSectionKeys, pcbLibSectionKeys, parseSwapIdPart, formatSwapIdPart, pinAlternates, pinFunctions, readBinaryPin, writeBinaryPin, modelRecords, readOptions, componentValue, componentParameters, placedPart, pinLeads, colorHex, colorRef, lineWidthCode, justCode, textOrient, strokeFields, fillFields, fontTable,
     uniqueId, guid,
     pcbLayerFromAltium, highMechanical, pcbLayerToName, pcbLayerToByte, pcbCopperCode, pcbCopperStackIndex,
     V7_LAYER_BY_BYTE, v7LayerId,
     PAD_SHAPE_TO_NAME, PAD_SHAPE_TO_BYTE, padShapeFromAltium,
-    pinElectricalCode, COMPONENT_KIND_TO_CODE, COMPONENT_KIND_FROM_CODE,
+    pinElectricalCode, componentKind, libraryPart, componentKindFields,
     DIM_UNIT_TO_ALTIUM, DIM_UNIT_FROM_ALTIUM,
     inscribedPadSize, resolveStepModel, expansionFields, edgeStrokes, bodyRotZ,
-    typedRecord, trackRecord, arcRecord, fillRecord, viaRecord, padRecord, cornerPercent, padCornerPercent, wholeCornerPercent, CORNER_NOTE, legacyPadShape, isRoundRectShape, textPlacement, textRecord, contourRecord
+    typedRecord, trackRecord, arcRecord, fillRecord, viaRecord, padRecord, cornerPercent, padCornerPercent, wholeCornerPercent, CORNER_NOTE, OPENING_NOTE, ownOpening, legacyPadShape, isRoundRectShape, textPlacement, textRecord, contourRecord, contourFields, arcStart
   });
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAltiumRecords;

@@ -125,18 +125,24 @@ globalThis.WaffleProjectArchiveUI = (() => {
       },signal);
     }finally{if(!inLease)await lease.release();}
   }
+  /** The files an import was read from: those of a saved project, or those still held since the import. */
+  const importedFiles=(entry,o)=>entry.index ? originalFiles(entry.index,o) : entry.provenance.files;
   async function useOriginal(entry, action, {host,signal}) {
     const current=G.WaffleProjectSession.capture(host,{revision:true});
-    const session=host.fileSession(),working=host.project(), files=entry.index ? await originalFiles(entry.index,{host,signal}) : entry.provenance.files;
+    const session=host.fileSession(),working=host.project(), files=await importedFiles(entry,{host,signal});
     check(current() && session===host.fileSession(),"The project changed while reading the original.");
     const identityBindings = entry.provenance.identityBindings;
     if(action==="open"){
       const input=files.map(f=>{const file=new File([f.bytes],f.name);if(f.path)Object.defineProperty(file,"altiumPath",{value:f.path});return file;});
       return host.openFiles(input,{identityBindings});
     }
-    const [client,viewer]=await G.WaffleLazy.need(["WaffleTranslatorClient","WaffleDiffView"]);
-    const original=await client.import(files,{translator:entry.report.translator,identityBindings,signal});
+    const [client,viewer,{readOptions}]=await G.WaffleLazy.need(["WaffleTranslatorClient","WaffleDiffView","WaffleAltiumRecords"]);
+    // Read as the design was: what a later import reads otherwise, or says, is no change of the design.
+    const own=new Map(working.documents.map(d=>[d.id,d]));
+    const readings=Object.fromEntries(entry.provenance.files.flatMap(f=>{const d=own.get(f.documents?.find(id=>own.has(id)));return d?[[f.sha256,readOptions(d)]]:[];}));
+    const original=await client.import(files,{translator:entry.report.translator,identityBindings,readings,signal});
     check(current() && session===host.fileSession(),"The project changed during original comparison.");
+    for(const d of original.model.documents)if(own.has(d.id))d.notes=own.get(d.id).notes;
     return viewer.start({project:original.model,label:"Imported original"},{project:working,working:true,label:"Working design"});
   }
   const newSnapshotId=()=>G.crypto?.randomUUID?.() || G.Waffle.id();
@@ -215,8 +221,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
     rows?.forEach((r,i)=>select.add(new Option(r,String(i))));
     let list=select;
     if(caption){list=document.createElement("label");list.className="ui-prop-row";list.append(document.createElement("span"),select);list.firstChild.textContent=caption;}
-    // Without a list, focus starts on Cancel, so Enter changes nothing; with one, on the list.
-    const actions=choices.map(([id,label])=>({label,value:id,variant:id==="discard"?"danger":undefined,focus:id==="cancel"&&!rows?.length,
+    const actions=choices.map(([id,label])=>({label,value:id,variant:id==="discard"?"danger":undefined,
       role:id==="cancel"?"dismiss":["all","open","discard"].includes(id)?"primary":"alternative"}));
     const d=WaffleShell.dialog({title,label:title,size,scope,labelWidth:caption?120:undefined,body:[desc,...(rows?.length?[list]:[])],actions});
     return d.done.then(id=>id&&{id,index:Number(select.value)||0});
@@ -322,15 +327,14 @@ globalThis.WaffleProjectArchiveUI = (() => {
     host.folderProject?.()?.markSidecarsDirty?.();
     host.info("Import data discarded. Save all to update the project folder.");return true;
   }
-  async function readProjectZIP(file,{signal,install=false,reference=false}={}) {
+  async function readProjectZIP(file,{signal,install=false}={}) {
     check(file.size<=Z.bounds.totalBytes,"The selected ZIP exceeds the project archive size limit.");
     stop(signal);
     const zip=Z.zipDirectory(new Uint8Array(await file.arrayBuffer())),projects=await zip.projects({signal});
     check(projects.length,"This ZIP contains no Waffle format 2 project.");
-    if(reference && projects.length===1)return Z.extract(zip,projects[0],Z.verifyClosure,{signal});
-    const count=projects.length===1?"This ZIP holds one project.":"This ZIP holds "+projects.length+" projects. "+
-      (install?"Choose the one to extract into a new folder.":"Choose the one to open.");
-    const pick=await choose("Open project ZIP",count,projects.map(p=>p.prefix+p.manifest),
+    if(projects.length===1)return Z.extract(zip,projects[0],Z.verifyClosure,{signal});
+    const pick=await choose("Open project ZIP","This ZIP holds "+WaffleI18n.plural(projects.length,"project")+". "+
+      (install?"Choose the one to extract into a new folder.":"Choose the one to open."),projects.map(p=>p.prefix+p.manifest),
       [["cancel","Cancel"],["open",install ? "Extract and open…" : "Open project"]],{caption:"Project",size:"small",scope:"app"});
     if(pick?.id==="open")return Z.extract(zip,projects[pick.index],Z.verifyClosure,{signal});
   }
@@ -338,7 +342,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
   async function chooseReference() {
     const file=await G.WaffleIO.pickFile([".zip"]);
     if(!file)return null;
-    const verified=await readProjectZIP(file,{reference:true});
+    const verified=await readProjectZIP(file);
     if(!verified)return null;
     // WaffleFolderProject is defined by the WaffleFolderProjectUI module (shell/project-io-staging/folder-project.js).
     const [B]=await G.WaffleLazy.need(["WaffleBrowserProject","WaffleFolderProjectUI"]),F=G.WaffleFolderProject;
@@ -369,9 +373,8 @@ globalThis.WaffleProjectArchiveUI = (() => {
     detail.textContent="Choose the folder containing "+name+".";
     input.type="file";input.multiple=true;input.webkitdirectory=true;input.hidden=true;
     let files;
-    const cancel={label:"Cancel",role:"dismiss",focus:true};
     const d=WaffleShell.dialog({scope:"app",title:"Open project folder",label:"Open project folder",body:[detail,input],
-      actions:[cancel,{label:"Choose folder…",role:"primary",run(){input.click();return false;}}]});
+      actions:[{label:"Cancel",role:"dismiss"},{label:"Choose folder…",role:"primary",run(){input.click();return false;}}]});
     input.onchange=()=>{files=[...input.files];d.close();};input.oncancel=()=>d.close();
     return d.done.then(()=>files);
   }
@@ -404,5 +407,5 @@ globalThis.WaffleProjectArchiveUI = (() => {
     if(!verified.files.has(S.IGNORE))verified.files.set(S.IGNORE,await read(S.IGNORE));
     return openFolder((await G.WaffleLazy.need("WaffleBrowserProject")).create(name,verified.files));
   }
-  return Object.freeze({save,discard,open,openManifest,chooseReference,sidecarPlan,restoreSidecars,announceUnreadable,originalFiles,useOriginal,chooseSavedExportSnapshot,acquireSavedExportSnapshot});
+  return Object.freeze({save,discard,open,openManifest,chooseReference,sidecarPlan,restoreSidecars,announceUnreadable,originalFiles,importedFiles,useOriginal,chooseSavedExportSnapshot,acquireSavedExportSnapshot});
 })();

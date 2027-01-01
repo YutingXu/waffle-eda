@@ -69,7 +69,7 @@ async function exerciseResolvedView(request) {
   let resolved = [];
   const trackResolutions = [];
   globalThis.WaffleGeometryCurves = {...curves, pathEdges(item) {
-    if (item.kind === "track") trackResolutions.push(item.id);
+    if (item.kind === "track" || !("kind" in item)) trackResolutions.push(item.points); // a live track is read as its bare path
     return curves.pathEdges(item);
   }};
   globalThis.WaffleMaskOpenings = {...production, collect(ctx) {
@@ -337,7 +337,7 @@ async function exerciseResolvedView(request) {
       equal(set(damage.layers),["Bottom","Top"],"old and new layers are invalidated");
       equal(damage.bounds,[oldBox,newBox],"both extents are invalidated");
       equal(damage.items,{layers:damage.layers,bounds:damage.bounds},"an item edit's own extents are its whole damage");
-      equal(trackResolutions,["wire"],"one edited track resolved");
+      equal(trackResolutions,[[[15,8],[18,9]]],"one edited track resolved");
       check(await pending===moved,"pending preparation returns the now-current revision");
       check(moved.owner(owner(board,"idle"))===neighbor,"unchanged owner identity");
       check(Object.isFrozen(original.features[0].ink.centerline[0]),"published coordinates are immutable");

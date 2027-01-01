@@ -80,15 +80,19 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("../../ke
     const def = context.project.library.find(row=>row.id===part.def);
     if (doc.kind !== "pcb" || !def?.footprint) fail("unsupported_target", "Choose a board component with a footprint.");
     const {name,bytes} = authorizedFile(context,"step");
-    const read = G.WaffleIO.read(name,bytes).modelFile;
+    const IO = G.WaffleAltiumIO;
+    if (!IO?.read) fail("unsupported_command", "STEP file reader is not loaded.");
+    const read = IO.read(name,bytes).modelFile;
     // The mesh reads geometry only; a file that is not UTF-8 text is still stored as its bytes.
     const mesh = G.WaffleSTEPImport.ensure(read.stepText ?? new TextDecoder().decode(bytes));
     if (mesh.error) fail("invalid_payload",mesh.error);
-    const previous = def.footprint.model3d;
-    const model = G.WaffleDropData.model(previous,read);
+    const D = G.WaffleDropData, model = D.model(def.model3d || def.footprint.model3d,read);
     const result = {documentId:doc.id,partId:part.id,definitionId:def.id,source:name};
-    return {result, ops:[{op:"set",target:"library",id:def.id,path:["footprint","model3d"],
-      ...(previous && {before:copy(previous)}),after:model}]};
+    return {result, ops:D.attach(context.project,def,model).map(({doc,owner,path,after})=>{
+      const before = path.reduce((value,key)=>value?.[key],owner);
+      return {op:"set",...(doc ? {target:"item",document:doc.id} : {target:"library"}),id:owner.id,path,
+        ...(before && {before:copy(before)}),...(after && {after})};
+    })};
   }
 
   function importTable(args,context) {
@@ -190,8 +194,11 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("../../ke
         getBoundingClientRect:()=>({width:width/ratio,height:height/ratio})
       };
       const canvas=G.WaffleCanvas.create(surface), scale=Math.min(width/w,height/h)/ratio;
-      canvas.restoreCamera({cx:(left+right)/2,cy:(top+bottom)/2,scale,referenceScale:scale});
-      canvas.render(cropped,defs,{project,grid:false,origin:false,showUnrouted:false,purpose:"print"});
+      try {
+        canvas.restoreCamera({cx:(left+right)/2,cy:(top+bottom)/2,scale,referenceScale:scale});
+        canvas.render(cropped,defs,G.WaffleCanvas.staticOptions(cropped,project,{purpose:"print",print:true}));
+      } catch (err) { canvas.dispose(); throw err; }
+      return canvas;
     }
     const metadata={...result,width,height};
     if (format==="png") {
@@ -199,13 +206,15 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("../../ke
       if (typeof bitmap?.toBlob!=="function")
         fail("desktop_renderer_required","PNG needs a desktop canvas.");
       bitmap.width=width; bitmap.height=height;
-      paint(bitmap);
+      const view = paint(bitmap);
       return new Promise((resolve,reject)=>bitmap.toBlob(blob=>blob ? resolve(blob) : reject(Error("The selection image could not be encoded.")),"image/png"))
+        .finally(()=>view.dispose())
         .then(async blob=>({result:metadata,file:{name,data:new Uint8Array(await blob.arrayBuffer()),binary:true}}));
     }
     const record=G.WafflePDF.recorder(width,height);
-    paint(record.canvas);
-    return {result:metadata,file:{name,data:G.WafflePDF.svg(width,height,record.list)}};
+    const view = paint(record.canvas);
+    try { return {result:metadata,file:{name,data:G.WafflePDF.svg(width,height,record.list)}}; }
+    finally { view.dispose(); }
   }
 
   G.WaffleButter.register("drop", {

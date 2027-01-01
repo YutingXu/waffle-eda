@@ -253,8 +253,8 @@ globalThis.WaffleDrawingFab = (() => {
   }
 
   function holeTypeLabel(g) {
-    if (g.backdrill) return "Backdrill (" + g.side + ")";
-    if (g.slot) return g.plated ? "PTH Slot" : "NPTH Slot";
+    if (g.backdrill) return "Back-drill (" + g.side + ")";
+    if (g.slot) return g.plated ? "PTH slot" : "NPTH slot";
     if (g.laser) return "Microvia (PTH)";
     if (g.spanKind === "blind") return "Blind (PTH)";
     if (g.spanKind === "buried") return "Buried (PTH)";
@@ -313,7 +313,7 @@ globalThis.WaffleDrawingFab = (() => {
     }
 
     const showDetails = hasSlots || hasBackdrills;
-    out.head = ["Symbol", "Finished Size (mm)", ...(showLayerPairs ? ["Layer Pair"] : []), "Type", "Count", "Tol. (mm)", ...(showDetails ? ["Details"] : [])];
+    out.head = ["Symbol", "Finished size (mm)", ...(showLayerPairs ? ["Layer pair"] : []), "Type", "Count", "Tol. (mm)", ...(showDetails ? ["Details"] : [])];
     for (const g of primary) {
       const sizeText = g.slot
         ? trimNum(g.slotLength, 2) + " × " + trimNum(g.d, 2) + " slot"
@@ -338,13 +338,13 @@ globalThis.WaffleDrawingFab = (() => {
   }
 
   // ------------------------------------------------------------------ impedance table
-  const MODE_LABELS = {single: "Single-ended", diff: "Differential", cpw: "CPW", "cpw-diff": "CPW Diff"};
+  const MODE_LABELS = {single: "Single-ended", diff: "Differential", cpw: "CPW", "cpw-diff": "CPW diff"};
 
   function impedanceTableData(G, options = {}) {
     const out = {
       title: "CONTROLLED IMPEDANCE TABLE",
       symbols: false,
-      head: ["Profile", "Mode", "Layer", "Ref. Planes", "Target (Ω)", "Width (mm)", "Spacing (mm)", "Calc. Z (Ω)", "Tol."],
+      head: ["Profile", "Mode", "Layer", "Ref. planes", "Target (Ω)", "Width (mm)", "Spacing (mm)", "Calc. Z (Ω)", "Tol."],
       rows: [],
       foot: null,
       note: "",
@@ -491,7 +491,7 @@ globalThis.WaffleDrawingFab = (() => {
         add({
           kind: "backdrill", side, from: side === "bottom" ? last : 0, to: stopIdx,
           removed: [lo, hi], stopIdx, stub: bd.stub, depth: bd.depth,
-          label: "BD " + spanLabel, title: "Backdrill stop " + stopLabel
+          label: "BD " + spanLabel, title: "Back-drill stop " + stopLabel
         });
       }
     }
@@ -579,7 +579,7 @@ globalThis.WaffleDrawingFab = (() => {
     const rowH = Math.max(size * 1.85, 3.6 * k);
     const maxSpanLabelW = spans.length ? Math.max(...spans.map(sp => textWidth(sp.label, size * 0.65))) : 0;
     const spanLaneW = Math.max(8.5 * k, maxSpanLabelW + 2.4 * k);
-    const spanW = spans.length ? Math.max(textWidth("Via Spans", size * 0.82) + pad * 2, spans.length * spanLaneW + 3 * k) : 0;
+    const spanW = spans.length ? Math.max(textWidth("Via spans", size * 0.82) + pad * 2, spans.length * spanLaneW + 3 * k) : 0;
     const diagramW = 24 * k;
     const dimColW = 14 * k; // total thickness dimension arrow + leader gap
     const tableW = cols.reduce((a, b) => a + b, 0);
@@ -604,8 +604,8 @@ globalThis.WaffleDrawingFab = (() => {
 
     const title = view.title || (wantSub ? "GRAPHICAL STACKUP LEGEND — " + wantSub.name : "GRAPHICAL STACKUP LEGEND");
     const subtitle = totalCu + "L · " + totalThickness.toFixed(3) + " mm (" + (totalThickness * MIL).toFixed(1) + " mil)" + (flexSubstacks.length > 1 ? " · Rigid-Flex" : "");
-    const footLeft = "Total Finished Thickness: " + totalThickness.toFixed(3) + " mm (" + (totalThickness * MIL).toFixed(1) + " mil) ±10%";
-    const footRight = totalCu + " Copper Layers · " + spans.length + " Drill Span" + (spans.length === 1 ? "" : "s");
+    const footLeft = "Total finished thickness: " + totalThickness.toFixed(3) + " mm (" + (totalThickness * MIL).toFixed(1) + " mil) ±10%";
+    const footRight = totalCu + " copper layers · " + spans.length + " drill span" + (spans.length === 1 ? "" : "s");
 
     const leftPad = 3 * k;
     const spanX0 = leftPad;
@@ -661,7 +661,7 @@ globalThis.WaffleDrawingFab = (() => {
 
     // Column headers strip
     const hy = y0 + L.titleH;
-    if (L.spanW > 0) text(c, env, "Via Spans", x0 + L.spanX0 + L.spanW / 2, hy + L.headH * 0.66, L.size * 0.82, {align: "center", bold: true});
+    if (L.spanW > 0) text(c, env, "Via spans", x0 + L.spanX0 + L.spanW / 2, hy + L.headH * 0.66, L.size * 0.82, {align: "center", bold: true});
     text(c, env, "Cross-Section", x0 + L.diagX0 + L.diagramW / 2, hy + L.headH * 0.66, L.size * 0.82, {align: "center", bold: true});
     let cx = x0 + L.tableX0;
     L.head.forEach((h, i) => {

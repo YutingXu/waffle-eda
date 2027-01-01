@@ -142,12 +142,10 @@ async function walk(browser, profile) {
   } finally { await page.close(); }
 }
 
-// Cold start: links-desktop.js needs WaffleDatasheetReader and WaffleIntelUI. The reader is in lazy.js's own
-// table since Datasheets graduated (0.8.3), so it is registered from the first moment. editor-command-host.js
-// (WaffleButterEditor) registers WaffleIntelUI when it runs. prefs.js inserts that script at launch, before
-// anything can ask for WaffleLinksDesktop, and lazy scripts run in insertion order. Holding
-// editor-command-host.js back, as a slow load would, WaffleLinksDesktop stays unloaded, so a link arriving at
-// launch (an operating-system link, a note link) cannot reach either need() before both names are registered.
+// Cold start: links-desktop.js needs WaffleDatasheetReader and WaffleIntelUI. Both are in lazy.js's own table, so
+// they are registered from the first moment: a link arriving at launch (an operating-system link, a note link)
+// reaches neither need() before its name is known. prefs.js inserts editor-command-host.js (WaffleButterEditor) at
+// launch, and lazy scripts run in insertion order: held back, as by a slow load, it holds WaffleLinksDesktop too.
 async function coldStart(browser) {
   let release;
   const held = new Promise(resolve => { release = resolve; });
@@ -168,13 +166,13 @@ async function coldStart(browser) {
       const early = await Promise.race([coldLinks, new Promise(resolve => setTimeout(() => resolve("pending"), 800))]);
       return {early, registered:["WaffleDatasheetReader", "WaffleIntelUI"].filter(name => WaffleLazy.modules().includes(name))};
     });
-    assert.deepEqual(before, {early:"pending", registered:["WaffleDatasheetReader"]},
-      "WaffleLinksDesktop waits behind editor-command-host.js, which registers Query; the reader is registered already");
+    assert.deepEqual(before, {early:"pending", registered:["WaffleDatasheetReader", "WaffleIntelUI"]},
+      "WaffleLinksDesktop waits behind editor-command-host.js; what it needs is registered already");
     release();
     assert.deepEqual(await page.evaluate(() => coldLinks), {butterEditor:true, registered:["WaffleDatasheetReader", "WaffleIntelUI"]},
-      "both names are registered by the time WaffleLinksDesktop has loaded");
+      "both names are still registered once WaffleLinksDesktop has loaded");
     assert.deepEqual(errors, []);
   } finally { release(); await page.close(); await server.close(); }
 }
 
-H.runWalk(async (browser, profile) => { await walk(browser, profile); await coldStart(browser); }, "SKIP Links open walk: Playwright Core unavailable.", "PASS Links open: palette, Open Waffle Link… and Properties keep the page, reveal a Datasheet tab behind Properties, wait for the reader's size, show a saved query, leave focus off the canvas from Properties, name a target with no place on the canvas, and load links at launch only after the reader and Query are registered.");
+H.runWalk(async (browser, profile) => { await walk(browser, profile); await coldStart(browser); }, "SKIP Links open walk: Playwright Core unavailable.", "PASS Links open: palette, Open Waffle Link… and Properties keep the page, reveal a Datasheet tab behind Properties, wait for the reader's size, show a saved query, leave focus off the canvas from Properties, name a target with no place on the canvas, and load links at launch with the reader and Query registered.");

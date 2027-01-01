@@ -149,7 +149,7 @@ function cases(page, profile = "light") {
         await button(target, "Close").waitFor();
         await button(target, "Try again").waitFor();
         // The body says what failed, as History could not open does.
-        assert.match(await target.getByRole("alert").textContent(), /diff-view\.js/);
+        assert.match(await target.getByRole("alert").textContent(), /did not load/);
       } finally {
         await restoreLoader.evaluate(restore => restore());
         await restoreLoader.dispose();
@@ -178,7 +178,7 @@ function cases(page, profile = "light") {
       const target = dialog("Board revisions");
       await target.locator("tbody tr").first().hover();
       await button(target,"Delete the draft Rev A").click();
-      const ask = dialog("Delete draft");
+      const ask = dialog("Delete the draft Rev A?");
       await button(ask,"Delete").waitFor();
     }},
     {name:"Project actions open the Cross-sheet connections setting",async open() {
@@ -209,7 +209,7 @@ function cases(page, profile = "light") {
       await action("drc");
       await page.waitForFunction(() => WaffleDRCView.violations(WaffleNavHost.currentId())?.length > 0);
       await action("drc-explain");
-      await page.locator("dialog[open]").filter({has:page.getByRole("button",{name:"Rules…",exact:true})}).waitFor();
+      await page.locator("dialog[open]").filter({has:page.getByRole("button",{name:"Design rules…",exact:true})}).waitFor();
     }},
     {name:"Open a standalone Waffle library through normal file intake",async open() {
       await restore();
@@ -221,6 +221,8 @@ function cases(page, profile = "light") {
       const target = dialog("Sense pad");
       await button(target,"Edit footprint…").waitFor();
       await button(target,"Save").waitFor();
+      const wells = await target.locator(".ui-cad-well").evaluateAll(list => list.map(well => { const r = well.getBoundingClientRect(); return [r.top,r.bottom]; }));
+      assert.equal(wells.length,2); assert.deepEqual(wells[0],wells[1],"The symbol and footprint previews line up.");
     }},
   ];
   // The light profile represents macOS. The Windows profiles have no app-side

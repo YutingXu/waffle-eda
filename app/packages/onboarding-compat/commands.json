@@ -1,5 +1,5 @@
 {
   "commands": [
-    {"command": "tutorial", "title": "Your first board tutorial", "category": "Help", "short": "Tutorial", "order": 4590}
+    {"command": "tutorial", "title": "Your first board tutorial", "category": "Help", "order": 4590}
   ]
 }

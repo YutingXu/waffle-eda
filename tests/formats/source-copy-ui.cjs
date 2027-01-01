@@ -125,13 +125,13 @@ async function run() {
   await chooseComponent('C17');
   change('Designator','C1701');change('Comment','2.2 µF');
   const editedSch=await copy(schName,sch,['C1701','2.2 µF'],false);await save();
-  const copiedComponent=WaffleIO.read(schName,editedSch).documents[0].items.find(i=>i.ref==='C1701');
+  const copiedComponent=WaffleAltiumIO.read(schName,editedSch).documents[0].items.find(i=>i.ref==='C1701');
   assert.equal(copiedComponent?.value,'2.2 µF','the exported component retains its edited designator and comment');
   await open(pcbName,pcb,()=>globalThis.WaffleImportReports?.sourceDocument(WaffleNavHost.doc()).sourceName===pcbName);
   await chooseComponent('Y2',true);
   change('X (mm)','38.481');change('Y (mm)','-93.472');
   const moved=await copy(pcbName,pcb,['components6/data#0','38.481','-93.472'],false);
-  const reopened=WaffleIO.read(pcbName,moved),placed=reopened.documents[0].items.find(i=>i.ref==='Y2');
+  const reopened=WaffleAltiumIO.read(pcbName,moved),placed=reopened.documents[0].items.find(i=>i.ref==='Y2');
   assert.ok(Math.abs(placed.x-38.481)<1e-7&&Math.abs(placed.y+93.472)<1e-7);
   action('undo');action('undo');
   const project=await save(),board=project.documents.find(d=>d.sourceName===pcbName);assert.ok(board);
@@ -163,7 +163,7 @@ async function run() {
   await WaffleNavHost.folderProject().ensureImportReports();
   const b=document.querySelector('[data-doc="'+board.id+'"]');assert.ok(b);b.click();
   const editedPcb=await copy(pcbName,pcb,['0.3302','0.6096'],false);
-  const copiedItems=WaffleIO.read(pcbName,editedPcb).documents[0].items;
+  const copiedItems=WaffleAltiumIO.read(pcbName,editedPcb).documents[0].items;
   const copiedTrack=copiedItems.find(i=>i.sourceRecord===track.sourceRecord);
   const copiedVia=copiedItems.find(i=>i.sourceRecord===via.sourceRecord);
   assert.ok(Math.abs(copiedTrack.width-.3302)<1e-7,'the exported track retains its edited width');

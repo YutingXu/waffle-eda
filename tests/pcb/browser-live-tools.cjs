@@ -14,13 +14,14 @@ const track = (id, net, points) => ({id, kind:"track", points, width:.2, layer:"
 const VIA = {id:"v", kind:"via", x:50, y:30, diameter:1, drill:.5, layer:"Multi", net:"GND"};
 const BOARD = [part("j1", "J1", 10, 10), part("j2", "J2", 45, 10), ...[3, 4, 5].map((k, n) => track("s" + n, "D" + n, [[10, 10 + k * 1.27], [12, 10 + k * 1.27]]))];
 
-module.exports = async function liveTools(browser) {
+// All checks, or with share K of N every Nth one from the Kth on: integration-browser.cjs takes them in two steps.
+module.exports = async function liveTools(browser, share = 1, shares = 1) {
   const page = await browser.newPage({viewport:{width:1440, height:900}, reducedMotion:"reduce"});
-  const errors = [], failures = []; let checks = 0, units = "mm";
+  const errors = [], failures = []; let checks = 0, asked = 0, units = "mm";
   page.on("pageerror", e => { if (!/document is sandboxed/.test(e.message)) errors.push(e.message); });  // (a script's own frame)
   const only = process.env.LIVE_TOOLS_ONLY && new RegExp(process.env.LIVE_TOOLS_ONLY);
   const check = async (name, run) => {
-    if (only && !only.test(name)) return;
+    if (asked++ % shares !== share - 1 || only && !only.test(name)) return;
     checks++;
     try { await run(); assert.deepEqual(errors.splice(0), [], "page errors"); }
     catch (e) { failures.push(name + ": " + e.message.split("\n").filter(Boolean).slice(0, 8).join(" ")); }
@@ -429,7 +430,7 @@ module.exports = async function liveTools(browser) {
     const two = async () => { await setup([], [], "schematic"); return inPage(async () => { const h = WaffleNavHost, b = JSON.parse(JSON.stringify(h.project().documents.find(d => d.kind === "pcb"))); b.id = "board2"; b.name = "Second";
       h.edit(() => { h.project().documents.push(b); }, undefined, h.touchedAll); await WaffleLazy.need(["WaffleSyncStatus", "WaffleMultichannelUI", "WaffleRooms"]); return h.currentId(); }); };
     const sheet = await two(), back = () => inPage(id => { WaffleNavHost.selectDocument(id); }, sheet);
-    await inPage(() => { WaffleSyncStatus.hint({board:"board2"}); }); await page.locator(".sync-hint-link").click(); await wait(400);
+    await inPage(() => { WaffleSyncStatus.hint({board:"board2"}); }); await page.locator(".sync-hint a").click(); await wait(400);
     assert.equal((await front()).id, "board2", "the placement hint"); assert.match(await status(), /arrange/i);
     // The Board shape window in a window of its own stays open over a sheet. The pencil is on a selected cutout.
     await inPage(async () => { const h = WaffleNavHost; await WaffleLazy.need(["WaffleBoardShapeUI", "WaffleBoardShapeEditing"]);
@@ -967,9 +968,9 @@ module.exports = async function liveTools(browser) {
     });
     await check("press: a design that takes no edit keeps its " + name + ", and says why", async () => {
       const points = await start();
-      await inPage(() => { globalThis.__lock = globalThis.WaffleCollabLock; globalThis.WaffleCollabLock = {guard:() => "Someone else edits this."}; });
+      await inPage(() => { globalThis.__collab = globalThis.WaffleKernelHost.provide("collab", {guardDocument: () => "Someone else edits this.", isDocumentBlocked: () => true, lockingActive: () => true}); });
       try { assert.deepEqual(await tries(points), [false, false]); assert.match(await status(), /Someone else edits this/); }
-      finally { await inPage(() => { globalThis.WaffleCollabLock = __lock; }); }
+      finally { await inPage(() => { globalThis.WaffleKernelHost.provide("collab", __collab); }); }
     });
     await check("press: with Pan, a drag that starts on a " + name + " moves the view", async () => {
       const points = await start(), camera = () => inPage(() => JSON.stringify(WaffleNavHost.view().camera())), before = await design(); await act("pan");
@@ -1020,9 +1021,9 @@ module.exports = async function liveTools(browser) {
   });
   await check("press: a board of a panel that takes no edit is picked, also by a hand that slips", async () => {
     await panelDrag(); const p = await inPage(() => { const h = WaffleNavHost, c = WafflePanel.layout(h.project(), h.doc()).instances[0].box; return [(c[0] + c[2]) / 2, (c[1] + c[3]) / 2]; });
-    await inPage(() => { globalThis.__lock = globalThis.WaffleCollabLock; globalThis.WaffleCollabLock = {guard:() => "Someone else edits this."}; });
+    await inPage(() => { globalThis.__collab = globalThis.WaffleKernelHost.provide("collab", {guardDocument: () => "Someone else edits this.", isDocumentBlocked: () => true, lockingActive: () => true}); });
     try { const [x, y] = await at(p); await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 6, y); await page.mouse.up(); await wait(150); assert.match(await inPage(() => document.querySelector("#inspector").textContent), /row 1, column 1/i); }
-    finally { await inPage(() => { globalThis.WaffleCollabLock = __lock; }); }
+    finally { await inPage(() => { globalThis.WaffleKernelHost.provide("collab", __collab); }); }
   });
   await check("press: Move Room carries the room with the pointer, and rings what it snaps to in the same step", async () => {
     await roomDrag(); await act("room-move"); await click([20, 20]);
@@ -1363,8 +1364,8 @@ module.exports = async function liveTools(browser) {
   });
   await check("press: a lasso drag selects on a locked board, and with Control it takes out of the selection", async () => {
     const around = async () => { await move(RING[0]); await page.mouse.down(); for (const p of [...RING.slice(1), [25, 21]]) await move(p); await page.mouse.up(); await wait(120); };
-    await setup([{...VIA, x:30, y:25}, VIA]); await inPage(() => { globalThis.lockWas = globalThis.WaffleCollabLock; globalThis.WaffleCollabLock = {guard:() => "Locked."}; });
-    try { await act("lasso-select", 150); await around(); assert.equal(await selected(), "v"); assert.equal(await lassoOn(), false); } finally { await inPage(() => { globalThis.WaffleCollabLock = lockWas; }); }
+    await setup([{...VIA, x:30, y:25}, VIA]); await inPage(() => { globalThis.collabWas = globalThis.WaffleKernelHost.provide("collab", {guardDocument: () => "Locked.", isDocumentBlocked: () => true, lockingActive: () => true}); });
+    try { await act("lasso-select", 150); await around(); assert.equal(await selected(), "v"); assert.equal(await lassoOn(), false); } finally { await inPage(() => { globalThis.WaffleKernelHost.provide("collab", collabWas); }); }
     await setup([{...VIA, x:30, y:25}, {...VIA, id:"w", x:50, y:10}], ["v", "w"]); await act("lasso-select", 150);
     await page.keyboard.down("Control"); try { await around(); } finally { await page.keyboard.up("Control"); } assert.equal(await selected(), "w"); assert.equal(await menus(), 0);
   });
@@ -1374,9 +1375,11 @@ module.exports = async function liveTools(browser) {
     h.edit(() => { d.items.push(...items); if (two.length) p.documents.push({...Waffle.clone(d), id:"sheet2", name:"Sheet2", items:two}); }, "x"); h.select([]); }, [items, two]); await wait(400); };
   await check("press: a mode keeps a Ctrl+double click on a net label, a finger's tap on a problem marker and an entry of a sheet", async () => {
     const label = {id:"n1", kind:"netlabel", text:"SIG", x:20, y:10}, card = () => page.locator(".sheet-connection-card").count(), sheet = () => inPage(() => WaffleNavHost.currentId());
-    for (const [name, begin] of Object.entries(SHEET_MODES)) {
+    // (A mode can end with either press, as the picker does. A Mac's Ctrl+click is no click: there ⌘ makes the double click.)
+    const begins = {...SHEET_MODES, "the channel picker's second corner":async () => { await SHEET_MODES["the channel picker"](); await page.mouse.click(...await at([35, 20])); await wait(700); }};
+    for (const [name, begin] of Object.entries(begins)) for (const held of ["Control", "Meta"]) {
       await sheetWith([label], [{...label, id:"n2"}]); await begin(); const was = await sheet();
-      await page.keyboard.down("Control"); try { await page.mouse.dblclick(...await at([21, 9.5])); } finally { await page.keyboard.up("Control"); } await wait(300); assert.equal(await sheet(), was, name); assert.equal(await card(), 0, name); await key("Escape"); await key("Escape");
+      await page.keyboard.down(held); try { await page.mouse.dblclick(...await at([21, 9.5])); } finally { await page.keyboard.up(held); } await wait(300); assert.equal(await sheet(), was, name + " with " + held); assert.equal(await card(), 0, name + " with " + held); await key("Escape"); await key("Escape");
     }
     const cdp = await page.context().newCDPSession(page), shown = () => page.locator(".problem-hover").filter({visible:true}).count();
     for (const [name, begin] of [["Select", () => act("select")], ...Object.entries(SHEET_MODES)]) {

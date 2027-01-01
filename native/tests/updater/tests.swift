@@ -297,7 +297,7 @@ private let fm = FileManager.default
             try require(UpdateStamp.read(installed) == (succeeds ? new : original), succeeds ? "the new version stays once ready" : "the previous version is back")
             if !succeeds {
                 let told = (try? String(contentsOf: report, encoding: .utf8)) ?? ""
-                let reason = slow ? "took too long to quit" : workerReports ? "Another copy of Waffle opened" : "previous version was restored"
+                let reason = name == "NeverQuit" ? "Force Quit Waffle" : slow ? "took too long to quit" : workerReports ? "Another copy of Waffle opened" : "previous version was restored"
                 try require(told.contains(reason), "\(name): expected \(reason) in \(report.lastPathComponent), got \(told)")
                 try require(!workerReports || !fm.fileExists(atPath: rollback.path), "the worker must not open a second editor")
             }

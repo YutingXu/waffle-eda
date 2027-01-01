@@ -1,5 +1,5 @@
 {
   "commands": [
-    {"command": "peec-parasitics", "title": "PEEC layout parasitics (R, L, M, SPICE .subckt)…", "category": "Tools", "when": "pcb", "short": "PEEC parasitics", "order": 772}
+    {"command": "peec-parasitics", "title": "PEEC layout parasitics…", "category": "Tools", "when": "pcb", "order": 772}
   ]
 }

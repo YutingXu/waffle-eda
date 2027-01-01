@@ -263,7 +263,8 @@ function parseOneAltiumSheet(bytesOrText, name) {
       c.pins.push({
         number:String(r.DESIGNATOR ?? ""),
         name:String(r.NAME ?? ""),
-        electrical:ELEC[Number(r.ELECTRICAL ?? 4)] || "unspecified",
+        // Altium writes no zeros, so a pin without a type is an input.
+        electrical:ELEC[Number(r.ELECTRICAL ?? 0)] || "unspecified",
         swapGroup:swap && swap !== "0" ? swap : "",
         hidden:Boolean(flags & 4),
         x:r4(sx + len * dir[0]),

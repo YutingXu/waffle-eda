@@ -12,7 +12,7 @@ globalThis.WafflePalette = (() => {
     "palette.no_answer":"No calculation result",
     "palette.answer_unavailable":"Calculation unavailable",
     "palette.copy_result":"Copy result",
-    "palette.insert_calculation":"Insert calculation",
+    "palette.insert_calculation":"Place calculation",
     "palette.apply_calculation":"Set selected part value…",
     "palette.copy_name":"Copy name",
     "palette.edit_options":"Options…",
@@ -25,8 +25,8 @@ globalThis.WafflePalette = (() => {
     "palette.badge_drawing":"Drawing",
     "palette.badge_top_layer":"Top Layer",
     "palette.badge_bottom_layer":"Bottom Layer",
-    "palette.badge_board_net":"Board Net",
-    "palette.badge_schematic_net":"Schematic Net",
+    "palette.badge_board_net":"Board net",
+    "palette.badge_schematic_net":"Schematic net",
     "palette.badge_footprint":"Footprint",
     "palette.badge_symbol":"Symbol",
     "palette.meta_position":"Position",
@@ -110,7 +110,19 @@ globalThis.WafflePalette = (() => {
   }
   // Text with <mark> runs for the matched characters.
   function highlighted(text, query) {
-    const frag = document.createDocumentFragment(), hits = new Set(query ? matches(query, text) : []);
+    const frag = document.createDocumentFragment();
+    if (!query) { if (text) frag.append(document.createTextNode(text)); return frag; }
+    const trimmed = query.trim();
+    if (trimmed && !/\s/.test(trimmed)) {
+      const at = text.toLowerCase().indexOf(trimmed.toLowerCase());
+      if (at >= 0) {
+        if (at > 0) frag.append(document.createTextNode(text.slice(0, at)));
+        frag.append(C.el("mark", text.slice(at, at + trimmed.length)));
+        if (at + trimmed.length < text.length) frag.append(document.createTextNode(text.slice(at + trimmed.length)));
+        return frag;
+      }
+    }
+    const hits = new Set(matches(query, text));
     let run = "", marked = false;
     const flush = () => {if (!run) return; frag.append(marked ? C.el("mark", run) : document.createTextNode(run)); run = "";};
     for (let k = 0; k < text.length; k++) {const m = hits.has(k); if (m !== marked) {flush(); marked = m;} run += text[k];}
@@ -258,8 +270,10 @@ globalThis.WafflePalette = (() => {
     } catch {}
     return 0;
   }
+  let usageVersion = 0, cachedUsage = null;
   function remember(key) {
     const nowMs = Date.now();
+    usageVersion++; cachedUsage = null;
     recent = [key, ...recent.filter(k => k !== key)].slice(0, RECENT_MAX);
     try {globalThis.localStorage?.setItem(RECENT_KEY, JSON.stringify(recent));} catch {}
     const u = {...usageMap()}, old = u[key];
@@ -349,12 +363,12 @@ globalThis.WafflePalette = (() => {
       // Keys that only act inside a routing or tuning session stay out of the palette.
       const recs = KM.table?.().byCommand.get(cmd.id) || [];
       if (!m && recs.length && recs.every(r => /\b(routing|tuning)\b/.test(r.when) && !/!\s*(routing|tuning)\b/.test(r.when))) continue;
-      if (m?.hidden && m.node?.dataset.scope && m.node.dataset.scope !== k) continue;
-      // The menu's wording ("…" for dialogs) when the command is on a menu.
-      const title = m && !m.hidden ? m.label : cmd.titles?.[k] || cmd.title;
+      if (m?.hidden && !globalThis.WaffleNavCommon.inScope(m.node?.dataset.scope, k)) continue;
+      const title = KM.nameOf(cmd, k, true);
       seen.add(cmd.action); seen.add(cmd.id);
       out.push({key:"cmd:" + cmd.id, kind:"command", label:title, detail:m ? m.path + " › " + m.own : cmd.category, alias:cmd.id + " " + cmd.category,
-        previewText:m && (m.node.dataset.tooltipLabel || m.node.title), icon:m?.icon, category:m?.category || cmd.category, action:cmd.action, runs:KM.target(cmd), keywords:KEYWORDS[cmd.action] || KEYWORDS[cmd.id] || "", hint:KM.hintKey(cmd.id, k),
+        previewText:m && (m.node.dataset.tooltipLabel || m.node.title), icon:m?.icon, category:m?.category || cmd.category, action:cmd.action, runs:KM.target(cmd),
+        get reason() {return host?.refusal?.(KM.target(cmd)) || "";}, keywords:KEYWORDS[cmd.action] || KEYWORDS[cmd.id] || "", hint:KM.hintKey(cmd.id, k),
         get disabled() {return m?.node.disabled || !!host?.refusal?.(KM.target(cmd));}, run:() => runCommand(cmd)});
     }
     for (const [a, m] of menus) {
@@ -399,7 +413,7 @@ globalThis.WafflePalette = (() => {
     const cur = host.currentId();
     return host.project().documents.map(d => {
       const id = d.id;
-      return withPreview({key:"doc:" + id, kind:"document", label:d.name, detail:(d.kind === "pcb" ? "Board layout" : d.kind === "drawing" ? "Drawing" : "Schematic") + (id === cur ? " · open" : "") + (d.sourceName ? " · " + d.sourceName : ""),
+      return withPreview({key:"doc:" + id, kind:"document", label:d.name, detail:globalThis.WaffleNavCommon.documentName(d.kind) + (id === cur ? " · open" : "") + (d.sourceName ? " · " + d.sourceName : ""),
         target:{type:"doc", docId:id}, run:() => host.selectDocument(id)});
     });
   }
@@ -510,14 +524,20 @@ globalThis.WafflePalette = (() => {
   let IX = null, indexing = null, indexChanges = 0, indexedAt = -1, indexStats = null;
   let session = null, view = null, query = null, refreshFrame = 0, legacyDirty = true;
   const providers = new Map(), streamGroups = new Set();
+  let nonCommandsDeferred = false;
   let scope = "", scopedProvider = null, inline = new Map(), usage = new Map(), usageAt = 0, lastPartial = 0;
-  function withAliases(e) {
-    const aliases = session && globalThis.WafflePalettePersonal?.aliases?.(e.key);
-    return aliases?.length ? {...e,aliases,keywords:[...aliases,e.keywords || ""].join(" ")} : e;
+  function withAliases(list) {
+    const all = globalThis.WafflePalettePersonal?.allAliases();
+    if (!all?.size) return list;
+    return list.map(e => {
+      const aliases = all.get(e.key);
+      return aliases?.length ? {...e,aliases,keywords:[...aliases,e.keywords || ""].join(" ")} : e;
+    });
   }
-  const KINDS = {">":new Set(["command"]), "@":new Set(["component","net","netclass","port","pin","document"]),
-    find:new Set(["component","net","port","pin","notebook"]), files:new Set(["document","file"]), library:new Set(["library"]),
-    insert:new Set(["insert","library"])};
+  // What a scope holds, whether its tab, its prefix or a command opened it.
+  const KINDS = {">":new Set(["command"]), "@":new Set(["component","net","netclass","port","pin","document","notebook"]),
+    files:new Set(["document","file"]), library:new Set(["library"]), insert:new Set(["insert","library","clipboard"])};
+  KINDS.find = KINDS["@"];
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   const section = r => r.kind === "insert" || r.kind === "library" ? "Insert" : r.kind === "command" || r.kind === "setting" ? "Commands" : "Jumps";
   const sourceNames = {library:"Library",component:"Components",pin:"Pins and pads",net:"Nets",netclass:"Nets",
@@ -557,11 +577,11 @@ globalThis.WafflePalette = (() => {
       if (!e || typeof e.key !== "string" || typeof e.label !== "string") return false;
       const old = IX.get(e.key);
       return !old || old.e?.provider === id;
-    }).map(e => withAliases({
+    }).map(e => ({
       ...e, provider:id, kind:e.kind || "insert", keywords:[e.keywords,...e.inline || []].filter(Boolean).join(" "),
       boost:id === "extensions" ? 0 : e.boost || 0
     }));
-    IX.setGroup("provider:" + id, list);
+    IX.setGroup("provider:" + id, withAliases(list));
   }
   function snapshot(raw) {
     const A = globalThis.WafflePaletteActions, surface = raw.surface || A?.surface?.(raw.target);
@@ -590,15 +610,24 @@ globalThis.WafflePalette = (() => {
     }
     return out;
   }
-  function refreshSources() {
+  // Every source is read again: only its owner knows what its rows depend on. The index keeps the records of rows
+  // that read as before, so an opening that changes nothing indexes nothing.
+  function refreshSources({commandsOnly = false} = {}) {
     if (!IX || !session) return;
     const surface = session.surface;
-    const commands = surface ? surface.commands?.() || [] : commandEntries();
-    IX.setGroup("commands", globalThis.WafflePalettePersonal ? commands.map(withAliases) : commands);
+    IX.setGroup("commands", withAliases(surface ? surface.commands?.() || [] : commandEntries()));
     IX.setGroup("surface", surface?.objects?.() || []);
-    IX.setGroup("files", surface ? [] : fileEntries());
-    IX.setGroup("settings", surface ? [] : settingEntries());
-    for (const id of providers.keys()) providerEntries(id);
+    nonCommandsDeferred = commandsOnly;
+    if (!commandsOnly) {
+      IX.setGroup("files", surface ? [] : fileEntries());
+      IX.setGroup("settings", surface ? [] : settingEntries());
+    }
+    for (const id of providers.keys()) if (!commandsOnly || id !== "sheet-widgets") providerEntries(id);
+  }
+  function ensureNonCommandSources() {
+    if (!IX || !session || !nonCommandsDeferred) return;
+    refreshSources();
+    collectInline();
   }
   function startIndex() {
     if (!host || IX || !globalThis.WaffleSearchIndex) return;
@@ -687,7 +716,7 @@ globalThis.WafflePalette = (() => {
     const rows = [];
     const netColor = name => doc.netColors?.[name] || "";
     let badge = isPcb ? t("palette.badge_board") : isSch ? t("palette.badge_schematic") : doc.kind === "drawing" ? t("palette.badge_drawing") : "";
-    let subtitle = "";
+    let subtitle = "", netBox = null;
     if (item?.kind === "part") {
       if (isPcb) badge = (item.layer === "Bottom" || item.side === "bottom" || item.flipped) ? t("palette.badge_bottom_layer") : t("palette.badge_top_layer");
       subtitle = [item.value, def?.name && def.name !== item.ref ? def.name : "", def?.footprint?.name && isPcb && def.footprint.name !== def?.name ? def.footprint.name : ""].filter(Boolean).join(" · ");
@@ -725,6 +754,7 @@ globalThis.WafflePalette = (() => {
     } else if (target.type === "net" && target.net) {
       badge = isPcb ? t("palette.badge_board_net") : t("palette.badge_schematic_net");
       const found = globalThis.WaffleCrossProbe?.netObjects?.(doc, defs, target.net);
+      netBox = found?.box || null;
       rows.push({label:t("palette.meta_net"), value:target.net, swatch:netColor(target.net), dot:true});
       rows.push({label:t("palette.meta_document"), value:doc.name});
       if (found?.ids?.length) rows.push({label:t("palette.meta_objects"), value:String(found.ids.length)});
@@ -757,13 +787,14 @@ globalThis.WafflePalette = (() => {
       actions.push({label:t(isPcb ? "palette.show_in_schematic" : "palette.show_on_board"), run:() => {close(false); X.probe(cpTarget);}});
     }
     const hasScene = (isPcb || isSch) && (item || target.type === "net" || target.type === "doc");
+    const viewQuery = hasScene && doc === host.doc?.() && host.view?.()?.query ? box => host.view().query(doc, defs, box) : null;
     return {
       kind:hasScene ? (isPcb ? "scene-pcb" : "scene-schematic") : "text",
       title:entry.label,
       subtitle,
       badge,
       badgeTone:"accent",
-      scene:hasScene ? {doc, defs, item, def, target} : null,
+      scene:hasScene ? {project, doc, defs, item, def, target, netBox, viewQuery} : null,
       rows,
       actions
     };
@@ -913,7 +944,9 @@ globalThis.WafflePalette = (() => {
     const sessionUsage = key => usage.has(key) ? usage.get(key) : (adaptiveOn ? contextualBonus(key, ctx, at) : 0);
     const usageBoost = !ctx ? key => usageBonus(key, at, null) : ctx.net ? key => sessionUsage(key) + (netCommands.has(key) ? 75 : 0) :
       (usage.size || adaptiveOn) ? sessionUsage : null;
-    const exactText = ctx && !mode ? WaffleSearchIndex.norm(text) : "";
+    const typed = WaffleSearchIndex.norm(text), exactText = ctx && !mode ? typed : "";
+    // What cannot run now comes after what can, unless its own name was typed.
+    const waits = r => ctx && r.kind === "command" && r.ln !== typed && !!r.e?.disabled;
     const exactKind = ctx?.mode === "insert" ? "Insert" : ctx?.mode === "command" ? "Commands" : null;
     const libraryView = !facet && scope !== "provider" && !ctx?.surface ?
       !ctx ? 3 : ctx.kind === "pcb" ? 2 : ctx.kind === "schematic" ? 1 : 0 : 0;
@@ -921,13 +954,16 @@ globalThis.WafflePalette = (() => {
     // Give the index their fixed group and the exact-title and usage boosts directly.
     const libraryRanking = ctx && libraryView && (!kinds || kinds.has("library")) && indexedAt === indexChanges ?
       {group:bySource ? "Library" : "Insert",exact:exactKind === "Insert" ? exactText : null,usage} : null;
-    const hits = IX.search(text,{kinds,families:true,usage:usageBoost,currentDoc:ctx?.docId || host.currentId(),limit:mode || narrow === "library" || narrow === "insert" ? LIMIT : 24,
+    const hits = IX.search(text,{kinds,families:true,usage:usageBoost,currentDoc:ctx?.docId || host.currentId(),limit:mode || narrow ? LIMIT : 24,
       libraryView,libraryRanking,
-      group:localGroup,bonus:r => pinRef && (r.pinNumber === pin || r.pinName === pin) ? 500 : exactKind && r.ln === exactText && section(r) === exactKind ? 35 : 0,
+      group:localGroup,bonus:r => waits(r) ? -5000 : pinRef && (r.pinNumber === pin || r.pinName === pin) ? 500 : exactKind && r.ln === exactText && section(r) === exactKind ? 35 : 0,
       filter:r => scope !== "provider" && (!pinRef || r.pinRef === pinRef && (r.pinNumber.startsWith(pin) || r.pinName.startsWith(pin))) && recordAllowed(r,ctx) && (!facet || r.kind === "library" && WaffleCatalogue.matches(r.def,facet)),
       browse:!text,recent:ctx ? usage.keys() : Object.keys(usageMap()).concat(recent)});
     const rows = [], seen = new Map();
+    // A placing row (Resistor) stands for its library part where both would be listed together.
+    const stands = new Set(bySource ? [] : hits.map(h => h.rec.e?.stands).filter(Boolean));
     for (const h of hits) {
+      if (h.rec.kind === "library" && stands.has(h.rec.def?.id)) continue;
       let e = entryOf(h.rec);
       const duplicate = h.rec.kind === "port" ? (h.rec.kw || "") + "\u0001" + h.rec.ln + "\u0001" + h.rec.docId : e.kind === "command" ? "command:" + e.label + "\u0001" + e.detail : null;
       if (duplicate && seen.has(duplicate)) {seen.get(duplicate).n++; continue;}
@@ -948,10 +984,10 @@ globalThis.WafflePalette = (() => {
       : ["Top hit","Insert","Commands","Jumps"];
     const groups = new Map(ctx && !mode ? sections.map(name => [name,[]]) : []);
     for (let i=0; i<rows.length; i++) {
-      const e = rows[i].e, name = ctx && !mode && i === 0 ? "Top hit" : localGroup(e);
+      const e = rows[i].e, name = ctx && !mode && prefix && i === 0 ? "Top hit" : localGroup(e);
       if (!groups.has(name)) groups.set(name,[]);
       const group = groups.get(name);
-      if (group.length < (mode || narrow === "library" || narrow === "insert" ? LIMIT : 8)) group.push(e);
+      if (group.length < (mode || narrow ? LIMIT : 8)) group.push(e);
     }
     const out = groupEntries(groups,null,hits.total + rows.length - hits.length);
     out.ms = now() - t;
@@ -983,7 +1019,7 @@ globalThis.WafflePalette = (() => {
     const docRows = docs.filter(e => !used.has(e.key)).slice(0, 5);
     const groups = [];
     if (recentRows.length) groups.push(["Recent", recentRows]);
-    if (suggested.length) groups.push([k === "pcb" ? "Suggested for PCB" : "Suggested for Schematic", suggested]);
+    if (suggested.length) groups.push([k === "pcb" ? "Suggested for PCB" : "Suggested for schematic", suggested]);
     if (docRows.length) groups.push(["Documents", docRows]);
     if (!groups.length) return search(cmds, "", {recent});
     return groupEntries(groups, null, recentRows.length + suggested.length + docRows.length);
@@ -1006,10 +1042,9 @@ globalThis.WafflePalette = (() => {
     if (!dialog) return;
     const id = activeScopeId();
     for (const tab of dialog.querySelectorAll(".nav-palette-scopes [data-palette-filter]")) {
-      tab.setAttribute("aria-pressed", String(tab.dataset.paletteFilter === id));
+      const pressed = String(tab.dataset.paletteFilter === id);
+      if (tab.getAttribute("aria-pressed") !== pressed) tab.setAttribute("aria-pressed", pressed);
     }
-    const clearBtn = dialog.querySelector(".nav-palette-clear");
-    if (clearBtn) clearBtn.hidden = !input?.value;
   }
   function setCommandScope(enabled) {
     dialog.toggleAttribute("data-palette-commands",enabled);
@@ -1281,6 +1316,7 @@ globalThis.WafflePalette = (() => {
   function update(newQuery = true, allowDesign = true) {
     if (!dialog?.open || !session || !view || !IX) return;
     const {mode,q} = currentSearch();
+    if (mode !== ">") ensureNonCommandSources();
     if (mode || !q) {scope = ""; scopedProvider = null;}
     if (newQuery) {
       stopQuery();
@@ -1444,9 +1480,7 @@ globalThis.WafflePalette = (() => {
     };
     input.addEventListener("input",event => {if (!event.isComposing) typed();});
     input.addEventListener("compositionend",typed);
-    d.querySelector(".nav-palette-clear")?.addEventListener("click",() => {
-      nextChord = null; input.value = ""; syncScopes(); input.focus({preventScroll:true}); update();
-    });
+    d.querySelector(".nav-palette-close")?.addEventListener("click",() => close());
     d.querySelector(".nav-palette-scopes")?.addEventListener("click",event => {
       const tab = event.target.closest?.("[data-palette-filter]");
       if (!tab) return;
@@ -1462,12 +1496,25 @@ globalThis.WafflePalette = (() => {
   function activate(raw) {
     const ctx = snapshot(raw);
     session = ctx;
-    startIndex(); refreshSources();
+    startIndex();
+    const isCommandOpen = !ctx.surface && (commandScope() || input.value.startsWith(">"));
+    refreshSources({commandsOnly:isCommandOpen});
     collectInline();
-    const openedAt = Date.now();
+    const openedAt = Date.now(), adaptiveOn = !!globalThis.WaffleAdaptive?.enabled?.("contextualSearch"), ctxKey = searchContext(ctx);
     usageAt = openedAt;
-    usage = new Map(Object.keys(usageMap()).map(key => [key,usageBonus(key,openedAt,ctx)]));
-    recent.forEach((key,i) => {if (!usage.has(key)) usage.set(key,Math.min(110, (20-i) + contextualBonus(key,ctx,openedAt)));});
+    if (cachedUsage && !adaptiveOn && cachedUsage.version === usageVersion && cachedUsage.ctxKey === ctxKey &&
+        cachedUsage.recent === recent && openedAt - cachedUsage.at < 60000) {
+      usage = cachedUsage.map;
+    } else {
+      const uMap = usageMap(), keys = Object.keys(uMap);
+      usage = new Map();
+      for (let i = 0; i < keys.length; i++) usage.set(keys[i], usageBonus(keys[i], openedAt, ctx));
+      for (let i = 0; i < recent.length; i++) {
+        const key = recent[i];
+        if (!usage.has(key)) usage.set(key, Math.min(110, (20 - i) + contextualBonus(key, ctx, openedAt)));
+      }
+      cachedUsage = !adaptiveOn ? {version:usageVersion, ctxKey, recent, at:openedAt, map:usage} : null;
+    }
     if (!view) view = globalThis.WafflePaletteView.create(dialog,{choose:setActive,run,close,options,actions,request:i => requestOf(results[i])});
     view.open(session); absorbPrefix(); update();
     if (raw.entryKey?.startsWith("command:ext:")) {
@@ -1482,19 +1529,24 @@ globalThis.WafflePalette = (() => {
         if (dialog?.open && dialog.paletteRequest === raw && session === ctx && query === initialQuery) shortcut();
       });
     }
-    restoreLibrarySources();
-    if (!ctx.surface) {
-      const refresh = files => {
-        if (!files || !dialog?.open || dialog.paletteRequest !== raw) return;
-        const next = fileEntries();
-        const old = IX.source("files");
-        if (next.length === old.length && next.every((e,i) => e.key === old[i].key && e.label === old[i].label && e.detail === old[i].detail)) return;
-        IX.setGroup("files",next);
-        if (currentSearch().mode !== ">") scheduleRefresh();
-      };
-      Promise.resolve(globalThis.WaffleHost?.refreshRecentFiles?.()).then(refresh,() => {});
-      Promise.resolve(globalThis.WaffleAutosave?.refreshRecent?.()).then(refresh,() => {});
-    }
+    const afterOpen = () => {
+      if (!dialog?.open || dialog.paletteRequest !== raw) return;
+      if (isCommandOpen) ensureNonCommandSources();
+      restoreLibrarySources();
+      if (!ctx.surface) {
+        const refresh = files => {
+          if (!files || !dialog?.open || dialog.paletteRequest !== raw) return;
+          const was = IX.version();
+          IX.setGroup("files", fileEntries());
+          if (IX.version() !== was && currentSearch().mode !== ">") scheduleRefresh();
+        };
+        Promise.resolve(globalThis.WaffleHost?.refreshRecentFiles?.()).then(refresh,() => {});
+        Promise.resolve(globalThis.WaffleAutosave?.refreshRecent?.()).then(refresh,() => {});
+      }
+    };
+    const idle = globalThis.WaffleIdle;
+    if (idle?.afterFrame) idle.afterFrame(afterOpen);
+    else queueMicrotask(afterOpen);
   }
   function collectInline() {
     inline = new Map();
@@ -1526,8 +1578,9 @@ globalThis.WafflePalette = (() => {
     ];
     for (const [key,name,source] of setups) {
       observeLibrary(source());
+      if (!L || librariesRequested.has(name)) continue;
       let stored; try {stored = globalThis.localStorage?.getItem(key);} catch {}
-      if (!stored || stored === "[]" || !L || librariesRequested.has(name)) continue;
+      if (!stored || stored === "[]") continue;
       librariesRequested.add(name);
       L.need(name).then(module => {
         const service = source(); observeLibrary(service);
@@ -1602,7 +1655,10 @@ globalThis.WafflePalette = (() => {
     if (!dialog?.open) return;
     const old = previous;
     reset(); dialog.close(); previous = null;
-    if (refocus) (old?.isConnected && old.checkVisibility?.() !== false ? old : host?.canvas())?.focus?.({preventScroll:true});
+    if (refocus) {
+      const canvas = host?.canvas?.();
+      (old?.isConnected && (old === canvas || old.checkVisibility?.() !== false) ? old : canvas)?.focus?.({preventScroll:true});
+    }
   }
   function attach(h) {
     host = h; legacyDirty = true;
@@ -1666,6 +1722,7 @@ globalThis.WafflePalette = (() => {
       if (dialog?.open) { if (detail?.sameProject) followShown = true; else close(false); }
       const nextProject = h.project?.() || null;
       if (detail && !detail.sameProject) {
+        view?.clearCache?.();
         const k = projectKey(nextProject);
         if (k) warmRanker()?.touch(k);
         const hit = nextProject && warmIndexes.get(nextProject);
@@ -1705,6 +1762,7 @@ globalThis.WafflePalette = (() => {
     return [parts.join(" and ") + " remembered locally."];
   }
   function resetAdaptive() {
+    usageVersion++; cachedUsage = null;
     recent = [];
     usageCache = {};
     usage = new Map();
@@ -1716,7 +1774,7 @@ globalThis.WafflePalette = (() => {
     const A = globalThis.WaffleAdaptive;
     if (!A?.registerDomain) return false;
     A.registerDomain("palette-search", {
-      title: "Quick Search ranking",
+      title: "Quick search ranking",
       describe: describeAdaptive,
       reset: resetAdaptive
     });

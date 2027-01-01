@@ -274,13 +274,40 @@ async function releaseComparison(page) {
   assert.equal(await result.isVisible(), false, "changing the selection clears the previous comparison");
 }
 
-async function createBranch(page) {
-  const steps = native.cases(page);
-  const run = name => steps.find(step => step.name === name).open();
-  // An opened copy of the demo (the starter project keeps no history), then the Git fixture.
+// An opened copy of the demo (the starter project keeps no history), then the Git fixture. Returns what opens a case.
+async function gitFixture(page) {
+  const steps = native.cases(page), find = name => steps.find(step => step.name === name);
   await page.evaluate(() => WaffleNavHost.replaceProject(structuredClone(WaffleNavHost.project()), {force: true, dirty: false}));
-  await run("Git history branch comparison with refs");
+  await find("Git history branch comparison with refs").open();
   await page.evaluate(() => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); });
+  return find;
+}
+
+// Commits that arrive after an Undo step was chosen: the step stays chosen, and the slider stays on it.
+async function lateCommits(page) {
+  await gitFixture(page);
+  await page.evaluate(() => {
+    const {gitQuery} = WaffleHost, held = new Promise(done => { window.sendCommits = done; });
+    WaffleHost.gitQuery = async (op, ...rest) => { if (op === "projectLog") await held; return gitQuery(op, ...rest); };
+    WaffleNavHost.act("history-panel");
+  });
+  const slider = page.getByRole("slider", {name: "Session and Git history"}), chosen = page.locator(".hist-position");
+  const at = () => slider.evaluate(input => [input.value, input.max].map(Number));
+  await slider.waitFor();
+  const [, undo] = await at();
+  assert.ok(undo > 0, "control: there is an Undo step before the design as it is");
+  await slider.press("Home");
+  assert.deepEqual(await at(), [0, undo]);
+  const step = await chosen.textContent();
+  await page.evaluate(() => sendCommits());
+  await page.waitForFunction(undo => Number(document.querySelector(".hist-scrub input").max) > undo, undo);
+  assert.deepEqual([await at(), await chosen.textContent()], [[1, undo + 1], step], "the slider is on the chosen step, after the commit");
+  await slider.press("Home");
+  assert.match(await chosen.textContent(), /^Edit sensor labels/, "the step before it is the commit");
+}
+
+async function createBranch(page) {
+  const find = await gitFixture(page), run = name => find(name).open();
   for (const entry of ["Create a branch from Git history", "Create a branch at a commit in the History view"]) {
     await run(entry);
     const dialog = page.getByRole("dialog", {name: "Create Git branch", exact: true});
@@ -299,7 +326,7 @@ async function createBranch(page) {
     assert.equal(await field.inputValue(), "abcd", entry + ": typing after a refused name goes into the field");
     await dialog.getByRole("button", {name: "Cancel", exact: true}).click();
     await dialog.waitFor({state: "detached"});
-    await steps.find(step => step.name === entry).finish?.();
+    await find(entry).finish?.();
   }
   await page.evaluate(() => { delete window.WaffleHost; });
 }
@@ -435,7 +462,7 @@ async function run(browser) {
   const server = appServer();
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   try {
-    for (const test of [boardRevisions, oneRuleCheck, reviewAgain, jobVariants, releaseComparison, createBranch, mergeSides, mergeDeletedBoard, mergeSwitch, privateBranchSwitch, comparison]) {
+    for (const test of [boardRevisions, oneRuleCheck, reviewAgain, jobVariants, releaseComparison, lateCommits, createBranch, mergeSides, mergeDeletedBoard, mergeSwitch, privateBranchSwitch, comparison]) {
       const {page, errors} = await page_(browser, "http://127.0.0.1:" + server.address().port);
       try {
         await test(page);
@@ -443,7 +470,7 @@ async function run(browser) {
       } finally { await page.close(); }
     }
   } finally { await new Promise(done => server.close(done)); }
-  console.log("PASS history dialogs: release Enter, variants, one rule check per release, reasons kept when the checks run again, multi-variant release comparison, Create Git branch errors, Take ours and theirs, routing filter, Export explanations");
+  console.log("PASS history dialogs: release Enter, variants, one rule check per release, reasons kept when the checks run again, multi-variant release comparison, commits that arrive late, Create Git branch errors, Take ours and theirs, routing filter, Export explanations");
 }
 module.exports = run;
 if (require.main === module) (async () => {

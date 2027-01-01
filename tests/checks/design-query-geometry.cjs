@@ -384,6 +384,19 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(cg.prepareNear({anchor:{id:"g-cut"}, mode:"body", radius:0}).matches({id:"probe-in"}), true);
   assert.equal(cg.prepareNear({anchor:{id:"g-cut"}, mode:"body", radius:.5}).matches({id:"probe-hole"}), false);
   assert.ok(cg.spatial([59,-6,71,6]).includes("g-cut"));
+  {
+    const cutouts = [cutHole, loop(64.5,-.5,65.5,.5), loop(58,2,62,4)].map(p => B.fromPolygon(p).contour);
+    const items = [{...cutDoc.items[0], regionShape:{...cutDoc.items[0].regionShape, cutouts}}, pad("nested",65,0,.2,.2), pad("beside",59,3,.2,.2)];
+    const g = G.create({doc:{...cutDoc, items}, defs:new Map(), revision:1});
+    almost(g.distanceMm({id:"nested"}, {id:"g-cut"}), .9);
+    almost(g.distanceMm({id:"beside"}, {id:"g-cut"}), Math.hypot(.9,.9));
+    // Implicitly filled region items (polygon/keepout/region) without fill: true still honor regionShape cutouts.
+    const {fill: _omit, ...noFill} = items[0];
+    for (const [id, extra] of [["poly-ko", {kind:"polygon", layer:"Keepout", keepout:true}], ["ko-no-fill", {kind:"graphic", layer:"Keepout", keepout:true}], ["reg-no-fill", {kind:"region", layer:"Top"}]]) {
+      const gg = G.create({doc:{...cutDoc, items:[{...noFill, id, ...extra}, pad("nested",65,0,.2,.2)]}, defs:new Map(), revision:1});
+      almost(gg.distanceMm({id:"nested"}, {id}), .9);
+    }
+  }
 
   // Without dfa.js the extent of an anchor cannot be worked out, and the answer is kept: a quiet null dropped the
   // near rule until the next edit (#776). It throws, keeps nothing, and answers once the module is there.
@@ -424,6 +437,7 @@ require("../support/async-suite.cjs")(async () => {
     let drag = null;
     U.reset(dproj); U.mark(dproj);
     globalThis.WaffleNavHost = {doc: () => ddoc, project: () => dproj, drag: () => drag};
+    const savedEditorSlot = globalThis.WaffleKernelHost.provide("editor", globalThis.WaffleNavHost);
     try {
       const retained = G.context(dproj, ddoc, {defs:ddefs, store:J});
       const plan = retained.prepareNear({anchor:{id:"u"}, mode:"body", radius:1});
@@ -453,6 +467,7 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(G.context(dproj, ddoc, {defs:ddefs, store:J}), retained);
       assert.equal(plan.matches({id:"p"}), false, "retained geometry stays unpoisoned after unrecorded edit");
     } finally {
+      globalThis.WaffleKernelHost.provide("editor", savedEditorSlot);
       if (savedHost === undefined) delete globalThis.WaffleNavHost;
       else globalThis.WaffleNavHost = savedHost;
       U.reset();

@@ -177,7 +177,8 @@ globalThis.WaffleTranslators = (() => {
   }
 
   function importFiles(input, options = {}) {
-    const files = readFiles(input);
+    const selection = readFiles(input), files = selection.filter(f => !R.isUnread(f.name)), unread = selection.filter(f => R.isUnread(f.name));
+    if (!files.length) throw R.unrecognised(selection[0].name);
     // release: the host keeps the originals, so the import lets their bytes go once they are read (translator-adapters.js).
     if (options.release) for (const file of input) file.bytes = null;
     const selectedSheet=files.some(f=>/\.schdoc$/i.test(f.name));
@@ -189,19 +190,21 @@ globalThis.WaffleTranslators = (() => {
       if (descriptor) return descriptor;
       const named = R.forName(file.name, null);
       if (named && !named.import) format(named.id, "import");
-      throw Error("Choose a Waffle project or a supported design, library, netlist or mechanical file. Unrecognised input: " + file.name);
+      throw R.unrecognised(file.name);
     });
     const explicit = options.translator == null ? null : format(options.translator, "import");
+    const companionsOf = row => row.id === "kicad" ? [...new Set([...(row.companions || []), "step"])] : (row.companions || []);
     const members = [...new Set(detected)], designs = members.filter(row => row.group === "design");
-    const companionOwner = designs.find(row => members.some(member => row.companions?.includes(member.id)));
+    const companionOwner = designs.find(row => members.some(member => companionsOf(row).includes(member.id)));
     const main = explicit || members.find(row => row.id === "altium-dblib") || companionOwner || designs[0] || members[0], hasMain = members.includes(main);
     const allowed = row => row === main || main.group && (row.group === main.group ||
-      members.some(member => member.group === main.group && member.companions?.includes(row.id)));
+      members.some(member => member.group === main.group && companionsOf(member).includes(row.id)));
     if (!hasMain || !members.every(allowed)) throw Error("The selected files cannot be opened together by the " + main.label + " translator.");
     // Design sets may mix Altium, KiCad, Eagle and EasyEDA, for example a board and its
     // library. Companion STEP files are read only as references by the design importer.
     for (const row of members) if (row !== main && row.group && row.group === main.group) load(row, "import");
     const formats = detected.map(row => row.id), sink = fidelity(main, "import", members.map(row => row.id));
+    for (const f of unread) sink.add("Project member", "dropped", {file: f.path || f.name}, "Waffle does not read this file of the project. The design is opened without it.");
     const result = adapter(main, "import")(files, {...options, formats}, sink);
     if (!result?.model || !Array.isArray(result.model.documents) || !Array.isArray(result.model.library) || !result.provenance)
       throw Error(main.label + " returned an incomplete import.");

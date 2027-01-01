@@ -109,7 +109,7 @@ globalThis.WaffleNetsTable = (() => {
     if (!nav) return false;
     panel = C.el("section", null, "panel panel-nets"); panel.setAttribute("aria-labelledby", "nets-heading"); panel.hidden = true;
     const head = C.el("header", null, "pane-heading"), h2 = C.el("h2", "Nets"); h2.id = "nets-heading";
-    const close = C.button("×", () => toggle(false), "ui-close nets-close", "Close Nets panel");
+    const close = C.button("×", () => toggle(false), "ui-close nets-close", "Close nets panel");
     head.append(h2, close);
     const tools = C.el("div", null, "nets-tools");
     const search = C.el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Filter nets"; search.setAttribute("aria-label", "Filter nets");
@@ -334,7 +334,7 @@ globalThis.WaffleNetsTable = (() => {
     if (d.kind !== "pcb") return;
     const apply = () => {
       const next = classColours(rows);
-      if (!Object.keys(next).length) {host.info("This board has no net classes. Define them in Design → Rules…"); return;}
+      if (!Object.keys(next).length) {host.info("This board has no net classes. Define them in Design › Design rules…"); return;}
       host.edit(() => {d.netColors = {...colors(d), ...next};}, undefined, COLOURS(d));
       setOverride(true);
       host.info("Coloured " + WaffleI18n.plural(Object.keys(next).length, "net") + " by class");

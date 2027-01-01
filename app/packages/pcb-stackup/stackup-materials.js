@@ -112,6 +112,8 @@ globalThis.WaffleStackupMaterials = (() => {
     {id:"lpi-blue", name:"LPI Blue", color:"#1d4f91", thickness:0.015, thicknessOverCopper:0.015, dk:3.5, df:0.025, dkFreq:1},
     {id:"lpi-red", name:"LPI Red", color:"#9e2a2b", thickness:0.015, thicknessOverCopper:0.015, dk:3.6, df:0.025, dkFreq:1},
     {id:"lpi-white", name:"LPI White", color:"#e8eaed", thickness:0.018, thicknessOverCopper:0.018, dk:3.9, df:0.026, dkFreq:1},
+    {id:"lpi-purple", name:"LPI Purple", color:"#4a2270", thickness:0.015, thicknessOverCopper:0.015, dk:3.5, df:0.025, dkFreq:1},
+    {id:"lpi-yellow", name:"LPI Yellow", color:"#b49512", thickness:0.015, thicknessOverCopper:0.015, dk:3.5, df:0.025, dkFreq:1},
     {id:"lpi-rf-lowloss", name:"RF Low-Loss LPI", color:"#246b45", thickness:0.015, thicknessOverCopper:0.015, dk:3.2, df:0.015, dkFreq:10},
     {id:"coverlay-pi", name:"Polyimide Coverlay", color:"#b3762c", thickness:0.025, thicknessOverCopper:0.025, dk:3.4, df:0.004, dkFreq:1}
   ].map(m => Object.freeze(m)));
@@ -127,6 +129,22 @@ globalThis.WaffleStackupMaterials = (() => {
     {id:"OSP", name:"OSP", thickness:0.0003, conductivity:5.8e7, rfLossFactor:1.0, leadFree:true, note:"Organic coating over bare copper; lowest RF loss"},
     {id:"HardGold", name:"Electrolytic Hard Gold", thickness:0.001, conductivity:4.1e7, rfLossFactor:1.18, leadFree:true, note:"Wear-resistant edge-connector fingers"}
   ].map(f => Object.freeze(f)));
+
+  // What a board shows besides its mask. A material is known by the words of its name, as imported stacks have their own.
+  const PRINTS = Object.freeze([["White", "#f0f0f0"], ["Black", "#1a1a1c"], ["Yellow", "#e3c52b"]].map(Object.freeze));
+  const FINISH_COLORS = Object.freeze([["Tin or silver", "#a8abb0", /hasl|\bhal\b|\btin\b|silver|solder|pb ?sn|sn ?pb|\b(imm?)?(ag|sn)\b/i], ["Gold", "#d4ad52", /gold|\ben[ei]pig\b|\benig\b|\b(imm?)?au\b/i],
+    ["Copper", "#a8683f", /\bosp\b|organic|copper/i]].map(Object.freeze));
+  const CORE_COLORS = Object.freeze([["#b8782b", /polyimide|kapton|pyralux/i], ["#dbd6c2", /rogers|\bro\d{4}|ptfe|teflon|duroid/i]].map(Object.freeze));
+  const finishColor = words => FINISH_COLORS.find(([, , known]) => known.test(words.replaceAll("_", " ")))?.[1] || null;
+  // The colour a file gives a mask or a print, as "#rrggbb": its hex (without an opacity), or its name ("Green", "Matte black").
+  function namedColor(text, print = false) {
+    const hex = /^#([0-9a-f]{6})(?:[0-9a-f]{2})?$/i.exec(String(text ?? "").trim()), word = String(text ?? "").trim().toLowerCase().split(/\s+/).pop();
+    if (hex) return "#" + hex[1].toLowerCase();
+    return word && (print && PRINTS.find(([name]) => name.toLowerCase() === word)?.[1] || SOLDER_MASKS.find(m => m.id.endsWith("-" + word))?.color) || null;
+  }
+  // The name that namedColor reads as this colour, or null.
+  const colorName = (color, print) => ["Green", "Red", "Blue", "Purple", "Black", "White", "Yellow"].find(name => namedColor(name, print) === color?.toLowerCase()) || null;
+  const coreColor = words => CORE_COLORS.find(([, known]) => known.test(words))?.[0] || "#c7b580";
 
   const CATEGORIES = Object.freeze({
     laminate:LAMINATES,
@@ -364,8 +382,28 @@ globalThis.WaffleStackupMaterials = (() => {
     return out;
   }
 
+  const layersOf = stack => [stack, ...(stack?.substacks || [])].flatMap(s => s?.layers || []);
+  // What a file that keeps only the fields `kept` of a saved stack leaves out, for the export report: "" for nothing.
+  const UNWRITTEN = Object.freeze({color:"layer colours", material:"materials", ink:"silkscreen material", dk:"dielectric constants", df:"loss tangents", dkFreq:"frequency data", dispersion:"frequency data",
+    dkTable:"frequency data", glassStyle:"glass and resin", resinPct:"glass and resin", foil:"copper foils", roughness:"copper foils", finish:"surface finish", second:"second surface finish", conductivity:"finish properties", rfLossFactor:"finish properties"});
+  function unwritten(stack, kept) {
+    const layers = layersOf(stack), first = layers.find(l => l.type === "Surface Finish");
+    const has = l => l.type === "Surface Finish" ? [!kept.includes("finish") ? "finish" : l.material !== first.material && "second", ["conductivity", "rfLossFactor"].find(k => l[k] != null)]
+      : Object.keys(l).filter(k => l[k] != null && l[k] !== "" && !(k === "material" && /^(Signal|Plane)$/.test(l.type))).map(k => k === "material" && l.type === "Overlay" ? "ink" : k);
+    const words = [...new Set(layers.flatMap(has).filter(k => !kept.includes(k)).map(k => UNWRITTEN[k]).filter(Boolean))];
+    return words.length ? "The layer stack was written without its " + words.join(", ").replace(/, ([^,]*)$/, " and $1") + "." : "";
+  }
+
+  // The surface finish of an imported stack can have no known thickness (0). A stack-up for the fabricator leaves it out and says so.
+  const unknownFinish = l => l.type === "Surface Finish" && !(l.thickness > 0);
+  function unknownFinishNote(stack, format) {
+    const names = [...new Set(layersOf(stack).filter(unknownFinish).map(l => l.material || l.name))];
+    return names.length ? "The thickness of the surface finish (" + names.join(", ") + ") is not known, so the " + format + " stack-up leaves it out." : "";
+  }
+
   return Object.freeze({
-    LAMINATES, GLASS_STYLES, COPPER_FOILS, SOLDER_MASKS, SURFACE_FINISHES,
+    unwritten, unknownFinish, unknownFinishNote,
+    LAMINATES, GLASS_STYLES, COPPER_FOILS, SOLDER_MASKS, SURFACE_FINISHES, PRINTS, FINISH_COLORS, finishColor, namedColor, colorName, coreColor,
     DISPERSION_MODES, FOIL_MODELS, FOIL_NUM_FIELDS,
     hasDk, hasDf, num, cleanDkTable, cleanRoughness,
     list, find, glassAdjusted, roughnessFromFoil, applyToLayer, cleanCustomMaterials

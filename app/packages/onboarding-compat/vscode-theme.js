@@ -654,7 +654,7 @@ globalThis.WaffleVSCode = (() => {
       if (K.bindingsFor(id).some(b => b.key === row.atrium)) { rows.push({...row, status:"same", detail:""}); continue; }
       // The row draws its key, so a sentence about it starts with "This key".
       const own = K.display(row.atrium, true) + " ";
-      const problems = check.problems.map(text => text.startsWith(own) ? "This key " + text.slice(own.length) : text).join(" ");
+      const problems = [...check.problems, ...check.notes].map(text => text.startsWith(own) ? "This key " + text.slice(own.length) : text).join(" ");
       rows.push({...row, status:check.clashes.length ? "conflict" : "ok", detail:problems || (row.when ? "VS Code's when clause is ignored." : "")});
     }
     // The same key imported for two commands is a conflict too.
@@ -863,7 +863,7 @@ globalThis.WaffleVSCode = (() => {
   function style() {
     if (doc.getElementById("vsc-style")) return;
     const s = el("style"); s.id = "vsc-style";
-    s.textContent = "textarea.vsc-json{inline-size:100%;font-family:var(--mono)}.vsc-swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:4px}.vsc-swatches:empty{display:none}" +
+    s.textContent = "textarea.vsc-json{font-family:var(--mono)}.vsc-swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:4px}.vsc-swatches:empty{display:none}" +
       ".vsc-sw{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}.vsc-sw i{flex:none;width:18px;height:18px;border:1px solid var(--swatch-edge)}" +
       ".vsc-report{margin:0;padding-inline-start:18px}";
     doc.head.append(s);

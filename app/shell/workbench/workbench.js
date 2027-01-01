@@ -455,7 +455,7 @@ globalThis.WaffleWorkbench = (() => {
       if(tab!==insertion)tablist.insertBefore(tab,insertion);else insertion=insertion.nextSibling;
       if(label.textContent!==doc.name)label.textContent=doc.name;
       if(tab.dataset.kind!==doc.kind){
-        tab.dataset.kind=doc.kind;use.setAttribute("href",doc.kind==="pcb"?"#i-board":"#i-schematic");
+        tab.dataset.kind=doc.kind;use.setAttribute("href",G.WaffleNavCommon.documentIcon(doc.kind));
       }
       tab.title=doc.sourceName||doc.name;
       tab.setAttribute("aria-selected",String(chosen));tab.tabIndex=chosen?0:-1;
@@ -596,7 +596,6 @@ globalThis.WaffleWorkbench = (() => {
       const isReachable = el => !!(el && !el.closest("[inert], [hidden], details:not([open]) > :not(summary)") && el.getClientRects().length);
       const target = [
         activeDom.docs?.querySelector('[aria-current="true"]'),
-        activeDom.root.querySelector(".tree-folder > summary"),
         activeDom.summary
       ].find(isReachable);
       target?.focus?.({preventScroll:true});
@@ -637,9 +636,9 @@ globalThis.WaffleWorkbench = (() => {
       menuScopeObserver??=new MutationObserver(()=>{menuScopeDirty=true;});
     scopedMenus=roots;menuKind=kind;menuScopeDirty=false;
     for(const menu of roots){
-      if(menu.hasAttribute("data-scope"))setHidden(menu,menu.dataset.scope!==kind);
+      if(menu.hasAttribute("data-scope"))setHidden(menu,!G.WaffleNavCommon.inScope(menu.dataset.scope,kind));
       for(const node of menu.querySelectorAll("[data-scope]:not(.menu-items > :is(hr,.submenu))"))
-        setHidden(node,node.dataset.scope!==kind);
+        setHidden(node,!G.WaffleNavCommon.inScope(node.dataset.scope,kind));
       // A menu whose items are all out of scope disappears, and separators never double up or dangle.
       // integ-scope: nested lists first, so a submenu with nothing in scope hides with its separators.
       const lists=Array.from(menu.querySelectorAll(".menu-items")).reverse(),some=new Map();
@@ -652,7 +651,7 @@ globalThis.WaffleWorkbench = (() => {
             continue;
           }
           if(n.classList.contains("submenu"))
-            setHidden(n,(!!n.dataset.scope&&n.dataset.scope!==kind)||!some.get(n.querySelector(":scope > .menu-items")));
+            setHidden(n,!G.WaffleNavCommon.inScope(n.dataset.scope,kind)||!some.get(n.querySelector(":scope > .menu-items")));
           if(n.hidden)continue;
           if(separator){setHidden(separator,false);separator=null;}
           any=true;
@@ -673,8 +672,12 @@ globalThis.WaffleWorkbench = (() => {
     if(kind!==priorKind)syncQuickAccessHints(kind);
     if(kind!==priorKind)menuHints(kind);
     for(const node of document.querySelectorAll("[data-scope]:not(.work-menu,.work-menu *)")){
-      setHidden(node,node.dataset.scope!==kind);
+      setHidden(node,!G.WaffleNavCommon.inScope(node.dataset.scope,kind));
     }
+    // A divider stands between tools: a kind that hides a whole group shows no second one.
+    let tools=false;
+    for(const node of document.querySelectorAll("#tools > *"))
+      if(node.classList.contains("tool-divider")){setHidden(node,!tools);tools=false;}else tools||=!node.hidden;
     syncMenuScopes(kind);
     // The model grid is millimetres. Display it in the same unit as the coordinates.
     const U=globalThis.Waffle?.units,I=globalThis.WaffleI18n;

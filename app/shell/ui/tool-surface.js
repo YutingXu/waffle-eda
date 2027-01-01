@@ -149,6 +149,7 @@ globalThis.WaffleToolSurface = (() => {
     let spec = firstSpec;
     // isCurrent: whether the project and draft the tool was opened for are still the ones in front
     // (WaffleProjectSession.command(host).isCurrent, or {live: true} for a tool that goes with the person to another tab).
+    // stays: the tool takes up whatever project comes to the front ("replace"), and does not close with the one it was opened for.
     if (!spec || typeof spec.id !== "string" || !spec.id || typeof spec.build !== "function" || typeof spec.isCurrent !== "function") {
       throw Error("WaffleShell.openTool requires { id, build, isCurrent }.");
     }
@@ -193,6 +194,7 @@ globalThis.WaffleToolSurface = (() => {
     });
     const {root, titleEl, badgeSlot, actionsSlot, popBtn, closeBtn, contentEl, footEl} = parts;
     root.dataset.toolSurface = spec.id;
+    if (spec.stays) root.dataset.uiScope = "app"; // as on a dialog (dialog.js)
     // The caption column of the tool's property rows, as the dialog builder's labelWidth: 96, 120 or 160 px.
     if (spec.labelWidth) {
       if (![96, 120, 160].includes(spec.labelWidth)) throw Error(`labelWidth ${spec.labelWidth} is not 96, 120 or 160`);
@@ -418,11 +420,11 @@ globalThis.WaffleToolSurface = (() => {
     syncTitle();
     // The window title names the project and the document; neither changes on an ordinary edit.
     offs.push(H?.on?.("document", syncTitle));
-    // A tool closes with the project and draft it was built for. Undo, redo and branch switches keep them and
-    // only retitle.
+    // A tool closes with the project and draft it was built for, unless it takes up the next one itself (stays). Undo, redo
+    // and branch switches keep them and only retitle.
     if (H?.on) {
       const S = G.WaffleProjectSession, inFront = S.command(H, {live: true}).isCurrent;
-      offs.push(H.on("replace", syncTitle), S.whenLeft(H, () => handle.close(), () => inFront() && spec.isCurrent()));
+      offs.push(H.on("replace", syncTitle), spec.stays ? null : S.whenLeft(H, () => handle.close(), () => inFront() && spec.isCurrent()));
     }
 
     D.registerTool({

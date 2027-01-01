@@ -7,7 +7,7 @@ if (!globalThis.WaffleLibraryPairing && typeof require === "function") require("
 // starts as a draft.
 //
 //   pair(files, o) -> {library, report}
-//     files: [{name, sha256, library}] (library as WaffleIO.read returns it); o.existing: the project
+//     files: [{name, sha256, library}] (library as WaffleAltiumIO.read returns it); o.existing: the project
 //     library, so a re-import of the same entries is recognised as nothing new
 //     report: {components, paired, symbolOnly, footprintOnly, identical: [{footprint, files}],
 //              ambiguous: [{symbol, footprint, files}], unmatched: [{symbol, footprint}],
@@ -18,9 +18,6 @@ globalThis.WaffleLibraryImportAltium = (() => {
   const clone = v => JSON.parse(JSON.stringify(v));
   const key = s => String(s ?? "").trim().toUpperCase();
   const isSch = n => /\.schlib$/i.test(n), isPcb = n => /\.pcblib$/i.test(n);
-  // Footprints compared by geometry: pads (number, position, size, shape, drill) rounded to 1 µm.
-  const r = v => Math.round(Number(v || 0) * 1000);
-  const geometry = fp => JSON.stringify((fp?.pads || []).map(p => [String(p.number ?? ""), r(p.x), r(p.y), r(p.w), r(p.h), p.shape || "", r(p.drill), r(p.angle)]).sort());
   const today = () => { try { return new Date().toISOString().slice(0, 10); } catch { return ""; } };
   const sourceOf = (kind, file, entry) => ({kind: file.sourceKind || kind, file: file.sourceFile || file.name, ...(file.sha256 ? {sha256: file.sha256} : {}), entry: String(entry || "")});
   const same = (a, b) => !!a && !!b && a.kind === b.kind && a.sha256 === b.sha256 && a.entry === b.entry;
@@ -63,16 +60,17 @@ globalThis.WaffleLibraryImportAltium = (() => {
         if (hits.length === 1) chosen = hits[0];
         else if (hits.length > 1) {
           // The same name in several selected PcbLibs: identical geometry is one footprint; otherwise ask.
-          if (new Set(hits.map(h => geometry(h.def.footprint))).size === 1 && hits.slice(1).every(h => sameBodies(hits[0].def.footprint, h.def.footprint))) { chosen = hits[0]; report.identical.push({footprint: rawName, files: hits.map(h => h.file.name)}); }
+          if (new Set(hits.map(h => WaffleLibraryPairing.lands(h.def.footprint))).size === 1 && hits.slice(1).every(h => sameBodies(hits[0].def.footprint, h.def.footprint))) { chosen = hits[0]; report.identical.push({footprint: rawName, files: hits.map(h => h.file.name)}); }
           else report.ambiguous.push({symbol: d.name, footprint: rawName, files: hits.map(h => h.file.name)});
         } else report.unmatched.push({symbol: d.name, footprint: rawName});
         if (chosen) {
           hits.forEach(h => used.add(h.def));
           const fp = clone(chosen.def.footprint);
           if (!fp.name) fp.name = rawName;
+          if (chosen.def.description) fp.description = chosen.def.description;
           if (chosen.def.footprint.height && !fp.height) fp.height = chosen.def.footprint.height;
           if (obj(model.pinMap) && Object.keys(model.pinMap).length) fp.pinMap = clone(model.pinMap);
-          matchedList.push({fp, chosen, isCurrent: !!model.current || want === key(d.footprintName)});
+          matchedList.push({fp, want, chosen, isCurrent: !!model.current || want === key(d.footprintName)});
         }
       }
       const def = clone(d);
@@ -89,7 +87,9 @@ globalThis.WaffleLibraryImportAltium = (() => {
           def.activeFootprint = def.footprint.name;
           def.source.footprints = matchedList.map(x => sourceOf("altium-pcblib", x.chosen.file, x.chosen.def.footprint.name || x.chosen.def.name));
         }
-        delete def.footprintModels;
+        // The footprints that none of the files has stay as names.
+        const left = (def.footprintModels || []).filter(m => !matchedList.some(x => x.want === key(m?.name)));
+        if (left.length) def.footprintModels = left; else delete def.footprintModels;
         const {noPad, noPin} = globalThis.WaffleLibraryPairing.difference(globalThis.WaffleLibraryPairing.pinsOf(def), globalThis.WaffleLibraryPairing.padsOf(def.footprint), def.footprint.pinMap || def.pinMap);
         if (noPad.length || noPin.length) report.mismatches.push({name: def.name, noPad, noPin});
         report.paired++;
@@ -127,5 +127,5 @@ globalThis.WaffleLibraryImportAltium = (() => {
     out[0].pairing = report;
     return out;
   }
-  return Object.freeze({pair, apply, geometry});
+  return Object.freeze({pair, apply});
 })();

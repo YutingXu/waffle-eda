@@ -41,7 +41,8 @@ const CASES = {
   demand: {check: checkDemand},
   navigation: {check: checkNavigation, options: {viewport: VIEWPORT, hasTouch: true, reducedMotion: "reduce"}},
   open: {check: checkOpen, options: {viewport: VIEWPORT}, fixtures: openFixtures},
-  folder: {check: checkFolder, fixtures: () => [folderFixture()]}
+  folder: {check: checkFolder, fixtures: () => [folderFixture()]},
+  shade: {check: checkShade, options: {viewport: VIEWPORT, reducedMotion: "reduce"}}
 };
 
 module.exports = async function view3d(browser, cases = ["open"]) {
@@ -155,28 +156,29 @@ async function checkOpen(page, board) {
   assert.equal(chrome.canvas, "grab");
   assert.ok(!/grab/.test(chrome.button + chrome.bar), "the 3D toolbar has no grab cursor");
 
-  // Non-blank, and covered copper takes the mask colour: from the top, board pixels are mostly
-  // mask green with copper only at the mask openings (the pour drew solid gold before).
+  // Non-blank, and covered copper takes the mask colour: from the top, most board pixels are near the
+  // colour of the board's own mask, or green if it has none, with copper only at the mask openings (the pour drew solid gold before).
   const pixels = await page.evaluate(v => {
     const view = eval(v), gl = view.R.gl;
     view.command("view3d-top"); view.renderNow();
     const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, px = new Uint8Array(w * h * 4);
     gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
     const bg = [px[0], px[1], px[2]];
-    let board = 0, green = 0, gold = 0;
+    const own = WaffleStackup.boardColors(WaffleNavHost.doc()).mask, mask = own && [1, 3, 5].map(k => parseInt(own.slice(k, k + 2), 16));
+    let board = 0, covered = 0, gold = 0;
     for (let i = 0; i < px.length; i += 4) {
       const r = px[i], g = px[i + 1], b = px[i + 2];
       if (Math.abs(r - bg[0]) + Math.abs(g - bg[1]) + Math.abs(b - bg[2]) < 12) continue;
       board++;
-      if (g > r + 12 && g > b + 12) green++;
+      if (mask ? [r, g, b].every((v, k) => Math.abs(v - mask[k]) < 64) : g > r + 12 && g > b + 12) covered++;
       else if (r > 150 && r > g + 15 && g > b + 25) gold++;
     }
-    return {share: board / (w * h), green: green / board, gold: gold / board};
+    return {share: board / (w * h), covered: covered / board, gold: gold / board};
   }, viewer());
   console.log("3D pixels on " + board.name + ": " + JSON.stringify(pixels));
   assert.ok(pixels.share > 0.1, board.name + ": the 3D view shows the board (" + (pixels.share * 100).toFixed(1) + " % of the canvas)");
-  assert.ok(pixels.green > 0.4, board.name + ": covered copper and laminate show the mask colour");
-  assert.ok(pixels.gold < pixels.green / 3, board.name + ": bare copper only where the mask opens");
+  assert.ok(pixels.covered > 0.4, board.name + ": covered copper and laminate show the mask colour");
+  assert.ok(pixels.gold < pixels.covered / 3, board.name + ": bare copper only where the mask opens");
 
   // 2 then 3 again: the built geometry is cached, so the view returns complete with no long task,
   // at the camera the user left it at.
@@ -228,6 +230,52 @@ async function checkOpen(page, board) {
     await page.keyboard.press("2");
     await page.waitForFunction(() => WaffleCanvasGPU.hasView(WaffleNavHost.view().internals())); // 2D again: it prepares
   }
+}
+
+// A face with nothing over it is as bright with shadows as without, wherever it lies: on the rigid board, on a flex tail
+// recessed from both of its faces, on a part lower than that recess, on a stiffener and on a part of the other side that
+// looks out past the edge. The board beside a tall part is darker.
+async function checkShade(page) {
+  await page.addInitScript(() => localStorage.setItem("atrium.prefs", JSON.stringify({format: "atrium-prefs", version: 1,
+    values: {"general.efficiency": "never", "general.startPage": "never"}})));
+  await page.goto(APP);
+  await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
+  await page.evaluate(async () => {
+    await WaffleLazy.need(["WaffleStackup", "WaffleRigidFlex", "Waffle3D"]);
+    const box = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    const block = (id, maxZ) => ({id, name: id, prefix: "U", symbol: {pins: [], shapes: []}, footprint: {name: id, pads: [], shapes: [], bodies3d: [{type: "extruded", layer: "Mechanical 1", side: "Top",
+      ownerSide: "Top", sourceRecord: "b", identifier: "Body", minZ: 0, maxZ, rings: [box(-2, -2, 2, 2)]}]}});
+    const project = Waffle.project("Tail", [block("low", .2), block("tall", 3)]), doc = project.documents.find(d => d.kind === "pcb"), stack = WaffleStackup.preset(4), copper = stack.layers.filter(WaffleStackup.isCopper);
+    delete stack.derived;
+    doc.outline = box(0, 0, 60, 30);
+    stack.substacks = [{id: "flex", name: "Flex", flex: true, layers: WaffleStackup.flexLayers(copper.slice(1, 3).map(l => l.key || l.name), copper)}];
+    stack.regions = [{id: "rigid", name: "Rigid", stack: "main", points: box(0, 0, 30, 30)}, {id: "tail", name: "Tail", stack: "flex", points: box(30, 0, 60, 30)}];
+    stack.stiffeners = [{id: "stiff", name: "Stiffener", side: "Top", thickness: .2, material: "FR-4", points: box(48, 16, 58, 28)}];
+    doc.stackup = JSON.parse(JSON.stringify(stack));
+    doc.items = [["low", 10, 8], ["low", 40, 8], ["tall", 10, 22], ["tall", 12, 0, "Bottom"], ["low", 20, 22, "Bottom"], ["low", 45, 22, "Bottom"], ["tall", 20, 0]].map(([def, x, y, layer = "Top"], i) =>
+      ({id: "u" + i, kind: "part", def, ref: "U" + i, value: "", x, y, layer, angle: 0, showRef: false, pinNets: {}}));
+    await WaffleNavHost.openProject(project); await WaffleNavHost.selectDocument(doc.id); WaffleNavHost.act("view-3d");
+  });
+  await page.waitForFunction(() => Waffle3D.stats());
+  if (!await page.evaluate(() => Waffle3D.stats().webgl)) { console.log("SKIP browser 3D shade: no WebGL in this Chromium"); return; }
+  await page.waitForFunction(() => { const v = [...Waffle3D.viewers.values()][0]; return v?.stats && v.lastMatrices && !v.pending(); }, null, {timeout: 60000});
+  const seen = await page.evaluate(() => {
+    const view = [...Waffle3D.viewers.values()][0], {gl} = view.R, power = globalThis.WafflePower, px = new Uint8Array(4);
+    const points = {"view3d-top": {rigid: [20, 20], tail: [35, 22], "part on the rigid board": [10, 8], "part on the tail": [40, 8], stiffener: [53, 22], "part past the edge": [12, -1, 0], "beside a tall part": [12.3, 22]}, "view3d-bottom": {rigid: [15, 15], tail: [40, 15], "part on the rigid board": [20, 22, 0], "part on the tail": [45, 22, 0], "part past the edge": [20, -1], "beside a tall part": [11, 2.2, 0]}};
+    const read = command => {
+      view.command(command); view.renderNow();
+      return Object.entries(points[command]).map(([name, [x, y, z = view.scene().thickness]]) => {
+        const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, at = Waffle3D.math.project(view.lastMatrices.vp, [x, -y, z], w, h);
+        gl.readPixels(Math.round(at[0]), Math.round(h - at[1]), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        return [command.slice(7) + ", " + name, px[0] + px[1] + px[2]];
+      });
+    };
+    const all = () => Object.keys(points).flatMap(read), shaded = all();
+    globalThis.WafflePower = {...power, efficient: () => true};
+    try { return all().map(([name, plain], i) => ({name, plain, shaded: shaded[i][1]})); } finally { globalThis.WafflePower = power; }
+  });
+  console.log("3D shade: " + seen.map(s => s.name + " " + s.shaded + "/" + s.plain).join("; "));
+  assert.deepEqual(seen.filter(s => !(s.shaded > s.plain * .9)).map(s => s.name), ["top, beside a tall part", "bottom, beside a tall part"], "only what stands over a face shades it");
 }
 
 async function checkDemand(page) {
@@ -603,6 +651,15 @@ async function checkNavigation(page) {
   await options.getByRole("checkbox",{name:"Copper",exact:true}).check();
   await options.getByRole("checkbox",{name:"Silkscreen",exact:true}).check();
   await page.waitForFunction(() => [...Waffle3D.viewers.values()][0].scene().hasLayers);
+  // The mask colour: the layer stack's, or one picked for this view.
+  const mask = options.getByRole("combobox",{name:"Solder mask colour"}), well = options.getByLabel("Custom solder mask colour");
+  const drawn = () => page.evaluate(() => { const v=[...Waffle3D.viewers.values()][0]; v.renderNow(); return "#"+v.scene().batches.flatMap(b=>b.instances).find(x=>x.kind==="board").rgba.slice(0,3).map(c=>Math.round(c*255).toString(16).padStart(2,"0")).join(""); });
+  const own = await drawn();
+  assert.deepEqual([await mask.inputValue(),await mask.evaluate(s=>s.selectedOptions[0].text),await well.inputValue()],["","Layer stack",own]);
+  await mask.selectOption({label:"Blue"}); assert.deepEqual([await drawn(),await well.inputValue()],["#123d8a","#123d8a"]);
+  await well.evaluate(w=>{ w.value="#445566"; w.dispatchEvent(new Event("input",{bubbles:true})); w.dispatchEvent(new Event("change",{bubbles:true})); });
+  assert.deepEqual([await drawn(),await mask.evaluate(s=>s.selectedOptions[0].text)],["#445566","Custom"]);
+  await mask.selectOption(""); assert.deepEqual([await drawn(),await well.inputValue()],[own,own]);
   await page.keyboard.press("Escape");
   await canvas.focus();
   const draw = await page.evaluate(async () => {
@@ -629,6 +686,31 @@ async function checkNavigation(page) {
     "a trusted orbit from Top changes the angle and keeps framing distance");
   await buttons.top.click();
   assert.deepEqual(await camera(), near, "Top returns to the same fitted camera");
+  // A turn that is asked for during another one starts from where that one goes, not from the angle it passes.
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await page.waitForFunction(() => WaffleMotion.level() === "full"); // (the browser tells the page a frame later)
+  await buttons.flip.evaluate(async button => {
+    const pitch = () => [...Waffle3D.viewers.values()][0].camera().pitch, start = pitch();
+    button.click(); while (pitch() === start) await new Promise(requestAnimationFrame);
+    button.click();
+  });
+  await page.waitForFunction(yaw => [...Waffle3D.viewers.values()][0].camera().yaw === yaw, near.yaw + 360);
+  assert.deepEqual(await camera(), {...near, yaw:near.yaw + 360}, "two turns are none");
+  // So do Fit, a double click and the way to a place: the angle that was asked for stays.
+  const kept = await page.evaluate(async () => {
+    const v = [...Waffle3D.viewers.values()][0], home = v.camera(), to = {yaw:home.yaw + 70, pitch:50}, frame = () => new Promise(requestAnimationFrame), r = v.canvas.getBoundingClientRect(), out = {};
+    const press = () => v.canvas.dispatchEvent(new MouseEvent("dblclick", {clientX:r.left + r.width / 2, clientY:r.top + r.height / 2, bubbles:true}));
+    for (const [name, ask] of Object.entries({fit:() => v.command("fit"), press, place:() => v.goToPlace([5, 5, 15, 15], "Top")})) {
+      v.camera(home); v.camera(to, false); while (v.camera().yaw === home.yaw) await frame();
+      const passing = v.camera().yaw !== to.yaw; ask();
+      for (let last; last !== v.camera();) { last = v.camera(); await frame(); await frame(); }
+      out[name] = [passing, v.camera().yaw - home.yaw, v.camera().pitch];
+    }
+    v.camera(home);
+    return out;
+  });
+  assert.deepEqual(kept, {fit:[true, 70, 50], press:[true, 70, 50], place:[true, 70, 50]});
+  await page.emulateMedia({reducedMotion:"reduce"});
   const hidden = await page.evaluate(async () => {
     const v = [...Waffle3D.viewers.values()][0], render = v.R.draw;
     let count = 0;
@@ -680,7 +762,7 @@ function folderFixture() {
   for (const name of ["model", "parts", "board-shape", "altium-ids", "altium-rules", "pcb-import", "io"])
     require(require("../support/app-source-paths.cjs").appFile(name));
   const name = "PiDP11IOExpander.PcbDoc";
-  const parsed = WaffleIO.read(name, Uint8Array.from(fs.readFileSync(path.join(__dirname, "../fixtures/altium/pidp11-io-expander", name))));
+  const parsed = WaffleAltiumIO.read(name, Uint8Array.from(fs.readFileSync(path.join(__dirname, "../fixtures/altium/pidp11-io-expander", name))));
   const project = {...Waffle.project("PiDP Format 2"), documents:parsed.documents, library:parsed.library}, [board] = project.documents;
   const record = board.items.flatMap(i => i.bodies3d || []).find(b => b.type === "step");
   const shared = board.bodyModels.find(a => a.id === record.modelId);

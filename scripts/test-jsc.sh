@@ -2,12 +2,14 @@
 # Runs standalone suites under macOS's built-in JavaScriptCore.
 # Usage: scripts/test-jsc.sh [name ...]   (no names = every module test that runs without Node-only APIs)
 # Pass arguments to one suite after -- to also print its output.
+# WAFFLE_SHARD=K/N runs every Nth suite from the Kth on; suites asked for by name all run. WAFFLE_ASSETS_READY=1 when prepare-assets.py has run
+# (two runs side by side must not write them under each other).
 root=${0:A:h:h}
 jsc=/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc
 [[ -x $jsc ]] || { print -u2 "JavaScriptCore's jsc was not found; use: node tests/run.cjs"; exit 2; }
 # JavaScriptCore reads TZ only at start, so suites cannot pin it themselves (tests/support/utc.cjs).
 export TZ=UTC
-python3 -B "$root/scripts/prepare-assets.py" || exit 2
+[[ -n ${WAFFLE_ASSETS_READY:-} ]] || python3 -B "$root/scripts/prepare-assets.py" || exit 2
 names=()
 while (( $# )) && [[ $1 != -- ]]; do names+=("$1"); shift; done
 if (( $# )); then
@@ -16,6 +18,12 @@ if (( $# )); then
 fi
 suite_paths=$(python3 -B "$root/tests/support/suite-paths.py" jsc "${names[@]}") || exit 2
 test_paths=("${(@f)suite_paths}")
+if [[ -n ${WAFFLE_SHARD:-} ]] && (( ! $#names )); then
+  k=${WAFFLE_SHARD%/*} n=${WAFFLE_SHARD#*/} shard=()
+  [[ $WAFFLE_SHARD == <1->/<1-> ]] && (( k <= n )) || { print -u2 "test-jsc: invalid WAFFLE_SHARD=$WAFFLE_SHARD (expected K/N)"; exit 2; }
+  for (( i = k; i <= $#test_paths; i += n )); do shard+=($test_paths[i]); done
+  test_paths=($shard)
+fi
 fail=0
 # ATRIUM_ENGINE=js|wasm forces the JS fallbacks or the Rust/WebAssembly kernels (app/engine-core.js).
 engine=(); [[ ${ATRIUM_ENGINE:-} == (js|wasm) ]] && engine=(-e "globalThis.ATRIUM_ENGINE=\"$ATRIUM_ENGINE\"")
@@ -41,17 +49,19 @@ for test_path in $test_paths; do
   case $n in
     apricot-native-pidp-scopes) reason="writes and reopens physical project, model and retained-source files in a Node temporary directory" ;;
     ai) reason="requires Node filesystem writes and a child process" ;;
-    import-worker|job-host|worker-clients|cancel-import|analysis-jobs|release-jobs|engine-calls|live-pour-worker|live-pour-solvers|live-pour-messages|live-pour-packed|drc-worker-packed|copper-text-preference|pour-scoped-random) reason="requires Node worker threads" ;;
+    import-worker|job-host|agent-draft|assembly-worker|worker-clients|cancel-import|analysis-jobs|release-jobs|engine-calls|live-pour-worker|live-pour-solvers|live-pour-messages|live-pour-packed|drc-worker-packed|copper-text-preference|pour-scoped-random) reason="requires Node worker threads" ;;
     altium-flex-boards) reason="reads downloaded boards from the home directory (the Node inventory runs it where they are present)" ;;
+    raw-words) reason="lists app/ with fs.readdirSync (the Node suites and the static step run it)" ;;
     counted-nouns) reason="lists mcp/ with fs.readdirSync (the Node suites and the static step run it)" ;;
     copper-truth) reason="reads downloaded boards from the home directory and waits for scripts with Node timers (the Node inventory runs it)" ;;
     pour-partition-pool|pour-worker-source) reason="requires Node structuredClone transfers and node:vm (the Node inventory runs it)" ;;
+    agent-workbench) reason="opens a PDF with PDF.js, which needs AbortSignal and a module worker (the Node inventory runs it)" ;;
     diff-worker) reason="requires URL to place diff-worker.js beside diff.js (the Node inventory runs it)" ;;
     drc-hosts) reason="runs each host in its own Node vm context and child process (the Node inventory runs it)" ;;
     cursor-ownership|journal-owner) reason="walks app/ with fs.readdirSync to scan the sources (the Node inventory runs it)" ;;
     revision-fidelity) reason="walks the Format 2 fixtures with fs.readdirSync (the Node inventory runs it)" ;;
     module-closure|silent-fallbacks|guarded-edits|code-size|headless-code) reason="lists mcp/ and tests/ with fs.readdirSync (the Node suites and the static step run it)" ;;
-    layer-direction|kernel-levels) reason="parses all of app/ (the Node suites and the static step run it)" ;;
+    layer-direction|shell-direction|kernel-levels) reason="parses all of app/ (the Node suites and the static step run it)" ;;
     links) reason="requires Node's v8 and vm to expose gc (the Node inventory runs it)" ;;
     drop-receiver) reason="requires Web Crypto, which the JavaScriptCore shell lacks (the Node inventory runs it)" ;;
     revision-lock) reason="requires Node child processes (the Node inventory runs it)" ;;
@@ -59,11 +69,11 @@ for test_path in $test_paths; do
     browser-analysis-dialogs|browser-view3d-editing|browser-held-keys|browser-frame-focus|browser-keep-focus|browser-key-texts|browser-set-keys|browser-shortcuts-dialog|browser-tool-commands|browser-two-windows) reason="requires Node, Playwright and Chromium (the Node inventory runs it)" ;;
     altium-links) reason="requires URL to check link addresses (the Node inventory runs it)" ;;
     history-lifecycle) reason="requires URL to place diff-worker.js beside project-history-data.js (the Node inventory runs it)" ;;
-    integration-browser|browser-extension-dialogs|browser-held-part-scripts|collab-pair-browser|collab-remote-scope-browser|palette-actions.browser|browser-apricot-readonly|browser-apricot-native-query|browser-import-export-target|browser-butter-ai|butter-macros-browser|browser-butter-ai-ui|browser-butter-query-ui|browser-butter-macros-ui|browser-butter-links-ui|browser-links-open|butter-intel-ui-shared|browser-library-drag|browser-owner-layers|browser-route-no-op|browser-scripting-console|browser-step-worker|browser-schematic-worker|browser-wire-finish|browser-net-tags|browser-object-locks|browser-lock-scope|browser-active-bar|browser-board-connectivity-lazy|browser-plane-planner-lazy|browser-polygon-actions|browser-live-tools|browser-live-commands|browser-state-follows|browser-settings-follow|browser-command-edits|browser-panel-edits|browser-board-cutouts|browser-bus-reroute|browser-pour-cutout|browser-waffle-icon|browser-keepout-restrictions|browser-stackup-field-solver|browser-rules-query-ui|browser-annotate-quick|browser-section9-ui|browser-tool-live-design|browser-tool-surface|browser-tool-window|browser-consumers-wait-for-members|browser-eco-scope|browser-mcad-ownership|browser-board-transform|browser-property-edits|browser-folder-outside-change|browser-accessible-names|browser-project-prompts|browser-pcb-dialogs|browser-checks-dialogs|browser-history-dialogs|browser-pcb-tool-dialogs|browser-commit-hosts|browser-commit-loading|browser-collab-settle|browser-live-equals-cold-open|browser-project-name-agrees|browser-release-saved|browser-revision-assets|browser-release-session|browser-drafts|browser-drafts-switch|browser-recover-folder|browser-drafts-given-up|browser-work-scope|browser-command-targets|browser-project-name-first-save) reason="requires Node, Playwright and Chromium" ;;
+    integration-browser|browser-extension-dialogs|browser-held-part-scripts|collab-pair-browser|collab-remote-scope-browser|palette-actions.browser|browser-apricot-readonly|browser-apricot-native-query|browser-import-export-target|browser-butter-ai|butter-macros-browser|browser-butter-ai-ui|browser-butter-query-ui|browser-butter-macros-ui|browser-butter-links-ui|browser-links-open|butter-intel-ui-shared|browser-library-drag|browser-owner-layers|browser-route-no-op|browser-scripting-console|browser-step-worker|browser-agent-draft|browser-schematic-worker|browser-wire-finish|browser-net-tags|browser-object-locks|browser-lock-scope|browser-active-bar|browser-board-connectivity-lazy|browser-plane-planner-lazy|browser-polygon-actions|browser-live-tools|browser-live-commands|browser-state-follows|browser-settings-follow|browser-command-edits|browser-panel-edits|browser-board-cutouts|browser-bus-reroute|browser-pour-cutout|browser-waffle-icon|browser-keepout-restrictions|browser-stackup-field-solver|browser-rules-query-ui|browser-annotate-quick|browser-section9-ui|browser-tool-live-design|browser-tool-surface|browser-tool-window|browser-consumers-wait-for-members|browser-mcad-saved|browser-mcad-enclosure|browser-drc-bodies|browser-kicad-models|browser-assembly|browser-assembly-findings|browser-eco-scope|browser-mcad-ownership|browser-board-transform|browser-property-edits|browser-folder-outside-change|browser-folder-blocks|browser-accessible-names|browser-project-prompts|browser-pcb-dialogs|browser-checks-dialogs|browser-history-dialogs|browser-pcb-tool-dialogs|browser-commit-hosts|browser-commit-loading|browser-collab-settle|browser-live-equals-cold-open|browser-project-name-agrees|browser-release-saved|browser-revision-assets|browser-release-session|browser-drafts|browser-drafts-switch|browser-recover-folder|browser-drafts-given-up|browser-work-scope|browser-command-targets|browser-project-name-first-save) reason="requires Node, Playwright and Chromium" ;;
     browser-format-2-git|browser-butter-history) reason="requires Node child processes, Playwright, Chromium, Python 3 and Git (runs in Chromium CI)" ;;
     browser-dialog-geometry|browser-dialog-safe-area|browser-titlebar-safe-area|browser-surface-motion|browser-workbench-spatial|browser-dock-beta|browser-ui-gallery|browser-ui-snapshots) reason="requires Node and real Chromium layout, focus and animations" ;;
     browser-gpu-pour-lod) reason="runs in the GPU CI step with Node, Playwright and hardware WebGL2" ;;
-    browser-pour-damage|browser-profile) reason="requires Node, Playwright and Chromium (runs in the Chromium CI step)" ;;
+    browser-damage-pages|browser-pour-damage|browser-profile) reason="requires Node, Playwright and Chromium (runs in the Chromium CI step)" ;;
     browser-catalogue-commands|browser-damaged-json|browser-detached-commands|browser-dialog-refresh|browser-silent-press) reason="requires Node, Playwright and Chromium (a group of tests/integration-browser.cjs runs it)" ;;
     browser-declared-edits-*) reason="requires Node, Playwright and Chromium (the declared-edits browser group)" ;;
     native-palette-extension-detail) reason="requires Node to build and drive the macOS AppKit/WKWebView harness" ;;
@@ -81,7 +91,6 @@ for test_path in $test_paths; do
     design-worker-near) reason="requires Node's v8 and vm to expose gc and process.memoryUsage for its memory checks (the Node inventory runs it)" ;;
     design-worker-packed) reason="requires Node's v8 and vm to run the worker in its own global and to expose gc (the Node inventory runs it)" ;;
     whole-rows) reason="lists the workers' files with a Python child process (the Node inventory runs it)" ;;
-    packed-store) reason="requires Node's v8 and vm to expose gc and process.memoryUsage for its memory checks (the Node inventory runs it)" ;;
     collab-transport) reason="requires Web Crypto for authenticated encryption and signatures (the Node job runs it)" ;;
     collab-pair) reason="requires Web Crypto and compression streams (the Node job runs it)" ;;
     collab-resilience) reason="runs each editor in its own Node vm context (the Node job runs it)" ;;
@@ -91,7 +100,7 @@ for test_path in $test_paths; do
     notebook-font-assets) reason="uses the Node crypto digest to verify the asset provider" ;;
     ratchet) reason="requires Node child processes and Git (the Node inventory runs it)" ;;
     revision-performance) reason="requires Node child processes and process CPU and memory measurements" ;;
-    add-existing-live|collab-session|folder-project-editor|integration|library-ui|library-sources-ui|revision-geometry|revision-ui|selection-edit|workbench|cohesion-ui|doc-views|doc-tabs-ui|live-operations|track-slide-ui) reason="requires the Node LinkeDOM test environment" ;;
+    add-existing-live|collab-session|folder-project-editor|folder-save-every-field|integration|library-ui|library-sources-ui|revision-geometry|revision-ui|selection-edit|workbench|cohesion-ui|doc-views|doc-tabs-ui|live-operations|live-operations-more|track-slide-ui) reason="requires the Node LinkeDOM test environment" ;;
     sch-restore-ui|wire-edit-ui) reason="requires Node, LinkeDOM and the external Level.Shifter.SchDoc fixture" ;;
     source-copy-ui) reason="requires Node, LinkeDOM and the external Level.Shifter.SchDoc and qfsae-0.PcbDoc fixtures" ;;
     *) reason= ;;

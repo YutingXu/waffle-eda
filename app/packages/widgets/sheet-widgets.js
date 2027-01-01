@@ -73,22 +73,33 @@ globalThis.WaffleSheetWidgets = (() => {
     const t=api?api.thread(project,r.threadId):project.review?.records?.[r.threadId];
     return t ? t.status === "resolved" : null;
   }
-  function todoCell(project,doc,text,ctx) {
-    const M=ctx.mentions || G.WaffleMentions;
+  function todoCell(M,project,doc,text,ctx,resolve) {
     if (!M?.segments || !project) return textCell(text);
     const spans=[];
     for (const seg of M.segments(text)) {
       if (!seg.mention) { spans.push({text:seg.text}); continue; }
-      const target=M.resolveTarget?.(project,doc,seg.mention,ctx.host);
+      const target=resolve ? resolve(seg.mention) : M.resolveTarget?.(project,doc,seg.mention,ctx.host);
       spans.push(target ? {text:seg.text,token:"accent",target} : {text:seg.text});
     }
     return spans.some(sp=>sp.target) ? {...textCell(text),spans} : textCell(text);
   }
   function todoRows(project,doc,s,ctx) {
+    const M=ctx.mentions || G.WaffleMentions;
+    let resolver;
+    const resolve=M?.createResolver && project ? token=>(resolver ??= M.createResolver(project,doc,ctx.host))(token) : null;
     return s.rows.map(r=>{
-      const done=checked(project,r,ctx), out=row(todoCell(project,doc,r.text,ctx),r.assignee || "",r.due || "");
+      const done=checked(project,r,ctx), out=row(todoCell(M,project,doc,r.text,ctx,resolve),r.assignee || "",r.due || "");
       return {...out,id:r.id,checked:done,action:"toggle",...(done===null?{error:"Review thread unavailable"}:{}),...(r.link?{link:{...r.link}}:{})};
     });
+  }
+  function doneEdit(item,row) {
+    if (!row?.threadId) return {touched:[item],scope:undefined,ctx:undefined};
+    const rev=G.WaffleReviewComments;
+    return {
+      touched:rev?.REVIEW_TOUCHED || [{fields:["review"]}],
+      scope:rev?.REVIEW_SCOPE || {documents:[],items:[]},
+      ctx:{author:rev?.defaultAuthor?.()}
+    };
   }
   function setDone(project,item,id,done,ctx={}) {
     const r=item.widget.state.rows.find(x=>x.id===id);
@@ -96,7 +107,8 @@ globalThis.WaffleSheetWidgets = (() => {
     if (r.threadId) {
       const api=ctx.reviews || G.WaffleReviewComments;
       if (!api?.thread(project,r.threadId)) throw Error("Review thread unavailable.");
-      api.setStatus(project,r.threadId,done?"resolved":"open",{author:ctx.author || G.WaffleReviewCommentsUI?.author?.() || G.WafflePref?.get?.("review.author","") || "Reviewer"});
+      const author=ctx.author || api.defaultAuthor?.() || "Reviewer";
+      api.setStatus(project,r.threadId,done?"resolved":"open",{author});
     } else r.done=!!done;
   }
   function tableRows(project,doc,s,ctx) {
@@ -129,9 +141,10 @@ globalThis.WaffleSheetWidgets = (() => {
       else a.ratings.push(n);
     }
     for (const r of s.sources) add(r.rail || "Unassigned rail",r.use,resolveCell(project,doc,r.input,ctx));
+    const defs=ctx.defs || new Map((project.library || []).map(d=>[d.id,d]));
     for (const it of doc.items) {
       if (it.kind!=="part") continue;
-      const def=ctx.defs?.get(it.def) || project.library.find(d=>d.id===it.def);
+      const def=defs.get(it.def);
       const params=Object.fromEntries(Object.entries({...def?.parameters,...it.parameters}).map(([k,v])=>[stem(k),v?.value ?? v]));
       const rail=params.powerrail || params.supplyrail;
       if (!rail) continue;
@@ -650,5 +663,5 @@ globalThis.WaffleSheetWidgets = (() => {
     draw(ctx,options.widgetViews?.get(item.id) || storedFallback(item),{x,y,w,h,assets:options.assets,viewport:options.viewport,scale:options.scale,print:options.purpose==="print"});
     return true;
   }
-  return Object.freeze({types,limits,size,storedFallback,paint,moveBindings,registerNotebook,isWidget,valid,validCell,stateOK,withinBytes,fallbackOK,make,keyFor,view,views,draw,resolveCell,checked,setDone,safeURL,openURL,bodeResult});
+  return Object.freeze({types,limits,size,storedFallback,paint,moveBindings,registerNotebook,isWidget,valid,validCell,stateOK,withinBytes,fallbackOK,make,keyFor,view,views,draw,resolveCell,checked,doneEdit,setDone,safeURL,openURL,bodeResult});
 })();

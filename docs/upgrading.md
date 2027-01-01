@@ -62,7 +62,8 @@ compatibility notes above.
   - macOS: Waffle checks that the new app is signed with the same certificate as the copy you run,
     quits, swaps the new Waffle.app in place of the old one in a single step and opens it. If the
     new version doesn't start, Waffle puts the previous one back and says so. If Waffle takes more
-    than two minutes to quit, nothing is installed, and Waffle reopens and says so. Waffle downloads the
+    than two minutes to quit, nothing is installed, and Waffle reopens and says so. If it still hasn't quit
+    ten minutes later, an alert says so: Force Quit Waffle and open it again. Waffle downloads the
     update itself, so macOS doesn't ask for **Open Anyway** again. Install update isn't offered
     when macOS runs Waffle from a temporary location (move it to Applications and open it from
     there), from a read-only volume such as the installer disk, or from a folder you can't write,
@@ -86,6 +87,19 @@ compatibility notes above.
     message; run `sudo dpkg --configure -a` to repair the package.
 - **What’s new.** The first time a new version starts, it shows Help › What’s new with a line
   saying which version you updated from.
+
+## When the signature is not valid
+
+Each Waffle version trusts one signing key. **The release manifest's signature is not valid** means the
+latest release isn't signed with the key your version trusts. Waffle ignores that release and installs
+nothing. Your projects are not affected. The usual reasons:
+
+- **The key changed after your version.** Your version can't update itself past the change. The notes of
+  the release that changed the key say so and explain how to reinstall Waffle and check the download.
+- **You already have the release that changed the key.** It can show this message until the next release
+  is out. Nothing is wrong with your copy.
+
+If neither applies, don't install anything from that release, and tell the Waffle maintainers.
 
 ## Rolling back
 

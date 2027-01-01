@@ -10,7 +10,7 @@
 // to a problem of the component whose badge is drawn.
 if (!globalThis.WaffleCrossFindings && typeof require === "function") require("./cross-findings.js");
 globalThis.WaffleChecksCross = (() => {
-  const G = globalThis, nav = G.WaffleNavCommon, K = () => G.WaffleChecks;
+  const G = globalThis, nav = G.WaffleNavCommon, K = () => G.WaffleChecks, {live} = WaffleChecks;
   const {run, fromCross, intentSource, boardRefs, plans, PLAN, stampOf, remembered, remember, planOf, pinConflicts} = G.WaffleCrossFindings;
   const up = s => String(s ?? "").trim().toUpperCase();
   const partsOf = d => d.items.filter(i => i.kind === "part");
@@ -26,7 +26,7 @@ globalThis.WaffleChecksCross = (() => {
   function client(h) {
     const diskVersion = () => G.WaffleJournal?.reconciledVersion?.();
     const worker = () => typeof Worker === "function" && h === G.WaffleNavHost;
-    WaffleFollow.client({id: "cross", owner: "erc", key: () => "cross:live", unrecorded: () => worker() ? "idle" : "sync", efficiency: true, ...K().live("cross", e => K().t("checks.cross") + (e.board ? " (" + e.board + ")" : "")),
+    WaffleFollow.client({id: "cross", owner: "erc", key: () => "cross:live", unrecorded: () => worker() ? "idle" : "sync", efficiency: true, ...live("cross", e => K().t("checks.cross") + (e.board ? " (" + e.board + ")" : "")),
       delay: () => (G.WafflePower.efficient() ? 3000 : 800),
       docs: () => { const p = h.project?.(); return p?.documents?.some(d => d.kind === "pcb") && p.documents.some(d => d.kind === "schematic") ? [p] : []; },
       reads: versionsOf,
@@ -155,11 +155,24 @@ globalThis.WaffleChecksCross = (() => {
     };
     if (d.kind === "schematic") {
       const graph = C.state?.("erc")?.graphs?.find(g => g.doc === d), byRef = partsByRef(d, refs);
+      const boardsById = new Map();
+      for (const x of p.documents) if (x && !boardsById.has(x.id)) boardsById.set(x.id, x);
+      let netByName = null;
+      const graphNet = net => {
+        if (!netByName) {
+          netByName = new Map();
+          for (const n of graph.nets) {
+            if (n.name != null && !netByName.has(n.name)) netByName.set(n.name, n);
+            if (n.names) for (const nm of n.names) if (!netByName.has(nm)) netByName.set(nm, n);
+          }
+        }
+        return netByName.get(net);
+      };
       // (Layout findings are published under a board or the project: the sheets' own layers are not read.)
       const scopes = new Set(["project", ...p.documents.filter(x => x.kind === "pcb").map(x => x.id)]);
       for (const v of C.violations({domain: "layout", scopes})) {
         if (v.severity === "hint") continue;
-        const board = p.documents.find(x => x.id === v.doc);
+        const board = boardsById.get(v.doc);
         if (!board || board.kind !== "pcb") continue;
         // Problems on a component: at its symbol.
         let placed = false;
@@ -172,7 +185,7 @@ globalThis.WaffleChecksCross = (() => {
         if (placed || !graph) continue;
         // Problems on a net: at the net's labels on this sheet (else its first pin).
         for (const net of netsOfProblem(v, board)) {
-          const g = graph.nets.find(n => n.name === net || n.names?.has?.(net));
+          const g = graphNet(net);
           if (!g) continue;
           const src = g.sources?.[0]?.item, at = g.at ?? (src && Number.isFinite(src.x) ? [src.x, src.y] : g.pins?.[0]?.pin?.at);
           const _netSpots = [
@@ -249,9 +262,10 @@ globalThis.WaffleChecksCross = (() => {
     for (const b of group.members) for (const v of b.problems) add(v, b.label);
     return mark.detail = {...rep, count:entries.size, problems:[...entries.keys()], entries:[...entries.values()]};
   }
+  const shown = (h, d) => marks().visible() ? projected(h, d) : [];
   function render(h, d) {
     if (d?.kind !== "pcb") return null;
-    const list = projected(h, d);
+    const list = shown(h, d);
     if (!list.length) return null;
     const overlay = (ctx, a) => {
       const plan = boardBadgePlan(d, a, list);
@@ -269,7 +283,7 @@ globalThis.WaffleChecksCross = (() => {
   function badgeAt(h, pane, cx, cy) {
     const d = h.docById?.(pane.docId);
     if (!d) return null;
-    const list = projected(h, d);
+    const list = shown(h, d);
     if (!list.length && d.kind === "schematic") return null;
     const b = pane.canvas.getBoundingClientRect();
     const x = cx - b.left, y = cy - b.top;
@@ -294,6 +308,6 @@ globalThis.WaffleChecksCross = (() => {
       nav.press(h, e, b && (() => { h.info?.(b.text); K().focus(h, b.problems[0]); }));
     }, true);
   }
-  nav?.ready?.(h => { if (K()) attach(h); });
+  nav?.ready?.(attach);
   return Object.freeze({run, fromCross, intentSource, projected, badgeAt, attach, versionsOf});
 })();

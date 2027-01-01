@@ -106,12 +106,13 @@ def native_registry():
     gen_shortcuts = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gen_shortcuts)
     kind, executable = gen_shortcuts.find_engine()
-    prefix = ("var LOAD = load, PRINT = print;\n" if kind == "jsc" else
+    prefix = ("var LOAD = load, PRINT = print, TextEncoder = class {}, TextDecoder = class {};\n" if kind == "jsc" else
               "var fs = require('node:fs'), vm = require('node:vm');\n"
               "var LOAD = f => vm.runInThisContext(fs.readFileSync(f, 'utf8'), {filename:f});\n"
               "var PRINT = s => process.stdout.write(s + '\\n');\n")
     source = prefix + "var APP = " + json.dumps(str(ROOT / "app")) + ";\n" + """
-      for (const file of ["kernel/format2/format-2-codec", "kernel/format2/format-2-units", "kernel/format2/format-2-values", "kernel/format2/format-2-model"]) {
+      for (const file of ["kernel/trace/kernel-host", "shared/encoding-crypto/base64", "shared/geometry-graphics/geometry",
+          "kernel/format2/format-2-codec", "kernel/format2/format-2-units", "kernel/format2/format-2-values", "kernel/format2/format-2-model"]) {
         LOAD(APP + "/" + file + ".js");
       }
       const F = globalThis.WaffleFormat2, M = globalThis.WaffleFormat2Model;
@@ -128,7 +129,7 @@ def native_registry():
         runner.write_text(source, encoding="utf-8")
         result = subprocess.run([executable, str(runner)], capture_output=True, text=True, timeout=60)
     if result.returncode:
-        raise SystemExit("gen-schema: could not read native record kinds\n" + result.stderr)
+        raise SystemExit("gen-schema: could not read native record kinds\n" + result.stdout + result.stderr)
     inventory = json.loads(result.stdout)
     sidecars = (ROOT / "app/packages/translator-worker/import-sidecars.js").read_text(encoding="utf-8")
     header = re.search(r'\bHEADER_KIND\s*=\s*"([^"]+)"', sidecars)
@@ -453,7 +454,7 @@ def metadata_defs():
         "footprint": obj({"pads": seq(r("libraryPadValue")), "shapes": seq(r("shapeValue")),
                           "bodies3d": seq(r("bodyValue")), "bodyModels": seq(r("modelAliasValue")),
                           "model3d": r("modelLink"), "name": TEXT}),
-        "model3d": r("modelLink"), "mirrorOf": nullable(ID), "modelTurned": BOOL, "prefix": TEXT, "value": TEXT, "category": TEXT,
+        "model3d": r("modelLink"), "mirrorOf": nullable(ID), "modelTurned": BOOL, "turnedOver": BOOL, "prefix": TEXT, "value": TEXT, "category": TEXT,
         "source": license_value, "attribution": license_value,
         "parameters": obj(additionalProperties=r("nativeValue")), "family": r("nativeValue"),
     }, anyOf=[{"required": ["symbol"]}, {"required": ["footprint"]}])

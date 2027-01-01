@@ -491,6 +491,8 @@ interface FootprintShape extends Shape {
   sourceTextBox?: PcbSourceTextBox;
 }
 interface FootprintDef extends PcbBodyGeometry {
+  /** The footprint's own description, when the component's is that of its symbol. */
+  description?: string;
   pads: PadDef[];
   shapes: FootprintShape[];
   [k: string]: unknown;
@@ -508,6 +510,8 @@ interface Definition {
   value?: string;
   mirrorOf?: string;
   modelTurned?: boolean;
+  /** A bottom footprint turned over left to right that mirrors no other definition (Waffle.pcbMirror.turned); false: read from EAGLE, not turned over. */
+  turnedOver?: boolean;
   [k: string]: unknown;
 }
 /** Placed-pin geometry returned by Waffle.pins(): the definition pin or pad, in world coordinates. */
@@ -528,6 +532,9 @@ interface DocumentBase {
   outline: Point[];
   notes: string[];
   rules?: Rules;
+  /** Set by an Altium import that reads what 0.8.10 left out or read otherwise (`detail` in sch-import.js and pcb-import.js).
+      The Altium copy of a design without it reads the source as 0.8.10 did (source-copy.js). */
+  sourceDetailVersion?: 1;
   [extra: string]: any;
 }
 type DocumentMetadata = Pick<DocumentBase, "id" | "kind" | "name"> & {

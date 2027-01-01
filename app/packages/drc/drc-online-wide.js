@@ -325,13 +325,127 @@ globalThis.WaffleDRCOnlineWide = (() => {
   const coverlayLeft = ({doc, defs, rules, compiled, project, limit = Infinity}) =>
     R().drc(WaffleCopper.part(doc, doc.items.filter(opensCoverlay)), defs, rules, {compiled, scopeDoc: doc, project, types: ["flexBuild"], checkMode: "online", limit, coverlayLeft: true}).violations;
 
+  // ---- Compact Typed-Array Box Store (WaffleGeometry.boxGrid) -------------------------------
+  const freeLarge = b => b && b.byteLength >= 65536 && globalThis.Waffle?.freeBuffer?.(b);
+  function createBoxStore(initialCap = 64) {
+    const safeCell = globalThis.WaffleGeometry?.safeCell || (c => c === c && Math.abs(c) <= Number.MAX_SAFE_INTEGER);
+    const slotOf = new Map(), idOf = [], free = [], EVERY = [];
+    let cap = Math.max(16, initialCap), coords = new Float64Array(cap * 4), count = 0;
+    let grid = null, pitch = 2;
+    function growCoords(need) {
+      if (need <= cap) return;
+      let next = cap; while (next < need) next <<= 1;
+      const buf = new Float64Array(next * 4);
+      buf.set(coords);
+      freeLarge(coords.buffer);
+      coords = buf; cap = next;
+    }
+    const validSlot = s => { const x0 = coords[s * 4]; return x0 === x0; };
+    const isGridBox = (x0, y0, x1, y1) => {
+      const ax = Math.floor(x0 / pitch), ay = Math.floor(y0 / pitch), bx = Math.floor(x1 / pitch), by = Math.floor(y1 / pitch);
+      return safeCell(ax) && safeCell(ay) && safeCell(bx) && safeCell(by) && ax <= bx && ay <= by && (bx - ax + 1) * (by - ay + 1) <= 64;
+    };
+    function insertSlot(s) {
+      const o = s * 4, x0 = coords[o];
+      if (!(x0 === x0)) return;
+      const y0 = coords[o + 1], x1 = coords[o + 2], y1 = coords[o + 3];
+      if (isGridBox(x0, y0, x1, y1)) grid.insert(s, x0, y0, x1, y1);
+      else EVERY.push(s);
+    }
+    function removeSlot(s) {
+      const o = s * 4, x0 = coords[o];
+      if (!(x0 === x0)) return;
+      const y0 = coords[o + 1], x1 = coords[o + 2], y1 = coords[o + 3];
+      if (isGridBox(x0, y0, x1, y1)) grid.remove(s, x0, y0, x1, y1);
+      else { const i = EVERY.indexOf(s); if (i >= 0) { EVERY[i] = EVERY[EVERY.length - 1]; EVERY.pop(); } }
+    }
+    function buildGrid() {
+      const sample = [], stride = Math.max(1, Math.floor(count / 1024));
+      for (let s = 0; s < count; s += stride) if (idOf[s] !== null && validSlot(s)) {
+        const o = s * 4, span = Math.max(coords[o + 2] - coords[o], coords[o + 3] - coords[o + 1]);
+        if (Number.isFinite(span)) sample.push(span);
+      }
+      sample.sort((a, b) => a - b);
+      const q75 = sample[Math.floor(sample.length * .75)];
+      pitch = Number.isFinite(q75) ? Math.max(q75, 2) : 2;
+      EVERY.length = 0;
+      grid = globalThis.WaffleGeometry?.boxGrid?.(pitch) || null;
+      if (!grid) return;
+      for (let s = 0; s < count; s++) if (idOf[s] !== null) insertSlot(s);
+    }
+    function query(q) {
+      if (!q || !q.every(Number.isFinite)) return [];
+      if (!grid) buildGrid();
+      const q0 = q[0], q1 = q[1], q2 = q[2], q3 = q[3], out = [];
+      const hit = s => {
+        const id = idOf[s];
+        if (id === null) return;
+        const o = s * 4;
+        if (coords[o] <= q2 && coords[o + 2] >= q0 && coords[o + 1] <= q3 && coords[o + 3] >= q1) out.push(id);
+      };
+      if (grid) {
+        grid.query(q0, q1, q2, q3, hit);
+        for (let i = 0; i < EVERY.length; i++) hit(EVERY[i]);
+      } else {
+        for (let s = 0; s < count; s++) hit(s);
+      }
+      return out;
+    }
+    const spatialHandle = {query, insert() {}, remove() {}};
+    const store = {
+      get size() { return slotOf.size; },
+      has(id) { return slotOf.has(id); },
+      get(id) {
+        const s = slotOf.get(id);
+        if (s === undefined) return undefined;
+        const o = s * 4, x0 = coords[o];
+        return x0 === x0 ? [x0, coords[o + 1], coords[o + 2], coords[o + 3]] : null;
+      },
+      set(id, box) {
+        let s = slotOf.get(id);
+        if (s !== undefined) {
+          if (grid) removeSlot(s);
+        } else {
+          s = free.length ? free.pop() : count++;
+          growCoords(count);
+          slotOf.set(id, s);
+          idOf[s] = id;
+        }
+        const o = s * 4;
+        if (box && box.every(Number.isFinite)) { coords[o] = box[0]; coords[o + 1] = box[1]; coords[o + 2] = box[2]; coords[o + 3] = box[3]; }
+        else { coords[o] = NaN; coords[o + 1] = NaN; coords[o + 2] = NaN; coords[o + 3] = NaN; }
+        if (grid) insertSlot(s);
+        return store;
+      },
+      delete(id) {
+        const s = slotOf.get(id);
+        if (s === undefined) return false;
+        if (grid) removeSlot(s);
+        slotOf.delete(id);
+        idOf[s] = null;
+        coords[s * 4] = NaN;
+        free.push(s);
+        return true;
+      },
+      keys() { return slotOf.keys(); },
+      *[Symbol.iterator]() { for (const [id, s] of slotOf) { const o = s * 4, x0 = coords[o]; yield [id, x0 === x0 ? [x0, coords[o + 1], coords[o + 2], coords[o + 3]] : null]; } },
+      spatial() { if (!grid) buildGrid(); return spatialHandle; },
+      release() {
+        slotOf.clear(); idOf.length = 0; free.length = 0; EVERY.length = 0; count = 0; grid = null;
+        freeLarge(coords.buffer);
+        coords = new Float64Array(0);
+      }
+    };
+    return store;
+  }
+
   return {
     HANDLERS, PAIRS, RPV, PARALLEL, SMT_CORNER,
     activeHandlers, isWideLocalExcluded, collectDue, carryDue, runChecks,
     rpvReachOf, rpvGrowForRules, rpvRefKey, hasAccumParallel,
     pairWideFinding, pairOfItem, pairsKey, pairOfFinding, pairTracks, pairTracksOf, runPairWide, updatePairWide,
     stackFinding, isStroke, meetsAny, flexBoxes, collectStackNets, stacksOf, ofNets, updateStackWide,
-    coverlayFinding, opensCoverlay, coverlayBoxes, isCoverlayDue, coverlayLeft
+    coverlayFinding, opensCoverlay, coverlayBoxes, isCoverlayDue, coverlayLeft, createBoxStore
   };
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleDRCOnlineWide;

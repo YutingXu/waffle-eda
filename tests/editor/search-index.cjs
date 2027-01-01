@@ -486,4 +486,424 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
     assert.deepEqual(results("AD5941"),[]);
   } finally {globalThis.WaffleLibrarySources=original;U.reset();}
 }
+// Incremental sync yields within small work budgets on dense multi-part boards so idle slices stay short,
+// and runIdle defers when an idle deadline has under 2 ms left without timing out.
+{
+  const ix = S.create();
+  const def = {id: "p-qfn", name: "QFN", footprint: {name: "QFN16", pads: Array.from({length: 8}, (_, i) => ({number: String(i + 1), x: i, y: 0}))}};
+  const items = Array.from({length: 200}, (_, i) => ({id: "u" + i, kind: "part", def: def.id, ref: "U" + (i + 1), value: "IC", x: i, y: 0, pinNets: {"1": "GND", "2": "VCC"}}));
+  const proj = {library: [def], documents: [{id: "b-yield", kind: "pcb", name: "Dense", items}]};
+  const gen = ix.sync(proj, new Map([[def.id, def]]), {library: []});
+  let yields = 0, r;
+  do { r = gen.next(); if (!r.done) yields++; } while (!r.done);
+  assert.ok(yields >= 10, "dense 200-part board yields across small work slices (" + yields + ")");
+  assert.equal(r.value.scanned, 200, "scanned count matches total items");
+
+  const origIdle = globalThis.WaffleIdle;
+  let queued = null, steps = 0, completed = false;
+  globalThis.WaffleIdle = {idle(fn) { queued = fn; return 1; }, cancel() { queued = null; }};
+  try {
+    function* tiny() { steps++; yield; steps++; return {ok: true}; }
+    S.runIdle(tiny(), () => { completed = true; });
+    queued({didTimeout: false, timeRemaining: () => 1});
+    assert.equal(steps, 0, "tight idle slice (< 2 ms) defers without stepping the generator");
+    assert.equal(completed, false);
+    queued({didTimeout: false, timeRemaining: () => 8});
+    assert.ok(steps >= 1, "generous idle slice advances the generator");
+  } finally { globalThis.WaffleIdle = origIdle; }
+}
+// Palette reopen: a reopening with unchanged state indexes nothing, command-mode open defers files/settings,
+// and a change to any source, told or not, is in the next opening.
+{
+  const p = WaffleParts.example();
+  const pcbDoc = p.documents.find(d => d.kind === "pcb");
+  const schDoc = p.documents.find(d => d.kind === "schematic");
+  const schDoc2 = Waffle.sheet("schematic", "Sheet 2");
+  p.documents.push(schDoc2);
+  p.layoutBlocks = [{id: "blk-1", name: "AlphaBlock"}];
+  const defsMap = new Map(p.library.map(d => [d.id, d]));
+  let curId = pcbDoc.id, curUnit = "mm", recentFiles = [{name: "Alpha.waffle", path: "/tmp/Alpha.waffle"}];
+  let autosaveFiles = [{slot: "s1", name: "AutoOne", updated: 1000, size: 512, path: "/tmp/AutoOne.waffle", dirty: false}];
+  let aliasesObj = {"cmd:fit": ["zoomhome"]};
+  let quicklinksArr = [{id: "q1", name: "SpecLink", template: "https://example.invalid/?q={query}"}];
+  const listeners = {}, prefListeners = [];
+  const mockHost = {
+    project: () => p, defs: () => defsMap, currentId: () => curId,
+    doc: () => p.documents.find(d => d.id === curId), units: () => curUnit,
+    on(t, f) { (listeners[t] ||= []).push(f); },
+    onEdit(f) { (listeners.change ||= []).push(f); },
+    selectDocument(id) { curId = id; for (const f of listeners.document || []) f(); },
+    select() {}, zoomTo() {}, info() {}, setHighlight() {}, act() {}, canvas() { return null; }
+  };
+  const prevView = globalThis.WafflePaletteView, prevLazy = globalThis.WaffleLazy;
+  const prevActions = globalThis.WafflePaletteActions, prevCat = globalThis.WaffleWidgetCatalogue;
+  const prevHost = globalThis.WaffleHost, prevPersonal = globalThis.WafflePalettePersonal;
+  const prevAutosave = globalThis.WaffleAutosave;
+  const prevPrefs = globalThis.WafflePrefs, prevRAF = globalThis.requestAnimationFrame, prevCAF = globalThis.cancelAnimationFrame;
+  const prevIdle = globalThis.WaffleIdle;
+  let rendered = [], deferredCallbacks = [];
+  const fakeInput = {value: "", addEventListener() {}, setSelectionRange() {}, focus() {}};
+  const attrs = new Set(["data-palette-commands"]);
+  const fakeDialog = {
+    open: true, dataset: {mode: "command"}, paletteRequest: null,
+    hasAttribute: a => attrs.has(a),
+    toggleAttribute(a, on) { if (on) attrs.add(a); else attrs.delete(a); },
+    removeAttribute(a) { attrs.delete(a); },
+    querySelector: s => s === "[role=combobox]" ? fakeInput : null,
+    querySelectorAll: () => [],
+    addEventListener() {}, close() { this.open = false; }
+  };
+  // A source that tells nobody of its changes, as the macros and the names of the sheets are.
+  let quiet = [];
+  const builtinEntriesFn = ctx => ctx.kind === "pcb"
+    ? [...quiet.map(([id, label]) => ({key: "insert:macro-" + id, kind: "command", label, detail: "Run on selection", run() {}})), {key: "insert:pcb-tune", kind: "command", label: "Tune track length", detail: "Routing", run() {}}]
+    : [{key: "insert:sch-port", kind: "insert", label: "Port", detail: "Schematic", run() {}}];
+  const personalEntriesFn = ctx => [
+    ...quicklinksArr.map(l => ({key: "personal:quicklink:" + l.id, kind: "command", label: l.name, detail: "example.invalid", run() {}})),
+    ...(ctx.kind === "pcb" ? (ctx.host.project().layoutBlocks || []).map(b => ({key: "personal:block:" + b.id, kind: "insert", label: b.name, detail: "Layout block", run() {}})) : [])
+  ];
+  const widgetProviderFn = ctx => {
+    if (ctx.kind !== "schematic") return [];
+    const capturedDocId = ctx.docId;
+    return [{
+      key: "insert:widget-checklist", kind: "insert", label: "Checklist widget", detail: "Sheet widget",
+      run() {
+        if (mockHost.currentId() !== capturedDocId) throw Error("The sheet changed. Open the palette again.");
+        return capturedDocId;
+      }
+    }];
+  };
+  globalThis.WafflePaletteView = {
+    create: () => ({open() {}, close() {}, clearCache() {}, results(list) { rendered = list.slice(); }, select() {}})
+  };
+  globalThis.WaffleLazy = {modules: () => [], need: async () => null};
+  globalThis.WafflePaletteActions = {entries: builtinEntriesFn};
+  globalThis.WaffleWidgetCatalogue = {};
+  globalThis.WaffleHost = {recentFiles: () => recentFiles};
+  globalThis.WaffleAutosave = {recent: () => autosaveFiles, fmtTime: () => "now", fmtSize: () => "1 KB", openRecent: async () => {}};
+  // Deep-clone on every WafflePrefs.get(), matching real app/shell/prefs-theme-i18n/prefs.js behavior.
+  globalThis.WafflePrefs = {
+    get: k => k === "search.commandAliases" ? JSON.parse(JSON.stringify(aliasesObj))
+      : k === "search.quicklinks" ? JSON.parse(JSON.stringify(quicklinksArr)) : null,
+    on(prefix, fn) { prefListeners.push([prefix, fn]); return () => {}; }
+  };
+  const emitPref = key => { for (const [pre, fn] of prefListeners) if (key.startsWith(pre)) fn({key}); };
+  globalThis.WafflePalettePersonal = {allAliases: () => new Map(Object.entries(aliasesObj)), entries: personalEntriesFn};
+  globalThis.requestAnimationFrame = () => 0;
+  globalThis.cancelAnimationFrame = () => {};
+  globalThis.WaffleIdle = {afterFrame(fn) { deferredCallbacks.push(fn); }, idle: () => 0, cancel() {}};
+  const unreg = [];
+  try {
+    P.attach(mockHost);
+    unreg.push(P.registerProvider("builtin", builtinEntriesFn));
+    unreg.push(P.registerProvider("personal", personalEntriesFn));
+    unreg.push(P.registerProvider("sheet-widgets", widgetProviderFn));
+    P.startIndex();
+    const ix = P.index();
+    const setCalls = []; // the sources whose records an opening wrote
+    const origSetGroup = ix.setGroup;
+    ix.setGroup = (name, list) => { const was = ix.version(); origSetGroup(name, list); if (ix.version() !== was) setCalls.push(name); };
+    const openMode = (mode, text = "") => {
+      deferredCallbacks.length = 0;
+      fakeDialog.open = true;
+      fakeInput.value = text;
+      fakeDialog.dataset.mode = mode === ">" ? "command" : "search";
+      fakeDialog.toggleAttribute("data-palette-commands", mode === ">");
+      const req = {docId: curId, selection: [], source: "test"};
+      fakeDialog.paletteRequest = req;
+      P.resume(fakeDialog, req);
+      return req;
+    };
+    const flushDeferred = () => { for (const fn of deferredCallbacks.splice(0)) fn(); };
+
+    // 1. First command-mode open indexes commands + PCB builtin/personal commands and defers files/settings.
+    setCalls.length = 0;
+    openMode(">");
+    assert.ok(setCalls.includes("commands"), "first open indexes commands");
+    assert.ok(!setCalls.includes("files"), "command-mode open defers files");
+    assert.ok(!setCalls.includes("settings"), "command-mode open defers settings");
+    assert.ok(ix.has("insert:pcb-tune"), "PCB command-mode open indexes builtin PCB commands");
+    const firstKeys = rendered.map(e => e.key);
+    assert.ok(firstKeys.length > 0, "command-mode open renders commands");
+    flushDeferred();
+    assert.ok(setCalls.includes("files") && setCalls.includes("settings"), "afterFrame materializes deferred files and settings");
+    P.close(false);
+
+    // 2. Reopen in command mode with deep-cloning WafflePrefs (aliases + quicklinks set):
+    //    0 IX.setGroup calls both synchronously AND after afterFrame!
+    setCalls.length = 0;
+    openMode(">");
+    flushDeferred();
+    assert.deepEqual(setCalls, [], "unchanged command-mode reopen with saved aliases/quicklinks indexes nothing");
+    assert.deepEqual(rendered.map(e => e.key), firstKeys, "cached reopen matches initial results");
+    P.close(false);
+
+    // 3. Keymap/command invalidation refreshes commands immediately.
+    setCalls.length = 0;
+    const late = WaffleKeymap.registerCommand({id: "test.late", title: "Late arrival", category: "View", run() {}});
+    openMode(">", "Late arrival");
+    assert.deepEqual(setCalls, ["commands"], "a command registered late is indexed");
+    assert.equal(rendered[0]?.key, "cmd:test.late", "a command registered late is found");
+    P.close(false);
+    late.dispose();
+    openMode(">", "Late arrival");
+    assert.ok(!rendered.some(e => e.key === "cmd:test.late"), "a command taken away is no longer offered");
+    P.close(false);
+
+    // 4. Direct WafflePrefs 'search.' edit invalidates commands and personal provider immediately.
+    aliasesObj = {"cmd:route": ["mywirealias"]};
+    setCalls.length = 0;
+    emitPref("search.commandAliases");
+    openMode(">", "mywirealias");
+    assert.ok(setCalls.includes("commands"), "direct WafflePrefs alias edit re-indexes commands");
+    assert.equal(rendered[0]?.key, "cmd:route", "new personal alias ranks the aliased command first");
+    P.close(false);
+
+    // 5. All-mode reopen with unchanged state indexes nothing.
+    setCalls.length = 0;
+    openMode("", "Alpha");
+    assert.deepEqual(setCalls, [], "unchanged All-mode reopen indexes nothing");
+    assert.ok(rendered.some(e => e.key === "file:/tmp/Alpha.waffle"), "recent file appears in All mode");
+    P.close(false);
+
+    // 6. Renaming a layout block in place (same array length) invalidates provider:personal immediately.
+    openMode("", "AlphaBlock");
+    assert.ok(rendered.some(e => e.key === "personal:block:blk-1" && e.label === "AlphaBlock"), "initial layout block found");
+    P.close(false);
+    p.layoutBlocks[0].name = "RenamedBlock";
+    setCalls.length = 0;
+    openMode("", "RenamedBlock");
+    assert.ok(setCalls.includes("provider:personal"), "in-place layout block rename invalidates provider:personal");
+    assert.ok(rendered.some(e => e.key === "personal:block:blk-1" && e.label === "RenamedBlock"), "renamed layout block found");
+    P.close(false);
+
+    // 7. Changing recent files, autosave path, or units invalidates only that group immediately.
+    recentFiles = [{name: "Beta.waffle", path: "/tmp/Beta.waffle"}];
+    setCalls.length = 0;
+    openMode("", "Beta");
+    assert.ok(setCalls.includes("files") && !setCalls.includes("commands") && !setCalls.includes("settings"), "file change re-indexes only files");
+    assert.ok(rendered.some(e => e.key === "file:/tmp/Beta.waffle"), "updated file list is immediately searchable");
+    P.close(false);
+
+    autosaveFiles = [{slot: "s1", name: "AutoOne", updated: 1000, size: 512, path: "/tmp/MovedAutoOne.waffle", dirty: false}];
+    setCalls.length = 0;
+    openMode("", "MovedAutoOne");
+    assert.ok(setCalls.includes("files"), "autosave path change invalidates files group");
+    assert.ok(rendered.some(e => e.key === "recent:s1" && e.detail.includes("/tmp/MovedAutoOne.waffle")), "updated autosave path is reflected");
+    P.close(false);
+
+    curUnit = "mil";
+    setCalls.length = 0;
+    openMode("", "Mils");
+    assert.ok(setCalls.includes("settings") && !setCalls.includes("commands") && !setCalls.includes("files"), "unit change re-indexes only settings");
+    assert.ok(rendered.some(e => e.key === "set:units-mil" && e.label.includes("(current)")), "updated setting reflects current unit");
+    P.close(false);
+
+    // 8. PCB '>' -> Schematic '>': stale PCB builtin commands are purged immediately on command-mode open,
+    //    and a second unchanged Schematic '>' reopen indexes nothing.
+    mockHost.selectDocument(schDoc.id);
+    setCalls.length = 0;
+    openMode(">", "Tune track length");
+    assert.ok(setCalls.includes("commands") && setCalls.includes("provider:builtin"), "switching PCB -> Schematic purges stale PCB builtin commands");
+    assert.ok(!rendered.some(e => e.key === "insert:pcb-tune"), "stale PCB command is absent in Schematic command palette");
+    P.close(false);
+
+    setCalls.length = 0;
+    openMode(">");
+    assert.deepEqual(setCalls, [], "second unchanged Schematic command-mode reopen indexes nothing");
+    P.close(false);
+
+    // 9. Multi-sheet sheet-widgets provider invalidation (Sheet 1 -> Sheet 2, same kind 'schematic'):
+    //    widget run closure captures the active sheet rather than throwing stale Sheet 1 error.
+    openMode("", "Checklist widget");
+    const w1 = rendered.find(e => e.key === "insert:widget-checklist");
+    assert.ok(w1, "sheet widget indexed on Sheet 1");
+    assert.equal(w1.run(), schDoc.id, "sheet widget executes against Sheet 1");
+    P.close(false);
+
+    mockHost.selectDocument(schDoc2.id);
+    setCalls.length = 0;
+    openMode("", "Checklist widget");
+    const w2 = rendered.find(e => e.key === "insert:widget-checklist");
+    assert.ok(w2, "sheet widget indexed on Sheet 2");
+    assert.equal(w2.run(), schDoc2.id, "sheet widget executes against Sheet 2 without stale capture error");
+    P.close(false);
+
+    setCalls.length = 0;
+    openMode("", "Checklist widget");
+    assert.deepEqual(setCalls, [], "unchanged Sheet 2 reopen indexes nothing");
+    P.close(false);
+
+    // 10. A source that changes without a word: new, renamed and deleted rows, and rows that swap names.
+    mockHost.selectDocument(pcbDoc.id);
+    for (const next of [[["a", "Sweep vias"]], [["a", "Sweep vias twice"]], [["a", "Sweep vias twice"], ["b", "Count pads"]],
+      [["a", "Count pads"], ["b", "Sweep vias twice"]], [["b", "Sweep vias twice"]], []]) {
+      quiet = next;
+      openMode(">");
+      flushDeferred();
+      const offered = ix.source("provider:builtin").filter(e => e.key.startsWith("insert:macro-")).map(e => [e.key.slice(13), e.label]);
+      assert.deepEqual(offered, next, "an opening offers the source as it is now");
+      P.close(false);
+      for (const label of ["Sweep vias", "Sweep vias twice", "Count pads"]) {
+        openMode(">", label);
+        assert.deepEqual(rendered.filter(e => e.label === label && e.detail === "Run on selection").map(e => e.key.slice(13)),
+          next.filter(row => row[1] === label).map(row => row[0]), "searching finds " + label + " only while it is there");
+        P.close(false);
+      }
+    }
+
+    // 11. Usage cache invalidates immediately on remember().
+    const pick = P.entries(">").find(e => e.key === "cmd:fit");
+    assert.ok(pick);
+    P.remember(pick.key);
+    openMode(">", "fit");
+    assert.equal(rendered[0]?.key, pick.key, "remembered command invalidates usage cache immediately");
+    P.close(false);
+
+    ix.setGroup = origSetGroup;
+  } finally {
+    for (const off of unreg) off?.();
+    if (prevView !== undefined) globalThis.WafflePaletteView = prevView; else delete globalThis.WafflePaletteView;
+    if (prevLazy !== undefined) globalThis.WaffleLazy = prevLazy; else delete globalThis.WaffleLazy;
+    if (prevActions !== undefined) globalThis.WafflePaletteActions = prevActions; else delete globalThis.WafflePaletteActions;
+    if (prevCat !== undefined) globalThis.WaffleWidgetCatalogue = prevCat; else delete globalThis.WaffleWidgetCatalogue;
+    if (prevHost !== undefined) globalThis.WaffleHost = prevHost; else delete globalThis.WaffleHost;
+    if (prevAutosave !== undefined) globalThis.WaffleAutosave = prevAutosave; else delete globalThis.WaffleAutosave;
+    if (prevPersonal !== undefined) globalThis.WafflePalettePersonal = prevPersonal; else delete globalThis.WafflePalettePersonal;
+    if (prevPrefs !== undefined) globalThis.WafflePrefs = prevPrefs; else delete globalThis.WafflePrefs;
+    if (prevRAF !== undefined) globalThis.requestAnimationFrame = prevRAF; else delete globalThis.requestAnimationFrame;
+    if (prevCAF !== undefined) globalThis.cancelAnimationFrame = prevCAF; else delete globalThis.cancelAnimationFrame;
+    if (prevIdle !== undefined) globalThis.WaffleIdle = prevIdle; else delete globalThis.WaffleIdle;
+  }
+}
+// Quick-open typing on a 25.6k-object board + 62 documents stays well under 50 ms synchronously,
+// and object previews forward netBox/viewQuery to avoid full-board rescans in scene previews.
+{
+  const stressProj = Waffle.project("Stress quick-open", WaffleParts.catalogue);
+  const oldBoard = stressProj.documents.find(x => x.kind === "pcb");
+  const {d: stressBoard} = makeWaffleBenchmarkBoard();
+  stressProj.documents = stressProj.documents.map(x => x === oldBoard ? stressBoard : x);
+  let nk = 0;
+  for (const it of stressBoard.items) {
+    if (it.kind === "part") it.pinNets = {"1": "N" + (nk % 64), "2": "N" + ((nk + 1) % 64)};
+    else if (it.kind !== "track") it.net = "N" + (nk % 64);
+    nk++;
+  }
+  for (let s = 0; s < 60; s++) stressProj.documents.push(Waffle.sheet("schematic", "Sheet " + (s + 2)));
+  const stressDefs = new Map(stressProj.library.map(x => [x.id, x]));
+  let queryCalls = 0;
+  const stressHost = {
+    project: () => stressProj, defs: () => stressDefs, currentId: () => stressBoard.id,
+    doc: () => stressBoard, units: () => "mm",
+    view: () => ({query: (doc, defs, box) => { queryCalls++; return doc.items.slice(0, 10); }}),
+    on() {}, onEdit() {}, selectDocument() {}, select() {}, zoomTo() {}, info() {}, setHighlight() {}, act() {}, canvas() {}
+  };
+  P.attach(stressHost);
+  P.startIndex();
+  assert.ok(P.readyIndex(), "stress index built");
+  let maxMs = 0;
+  for (const word of ["R1", "N12", "res", "gnd", "o2001"]) {
+    let q = "";
+    for (const ch of word) {
+      q += ch;
+      const t = now();
+      const res = P.searchAll(q, "");
+      const dt = now() - t;
+      if (dt > maxMs) maxMs = dt;
+      assert.ok(dt < 50, "quick-open query " + JSON.stringify(q) + " stayed under 50 ms (" + dt.toFixed(2) + " ms)");
+      if (q === "N12" && res[0]?.preview) {
+        const pv = res[0].preview();
+        assert.equal(pv?.kind, "scene-pcb");
+        assert.equal(typeof pv.scene?.viewQuery, "function", "active-board scene preview exposes spatial viewQuery");
+        pv.scene.viewQuery([0, 0, 10, 10]);
+        assert.equal(queryCalls, 1, "scene preview viewQuery routes through host.view().query");
+      }
+    }
+  }
+  console.log("stress quick-open (25.6k items + 62 docs): max sync search " + maxMs.toFixed(2) + " ms");
+}
+// Compaction with > BROAD library records must not corrupt preparedLibrary/wideLibrary bitsets.
+{
+  const cx = S.create(), freshCx = S.create();
+  const baseDef = WaffleParts.catalogue.find(p => p.id === "std-r");
+  const libDefs = [];
+  for (let n = 0; n < 4200; n++) {
+    const def = {...baseDef, id: "cmp-" + n, name: ["RC0603FR", "GRM188R7", "LM317", "STM32F4"][n % 4] + "-" + (1000 + n),
+      description: ["Resistor", "Capacitor", "Regulator", "Microcontroller"][n % 4]};
+    if (n % 5 === 0) def.symbol = null;
+    if (n % 7 === 0) def.footprint = null;
+    libDefs.push(def);
+  }
+  const cmpProj = {documents: [Waffle.sheet("schematic", "Sheet1")], library: libDefs};
+  const cmpDefs = new Map(libDefs.map(d => [d.id, d]));
+  // Add non-library records first so token IDs and record IDs shift when compacted.
+  for (let n = 0; n < 5000; n++) cx.put({key: "tmp:" + n, kind: "port", label: "ZTEMP_" + n, detail: "TempPort " + n});
+  S.runNow(cx.sync(cmpProj, cmpDefs, {library: libDefs}));
+  S.runNow(freshCx.sync(cmpProj, cmpDefs, {library: libDefs}));
+  // Removing all 5000 non-library records crosses dead > 2000 && dead > live -> triggers compact().
+  for (let n = 0; n < 5000; n++) cx.remove("tmp:" + n);
+  assert.ok(cx.stats().stale < 1000, "compaction ran after removing non-library records");
+  const usage = new Map([["lib:cmp-4199", 100]]);
+  const checkMatches = label => {
+    for (const view of [1, 2, 3]) {
+      const opts = {limit: 24, libraryView: view, kinds: new Set(["library"]),
+        filter: r => !r.def || view === 3 || !!(r.libraryMask & view)};
+      for (const q of ["r", "rc", "g", "gr", "l", "s"]) {
+        const got = cx.search(q, opts), ref = freshCx.search(q, opts), exh = cx.search(q, {...opts, libraryView: 0});
+        assert.equal(got.total, ref.total, label + " total for " + q + "/" + view);
+        assert.deepEqual(got.map(h => [h.rec.key, h.score]), ref.map(h => [h.rec.key, h.score]), label + " hits for " + q + "/" + view);
+        assert.equal(got.total, exh.total, label + " exhaustive total for " + q + "/" + view);
+      }
+      if (view === 1 || view === 2) {
+        for (const q of ["res", "resistor", "cap", "capacitor", "reg"]) {
+          const rankOpts = {...opts, group: () => "Parts", usage: k => usage.get(k) || 0, recent: usage.keys(),
+            bonus: r => r.ln === q ? 35 : 0, libraryRanking: {group: "Parts", exact: q, usage}};
+          const got = cx.search(q, rankOpts), ref = freshCx.search(q, rankOpts);
+          assert.equal(got.total, ref.total, label + " wide total for " + q + "/" + view);
+          assert.deepEqual(got.map(h => [h.rec.key, h.score]), ref.map(h => [h.rec.key, h.score]), label + " wide hits for " + q + "/" + view);
+        }
+      }
+    }
+  };
+  checkMatches("immediately after compact()");
+  S.runNow(cx.prepareLibrary());
+  S.runNow(cx.prepareWideLibrary());
+  checkMatches("after rebuilding preparedLibrary and wideLibrary post-compact()");
+
+  // Triggering compact() mid-yield of prepareWideLibrary() (both in the libraryPost scan loop
+  // and in the inner postings loop) and mid-yield of prepareLibrary() must abort cleanly without
+  // throwing or corrupting the rebuilt caches.
+  for (const stage of ["library", "wide-scan", "wide-posts"]) {
+    const mid = S.create();
+    for (let n = 0; n < 5000; n++) mid.put({key: "tmp:" + n, kind: "port", label: "ZTEMP_" + n, detail: "TempPort " + n});
+    S.runNow(mid.sync(cmpProj, cmpDefs, {library: libDefs}));
+    // Force a fresh build pass so the generators actually run and yield.
+    mid.remove("lib:cmp-0");
+    mid.put({key: "lib:cmp-0", kind: "library", def: libDefs[0], label: libDefs[0].name, detail: libDefs[0].description,
+      libraryMask: (libDefs[0].symbol ? 1 : 0) | (libDefs[0].footprint ? 2 : 0)});
+    const gen = stage === "library" ? mid.prepareLibrary(true) : mid.prepareWideLibrary();
+    let step = gen.next();
+    assert.equal(step.done, false, stage + " generator yielded");
+    if (stage === "wide-posts") {
+      // Advance past the libraryPost scan yields (id % 4096 === 4095) into the inner posts loop.
+      for (let k = 0; k < 4 && !step.done; k++) step = gen.next();
+      assert.equal(step.done, false, "wide-posts generator yielded inside inner loop");
+    }
+    // Now remove all 5000 temp records to trigger compact() while the generator is suspended.
+    for (let n = 0; n < 5000; n++) mid.remove("tmp:" + n);
+    assert.ok(mid.stats().stale < 1000, stage + " triggered compact() mid-yield");
+    // Resuming the stale generator must return immediately without throwing.
+    const next = gen.next();
+    assert.equal(next.done, true, stage + " stale generator aborted immediately after compact()");
+    S.runNow(mid.prepareLibrary());
+    S.runNow(mid.prepareWideLibrary());
+    for (const view of [1, 2]) {
+      const opts = {limit: 24, libraryView: view, kinds: new Set(["library"]),
+        filter: r => !r.def || !!(r.libraryMask & view)};
+      const got = mid.search("resistor", opts), ref = freshCx.search("resistor", opts);
+      assert.equal(got.total, ref.total, stage + " total after mid-yield compact()");
+      assert.deepEqual(got.map(h => [h.rec.key, h.score]), ref.map(h => [h.rec.key, h.score]), stage + " hits after mid-yield compact()");
+    }
+  }
+}
 console.log("PASS search-index");

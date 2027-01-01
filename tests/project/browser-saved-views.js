@@ -30,7 +30,6 @@ module.exports = async function savedViews(browser) {
     const {IGNORE,ignoreText} = WaffleImportSidecars;
     const bytes = WaffleZip.create([...await entries(fixture), {name:IGNORE, data:ignoreText}]);
     await page.locator("#file-input").setInputFiles({name:"Study.zip",mimeType:"application/zip",buffer:Buffer.from(bytes)});
-    await page.getByRole("dialog", {name:"Open project ZIP",exact:true}).getByRole("button", {name:"Open project",exact:true}).click();
     await page.waitForFunction(() => WaffleNavHost.project().name === "Saved-view study");
     await page.evaluate(() => WaffleLazy.need("WafflePrefs").then(prefs => prefs.set("butter.savedViews",true)));
     await page.waitForFunction(() => globalThis.WaffleButterEditor);

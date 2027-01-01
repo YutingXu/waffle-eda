@@ -237,17 +237,17 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
   // PCBWay uses top-view CCW with 0° IPC-7351 baseline
   assert.equal(P.resolveRotation(part("U1", "SOT-23-5", -90, "Bottom"), {assembler: "pcbway"}).rotation, 90, "PCBWay bottom top-view CCW");
 
-  // MacroFab / Eurocircuits / Generic IPC-7351B mirror bottom-side rotation: (360 - topCCW) % 360
+  // MacroFab / Eurocircuits / Generic IPC-7351B state it as seen from the bottom: (180 - topCCW) % 360
   for (const asm of ["macrofab", "eurocircuits", "ipc-7351"]) {
-    // Waffle angle = -30 -> topCCW = 30° -> bottom-view-mirror = 330°
+    // Waffle angle = -30 -> topCCW = 30° -> bottom-view-mirror = 150°
     const rBot = P.resolveRotation(part("U1", "SOIC-8", -30, "Bottom"), {assembler: asm});
     assert.equal(rBot.baseRotation, 30);
-    assert.equal(rBot.rotation, 330, asm + " bottom-view mirror");
+    assert.equal(rBot.rotation, 150, asm + " bottom-view mirror");
     const rTop = P.resolveRotation(part("U1", "SOIC-8", -30, "Top"), {assembler: asm});
     assert.equal(rTop.rotation, 30, asm + " top unchanged");
   }
 
-  // Custom assembler with bottom-view-x (180 - topCCW), cw direction, and (-180, 180] range
+  // Custom assembler with bottom-view-x (the earlier second name of the same view), cw direction, and (-180, 180] range
   const rCustom = P.resolveRotation(part("U1", "QFN-16", -30, "Bottom"), {
     assembler: "custom",
     bottomConvention: "bottom-view-x",
@@ -256,6 +256,13 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
   });
   // topCCW = 30 -> bottom-view-x = 150 -> bottomOffset -90 -> 60
   assert.equal(rCustom.rotation, 60, "custom bottom-view-x with distinct bottomOffset");
+  assert.equal(rCustom.bottomConvention, "bottom-view-mirror", "one name for one view");
+  assert.deepEqual(P.resolveProjectSettings({project: {pickAndPlace: {assembler: "custom", bottomConvention: "bottom-view-x"}}}).bottomConvention, "bottom-view-mirror");
+  // JLCPCB uses bottom-view-mirror ((180 - topCCW) + offset); PCBWay bottom convention remains unconfirmed.
+  for (const [, label] of P.BOTTOM_CONVENTIONS) assert.doesNotMatch(label, /JLC|PCBWay/);
+  assert.equal(P.ASSEMBLERS.jlcpcb.bottomConvention, "bottom-view-mirror");
+  assert.equal(P.ASSEMBLERS.jlcpcb.bottomOffsetSign, 1);
+  assert.match(P.ASSEMBLERS.pcbway.description, /for bottom parts is not confirmed/);
 }
 
 // ---- 6. Override parsing, formatting, specificity & tier precedence ------------
@@ -724,7 +731,7 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
   const rrDefArea = 4 * 2 - (4 - Math.PI) * rrDefR * rrDefR;
   near(P.padCentroid(item, rrDefFp, "Top", {mode: "pad-area"}).local[0], -40 / (rrDefArea + 4), 1e-5, "roundrect default 0.18 corner ratio");
 
-  // 8c. Octagon pad: chamfer = 0.25 * Math.min(w, h) matching pcb-appearance.js
+  // 8c. Octagon pad: regular octagon chamfer = (1 - 1/sqrt(2)) * Math.min(w, h) matching resolved-land.js
   const octFp = {
     name: "OCT_TEST",
     pads: [
@@ -732,9 +739,9 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
       {number: "2", x: -10, y: 0, w: 2, h: 2, angle: 0, shape: "rect", layer: "Top"}
     ]
   };
-  // t = 0.25 * 2 = 0.5 -> 4 cut corners of 0.5*0.5/2 = 0.125 each -> area = 8 - 0.5 = 7.5
+  // t = (1 - SQRT1_2) * 2 -> area = 8 - 2*t^2 = 8*SQRT2 - 4
   const octArea = P.padCentroid(item, octFp, "Top", {mode: "pad-area"});
-  near(octArea.local[0], -40 / (7.5 + 4), 1e-5, "octagon exact area with 0.25*min(w,h) chamfer");
+  near(octArea.local[0], -40 / ((8 * Math.SQRT2 - 4) + 4), 1e-5, "octagon exact area with regular octagon chamfer");
 
   // 8d. Custom polygon pad: asymmetric right triangle (0,0)-(6,0)-(0,3) -> area 9, centroid (2,1), bbox center (3, 1.5)
   const triFp = {
@@ -782,14 +789,15 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
     side
   });
 
-  // JLCPCB (top-view, bottomOffsetSign = -1): +270° on Bottom applies as -270° = +90°
+  // JLCPCB (bottom-view-mirror, bottomOffsetSign = +1): side = (180 - base) % 360, then +offset
   const jlcBot0 = P.resolveRotation(part("U1", "SOIC-8", 0, "Bottom"), {assembler: "jlcpcb"});
-  assert.equal(jlcBot0.rotation, 90, "JLCPCB Bottom SOIC-8 at 0° -> 90° (top-view CCW)");
-  assert.equal(jlcBot0.offset, -270);
+  assert.equal(jlcBot0.sideRotation, 180);
+  assert.equal(jlcBot0.rotation, 90, "JLCPCB Bottom SOIC-8 at 0° -> (180 - 0 + 270) % 360 = 90°");
+  assert.equal(jlcBot0.offset, 270);
 
   const jlcBot90 = P.resolveRotation(part("U1", "SOIC-8", -90, "Bottom"), {assembler: "jlcpcb"});
   assert.equal(jlcBot90.baseRotation, 90);
-  assert.equal(jlcBot90.rotation, 180, "JLCPCB Bottom SOIC-8 at 90° CCW -> 90 - 270 = 180°");
+  assert.equal(jlcBot90.rotation, 0, "JLCPCB Bottom SOIC-8 at 90° CCW -> (180 - 90 + 270) % 360 = 0°");
 
   // PCBWay (top-view) Bottom +90° override -> -90° = 270°
   assert.equal(
@@ -805,8 +813,8 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
 
   // MacroFab / Eurocircuits (bottom-view-mirror, bottomOffsetSign = +1): +270° applies with +1 sign
   const mfBot = P.resolveRotation(part("U1", "SOIC-8", -30, "Bottom"), {assembler: "macrofab", rotationOverrides: "SOIC-*:+270"});
-  // base = 30 -> bottom-view-mirror = 330 -> 330 + 270 = 600 ≡ 240°
-  assert.equal(mfBot.rotation, 240, "MacroFab bottom-view-mirror +270° applies with +1 sign");
+  // base = 30 -> bottom-view-mirror = 150 -> 150 + 270 = 420 ≡ 60°
+  assert.equal(mfBot.rotation, 60, "MacroFab bottom-view-mirror +270° applies with +1 sign");
 
   // CW assembler direction: negates CCW offset on both Top and Bottom
   // Top: base 30° CCW -> sideRotation 330° CW; +90° CCW offset -> -90° CW -> 240° CW (== 120° CCW)
@@ -817,9 +825,9 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
   const cwBotTop = P.resolveRotation(part("U1", "QFN-32", -30, "Bottom"), {assembler: "custom", direction: "cw", bottomConvention: "top-view", rotationOverrides: "QFN-*:+90"});
   assert.equal(cwBotTop.rotation, 60, "CW Bottom top-view +90° CCW offset -> 60° CW");
 
-  // Bottom bottom-view-mirror CW: base 30° -> mirror 330° -> CW 30°; bottom-view offset = +90° CCW -> -90° CW -> 300° CW
+  // Bottom bottom-view-mirror CW: base 30° -> mirror 150° -> CW 210°; bottom-view offset = +90° CCW -> -90° CW -> 120° CW
   const cwBotMir = P.resolveRotation(part("U1", "QFN-32", -30, "Bottom"), {assembler: "custom", direction: "cw", bottomConvention: "bottom-view-mirror", rotationOverrides: "QFN-*:+90"});
-  assert.equal(cwBotMir.rotation, 300, "CW Bottom bottom-view-mirror +90° CCW offset -> 300° CW");
+  assert.equal(cwBotMir.rotation, 120, "CW Bottom bottom-view-mirror +90° CCW offset -> 120° CW");
 }
 
 // ---- 10. Regression tests: mirrored panel cells & base-refdes matching --------
@@ -863,7 +871,8 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
 
   // Verify panel base-refdes matching + exact instance precedence (J1 listed before J1_2!)
   assert.equal(j1_1.rotation, 90, "base rule J1:+90 matches panel instance J1_1");
-  assert.equal(j1_2.rotation, 180, "exact rule J1_2:+180 beats base rule J1:+90 even when J1 is listed first");
+  // Flipped, the part itself is at 180: a top part at r is at 180 - r on the bottom, as Altium and KiCad count.
+  assert.equal(j1_2.rotation, 0, "exact rule J1_2:+180 beats base rule J1:+90 even when J1 is listed first");
   assert.equal(P.matchPattern("J1_1", "J1_2", "ref"), false, "instance-specific rule J1_1 does not match J1_2");
 
   // The board's J1_2 and the second occurrence of J1 share a spelling.
@@ -913,14 +922,14 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
   assert.equal(cpl.placements[0].rotation, 270, "JLCPCB SOIC-8 offset applied via inherited project settings");
   assert.match(cpl.content, /Centroid Source/, "F.build inherits project.pickAndPlace.provenance");
   const readme = built.files.find(f => f.kind === "readme").content;
-  assert.match(readme, /Pick and place settings: centroid pad-mean \(smd pads\), assembler profile jlcpcb \(bottom: top-view\)\./);
+  assert.match(readme, /Pick and place settings: centroid pad-mean \(smd pads\), assembler profile jlcpcb \(bottom: bottom-view-mirror\)\./);
 
   // Switch to MacroFab (bottom-view-mirror) on board doc.pickAndPlace (beats project.pickAndPlace)
   doc.pickAndPlace = {assembler: "macrofab", centroidMode: "pad-bbox"};
   const mfBuilt = F.build(proj, doc, {date: DATE});
   assert.equal(mfBuilt.files.find(f => f.kind === "pnp").stats.assembler, "macrofab", "doc.pickAndPlace overrides project.pickAndPlace");
   const mfReadme = mfBuilt.files.find(f => f.kind === "readme").content;
-  assert.match(mfReadme, /mirrored as viewed from the bottom/, "README reflects active bottom-view-mirror convention");
+  assert.match(mfReadme, /as viewed from the bottom \(\(180 - top CCW\) mod 360/, "README reflects active bottom-view-mirror convention");
   assert.match(mfReadme, /assembler profile macrofab \(bottom: bottom-view-mirror\)/);
 }
 
@@ -1055,6 +1064,11 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
     assert.equal(out.report.ok, true, JSON.stringify(out.report.outputs));
     const cplRows = parseCsv(text(out.files.find(f => f.name === "CPL.csv").data));
     assert.equal(cplRows.find(r => r[0] === "U1")[4], "120", "Output Job forwards ctx.fabProfile to pick-and-place");
+    // An order takes the placement settings of the board's own profile only when the order goes to that profile's house.
+    doc.fabProfile = {id: prof.id};
+    const order = J.run(proj, {name: "Order", folder: "", package: {mode: "vendor", vendor: "JLCPCB"}, outputs: [{kind: "pnp", id: "p1", options: {}}]}, {date: DATE});
+    assert.equal(parseCsv(text(order.files[0].data)).find(r => r[0] === "U1")[4], "0", "another house's placement settings stay out of the order");
+    delete doc.fabProfile;
 
     // Output Job explicit provenance: false overrides project.pickAndPlace.provenance: true (Pass-2 #5)
     P.setProjectSettings(proj, {provenance: true});
@@ -1080,16 +1094,16 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
 // ---- 13b. Regression test: cross-tier bottomConvention/sign/direction/angleRange isolation (Pass-2 #1)
 {
   const proj = {pickAndPlace: {assembler: "macrofab", bottomConvention: "bottom-view-mirror", bottomOffsetSign: 1, direction: "cw", angleRange: "(-180,180]"}};
-  const resOpt = P.resolveProjectSettings({project: proj, doc: {}}, {pnpAssembler: "jlcpcb"});
-  assert.equal(resOpt.assembler, "jlcpcb");
+  const resOpt = P.resolveProjectSettings({project: proj, doc: {}}, {pnpAssembler: "pcbway"});
+  assert.equal(resOpt.assembler, "pcbway");
   assert.equal(resOpt.bottomConvention, "top-view", "options assembler blocks project bottomConvention leakage");
   assert.equal(resOpt.bottomOffsetSign, -1, "options assembler blocks project bottomOffsetSign leakage");
   assert.equal(resOpt.direction, "ccw", "options assembler blocks project direction leakage");
   assert.equal(resOpt.angleRange, "[0,360)", "options assembler blocks project angleRange leakage");
 
   // doc-tier assembler blocks proj-tier convention fields
-  const resDoc = P.resolveProjectSettings({project: proj, doc: {pickAndPlace: {assembler: "jlcpcb"}}}, {});
-  assert.equal(resDoc.assembler, "jlcpcb");
+  const resDoc = P.resolveProjectSettings({project: proj, doc: {pickAndPlace: {assembler: "pcbway"}}}, {});
+  assert.equal(resDoc.assembler, "pcbway");
   assert.equal(resDoc.bottomConvention, "top-view");
   assert.equal(resDoc.bottomOffsetSign, -1);
   assert.equal(resDoc.direction, "ccw");
@@ -1141,6 +1155,7 @@ require("../support/async-suite.cjs")(async () => {
     select: (options, opts) => ({kind: "select", options, opts, value: opts?.value || ""}),
     field: opts => ({kind: "field", opts}),
     iconButton: (name, label, opts) => { iconCalls.push({name, label, opts}); return {kind: "iconButton", name, label, opts}; },
+    toolbarField: (caption, control) => ({kind: "toolbarField", caption, control}),
     toolbar: (items, opts) => { toolbarCalls.push({items, opts}); return {kind: "toolbar", items, opts}; },
     section: (title, opts, ...content) => ({kind: "section", title, opts, content, querySelector: sel => sel === ".ui-section-title" ? {textContent: title} : null}),
     propRow: (label, control) => ({kind: "propRow", label, control, hidden: false}),
@@ -1194,7 +1209,8 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(iconCalls.length > 0 && iconCalls.every(c => c.name === "delete"), "uses #i-delete icon, never trash");
     assert.ok(toolbarCalls.length > 0 && toolbarCalls.every(c => c.opts?.wrap === true), "rule toolbar sets wrap: true");
     // Each rule row has one centroid select; a centroid-only rule set headlessly shows its mode and an empty offset.
-    const rowControl = (bar, kind, label) => bar.items.find(c => c.kind === kind && c.opts?.label === label);
+    const rowControl = (bar, kind, label) => bar.items.map(c => c.control || c).find(c => c.kind === kind && c.opts?.label === label);
+    assert.deepEqual(toolbarCalls[0].items.filter(i => i.kind === "toolbarField").map(i => i.caption), ["Match", "Rotation", "Mode", "Centroid"], "a rule's values have captions on screen");
     const [r1Bar, r2Bar] = toolbarCalls;
     assert.deepEqual(rowControl(r1Bar, "select", "Rule centroid").options.map(o => o[0]), ["", "pad-bbox", "pad-mean", "pad-area", "origin"]);
     assert.equal(rowControl(r1Bar, "select", "Rule centroid").value, "", "a rotation-only rule follows the export's centroid");
@@ -1232,9 +1248,9 @@ require("../support/async-suite.cjs")(async () => {
     // Changing assembler (which changes bottomConvention) drops stale bottomOffsetSign on Save to project while keeping direction/angleRange
     const settingsSection = dialogArgs.body[0];
     const asmRow = settingsSection.content.find(r => r.label === "Assembler");
-    asmRow.control.opts.onChange("jlcpcb");
+    asmRow.control.opts.onChange("pcbway");
     assert.equal(saveAct.run(), false);
-    assert.equal(proj.pickAndPlace.assembler, "jlcpcb");
+    assert.equal(proj.pickAndPlace.assembler, "pcbway");
     assert.equal(proj.pickAndPlace.bottomConvention, "top-view");
     assert.equal(proj.pickAndPlace.direction, "cw", "Save to project still preserves direction");
     assert.equal(proj.pickAndPlace.angleRange, "(-180,180]", "Save to project still preserves angleRange");

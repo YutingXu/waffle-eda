@@ -6,7 +6,7 @@
 //   2. Binary .SchLib and .PcbLib export (MS-CFB), including multi-part symbols, De Morgan
 //      alternate views, pin swap groups, pin maps, SPICE/IBIS models, long SectionKeys names,
 //      slotted/roundrect/TMB/custom pads, regions, keepouts, extruded & embedded STEP bodies,
-//      and paired round-trip through WaffleIO + WaffleLibraryImportAltium + WaffleTranslators.
+//      and paired round-trip through WaffleAltiumIO + WaffleLibraryImportAltium + WaffleTranslators.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const appFile = require("../support/app-source-paths.cjs").appFile;
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
@@ -171,7 +171,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.ok(parsedOracle.regions.length >= 6, "oracle sees custom pad copper regions");
 
   // Full Waffle re-import round trip
-  const backRead = WaffleIO.read(pcbFile.name, pcbFile.bytes);
+  const backRead = WaffleAltiumIO.read(pcbFile.name, pcbFile.bytes);
   const back = backRead.documents[0];
   const backDefs = new Map(backRead.library.map(d => [d.id, d]));
 
@@ -318,11 +318,11 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.deepEqual([...schLib.bytes.slice(0, 8)], CFB_MAGIC, ".SchLib is a valid MS-CFB binary file");
   assert.equal(schLib.counts.components, 2);
   assert.equal(schLib.counts.pins, 18, "8 shared De Morgan pins emit in both display modes (16) + 2 NetTie pins");
-  const schStreams = WaffleIO.streams(schLib.bytes);
+  const schStreams = WaffleAltiumIO.streams(schLib.bytes);
   assert.ok(schStreams.has("fileheader") && schStreams.has("storage") && schStreams.has("sectionkeys"), ".SchLib has FileHeader, Storage, and SectionKeys");
 
-  // Re-import .SchLib via WaffleIO
-  const schBack = WaffleIO.read(schLib.name, schLib.bytes);
+  // Re-import .SchLib via WaffleAltiumIO
+  const schBack = WaffleAltiumIO.read(schLib.name, schLib.bytes);
   assert.equal(schBack.library.length, 2, "both symbols re-imported");
   const s1 = schBack.library.find(d => d.name === longName);
   assert.ok(s1, "long/sanitized component name preserved via LIBREFERENCE");
@@ -332,6 +332,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.equal(s1.symbol.pins.find(q => q.number === "1").swapGroup, "IN", "binary pin SWAPIDPIN preserved");
   assert.equal(s1.symbol.pins.find(q => q.number === "4").hidden, true, "hidden pin flag preserved");
   assert.equal(s1.componentKind, "standardNoBom");
+  assert.ok([...schStreams.values()].some(b => Buffer.from(b).includes("|COMPONENTKIND=0|COMPONENTKINDVERSION2=5|")), "in the field Altium reads this type from");
   assert.equal(s1.footprintName, longFp);
   assert.deepEqual(s1.pinMap, {"1": ["1", "9"]});
   assert.equal(s1.models.length, 1, "SIM model preserved");
@@ -349,12 +350,12 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.deepEqual([...pcbLib.bytes.slice(0, 8)], CFB_MAGIC, ".PcbLib is a valid MS-CFB binary file");
   assert.equal(pcbLib.counts.footprints, 2);
   assert.equal(pcbLib.counts.models, 1, "1 embedded STEP model written");
-  const pcbStreams = WaffleIO.streams(pcbLib.bytes);
+  const pcbStreams = WaffleAltiumIO.streams(pcbLib.bytes);
   assert.equal(pcbStreams.get("fileheader").length, 53, "exact 53-byte PcbLib FileHeader");
   assert.ok(pcbStreams.has("library/data") && pcbStreams.has("library/models/data") && pcbStreams.has("library/models/0") && pcbStreams.has("sectionkeys"));
 
-  // Re-import .PcbLib via WaffleIO
-  const pcbBack = WaffleIO.read(pcbLib.name, pcbLib.bytes);
+  // Re-import .PcbLib via WaffleAltiumIO
+  const pcbBack = WaffleAltiumIO.read(pcbLib.name, pcbLib.bytes);
   assert.equal(pcbBack.library.length, 2, "both footprints re-imported");
   const f1 = pcbBack.library.find(d => d.footprint.name === longFp);
   assert.ok(f1, "long/sanitized footprint pattern name preserved");
@@ -465,7 +466,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   // The independent reader and Waffle's importer read the same primitives the model holds (Altium is Y up).
   const byType = t => oracle.writeRecords(records.filter(r => r.type === t));
   const read = oracle.readStreams(new Map([["tracks6/data", byType(4)], ["arcs6/data", byType(1)], ["vias6/data", byType(3)], ["fills6/data", byType(6)], ["pads6/data", byType(2)]]));
-  const back = WaffleIO.read(lib.name, lib.bytes).library[0].footprint;
+  const back = WaffleAltiumIO.read(lib.name, lib.bytes).library[0].footprint;
   assert.deepEqual(read.tracks.map(t => [t.layer, t.keepout, +t.x1.toFixed(4), +t.y1.toFixed(4), +t.x2.toFixed(4), +t.y2.toFixed(4), +t.width.toFixed(4)]),
     [["top-overlay", false, -3, 3, 3, 3, .15], ["keepout", true, -3, -3, 3, -3, .2]]);
   assert.deepEqual(read.arcs.map(a => [a.layer, a.keepout, +a.cx.toFixed(4), +a.cy.toFixed(4), +a.r.toFixed(4), a.start, a.end, +a.width.toFixed(4)]),
@@ -501,8 +502,8 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   board.stackup = {version: 1, drillPairs: [], layers: copper.flatMap((key, k) => [...k ? [{type: "Dielectric", name: "D", material: "FR-4", thickness: .3, dielectric: "Core", dk: 4.5}] : [], {key, type: "Signal", name: key, material: "Copper", thickness: .035}])};
   project.library.push({id: "edges", name: "EDGES", prefix: "U", value: "", footprint});
   board.items.push({id: "u1", kind: "part", def: "edges", ref: "U1", value: "E", x: 30, y: 30, angle: 0, layer: "Top", pinNets: {}});
-  const lib = X.exportPcbLib(project.library, {name: "Edges", project}), read = WaffleIO.read(lib.name, lib.bytes).library[0].footprint;
-  const file = X.exportBoard(project, board), back = WaffleIO.read(file.name, file.bytes).library[0].footprint;
+  const lib = X.exportPcbLib(project.library, {name: "Edges", project}), read = WaffleAltiumIO.read(lib.name, lib.bytes).library[0].footprint;
+  const file = X.exportBoard(project, board), back = WaffleAltiumIO.read(file.name, file.bytes).library[0].footprint;
   const drawn = fp => fp.shapes.filter(s => s.layer === "Top" && !s.fill && s.points && s.r == null).map(s => (s.arc ? "arc " : "line ") + s.width.toFixed(2)).sort();
   assert.deepEqual(drawn(read), ["arc 0.40", ...Array(4).fill("line 0.40")]);
   assert.deepEqual(drawn(back).filter(s => s.endsWith("0.40")), drawn(read));
@@ -528,11 +529,11 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
     symbol: {pins: [{number: "1", name: "A", x: 0, y: 0}], shapes: [{kind: "path", points: [[0, 0], [2.54, 0]]}]},
     footprint: {name: "DF40", pads: [{number: "1", x: 0, y: 0, w: 1, h: .8, shape: "rect", layer: "Top"}],
       shapes: [{kind: "path", layer: "Top", width: .125, points: [[1, 1], [1, 1]]}, {kind: "path", layer: "Silk", width: .1, points: [[2, 2], [2.000035, 2]]}]}};
-  const sym = WaffleIO.read("Mezz.SchLib", X.exportSchLib([def], {name: "Mezz"}).bytes).library[0];
+  const sym = WaffleAltiumIO.read("Mezz.SchLib", X.exportSchLib([def], {name: "Mezz"}).bytes).library[0];
   assert.equal(sym.value, "*");
   assert.deepEqual({...sym.parameters}, {Comment: "100P MEZZ", Value: "*", Tolerance: ""}, "Comment, Value and the empty parameter");
   assert.deepEqual(sym.footprintModels.map(m => [m.name, m.description]), [["DF40", "Mezzanine, 100 contacts"], ["DF40_L", "Mezzanine, least"]]);
-  const fp = WaffleIO.read("Mezz.PcbLib", X.exportPcbLib([def], {name: "Mezz"}).bytes).library[0].footprint;
+  const fp = WaffleAltiumIO.read("Mezz.PcbLib", X.exportPcbLib([def], {name: "Mezz"}).bytes).library[0].footprint;
   assert.deepEqual(fp.shapes.filter(q => q.kind === "path").map(q => [q.layer, q.points.length, +q.width.toFixed(3)]), [["Top", 2, .125], ["Silk", 2, .1]], "both dots are written");
   console.log("PASS library export keeps Comment, Value, empty parameters, footprint descriptions and dots");
 }
@@ -543,7 +544,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
 // names are written on the pins only.
 {
   for (const f of ["library-panel", "footprint-packages", "footprint-wizard", "starter-library", "kicad-records", "import-kicad", "library-import-kicad"]) require(appFile(f + ".js"));
-  const viaSchLib = def => WaffleIO.read("T.SchLib", X.exportSchLib([def], {name: "T"}).bytes).library[0];
+  const viaSchLib = def => WaffleAltiumIO.read("T.SchLib", X.exportSchLib([def], {name: "T"}).bytes).library[0];
   const flags = def => def.symbol.pins.map(p => [p.number, p.showName !== false, p.showDesignator !== false]);
   const viaSchDoc = def => {
     const p = A.project("T", [def]);
@@ -570,6 +571,16 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   const kBack = viaSchLib(kicad);
   assert.deepEqual(flags(kBack), [["1", true, false]], "a KiCad import keeps its own flags");
   assert.equal(kBack.symbol.shapes.filter(s => s.kind === "text" && !s.schPaint?.pinNameFallback).length, 0, "its drawn name is not written twice");
+  // A library has one font for all pins: another font or a margin is reported, for a name or number that shows.
+  const font2 = {family: "Courier", size: 3}, text = (own = {}) => ({start: [-2, 0], end: [-5, 0], direction: [1, 0], name: "IN", number: "1", ...own});
+  const lead = (id, pin, pins, pinFont) => ({id, name: id, prefix: "U", symbol: {shapes: [], pins: [{number: "1", name: "IN", electrical: 0, x: -5, y: 0, length: 2.54, orientation: "left", ...pin}]},
+    schDrawing: {...pinFont && {pinFont}, pins}});
+  const noted = (...defs) => { const p = A.project("Fonts"); p.library = defs; return WaffleTranslators.export("altium", p, {scope: "schlib", name: "Fonts"}).report.notes.filter(n => /^Pin names and numbers with another font/.test(n)).length; };
+  const first = lead("a", {}, [text()], font2);
+  for (const [why, want, ...defs] of [["one font", 0, first, lead("b", {}, [text()], font2)], ["no font", 1, first, lead("b", {}, [text()])], ["hidden pin", 0, first, lead("b", {hidden: true}, [])],
+    ["nameFont", 1, lead("a", {}, [text({nameFont: font2})])], ["numberFont", 1, lead("a", {}, [text({numberFont: font2})])], ["numberMargin", 1, lead("a", {}, [text({numberMargin: 1})])],
+    ["a name that is not shown", 0, lead("a", {}, [text({name: "", nameFont: font2, nameMargin: 1})])], ["a number that is not shown", 0, lead("a", {}, [text({number: "", numberFont: font2, numberMargin: 1})])]])
+    assert.equal(noted(...defs), want, why);
   console.log("PASS pin names and numbers export as the sheet shows them; Altium and KiCad originals keep their own");
 }
 
@@ -619,7 +630,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   const exp3 = X.exportProject(p3);
   const pcb3 = exp3.files.find(f => /\.pcbdoc$/i.test(f.name));
   const step3 = exp3.files.find(f => /\.step$/i.test(f.name));
-  const back3 = WaffleIO.read(pcb3.name, pcb3.bytes);
+  const back3 = WaffleAltiumIO.read(pcb3.name, pcb3.bytes);
   const backDoc3 = back3.documents[0];
   for (const a of backDoc3.bodyModels || []) a.stepText = step3.content;
   const p3Back = {...A.project("Back"), documents: [backDoc3], library: back3.library};
@@ -673,7 +684,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
     }
   };
   const schArc1 = X.exportSchLib([arcSym], {name: "ArcLib"});
-  const schArcRead1 = WaffleIO.read(schArc1.name, schArc1.bytes);
+  const schArcRead1 = WaffleAltiumIO.read(schArc1.name, schArc1.bytes);
   const sArc1 = schArcRead1.library[0];
   assert.equal(sArc1.symbol.pins.find(q => q.number === "1").electrical, 2, "string electrical 'output' -> 2");
   assert.equal(sArc1.symbol.pins.find(q => q.number === "2").electrical, 7, "string electrical 'power' -> 7");
@@ -683,7 +694,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.ok(arcPts.every(pt => pt[0] >= -1e-6) && arcPts.some(pt => pt[0] > 2.5), "cardinal symbol arc stays on +X semicircle (+2.54, 0), not mirrored (-2.54, 0)");
   // Double round-trip must not accumulate pinNameFallback texts
   const schArc2 = X.exportSchLib(schArcRead1.library, {name: "ArcLib"});
-  const schArcRead2 = WaffleIO.read(schArc2.name, schArc2.bytes);
+  const schArcRead2 = WaffleAltiumIO.read(schArc2.name, schArc2.bytes);
   assert.equal(
     schArcRead2.library[0].symbol.shapes.filter(s => s.kind === "text").length,
     schArcRead1.library[0].symbol.shapes.filter(s => s.kind === "text").length,
@@ -691,11 +702,11 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   );
 
   const pcbUni = X.exportPcbLib([arcSym], {name: "UniLib"});
-  const uniStreams = WaffleIO.streams(pcbUni.bytes);
+  const uniStreams = WaffleAltiumIO.streams(pcbUni.bytes);
   const skBytes = uniStreams.get("sectionkeys");
   assert.ok(skBytes && skBytes.length >= 8, "binary PcbLib SectionKeys present");
   assert.equal(new DataView(skBytes.buffer, skBytes.byteOffset, skBytes.byteLength).getUint32(0, true), 1, "PcbLib SectionKeys starts with u32 count");
-  const uniBack = WaffleIO.read(pcbUni.name, pcbUni.bytes);
+  const uniBack = WaffleAltiumIO.read(pcbUni.name, pcbUni.bytes);
   const ufp = uniBack.library[0].footprint;
   assert.equal(ufp.pads.length, 2, "holeOnly (w=0,h=0,drill>0) and origin-outside custom pad both survive");
   assert.equal(ufp.pads[0].holeOnly, true);
@@ -707,16 +718,23 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
 
   // 3c. PlanesQfn.PcbDoc after pour: zero false "Filled copper region: dropped"
   const qfnBytes = fs.readFileSync(path.join(__dirname, "../fixtures/altium/planes-qfn/PlanesQfn.PcbDoc"));
-  const qfnImp = WaffleIO.read("PlanesQfn.PcbDoc", qfnBytes);
+  const qfnImp = WaffleAltiumIO.read("PlanesQfn.PcbDoc", qfnBytes);
   const qfnProj = {...A.project("Qfn"), documents: qfnImp.documents, library: qfnImp.library};
   WafflePolygonPour.apply(qfnProj.documents[0], new Map(qfnProj.library.map(d => [d.id, d])), {project: qfnProj});
   const qfnExp = WaffleTranslators.export("altium", qfnProj, {scope: "document", documentId: qfnProj.documents[0].id});
   const qfnDropped = qfnExp.report.kinds.find(k => k.kind === "Filled copper region")?.dropped || 0;
   assert.equal(qfnDropped, 0, "poured plane copper does not report false dropped region");
 
+  // An import that uses the file's own rules fills its internal planes too: a plane that is left unfilled opens its whole net.
+  const qfnRule = Buffer.from("|RECORD=Rule|RULEKIND=Width|NAME=Width|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|MINLIMIT=4mil|MAXLIMIT=100mil|PREFEREDWIDTH=8mil\r\n");
+  const qfnRuled = WaffleTranslators.import([{name: "PlanesQfn.PcbDoc", bytes: Buffer.concat([qfnBytes, qfnRule])}], {name: "Qfn", source_rules: "use"});
+  const qfnBoard = qfnRuled.model.documents.find(d => d.kind === "pcb"), qfnPlane = qfnBoard.items.find(i => i.powerPlane);
+  assert.ok(qfnRuled.report.kinds.find(k => k.kind === "Design rule").kept, "the file has a rule of its own");
+  assert.ok(WaffleCopper.regions(qfnBoard).some(r => r.polygon === qfnPlane.id), "the imported internal plane is filled");
+
   // 3d. Imported binary PiDP11IOExpander.PcbDoc -> .PcbLib preserves 3D bodies and deduplicates footprints to exact 8 unique physical footprints
   const pidpBytes = fs.readFileSync(path.join(__dirname, "../fixtures/altium/pidp11-io-expander/PiDP11IOExpander.PcbDoc"));
-  const pidpImp = WaffleIO.read("PiDP11IOExpander.PcbDoc", pidpBytes);
+  const pidpImp = WaffleAltiumIO.read("PiDP11IOExpander.PcbDoc", pidpBytes);
   const pidpProj = {...A.project("PiDP11"), documents: pidpImp.documents, library: pidpImp.library};
   const pidpLib = X.exportPcbLib(pidpProj, {name: "PiDP11"});
   assert.equal(pidpLib.counts.footprints, 8, "PiDP-11 footprints deduplicate cleanly to exact 8 physical footprints (got " + pidpLib.counts.footprints + ")");
@@ -784,7 +802,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.ok(/HEIGHT=118\.1102mil/.test(pcb4.content), "aligned dimension offset +3mm exports positive HEIGHT (+118.11mil)");
   const step4Files = exp4.files.filter(f => /\.step$/i.test(f.name));
   assert.equal(step4Files.length, 2, "per-instance model3d overrides with same filename emit 2 distinct STEP sidecars");
-  const back4 = WaffleIO.read(pcb4.name, pcb4.bytes);
+  const back4 = WaffleAltiumIO.read(pcb4.name, pcb4.bytes);
   const bd4 = back4.documents[0];
   const backPlanes4 = bd4.items.filter(i => i.kind === "polygon").sort((a, b) => a.layer.localeCompare(b.layer));
   assert.deepEqual(backPlanes4.map(z => [z.layer, z.net]), [["Inner 1", "GND"], ["Inner 2", "VCC"]], "remapped duplicate powerPlane polygons re-import onto separate inner layers");
@@ -834,14 +852,14 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
     }
   ];
   const sLib1 = X.exportSchLib(schDefs, {name: "SyncLib"});
-  const sRead1 = WaffleIO.read(sLib1.name, sLib1.bytes);
+  const sRead1 = WaffleAltiumIO.read(sLib1.name, sLib1.bytes);
   const compA1 = sRead1.library.find(d => d.name === "CompA");
   const compB1 = sRead1.library.find(d => d.name === "CompB");
   assert.equal(compA1.symbol.pins[0].showName, false, "pin showName:false survives .SchLib round-trip");
   assert.equal(compA1.symbol.pins[0].showDesignator, false, "pin showDesignator:false survives .SchLib round-trip");
   assert.equal(compA1.symbol.shapes.filter(s => s.kind === "text").length, 0, "showName:false emits 0 pinNameFallback texts");
   const sLib2 = X.exportSchLib(sRead1.library, {name: "SyncLib"});
-  const sRead2 = WaffleIO.read(sLib2.name, sLib2.bytes);
+  const sRead2 = WaffleAltiumIO.read(sLib2.name, sLib2.bytes);
   assert.equal(sRead2.library[0].symbol.shapes.length, compA1.symbol.shapes.length, "overlapping pin leads do not leak zero-length paths across round-trips");
   assert.equal(compB1.footprintName, "DUP_FP_2", "array-input exportSchLib syncs disambiguated footprint name");
   const compB45s = (compB1.models || []).filter(m => /^pcblib$/i.test(m.type || ""));
@@ -883,10 +901,10 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   ];
   const pcb5Exp = WaffleTranslators.export("altium", p5, {scope: "pcblib"});
   const pcb5File = pcb5Exp.files[0];
-  const pcb5Streams = WaffleIO.streams(pcb5File.bytes);
+  const pcb5Streams = WaffleAltiumIO.streams(pcb5File.bytes);
   assert.ok(pcb5Streams.has("sectionkeys"), "non-CP1252 footprint name registers ASCII storage key in SectionKeys");
   for (const k of pcb5Streams.keys()) if (k !== "\u0001sh33tj5") assert.ok(/^[\x20-\x7e/]+$/.test(k), "CFB stream path is pure ASCII: " + k);
-  const pcb5Back = WaffleIO.read(pcb5File.name, pcb5File.bytes);
+  const pcb5Back = WaffleAltiumIO.read(pcb5File.name, pcb5File.bytes);
   const cjkBack = pcb5Back.library.find(d => d.footprint.name === "基板_Ω_テスト");
   assert.ok(cjkBack && cjkBack.footprint.pads[0].shape === "roundrect", "non-CP1252 footprint & roundrect pad survive round-trip");
   // The library's own list holds Windows-1252 only, and readers look the footprint up by that name (KiCad gives up
@@ -900,12 +918,15 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.ok([...pcb5Streams.values()].some(v => holds(v, "|UNICODE__DESCRIPTION=" + wideName + "|UNICODE=EXISTS")), "the description is written as Altium's binary PCB records hold such text");
   // A reader that keeps only Altium's own field still has the name.
   const own = Buffer.from(Buffer.from(pcb5File.bytes).toString("latin1").replaceAll("%UTF8%DESCRIPTION", "%NONE%DESCRIPTION"), "latin1");
-  assert.ok(WaffleIO.read(pcb5File.name, own).library.some(d => d.footprint.name === "基板_Ω_テスト"));
+  assert.ok(WaffleAltiumIO.read(pcb5File.name, own).library.some(d => d.footprint.name === "基板_Ω_テスト"));
   const sch5 = X.exportSchLib([{...p5.library[0], symbol: {pins: [{number: "1", name: "A", x: 0, y: 0}], shapes: []}}], {name: "Sync"});
-  assert.ok([...WaffleIO.streams(sch5.bytes).values()].some(v => holds(v, "|MODELNAME=" + cjkName + "|")), "the symbol library links to the footprint by the plain name");
-  assert.equal(WaffleIO.read(sch5.name, sch5.bytes).library[0].footprintName, "基板_Ω_テスト", "and is read back with the footprint's own name");
+  assert.ok([...WaffleAltiumIO.streams(sch5.bytes).values()].some(v => holds(v, "|MODELNAME=" + cjkName + "|")), "the symbol library links to the footprint by the plain name");
+  assert.equal(WaffleAltiumIO.read(sch5.name, sch5.bytes).library[0].footprintName, "基板_Ω_テスト", "and is read back with the footprint's own name");
   const botBack = pcb5Back.library.find(d => d.footprint.name === "BotOrig");
-  assert.equal(botBack.footprint.bodies3d[0].side, "Bottom", "imported Bottom-side PcbDoc -> PcbLib keeps body on Bottom aligned with Bottom pad");
+  // A library footprint is drawn as seen from the top, also one whose only part lies on the bottom of an imported board.
+  const botPad = botBack.footprint.pads[0], botBody = botBack.footprint.bodies3d[0];
+  assert.deepEqual([botPad.layer, botBody.side], ["Top", "Top"], "imported Bottom-side PcbDoc -> PcbLib turns pad and body back together");
+  assert.ok(nearP([botPad.x, botPad.y], [1, -2], 1e-2) && nearP(botBody.at, [1, -2], 1e-2), "the body stays over its pad");
   const topBack = pcb5Back.library.find(d => d.footprint.name === "TopOrig");
   assert.equal(topBack.footprint.bodies3d.length, 1, "mirrorOf Bottom-only placement preserves 3D body on canonical Top footprint");
   assert.equal(topBack.footprint.bodies3d[0].side, "Top", "mirrorOf body is X-reflected back to Top");
@@ -988,7 +1009,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   ];
   const pcb6 = X.exportPcbLib(p6, {name: "Round2Lib"});
   assert.equal(pcb6.counts.footprints, 7, "Bottom STEP 180°-apart & distinct inline model3d footprints do not falsely deduplicate");
-  const back6 = WaffleIO.read(pcb6.name, pcb6.bytes);
+  const back6 = WaffleAltiumIO.read(pcb6.name, pcb6.bytes);
   const flipBack = back6.library.find(d => d.footprint.name === "FlipOrig").footprint;
   assert.equal(flipBack.bodies3d[0].side, "Top", "Waffle-flipped mirrorOf body with ownerSide:'Top' stays on Top");
   assert.ok(nearP(flipBack.bodies3d[0].at, [2, 0], 1e-2), "Waffle-flipped mirrorOf body with ownerSide:'Top' stays at (+2, 0)");
@@ -1008,10 +1029,22 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
       shapes: [{kind: "path", points: [[-2.54, 0], [-5.08, 0]], schPaint: {ink: "#000000", width: 0.254}}]
     }
   };
-  const hidRead = WaffleIO.read("hid.SchLib", X.exportSchLib([hidSym]).bytes);
+  const hidRead = WaffleAltiumIO.read("hid.SchLib", X.exportSchLib([hidSym]).bytes);
+  // The colour of a net's copper is written.
+  const tinted = A.project("Tinted"), tintedBoard = tinted.documents.find(d => d.kind === "pcb");
+  tintedBoard.items.push(...["A", "B"].map((net, k) => ({id: "t" + k, kind: "track", points: [[0, k], [5, k]], width: .2, layer: "Top", net}))); tintedBoard.netColors = {A: "#12ab00"};
+  const tintedFile = X.exportBoard(tinted, tintedBoard);
+  assert.deepEqual(WaffleAltiumIO.read(tintedFile.name, tintedFile.bytes).documents[0].netColors, {A: "#12ab00"});
+  // Black is 0, which a library leaves out as a sheet does: it is written and read as black.
+  const dark = {id: "dark", name: "Dark", prefix: "U", value: "", symbol: {pins: [], shapes: [{kind: "path", points: [[0, 0], [5.08, 2.54]], schPaint: {ink: "#000000", width: 0.254}}]}};
+  const bytesOf = X.exportSchLib([dark]).bytes, inks = bytes => WaffleAltiumIO.read("Dark.SchLib", bytes).library[0].symbol.shapes.map(s => s.schPaint.ink);
+  const without = CFB.read(bytesOf, {type: "array"}), at = without.FullPaths.findIndex(p => /Dark\/Data$/.test(p)), data = Buffer.from(without.FileIndex[at].content).toString("latin1");
+  assert.match(data, /\|COLOR=0(?=[|\0])/);
+  without.FileIndex[at].content = Buffer.from(data.replace(/\|COLOR=0(?=[|\0])/, "|C=00000"), "latin1");
+  assert.deepEqual([bytesOf, new Uint8Array(CFB.write(without, {type: "buffer"}))].map(inks), [["#000000"], ["#000000"]]);
   assert.equal(hidRead.library[0].symbol.shapes.filter(s => s.kind === "path").length, 1, "visible pin retains its lead when overlapping hidden pin precedes it");
 
-  // Round-3 polish checks: Bottom-side TH (no Bottom silk) keeps body unflipped, same-named footprints with colliding b.modelId + distinct bodyModels do not false-dedup, empty-ring STEP does not embed orphan stream
+  // Round-3 polish checks: Bottom-side TH (no Bottom silk) keeps its body over its pins, same-named footprints with colliding b.modelId + distinct bodyModels do not false-dedup, empty-ring STEP does not embed orphan stream
   const p7 = A.project("Round3Edge");
   p7.library.push(
     {id: "bot-th", name: "BotTH", prefix: "J", value: "TH", footprint: {name: "BotTH", pads: [{number: "1", x: 2.54, y: 0, w: 1.8, h: 1.8, drill: 1.0, layer: "Multi"}], shapes: []}},
@@ -1031,9 +1064,9 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   const pcb7 = X.exportPcbLib(p7, {name: "Round3Lib"});
   assert.equal(pcb7.counts.footprints, 4, "same-named footprints with colliding b.modelId + distinct bodyModels do not false-dedup");
   assert.equal(pcb7.counts.models, 2, "empty-ring STEP body does not embed an orphan model stream");
-  const back7 = WaffleIO.read(pcb7.name, pcb7.bytes);
+  const back7 = WaffleAltiumIO.read(pcb7.name, pcb7.bytes);
   const botThBack = back7.library.find(d => d.footprint.name === "BotTH").footprint;
-  assert.equal(botThBack.bodies3d[0].side, "Bottom", "Bottom-side TH footprint without Bottom silk keeps 3D body on Bottom");
+  assert.equal(botThBack.bodies3d[0].side, "Top", "Bottom-side TH footprint without Bottom silk is drawn as seen from the top, its 3D body too");
   assert.ok(nearP(botThBack.bodies3d[0].at, [2.54, 0], 1e-2), "Bottom-side TH footprint does not X-reflect 3D body away from its pins");
 
   // 3g. Round-2 Reviewer B regressions (B3: ASCII export resolveFootprint/displayModes/RECORD=45; B6: PcbLib primary model3d/height gating & footprints-only defs)
@@ -1130,13 +1163,13 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
     // B6 PcbLib assertions: footprints-only def + no def.model3d / def.height leak onto alternates
     const pcbLibOnly = X.exportPcbLib([fpsOnlyDef], {name: "FpsOnlyLib"});
     assert.equal(pcbLibOnly.counts.footprints, 1, "B6 exportPcbLib accepts def.footprints-only definitions");
-    const pcbLibOnlyBack = WaffleIO.read(pcbLibOnly.name, pcbLibOnly.bytes);
+    const pcbLibOnlyBack = WaffleAltiumIO.read(pcbLibOnly.name, pcbLibOnly.bytes);
     assert.equal(pcbLibOnlyBack.library[0].footprint.name, "ONLY_FP_0603");
 
     const pcbLibLeak = X.exportPcbLib([noAltModelDef], {name: "LeakLib"});
     assert.equal(pcbLibLeak.counts.footprints, 2, "B6 exports both primary and alternate footprints");
     assert.equal(pcbLibLeak.counts.bodies3d, 1, "B6 def.model3d does not leak onto alternate footprint");
-    const leakBack = WaffleIO.read(pcbLibLeak.name, pcbLibLeak.bytes);
+    const leakBack = WaffleAltiumIO.read(pcbLibLeak.name, pcbLibLeak.bytes);
     const leakPrim = leakBack.library.find(d => d.footprint.name === "LEAK_PRIM").footprint;
     const leakAlt = leakBack.library.find(d => d.footprint.name === "LEAK_ALT").footprint;
     assert.equal(leakPrim.bodies3d?.length, 1, "B6 primary footprint keeps def.model3d body");
@@ -1166,11 +1199,11 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.deepEqual(inBoard.slice(0, 5), ["U+57FAU+677F", "SAME", "SAME_2", "Case", "CASE_2"]);
   assert.equal(new Set(inBoard).size, names.length);
   assert.ok(inBoard.every(name => name.length <= 255));
-  const file = ext => all.files.find(f => f.name.endsWith(ext)).content, inside = lib => [...WaffleIO.streams(lib.bytes).values()].map(v => Buffer.from(v).toString("latin1")).join("");
+  const file = ext => all.files.find(f => f.name.endsWith(ext)).content, inside = lib => [...WaffleAltiumIO.streams(lib.bytes).values()].map(v => Buffer.from(v).toString("latin1")).join("");
   for (const other of [found(file(".PcbDoc"), "PATTERN"), found(sch.content, "MODELNAME"), found(file(".SchDoc"), "MODELNAME"), found(inside(schLib), "MODELNAME"), found(inside(pcbLib), "PATTERN")])
     assert.deepEqual([...other].sort(), [...inBoard].sort());
   for (const [out, read] of [[pcb, d => d.footprint.name], [pcbLib, d => d.footprint.name], [sch, d => d.footprintName], [schLib, d => d.footprintName]])
-    assert.deepEqual(WaffleIO.read(out.name, out.bytes).library.map(read).sort(), [...full].sort());
+    assert.deepEqual(WaffleAltiumIO.read(out.name, out.bytes).library.map(read).sort(), [...full].sort());
   assert.ok(all.diagnostics.some(n => n.includes("\"基板\" is named \"U+57FAU+677F\"")));
   // A text board of an earlier version has the name in its own field.
   const line = "|RECORD=Component|ID=0|LAYER=TOP|X=0mil|Y=0mil|ROTATION=0|PATTERN=??|%UTF8%PATTERN=" + Buffer.from("基板").toString("latin1") + "|SOURCEDESIGNATOR=U1\r\n|RECORD=Pad|COMPONENT=0|NAME=1|LAYER=TOP|X=0mil|Y=0mil|XSIZE=40mil|YSIZE=40mil|SHAPE=RECTANGLE|HOLESIZE=0mil|ROTATION=0\r\n";
@@ -1199,7 +1232,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   const out = X.exportBoard(project, board), lib = X.exportPcbLib(project, {name: "Again"});
   assert.deepEqual(patterns(out), copies.map(() => "CHIP"));
   assert.ok(!out.diagnostics.some(n => /is named/.test(n)));
-  const read = WaffleIO.read(lib.name, lib.bytes).library.map(d => [d.footprint.name, +d.footprint.pads[0].w.toFixed(3)]).sort();
+  const read = WaffleAltiumIO.read(lib.name, lib.bytes).library.map(d => [d.footprint.name, +d.footprint.pads[0].w.toFixed(3)]).sort();
   assert.deepEqual(read, [["CHIP", 1], ["CHIP_2", 1.4]], "the footprint of most parts is the library's");
   assert.ok(lib.diagnostics.some(n => /^Parts with the footprint "CHIP" differ\..* and 1 other as "CHIP_2"\.$/.test(n)), lib.diagnostics.join("\n"));
   assert.deepEqual(copies.map((c, k) => lib.patternMap.get("d" + k)), ["CHIP_2", ...copies.slice(1).map(() => "CHIP")]);
@@ -1215,7 +1248,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   const libraryOf = list => {
     const one = {...project, library: list.map((c, k) => ({...copyOf(k, c), ...c.def})), documents: [{...board, items: list.map((c, k) => ({...board.items[0], id: "p" + k, def: "d" + k, ref: "R" + k, layer: c.below ? "Bottom" : "Top"}))}]};
     const made = X.exportPcbLib(one, {name: "Again"});
-    return {one, made, read: WaffleIO.read(made.name, made.bytes).library.map(d => d.footprint)};
+    return {one, made, read: WaffleAltiumIO.read(made.name, made.bytes).library.map(d => d.footprint)};
   };
   const settings = list => {
     const {made, read} = libraryOf(list);
@@ -1225,7 +1258,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.deepEqual(settings([{mask: .1}, {mask: .2}, {mask: .2}]), [[.2, .2], "Top", 1]);
   assert.deepEqual(settings([{mask: .1}, {mask: .2, below: true}, {mask: .2, below: true}]), [[.2, .2], "Top", 1]);
   assert.deepEqual(settings([{mask: .1}, {}, {}]), [[null, null], "Top", 1]);
-  assert.deepEqual(settings([{mask: .1, below: true}, {mask: .2, below: true}, {mask: .2, below: true}]), [[.2, .2], "Bottom", 1]);
+  assert.deepEqual(settings([{mask: .1, below: true}, {mask: .2, below: true}, {mask: .2, below: true}]), [[.2, .2], "Top", 1]);
   assert.deepEqual(settings([{mask: .2}, {mask: .2, below: true}]), [[.2, .2], "Top", 0]);
   // Tenting changes sides with the part.
   const covered = [{}, {below: true, tent: {bottom: true}}, {below: true, tent: {bottom: true}}];
@@ -1258,7 +1291,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   project.library.push({id: "s", name: "S", prefix: "U", value: "", footprint: {name: "S", pads, shapes: []}});
   board.items.push({id: "u", kind: "part", def: "s", ref: "U1", value: "v", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {}});
   const lib = X.exportPcbLib(project, {name: "Stacks"}), text = X.exportBoard(project, board);
-  const [inLib, inText] = [lib, text].map(o => WaffleIO.read(o.name, o.bytes).library[0].footprint.pads);
+  const [inLib, inText] = [lib, text].map(o => WaffleAltiumIO.read(o.name, o.bytes).library[0].footprint.pads);
   for (const read of [inLib, inText]) {
     const via = read.find(p => p.kind === "via"), pad = read.find(p => p.number === "1");
     assert.deepEqual(Object.values(via.padStack).map(l => +l.diameter.toFixed(3)), [.8, .5, .9]);
@@ -1271,7 +1304,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
 // metadata, project sheet grid/units, and explicit options, falling back to Altium 100 mil / mm defaults.
 {
   const readFileHeader = bytes => {
-    const fh = WaffleIO.streams(bytes).get("fileheader");
+    const fh = WaffleAltiumIO.streams(bytes).get("fileheader");
     const fr = WaffleAltiumRecords.frame(fh, 0, 4, ["a", "b"]);
     return WaffleAltiumRecords.propertyRecord(fr.payload, true, false);
   };
@@ -1295,7 +1328,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
     [undefined, "3", "93701", "T", "7", "87402", "0"], "project metric grid, snap off, visible grid and mil unit exported");
 
   // 3. Re-import preserves schLibGrid on both the result and each symbol, and re-exporting round-trips losslessly.
-  const back = WaffleIO.read(projExp.name, projExp.bytes);
+  const back = WaffleAltiumIO.read(projExp.name, projExp.bytes);
   assert.ok(back.schLibGrid && Math.abs(back.schLibGrid.grid - 1.0) < 3e-6);
   assert.equal(back.schLibGrid.snapGridOn, false);
   assert.ok(Math.abs(back.schLibGrid.visibleGrid - 2.0) < 3e-6);
@@ -1314,7 +1347,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
     "|RECORD=1|LIBREFERENCE=ASC1|PARTCOUNT=2|CURRENTPARTID=1|DISPLAYMODECOUNT=1",
     "|RECORD=2|OWNERINDEX=0|OWNERPARTID=1|LOCATION.X=0|LOCATION.Y=0|PINLENGTH=10|NAME=P1|DESIGNATOR=1"
   ].join("\r\n");
-  const ascBack = WaffleIO.read("Custom.SchLib", WaffleAltiumRecords.encodeCp1252(asciiCustom));
+  const ascBack = WaffleAltiumIO.read("Custom.SchLib", WaffleAltiumRecords.encodeCp1252(asciiCustom));
   assert.deepEqual(ascBack.schLibGrid, {grid: 1.27, snapGridOn: true, visibleGrid: 5.08, visibleGridOn: false, displayUnit: 0});
   const ascRtRec = readFileHeader(X.exportSchLib(ascBack.library, {name: "AscRt"}).bytes);
   assert.deepEqual([ascRtRec.SNAPGRIDON, ascRtRec.SNAPGRIDSIZE, ascRtRec.VISIBLEGRIDON, ascRtRec.VISIBLEGRIDSIZE, ascRtRec.DISPLAY_UNIT],
@@ -1325,7 +1358,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
     "|RECORD=1|LIBREFERENCE=BARE1|PARTCOUNT=2|CURRENTPARTID=1|DISPLAYMODECOUNT=1",
     "|RECORD=2|OWNERINDEX=0|OWNERPARTID=1|LOCATION.X=0|LOCATION.Y=0|PINLENGTH=10|NAME=P1|DESIGNATOR=1"
   ].join("\r\n");
-  const bareBack = WaffleIO.read("Bare.SchLib", WaffleAltiumRecords.encodeCp1252(asciiBare));
+  const bareBack = WaffleAltiumIO.read("Bare.SchLib", WaffleAltiumRecords.encodeCp1252(asciiBare));
   assert.equal(bareBack.schLibGrid, undefined, "minimal ASCII SchLib without grid fields leaves schLibGrid unset");
   const bareRtRec = readFileHeader(X.exportSchLib(bareBack.library, {name: "BareRt"}).bytes);
   assert.deepEqual([bareRtRec.SNAPGRIDON, bareRtRec.SNAPGRIDSIZE, bareRtRec.VISIBLEGRIDON, bareRtRec.VISIBLEGRIDSIZE, bareRtRec.DISPLAY_UNIT],
@@ -1344,7 +1377,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
     "|RECORD=1|LIBREFERENCE=VEND1|PARTCOUNT=2|CURRENTPARTID=1|DISPLAYMODECOUNT=1",
     "|RECORD=2|OWNERINDEX=0|OWNERPARTID=1|LOCATION.X=0|LOCATION.Y=0|PINLENGTH=10|NAME=P1|DESIGNATOR=1"
   ].join("\r\n");
-  const vendorRead = WaffleIO.read("Vendor.SchLib", WaffleAltiumRecords.encodeCp1252(vendorAscii));
+  const vendorRead = WaffleAltiumIO.read("Vendor.SchLib", WaffleAltiumRecords.encodeCp1252(vendorAscii));
   assert.deepEqual(vendorRead.library[0].schLibGrid, {grid: 2.54, snapGridOn: true, visibleGrid: 2.54, visibleGridOn: true, displayUnit: 0});
   const mixedProj = A.project("MetricWithVendor", [vendorRead.library[0], bareDef]);
   const mixedSheet = mixedProj.documents.find(d => d.kind === "schematic");

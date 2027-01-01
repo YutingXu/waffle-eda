@@ -27,16 +27,16 @@ const alikeHints = controls => alike(controls).map(([{name}]) => `buttons with o
 // Keep a few exact names as well. A dialog title instead of a table heading, or a toggle named
 // after every action in its summary, would otherwise pass the non-empty check.
 const RESTORED = [
-  {surface:"Keyboard shortcuts editor", role:"button", name:"Edit the context of Command+O: always"},
+  {surface:"Keyboard shortcuts", role:"button", name:"Where Command+O works for Open…: Everywhere"},
   {surface:"Release · Sensor interface", role:"button", name:"Add an output to Fabrication"},
   {surface:"Via fencing", role:"spinbutton", name:"Rows"},
   {surface:"Recover", role:"listbox", name:"Sensor interface (open)"},
-  {surface:"Apply fab profile · Sensor board", role:"table", name:"Rule changes"},
-  {surface:"Apply fab profile · Sensor board", role:"table", name:"Limits"},
+  {surface:"Fab profiles · Sensor board", role:"table", name:"Rule changes"},
+  {surface:"Fab profiles · Sensor board", role:"table", name:"Limits"},
   {surface:"Rules and constraints", role:"table", name:"Design rules"},
   {surface:"Rules and constraints", role:"table", name:"Check selection"},
   {surface:"Rules and constraints", role:"table", name:"Per object kind"},
-  {surface:"Rules and constraints", role:"group", name:"How Auto (smart) decides"},
+  {surface:"Rules and constraints", role:"group", name:"How “Auto (smart)” decides"},
   {surface:"Inspect Parts", role:"table", name:"Sensor board"},
   {surface:"Pick-and-place centroids and rotation offsets", role:"table", name:"Placement preview"},
   {surface:"AI integration", role:"group", name:"Client configuration"},

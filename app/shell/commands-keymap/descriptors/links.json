@@ -1,6 +1,6 @@
 {
   "feature": "links",
-  "title": "Project Links",
+  "title": "Project links",
   "modules": {
     "editor": [
       "WaffleLinksDesktop"
@@ -12,7 +12,7 @@
   "commands": [
     {
       "id": "copy-link",
-      "title": "Copy Link",
+      "title": "Copy link",
       "kind": "state",
       "properties": {
         "objectId": {
@@ -27,7 +27,7 @@
     },
     {
       "id": "resolve",
-      "title": "Resolve Link",
+      "title": "Resolve link",
       "kind": "read",
       "properties": {
         "url": {
@@ -42,7 +42,7 @@
     },
     {
       "id": "backlinks",
-      "title": "List Backlinks",
+      "title": "List backlinks",
       "kind": "read",
       "properties": {
         "url": {
@@ -81,7 +81,7 @@
     },
     {
       "id": "list",
-      "title": "List Project Links",
+      "title": "List project links",
       "kind": "read",
       "properties": {
         "offset": {
@@ -99,7 +99,7 @@
     },
     {
       "id": "status",
-      "title": "Check Stored Link",
+      "title": "Check stored link",
       "kind": "read",
       "properties": {
         "recordId": {
@@ -115,7 +115,7 @@
     },
     {
       "id": "create",
-      "title": "Create Link",
+      "title": "Create link",
       "kind": "edit",
       "properties": {
         "sourceId": {
@@ -142,7 +142,7 @@
     },
     {
       "id": "rebind",
-      "title": "Rebind Link",
+      "title": "Rebind link",
       "kind": "edit",
       "properties": {
         "recordId": {
@@ -164,7 +164,7 @@
     },
     {
       "id": "remove",
-      "title": "Remove Link",
+      "title": "Remove link",
       "kind": "edit",
       "properties": {
         "recordId": {
@@ -180,7 +180,7 @@
     },
     {
       "id": "anchor",
-      "title": "Create Link Anchor",
+      "title": "Create link anchor",
       "kind": "edit",
       "properties": {
         "documentId": {
@@ -216,7 +216,7 @@
     },
     {
       "id": "open",
-      "title": "Open Link",
+      "title": "Open link",
       "kind": "state",
       "properties": {
         "url": {

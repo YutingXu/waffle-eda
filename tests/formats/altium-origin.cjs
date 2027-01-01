@@ -16,7 +16,7 @@ const text = fields => [
   "|RECORD=Component|ID=0|SOURCEDESIGNATOR=J1|PATTERN=Connector|X=20mm|Y=25mm|LAYER=TOP",
   "|RECORD=Pad|COMPONENT=0|NAME=1|X=20mm|Y=25mm|LAYER=MULTILAYER|XSIZE=2mm|YSIZE=2mm|HOLESIZE=1mm|SHAPE=ROUND",
 ].join("\r\n");
-const ascii = fields => WaffleIO.read("Origin.PcbDoc", new TextEncoder().encode(text(fields)));
+const ascii = fields => WaffleAltiumIO.read("Origin.PcbDoc", new TextEncoder().encode(text(fields)));
 
 const {documents: [board], library} = ascii(originFields);
 assert.deepEqual(board.origin, [10.16, -15], "uses the source's separate relative origin and flips Y");
@@ -29,7 +29,7 @@ new DataView(stream.buffer).setUint32(0, record.length, true);
 stream.set(record, 4);
 assert.deepEqual(WafflePCB.read("Binary.PcbDoc", new Map([["board6/data", stream]]), null).documents[0].origin, board.origin);
 const pi = path.join(__dirname, "../fixtures/altium/pidp11-io-expander/PiDP11IOExpander.PcbDoc");
-assert.deepEqual(WaffleIO.read("PiDP11IOExpander.PcbDoc", new Uint8Array(fs.readFileSync(pi))).documents[0].origin, [0, 0], "an explicit zero remains a datum");
+assert.deepEqual(WaffleAltiumIO.read("PiDP11IOExpander.PcbDoc", new Uint8Array(fs.readFileSync(pi))).documents[0].origin, [0, 0], "an explicit zero remains a datum");
 
 for (const fields of ["", "|ORIGINX=400mil", "|ORIGINX=400mil|ORIGINY=bad", "|ORIGINX=1e309mm|ORIGINY=1mm"]) {
   assert.equal(ascii(fields).documents[0].origin, undefined, "an incomplete or unreadable pair supplies no datum");
@@ -62,7 +62,7 @@ verify(project, board, "absolute", [20, 25]);
 const saved = JSON.stringify(project);
 function roundTrip(source) {
   const [d] = source.documents, written = WaffleAltiumExport.exportBoard(source, d);
-  const recovered = WaffleIO.read(written.name, written.bytes);
+  const recovered = WaffleAltiumIO.read(written.name, written.bytes);
   const [r] = recovered.documents, reimported = {...Waffle.project("Reimported", recovered.library), documents: [r]};
   // The ASCII writer quantizes both placement and relative origin to 1/10000 mil.
   verify(reimported, r, "auto", [9.84, 10], .00000304);

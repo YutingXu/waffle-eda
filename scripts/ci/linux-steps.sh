@@ -100,7 +100,16 @@ case $step in
     run "Rust kernels: cargo test + reproducible engine-core.js" python3 scripts/build-engine.py --check ;;
   node)
     node --version
-    SKIP="integration-browser browser-extension-dialogs palette-actions.browser browser-bus-reroute collab-pair-browser collab-remote-scope-browser browser-format-2-git browser-apricot-readonly browser-apricot-native-query browser-import-export-target browser-dialog-geometry browser-dialog-safe-area browser-titlebar-safe-area browser-surface-motion browser-workbench-spatial browser-dock-beta browser-links-open browser-pour-damage browser-object-locks browser-lock-scope browser-active-bar browser-schematic-worker browser-board-connectivity-lazy browser-plane-planner-lazy browser-butter-ai-ui browser-butter-ai browser-butter-history browser-butter-links-ui browser-butter-macros-ui browser-butter-query-ui browser-library-drag browser-owner-layers browser-route-no-op browser-scripting-console browser-step-worker browser-tool-live-design browser-tool-surface browser-tool-window browser-ui-gallery browser-ui-snapshots browser-windows-caption browser-wire-finish browser-net-tags browser-polygon-actions browser-live-tools browser-live-commands browser-state-follows browser-settings-follow browser-command-edits browser-command-targets browser-panel-edits browser-board-transform browser-property-edits browser-gpu-pour-lod browser-board-cutouts browser-pour-cutout browser-waffle-icon browser-keepout-restrictions browser-stackup-field-solver browser-rules-query-ui browser-annotate-quick browser-project-name-first-save browser-folder-outside-change browser-accessible-names browser-project-prompts browser-pcb-dialogs browser-checks-dialogs browser-history-dialogs browser-pcb-tool-dialogs browser-section9-ui browser-declared-edits-board browser-declared-edits-board2 browser-declared-edits-library browser-declared-edits-library2 browser-declared-edits-rules browser-declared-edits-rules2 browser-declared-edits-schematic browser-declared-edits-shell browser-declared-edits-shell2 butter-macros-browser math-sheet-performance browser-commit-hosts browser-commit-loading browser-collab-settle browser-live-equals-cold-open browser-project-name-agrees browser-release-saved browser-revision-assets browser-drafts browser-drafts-switch browser-recover-folder browser-drafts-given-up browser-work-scope browser-eco-scope browser-mcad-ownership browser-consumers-wait-for-members browser-analysis-dialogs browser-view3d-editing browser-frame-focus browser-held-keys browser-keep-focus browser-key-texts browser-set-keys browser-shortcuts-dialog browser-tool-commands browser-two-windows ${NODE_SKIP:-} browser-profile browser-release-session" scripts/ci/node-suites.sh > "$work_dir/node.log"; cat "$work_dir/node.log"
+    SKIP="integration-browser browser-extension-dialogs palette-actions.browser browser-bus-reroute collab-pair-browser collab-remote-scope-browser browser-format-2-git browser-apricot-readonly browser-apricot-native-query browser-import-export-target browser-dialog-geometry browser-dialog-safe-area browser-titlebar-safe-area browser-surface-motion browser-workbench-spatial browser-dock-beta browser-links-open browser-pour-damage browser-object-locks browser-lock-scope browser-active-bar browser-schematic-worker browser-board-connectivity-lazy browser-plane-planner-lazy browser-butter-ai-ui browser-butter-ai browser-butter-history browser-butter-links-ui browser-butter-macros-ui browser-butter-query-ui browser-library-drag browser-owner-layers browser-route-no-op browser-scripting-console browser-step-worker browser-agent-draft browser-tool-live-design browser-tool-surface browser-tool-window browser-ui-gallery browser-ui-snapshots browser-windows-caption browser-wire-finish browser-net-tags browser-polygon-actions browser-live-tools browser-live-commands browser-state-follows browser-settings-follow browser-command-edits browser-command-targets browser-panel-edits browser-board-transform browser-property-edits browser-gpu-pour-lod browser-board-cutouts browser-pour-cutout browser-waffle-icon browser-keepout-restrictions browser-stackup-field-solver browser-rules-query-ui browser-annotate-quick browser-project-name-first-save browser-folder-outside-change browser-folder-blocks browser-accessible-names browser-project-prompts browser-pcb-dialogs browser-checks-dialogs browser-history-dialogs browser-pcb-tool-dialogs browser-section9-ui browser-declared-edits-board browser-declared-edits-board2 browser-declared-edits-library browser-declared-edits-library2 browser-declared-edits-rules browser-declared-edits-rules2 browser-declared-edits-schematic browser-declared-edits-shell browser-declared-edits-shell2 butter-macros-browser math-sheet-performance browser-commit-hosts browser-commit-loading browser-collab-settle browser-live-equals-cold-open browser-project-name-agrees browser-release-saved browser-revision-assets browser-drafts browser-drafts-switch browser-recover-folder browser-drafts-given-up browser-work-scope browser-eco-scope browser-mcad-ownership browser-consumers-wait-for-members browser-analysis-dialogs browser-view3d-editing browser-frame-focus browser-held-keys browser-keep-focus browser-key-texts browser-set-keys browser-shortcuts-dialog browser-tool-commands browser-two-windows browser-profile browser-release-session browser-catalogue-commands browser-damage-pages browser-damaged-json browser-detached-commands browser-dialog-refresh browser-held-part-scripts browser-silent-press ${NODE_SKIP:-} browser-mcad-saved browser-mcad-enclosure"
+    # This shard's suites run as two halves side by side: one after another they take longer than the step may.
+    # Each line is shown as it comes, so a run that is cut off still tells how far it got.
+    k=${shard_idx#0} n=${shard_total#0}
+    for half in "${k:-1}" "$((${k:-1} + ${n:-1}))"; do
+      { WAFFLE_ASSETS_READY=1 WAFFLE_SHARD=$half/$((2 * ${n:-1})) SKIP=$SKIP scripts/ci/node-suites.sh; [ $? -lt 2 ] || echo "FAIL  node-suites: half $half did not start"; } |
+        while IFS= read -r line; do printf '%s\n' "$line" >&3; printf '[half %s] %s\n' "$half" "$line"; done 3> "$work_dir/node.half$half" &
+    done
+    wait
+    cat "$work_dir"/node.half* > "$work_dir/node.log"
     run "node suites vs tests/known-failures.txt" python3 scripts/ci/check-results.py node "$work_dir/node.log" ;;
   mcp)
     run "tests/automation/mcp.py" python3 tests/automation/mcp.py
@@ -118,7 +127,7 @@ case $step in
     run "plain Git and Waffle document merges" python3 tests/formats/format-2-document-merge.py
     run "tests/project/mcp-source-save.py" python3 tests/project/mcp-source-save.py
     run "native/tests/import_save_exports.py" python3 native/tests/import_save_exports.py
-    for test_path in tests/history/mcp_diff.py tests/history/mcp_review.py tests/formats/mcad-mcp.py tests/automation/mcp-authoring.py tests/automation/mcp-locks.py tests/automation/mcp-followers.py tests/checks/query-where-mcp.py tests/checks/query-tool-mcp.py tests/automation/mcp-ab.py tests/automation/mcp-signals.py tests/automation/mcp-flex.py tests/pcb/mcp-bus-route.py tests/library/mcp-generic-parts.py tests/library/mcp-symbol-wizard.py tests/formats/altium-fab-parity-mcp.py tests/project/collab-relay.py tests/project/security-git.py tests/automation/security-proposals.py tests/maintenance/types-model.py tests/analysis/si-ngspice.py; do run "tests/${test_path##*/}" python3 "$test_path"; done ;;
+    for test_path in tests/history/mcp_diff.py tests/history/mcp_review.py tests/formats/mcad-mcp.py tests/automation/mcp-authoring.py tests/automation/mcp-locks.py tests/automation/mcp-followers.py tests/automation/agent-tool-list.py tests/checks/query-where-mcp.py tests/checks/query-tool-mcp.py tests/automation/mcp-ab.py tests/automation/mcp-signals.py tests/automation/mcp-flex.py tests/automation/assembly-mcp.py tests/pcb/mcp-bus-route.py tests/library/mcp-generic-parts.py tests/library/mcp-symbol-wizard.py tests/formats/altium-fab-parity-mcp.py tests/project/collab-relay.py tests/project/security-git.py tests/automation/security-proposals.py tests/maintenance/types-model.py tests/analysis/si-ngspice.py; do run "tests/${test_path##*/}" python3 "$test_path"; done ;;
   static)
     ratchet_flag=
     [ "${WAFFLE_RATCHET_SINCE_MAIN:-0}" = 1 ] && ratchet_flag=--since-main
@@ -137,7 +146,7 @@ case $step in
     run "direct Chrome launches use the mock keychain" python3 -B tests/maintenance/chrome-launch-flags.py
     run "every suite runs in CI or is listed as manual" python3 -B tests/maintenance/ci-suites.py
     # shellcheck disable=SC2086
-    run "module closure, silent fallbacks, guarded edits, code size, layer direction, kernel levels and headless code (tests/support/ratchet.cjs)" node tests/support/ratchet.cjs $ratchet_flag tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs tests/core/guarded-edits.cjs tests/core/code-size.cjs tests/core/layer-direction.cjs tests/core/kernel-levels.cjs tests/core/headless-code.cjs
+    run "module closure, silent fallbacks, guarded edits, code size, layer direction, shell direction, kernel levels and headless code (tests/support/ratchet.cjs)" node tests/support/ratchet.cjs $ratchet_flag tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs tests/core/guarded-edits.cjs tests/core/code-size.cjs tests/core/layer-direction.cjs tests/core/shell-direction.cjs tests/core/kernel-levels.cjs tests/core/headless-code.cjs
     run "tests/editor/dialog-inventory.py" python3 tests/editor/dialog-inventory.py
     run "release version mirrors" python3 -B scripts/release-version.py --check
     run "gen-shortcuts --check" python3 scripts/gen-shortcuts.py --check
@@ -147,6 +156,7 @@ case $step in
     run "i18n-extract tests" python3 tests/maintenance/i18n-extract.py
     # shellcheck disable=SC2086
     run "counted nouns" node tests/support/ratchet.cjs $ratchet_flag tests/maintenance/counted-nouns.cjs
+    run "raw words" node tests/maintenance/raw-words.cjs
     run "startup-budget --static" zsh scripts/startup-budget.sh --static
     run "compat-guard --check" python3 scripts/compat-guard.py --check
     run "independent native format reader" python3 tests/formats/format-2-independent-reader.py
@@ -212,7 +222,7 @@ case $step in
   editing-suite|soak)
     export CHROME="${CHROME:-/usr/local/bin/chromium-ci}"
     "$CHROME" --version
-    run "cached quick-fix lifetime and actions" node --expose-gc tests/checks/insights-fix-lifetime.js
+    run "cached quick-fix lifetime and actions" node --expose-gc --no-concurrent-recompilation tests/checks/insights-fix-lifetime.js
     run "five-minute editing suite" node tests/editor/browser-editing-soak.js --ci --report "$work_dir/editing-suite.json"
     if [ -d "$out_dir" ] && [ -f "$work_dir/editing-suite.json" ]; then
       cp "$work_dir/editing-suite.json" "$out_dir/checkpoints.json" || fail=1
@@ -240,7 +250,11 @@ case $step in
     run "Canvas and minimap repaint pages in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/canvas/browser-damage-pages.cjs
     run "Poured copper repaints equal a full paint in Chromium (Efficiency off)" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/canvas/browser-pour-damage.cjs --efficiency off
     run "Poured copper repaints equal a full paint in Chromium (Efficiency always)" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/canvas/browser-pour-damage.cjs --efficiency always
-    run "Dialog geometry in Chromium (light, dark and touch)" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-dialog-geometry.cjs
+    # Together these measure what the suite measures without options.
+    for part in "light --windows full" "light --windows small --part 1/2" "light --windows small --part 2/2" dark touch; do
+      # shellcheck disable=SC2086
+      run "Dialog geometry in Chromium: $part" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-dialog-geometry.cjs --jobs 8 --profile $part
+    done
     run "Every control the dialog fixtures open has an accessible name, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-accessible-names.cjs
     run "Dialog safe area and Footprint Editor quick add in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-dialog-safe-area.cjs
     run "Dialog, menu and popover motion in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/ui/browser-surface-motion.cjs
@@ -278,6 +292,7 @@ case $step in
     run "Project switches tell change-only views, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-project-switch.js
     run "First Save and Save As name an untitled project after its folder, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-project-name-first-save.cjs
     run "Outside folder changes install new parts with their definitions; PDFs wait for every member, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-folder-outside-change.cjs
+    run "Layout blocks of a project folder are saved and opened again, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-folder-blocks.cjs
     run "Extension, keymap, macro, script and AI dialogs do their job through their controls, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/extensions/browser-extension-dialogs.cjs
     run "Teardrops, Length tuning properties' Enter and the layer-set and class choosers' keys, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/pcb/browser-pcb-dialogs.cjs
     run "Checks dialogs: fixes, waivers, testpoints, rule sets, project options, rules editor and calculation, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/checks/browser-checks-dialogs.cjs
@@ -295,6 +310,8 @@ case $step in
     run "Work stays with the project and draft it was opened on, action by action, in Chromium" timeout "${NODE_BROWSER_GROUP_TIMEOUT:-900}" node tests/project/browser-work-scope.cjs
     run "ECO scope follows the chosen board in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/schematic/browser-eco-scope.cjs
     run "MCAD actions stay with the original board in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/formats/browser-mcad-ownership.cjs
+    run "Saved projects keep their 3D models in outputs and checks in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/formats/browser-mcad-saved.cjs
+    run "A saved enclosure is checked and shown again in a fresh window, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/formats/browser-mcad-enclosure.cjs
     run "A released revision survives Save all and a fresh window, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-release-saved.cjs
     run "Released revisions keep staged assets and unknown members, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-revision-assets.cjs
     run "A release in the background: progress, one worker, cancel at every step, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/formats/browser-release-session.cjs

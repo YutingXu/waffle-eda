@@ -62,7 +62,9 @@ globalThis.WaffleDiff = (() => {
   const autoNet = (name, nl) => A().isAutoNetName(name) || /^Net/.test(name) && A().isAutoNetName(name, [...(nl?.nets.get(name) || [])].map(k => [nl.pins.get(k)?.ref, nl.pins.get(k)?.number]));
   const PART_ELECTRICAL = new Set(["value", "mpn", "MPN", "manufacturer", "partNumber", "dnp", "unit", "part", "alt"]);
   const POUR_DOC = ["pcbDrawing", "sourcePourSignature"];
-  const META_DOC = ["schRestored", "sourceSha256", "sourceName", "sourceEncoding", "sourceRules"];
+  const META_DOC = ["schRestored", "sourceSha256", "sourceName", "sourceEncoding", "sourceRules",
+    // How an Altium import read the source (pcb-import.js, sch-import.js).
+        "sourceArcVersion", "sourceDetailVersion", "sourceFlexVersion", "sourceLayerVersion", "sourceLockVersion", "sourceMeanderVersion", "sourceRecordVersion", "sourceSheetVersion", "sourceUnionVersion"];
   // Per-object import provenance: the record an object came from in the source file (Altium
   // "tracks6/data#598", the schematic record index; altium-ids.js keeps the id). Re-saving the source renumbers them all.
   const META_ITEM = ["sourceRecord", "schSource", "altiumSourceId", "altiumSourcePath", "kicadSourceId"];
@@ -90,8 +92,7 @@ globalThis.WaffleDiff = (() => {
   const fmt = (v, d = 4) => num(v) ? String(round(v, d)) : v == null ? "none" : typeof v === "string" ? (v === "" ? "empty" : v) : short(JSON.stringify(v));
   // The text of a change says its lengths as parts (Waffle.units): `text` is in mm, told(change, "text", unit) in a reader's unit.
   // A field of a model object, or of a design rule, whose number is a length.
-  const LENGTHS = new Set(["width", "thickness", "diameter", "drill", "w", "h", "r", "radius", "size", "x", "y", "clearance", "trackWidth", "viaDiameter", "viaDrill"]);
-  const isLength = (k, rule) => rule?.type && globalThis.WaffleRules?.types?.[rule.type] ? WaffleRules.types[rule.type].fields.some(f => f.key === k && f.kind === "length") : LENGTHS.has(k);
+  const isLength = (k, rule) => rule?.type && globalThis.WaffleRules?.types?.[rule.type] ? WaffleRules.types[rule.type].fields.some(f => f.key === k && f.kind === "length") : Waffle.units.isLength(k);
   const said = (k, v, rule) => num(v) && isLength(k, rule) ? Waffle.units.length(v, 4, "#") : fmt(v);
   const weave = (parts, separator) => parts.flatMap((p, i) => i ? [separator, p] : [p]);
   const fromTo = (k, a, b, rule) => [k + " ", said(k, a[k], rule), " → ", said(k, b[k], rule)];
@@ -142,8 +143,10 @@ globalThis.WaffleDiff = (() => {
       return true;
     }
     if (plain(a) && plain(b)) {
-      for (const k in a) if (own(a, k) && !o.ignore.has(k) && !same(a[k], b[k], o, k)) return false;
-      for (const k in b) if (own(b, k) && !own(a, k) && !o.ignore.has(k) && !empty(b[k], k)) return false;
+      // The signature of a region shape says which points it belongs to, and is written anew when they are rounded.
+      const skip = k => o.ignore.has(k) || k === "sig" && key === "regionShape";
+      for (const k in a) if (own(a, k) && !skip(k) && !same(a[k], b[k], o, k)) return false;
+      for (const k in b) if (own(b, k) && !own(a, k) && !skip(k) && !empty(b[k], k)) return false;
       return true;
     }
     return false;
@@ -808,11 +811,21 @@ globalThis.WaffleDiff = (() => {
       if (!nl.source) nl.source = "pinNets"; else if (compiled) nl.source += "+pinNets";
       for (const d of sheets) if (annotated.has(d.id)) for (const i of d.items) {
         if (i.kind !== "part" || !plain(i.pinNets)) continue;
+        let pinAt = null;
+        try {
+          const list = A()?.pins(i, ix.defs.get(i.def), "schematic");
+          if (list) {
+            pinAt = new Map();
+            for (const x of list) {
+              const key = String(x.number);
+              if (!pinAt.has(key)) pinAt.set(key, x.at || null);
+            }
+          }
+        } catch { pinAt = null; }
         for (const n of Object.keys(i.pinNets).sort(natural)) {
           const net = i.pinNets[n];
           if (typeof net !== "string" || !net) continue;
-          let at = null;
-          try { at = A()?.pins(i, ix.defs.get(i.def), "schematic").find(x => String(x.number) === n)?.at || null; } catch { at = null; }
+          const at = pinAt?.get(n) || null;
           addPin(nl, canon, {net, part: i.id, number: n, label: i.ref + "." + n, ref: i.ref, pinName: "", doc: d.id, at});
         }
       }
@@ -851,19 +864,36 @@ globalThis.WaffleDiff = (() => {
     }
     return nl;
   }
+  // Cell range for a finite box: [cx0, cy0, cx1, cy1], false when overflowing safeCell/maxCells, or null when non-finite.
+  function cellBox(x0, y0, x1, y1, cell, maxCells) {
+    if (!num(x0) || !num(y0) || !num(x1) || !num(y1)) return null;
+    const safeCell = globalThis.WaffleGeometry.safeCell;
+    const cx0 = Math.floor(x0 / cell), cx1 = Math.floor(x1 / cell), cy0 = Math.floor(y0 / cell), cy1 = Math.floor(y1 / cell);
+    if (!safeCell(cx0) || !safeCell(cx1) || !safeCell(cy0) || !safeCell(cy1) || (cx1 - cx0 + 1) * (cy1 - cy0 + 1) > maxCells) return false;
+    return [cx0, cy0, cx1, cy1];
+  }
   // Which copper touches a pad: own-net copper (tracks, vias, pours of its net) and the nets of
   // any other copper touching it. Copper is indexed on a grid; only pads near a change are asked.
   function copperIndex(doc) {
-    const cell = 2, grid = new Map(), pours = [], evaluated = WaffleCopper.evaluated(doc);
+    const cell = 2, grid = new Map(), overflow = [], poursByNet = new Map(), evaluated = WaffleCopper.evaluated(doc);
     const put = (x0, y0, x1, y1, e) => {
-      for (let x = Math.floor(x0 / cell); x <= Math.floor(x1 / cell); x++) for (let y = Math.floor(y0 / cell); y <= Math.floor(y1 / cell); y++) {
+      const box = cellBox(x0, y0, x1, y1, cell, 4096);
+      if (box === null) return;
+      if (!box) { overflow.push(e); return; }
+      for (let x = box[0]; x <= box[2]; x++) for (let y = box[1]; y <= box[3]; y++) {
         const k = x + "," + y; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(e);
       }
+    };
+    const addPour = pr => {
+      if (!pr.net) return;
+      let list = poursByNet.get(pr.net);
+      if (!list) poursByNet.set(pr.net, list = []);
+      list.push(pr);
     };
     for (const r of WaffleCopper.regions(doc)) {
       if (!r.net) continue;
       const rings = ringsOf(r);
-      if (rings?.length) pours.push({rings, box: r.bounds || null, net: r.net, layer: r.layer || "", id: r.polygon ?? null});
+      if (rings?.length) addPour({rings, box: r.bounds || null, net: r.net, layer: r.layer || "", id: r.polygon ?? null});
     }
     for (const i of doc.items) {
       if (i.kind === "track" && Array.isArray(i.points) && i.points.length > 1) {
@@ -872,14 +902,14 @@ globalThis.WaffleDiff = (() => {
           const a = i.points[n - 1], b = i.points[n];
           put(Math.min(a[0], b[0]) - w, Math.min(a[1], b[1]) - w, Math.max(a[0], b[0]) + w, Math.max(a[1], b[1]) + w, {seg: [a, b], r: w, net: i.net || "", layer: i.layer || "", id: i.id});
         }
-      } else if (i.kind === "via" && num(i.x)) {
+      } else if (i.kind === "via" && num(i.x) && num(i.y)) {
         const r = (num(i.diameter) ? i.diameter : 0.6) / 2;
         put(i.x - r, i.y - r, i.x + r, i.y + r, {pt: [i.x, i.y], r, net: i.net || "", layer: null, id: i.id});
       } else if (i.kind === "polygon" && Array.isArray(i.points) && i.points.length > 2 && !i.cutout && !i.keepout && !i.shelved && !evaluated.has(i.id)) {
-        pours.push({ring: i.points, net: i.net || "", layer: i.layer || "", id: i.id});
+        addPour({ring: i.points, box: boundsOf(i.points), net: i.net || "", layer: i.layer || "", id: i.id});
       }
     }
-    return {cell, grid, pours};
+    return {cell, grid, overflow, poursByNet};
   }
   const inRing = (p, ring) => globalThis.WaffleGeometry.inRing(p, ring);
   const inFlatRings = (p, rings) => {
@@ -916,19 +946,28 @@ globalThis.WaffleDiff = (() => {
     };
     const onLayer = l => pad.layer == null || l == null || l === "" || /multi/i.test(l) || l === pad.layer;
     const touch = e => { if (e.net === own && own) out.own = true; else if (e.net) out.foreign.add(e.net); out.ids.add(e.id); };
-    const r = Math.hypot(hw, hh), seen = new Set();
-    for (let x = Math.floor((at[0] - r) / index.cell); x <= Math.floor((at[0] + r) / index.cell); x++) for (let y = Math.floor((at[1] - r) / index.cell); y <= Math.floor((at[1] + r) / index.cell); y++) {
-      for (const e of index.grid.get(x + "," + y) || []) {
-        if (seen.has(e) || !onLayer(e.layer)) continue;
-        seen.add(e);
-        const d = e.seg ? segDist(e.seg[0], e.seg[1]) : rectDist(e.pt);
-        if (d <= e.r + o.tolerance) touch(e);
+    const r = Math.hypot(hw, hh), qr = r + (o.tolerance || 0), seen = new Set();
+    const box = cellBox(at[0] - qr, at[1] - qr, at[0] + qr, at[1] + qr, index.cell, 4096);
+    if (box === null) return out;
+    const check = e => {
+      if (seen.has(e) || !onLayer(e.layer)) return;
+      seen.add(e);
+      const d = e.seg ? segDist(e.seg[0], e.seg[1]) : rectDist(e.pt);
+      if (d <= e.r + o.tolerance) touch(e);
+    };
+    if (box) {
+      for (let x = box[0]; x <= box[2]; x++) for (let y = box[1]; y <= box[3]; y++) {
+        for (const e of index.grid.get(x + "," + y) || []) check(e);
       }
+    } else {
+      for (const list of index.grid.values()) for (const e of list) check(e);
     }
+    for (const e of index.overflow) check(e);
     // A pour only joins its own net (it keeps clearance from other nets' pads).
-    if (own && !out.own) for (const pr of index.pours) {
-      if (pr.net !== own || !onLayer(pr.layer)) continue;
-      if (pr.rings ? touchesFlatRings(at, r + o.tolerance, pr.rings, pr.box) : inRing(at, pr.ring)) { out.own = true; break; }
+    if (own && !out.own) for (const pr of index.poursByNet.get(own) || []) {
+      if (!onLayer(pr.layer)) continue;
+      if (pr.rings ? touchesFlatRings(at, r + o.tolerance, pr.rings, pr.box) :
+          (!pr.box || (at[0] >= pr.box[0] && at[0] <= pr.box[2] && at[1] >= pr.box[1] && at[1] <= pr.box[3])) && inRing(at, pr.ring)) { out.own = true; break; }
     }
     return out;
   }
@@ -1147,7 +1186,7 @@ globalThis.WaffleDiff = (() => {
     calculation: {name: "WaffleCalculations", files: ["shared/engineering-constants/preferred-values","packages/calculations/calculation-intent","packages/calculations/calculation-helpers","packages/calculations/calculation-core","kernel/records/calculation-records","packages/calculations/calculation-design","packages/calculations/calculation-graph","packages/calculations/calculation-checks","packages/calculations/calculation-actions","packages/calculations/calculations"]},
     table: {name: "WaffleTableVisual", files: ["kernel/format2/source-file","kernel/records/table-data","packages/calculations/calculation-intent","packages/calculations/calculation-core","packages/calculations/calculation-graph","packages/calculations/calculation-design","kernel/records/widget-fallback","packages/widgets/widget-catalogue","packages/widgets/sheet-widgets","packages/tables/table-exchange","packages/tables/table-formulas","packages/tables/table-visual"]},
     widget: {name: "WaffleSheetWidgets", files: ["shared/engineering-constants/preferred-values","packages/calculators/calculators","kernel/records/widget-fallback","packages/widgets/widget-catalogue","packages/widgets/sheet-widgets","shell/extension-host/extension-widget-declarations","shell/extension-host/extension-widgets"]},
-    markup: {name: "WaffleMarkup", files: ["packages/review/review-comments","packages/notebook-authoring/sch-note-ink","packages/notebook-authoring/sch-note-leader","packages/notebook-authoring/sch-note-layer","packages/review/review-notes-model"]}
+    markup: {name: "WaffleMarkup", files: ["shared/encoding-crypto/mentions-parse","packages/review/review-comments","packages/notebook-authoring/sch-note-ink","packages/notebook-authoring/sch-note-leader","packages/notebook-authoring/sch-note-layer","packages/review/review-notes-model"]}
   };
   function loadNotebookReaders(projects) {
     const N = globalThis.WaffleNotebook;
@@ -1463,7 +1502,7 @@ globalThis.WaffleDiff = (() => {
       for (const f of fieldDiff(a, b, o, new Set([...docSkip, "name"]))) {
         const sev = f === "origin" ? "mechanical" : "cosmetic";
         push({kind: "document.setting", category: area, severity: sev, target: {type: "document", id: b.id, beforeId: a.id, afterId: b.id, doc: b.id, docName: b.name, field: f},
-          before: a[f] ?? null, after: b[f] ?? null, idSuffix: f, text: what + " " + b.name + ": " + f + " " + fmt(a[f]) + " → " + fmt(b[f]), geometry: null, match: m, fields: [f]});
+          before: a[f] ?? null, after: b[f] ?? null, idSuffix: f, text: [what + " " + b.name + ": " + f + " ", said(f, a[f]), " → ", said(f, b[f])], geometry: null, match: m, fields: [f]});
       }
       for (const f of META_DOC) if ((o.ignoreMetadata || o.ignorePourFill) && !same(a[f], b[f], o, f)) suppressed.metadata++;
       // pcbDrawing apart from the copper (component annotations, the source-fill flag): as stored.
@@ -1806,13 +1845,33 @@ globalThis.WaffleDiff = (() => {
       const byDoc = new Map();
       for (const c of re) { const k = c.target.doc; if (!byDoc.has(k)) byDoc.set(k, new Map()); byDoc.get(k).set(c.before, c); }
       const drop = new Set();
+      const refTextByDoc = new Map();
       const referenced = (doc, refs) => {
-        const text = JSON.stringify([IB.docs.get(doc)?.componentClasses, IB.docs.get(doc)?.rooms, after.variants, before.variants]);
+        let text = refTextByDoc.get(doc);
+        if (text === undefined) {
+          text = JSON.stringify([IB.docs.get(doc)?.componentClasses, IB.docs.get(doc)?.rooms, after.variants, before.variants]);
+          refTextByDoc.set(doc, text);
+        }
         return refs.some(r => text.includes(JSON.stringify(r)));
       };
       const differs = (x, y) => {
         const a = IB.items.get(x)?.item, b = IB.items.get(y)?.item;
         return !a || !b || !same(a.value, b.value, o) || a.def !== b.def || !same(a.parameters, b.parameters, o);
+      };
+      let prevByDocRef = null;
+      const getPrevByDocRef = () => {
+        if (prevByDocRef) return prevByDocRef;
+        prevByDocRef = new Map();
+        for (const e of IA.items.values()) {
+          if (e.item.kind !== "part" || e.item.ref == null) continue;
+          const mappedDoc = M.docs.get(e.doc.id);
+          let byRef = prevByDocRef.get(mappedDoc);
+          if (!byRef) prevByDocRef.set(mappedDoc, byRef = new Map());
+          let list = byRef.get(e.item.ref);
+          if (!list) byRef.set(e.item.ref, list = []);
+          list.push(e);
+        }
+        return prevByDocRef;
       };
       for (const [doc, m] of byDoc) for (const [from, c] of [...m].sort((x, y) => natural(x[0], y[0]))) {
         if (drop.has(c)) continue;
@@ -1831,14 +1890,19 @@ globalThis.WaffleDiff = (() => {
             match: c.match, fields: ["ref"]});
         } else {
           // A designator reused from another part: the BOM line now means a different part.
-          const prev = [...IA.items.values()].find(e => e.item.kind === "part" && e.item.ref === c.after && M.items.get(e.item.id)?.id !== c.target.afterId && M.docs.get(e.doc.id) === doc);
+          const candidates = getPrevByDocRef().get(doc)?.get(c.after);
+          const prev = candidates ? candidates.find(e => M.items.get(e.item.id)?.id !== c.target.afterId) : undefined;
           const now = IB.items.get(c.target.afterId)?.item;
           if (prev && now && (!same(prev.item.value, now.value, o) || (M.defs.get(prev.item.def)?.id ?? prev.item.def) !== now.def)) {
             c.severity = "electrical"; c.text += " (" + c.after + " was " + [prev.item.value, fpName(IA, prev.item.def)].filter(Boolean).join(", ") + ")";
           }
         }
       }
-      if (drop.size) for (let n = changes.length - 1; n >= 0; n--) if (drop.has(changes[n])) changes.splice(n, 1);
+      if (drop.size) {
+        let w = 0;
+        for (let r = 0; r < changes.length; r++) if (!drop.has(changes[r])) changes[w++] = changes[r];
+        changes.length = w;
+      }
     }
 
     // ---------------- board copper attachment: a pad that loses the copper of its net (open) or
@@ -1856,11 +1920,23 @@ globalThis.WaffleDiff = (() => {
       }
       const escalate = new Map();
       if (dirty.length) {
-        const cell = 5, dgrid = new Map();
-        for (const b of dirty) for (let x = Math.floor((b[0] - 1) / cell); x <= Math.floor((b[2] + 1) / cell); x++) for (let y = Math.floor((b[1] - 1) / cell); y <= Math.floor((b[3] + 1) / cell); y++) {
-          const k = x + "," + y; if (!dgrid.has(k)) dgrid.set(k, []); dgrid.get(k).push(b);
+        const safeCell = globalThis.WaffleGeometry.safeCell;
+        const cell = 5, dgrid = new Map(), dover = [];
+        for (const b of dirty) {
+          const box = cellBox(b[0] - 1, b[1] - 1, b[2] + 1, b[3] + 1, cell, 4096);
+          if (box === null) continue;
+          if (!box) { dover.push(b); continue; }
+          for (let x = box[0]; x <= box[2]; x++) for (let y = box[1]; y <= box[3]; y++) {
+            const k = x + "," + y; if (!dgrid.has(k)) dgrid.set(k, []); dgrid.get(k).push(b);
+          }
         }
-        const near = p => p && (dgrid.get(Math.floor(p[0] / cell) + "," + Math.floor(p[1] / cell)) || []).some(b => p[0] >= b[0] - 1 && p[0] <= b[2] + 1 && p[1] >= b[1] - 1 && p[1] <= b[3] + 1);
+        const hitBox = (p, b) => p[0] >= b[0] - 1 && p[0] <= b[2] + 1 && p[1] >= b[1] - 1 && p[1] <= b[3] + 1;
+        const near = p => {
+          if (!p || !num(p[0]) || !num(p[1])) return false;
+          const cx = Math.floor(p[0] / cell), cy = Math.floor(p[1] / cell);
+          if (safeCell(cx) && safeCell(cy) && (dgrid.get(cx + "," + cy) || []).some(b => hitBox(p, b))) return true;
+          return dover.some(b => hitBox(p, b));
+        };
         const keys = new Set();
         for (const [k, info] of Aa.nl.pins) if (info.pad && near(info.at)) keys.add(k);
         for (const [k, info] of B.nl.pins) if (info.pad && near(info.at)) keys.add(k);
@@ -1911,7 +1987,7 @@ globalThis.WaffleDiff = (() => {
             const c = push({kind: "net.opened", category: "connectivity", severity: "electrical",
               target: {type: "net", id: null, net: nb.name, domain: "pcb:" + id, doc: id, docName: B.doc.name},
               before: {islands: na.islands}, after: {islands: nb.islands}, idSuffix: id + ":" + nb.name,
-              text: "PCB " + B.doc.name + ": net " + nb.name + " opened (" + na.islands + " → " + nb.islands + " islands)",
+              text: "PCB " + B.doc.name + ": net " + nb.name + " opened (islands: " + na.islands + " → " + nb.islands + ")",
               geometry: {doc: id, box: null, before: null, after: null}, match: null, fields: []});
             touchedNets.add(nb.name); netEntry(nb.name).changes.push(c);
             for (const ch of changes) if (ch.category === "pcb" && (ch.geometry?.doc === id || ch.target?.doc === id) && /^(pour|copper)\./.test(ch.kind) && (ch.target?.net === nb.name || ch.before?.net === nb.name || ch.after?.net === nb.name)) ch.severity = "electrical";
@@ -1919,11 +1995,42 @@ globalThis.WaffleDiff = (() => {
         } catch { /* silent: probe (connectivity optional) */ }
       }
       // The edits behind an open or short are electrical too.
-      if (escalate.size) for (const c of changes) {
-        if (c.severity === "electrical" || c.category !== "pcb" || c.geometry?.doc !== id) continue;
-        if (escalate.has(c.target.afterId) || escalate.has(c.target.beforeId)) { c.severity = "electrical"; continue; }
-        if (/^(track|arc|via|pour)\./.test(c.kind)) for (const p of escalate.values()) {
-          if ([c.geometry.before?.box, c.geometry.after?.box].some(b => b && p[0] >= b[0] - 0.5 && p[0] <= b[2] + 0.5 && p[1] >= b[1] - 0.5 && p[1] <= b[3] + 0.5)) { c.severity = "electrical"; break; }
+      if (escalate.size) {
+        const safeCell = globalThis.WaffleGeometry.safeCell;
+        const ecell = 5, egrid = new Map(), epts = [], eover = [], seenPt = new Set();
+        for (const p of escalate.values()) {
+          if (!p || !num(p[0]) || !num(p[1])) continue;
+          const pk = p[0] + "," + p[1];
+          if (seenPt.has(pk)) continue;
+          seenPt.add(pk); epts.push(p);
+          const cx = Math.floor(p[0] / ecell), cy = Math.floor(p[1] / ecell);
+          if (!safeCell(cx) || !safeCell(cy)) { eover.push(p); continue; }
+          const k = cx + "," + cy;
+          let list = egrid.get(k);
+          if (!list) egrid.set(k, list = []);
+          list.push(p);
+        }
+        const nearEscalate = b => {
+          if (!b) return false;
+          const x0 = b[0] - 0.5, y0 = b[1] - 0.5, x1 = b[2] + 0.5, y1 = b[3] + 0.5;
+          const box = cellBox(x0, y0, x1, y1, ecell, epts.length);
+          if (box === null) return false;
+          if (!box) {
+            for (const p of epts) if (p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1) return true;
+            return false;
+          }
+          for (let x = box[0]; x <= box[2]; x++) for (let y = box[1]; y <= box[3]; y++) {
+            const list = egrid.get(x + "," + y);
+            if (!list) continue;
+            for (const p of list) if (p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1) return true;
+          }
+          for (const p of eover) if (p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1) return true;
+          return false;
+        };
+        for (const c of changes) {
+          if (c.severity === "electrical" || c.category !== "pcb" || c.geometry?.doc !== id) continue;
+          if (escalate.has(c.target.afterId) || escalate.has(c.target.beforeId)) { c.severity = "electrical"; continue; }
+          if (/^(track|arc|via|pour)\./.test(c.kind) && (nearEscalate(c.geometry.before?.box) || nearEscalate(c.geometry.after?.box))) c.severity = "electrical";
         }
       }
       yield;
@@ -2095,8 +2202,8 @@ globalThis.WaffleDiff = (() => {
         if (!ia || !ib) continue;
         const keyA = v => [v.rule, [v.id ? canonA(v.id) : "", v.otherId ? canonA(v.otherId) : "", v.copper || ""].sort().join("+")].join("|");
         const keyB = v => [v.rule, [v.id || "", v.otherId || "", v.copper || ""].sort().join("+")].join("|");
-        const ca = new Map(); for (const v of ia) { const k = keyA(v); ca.set(k, (ca.get(k) || []).concat([v])); }
-        const cb = new Map(); for (const v of ib) { const k = keyB(v); cb.set(k, (cb.get(k) || []).concat([v])); }
+        const groupViolations = (list, keyOf) => { const m = new Map(); for (const v of list) { const k = keyOf(v); let g = m.get(k); if (!g) m.set(k, g = []); g.push(v); } return m; };
+        const ca = groupViolations(ia, keyA), cb = groupViolations(ib, keyB);
         const shapeFor = (ix, objId, docKind) => { const e = ix.items.get(objId); return e ? shapeOf(e.item, geom(ix, e.item, docKind), docKind) : null; };
         for (const [k, vs] of cb) for (const v of vs.slice((ca.get(k) || []).length)) {
           const s = shapeFor(IB, v.id, "pcb");

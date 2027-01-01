@@ -125,19 +125,13 @@ globalThis.WaffleLibraryImportKiCad = (() => {
       prefix: prefixOf(props.Reference), value: str(props.Value || plain(entry.name)), symbol: geo.symbol, ...(geo.schDrawing ? {schDrawing: geo.schDrawing} : {}),
       ...(setting("in_bom") === "no" ? {excludeFromBOM: true} : {}),
       ...(footprint ? {footprintName: footprint.split(":").pop()} : {}), parameters,
-      state: "draft", source: {...sourceOf("kicad-symbol", file, library + ":" + entry.name), date: today()}};
+      state: "draft", source: {...sourceOf("kicad-symbol", file, library + ":" + entry.name), date: today(), ...(/^[^:]+:./.test(footprint) ? {footprintRef: footprint} : {})}};
     F()?.scrub?.({library: [def], notes: []}, bodyAudit?.sink);
     const unkept = Object.keys(UNKEPT).filter(key => (setting(key) ?? UNKEPT[key][0]) !== UNKEPT[key][0]);
     return {def, footprint, fpFilters, unkept, derived: chain.length > 1};
   }
   function searchParameters(props) {
-    const parameters = {};
-    const ds = str(props.Datasheet).trim();
-    if (ds && ds !== "~") parameters.DATASHEET = ds;
-    const keywords = str(props.ki_keywords).trim();
-    if (keywords) parameters.Keywords = keywords;
-    const filters = str(props.ki_fp_filters).trim();
-    if (filters) parameters["Footprint filters"] = filters;
+    const parameters = KR.symbolParameters(props);
     for (const [k, v] of Object.entries(props)) if (!/^(Reference|Value|Footprint|Datasheet|Description|ki_.*)$/.test(k) && v && v !== "~") parameters[k] = v;
     return parameters;
   }
@@ -165,6 +159,11 @@ globalThis.WaffleLibraryImportKiCad = (() => {
         if (audit) {
           const reason = r.derived ? "The inherited symbol is flattened to an independent native definition." : undefined;
           audit.record("symbol-definition", reason ? "approximated" : "kept", entry.node, r.def, reason);
+          audit.children(entry.node, audit.address(entry.node));
+          for (const field of S().all(entry.node, "property")) {
+            const locked = field[1] === "ki_locked" && r.def.symbol.parts > 1;
+            audit.record("component-field", locked ? "dropped" : "approximated", field, null, locked ? KR.UNIT_LOCK : "A component keeps the field's value, not its position, font or visibility.");
+          }
           if (r.footprint) observers.set(r.def, {audit, entry, chain});
           for (const key of r.unkept) audit.record("symbol-setting", "dropped", S().one(entry.node, key) || entry.node, null, "Waffle components do not keep " + UNKEPT[key][1] + ".");
         }
@@ -181,21 +180,6 @@ globalThis.WaffleLibraryImportKiCad = (() => {
   }
 
   // ------------------------------------------------------------------ footprints
-  // KiCad 3D model reference -> Waffle model3d {file, offset, rotation, scale?}. The STEP twin of a VRML
-  // file is preferred (Waffle reads STEP); the path keeps KiCad's ${KICAD*_3DMODEL_DIR} variable, which
-  // the 3D view resolves through the model folder the user set (resolveModel). KiCad turns a model the
-  // other way round (step-export.js eulerPlacement).
-  function model3d(node) {
-    const m = S().one(node, "model");
-    if (!m || typeof m[1] !== "string" || !m[1].trim()) return null;
-    const xyz = (head, f = 1) => { const k = S().one(S().one(m, head), "xyz"); return k ? [1, 2, 3].map(i => r4(S().num(k[i]) * f)) : null; };
-    const file = str(m[1]).trim().replace(/\.wrl$/i, ".step");
-    const offset = xyz("offset") || xyz("at", 25.4) || [0, 0, 0], rotation = xyz("rotate", -1)?.map(v => v || 0) || [0, 0, 0], scale = xyz("scale");
-    const out = {file, offset, rotation, source: "kicad"};
-    if (scale && scale.some(v => Math.abs(v - 1) > 1e-6)) out.scale = scale;
-    if (S().flag(m, "hide")) out.hidden = true;
-    return out;
-  }
   const PREFIX = [[/^(R|RES)[_-]/i, "R"], [/^(C|CP|CAP)[_-]/i, "C"], [/^(L|IND)[_-]/i, "L"], [/^(D|LED)[_-]/i, "D"], [/^(Crystal|Oscillator|Resonator)/i, "Y"],
     [/^(Fuse)/i, "F"], [/^(TestPoint)/i, "TP"], [/^(MountingHole|Fiducial)/i, "H"], [/^(Pin|Conn|USB|JST|Molex|TE)/i, "J"], [/^(SW|Button)/i, "SW"], [/^(TO-|SOT-|Q[_-])/i, "Q"]];
   // KiCad names a library footprint after its file; the name written inside is only what it was last saved as.
@@ -208,45 +192,57 @@ globalThis.WaffleLibraryImportKiCad = (() => {
     const entry = footprintName(o.path || o.file || o.name, t), library = o.library ?? footprintLibrary(o.path || name);
     F()?.resetBudget?.();
     // The board reader converts pads, graphics and text; a footprint file is a board with this one footprint at the origin.
+    // Scan pad padstacks and backdrills so inner copper layers exist when readBoard decodes them.
+    let maxInner = 0;
+    for (const pad of S().all(t, "pad")) {
+      const ps = S().one(pad, "padstack");
+      if (ps) {
+        if (S().val(ps, "mode") === "front_inner_back") maxInner = Math.max(maxInner, 1);
+        for (const l of S().all(ps, "layer")) {
+          if (l[1] === "Inner") maxInner = Math.max(maxInner, 1);
+          const m = /^In(\d+)\.Cu$/.exec(String(l[1] || ""));
+          if (m && +m[1] <= 30) maxInner = Math.max(maxInner, +m[1]);
+        }
+      }
+      for (const bd of [S().one(pad, "backdrill"), S().one(pad, "tertiary_drill")]) {
+        for (const ln of (S().one(bd, "layers") || []).slice(1)) {
+          const m = /^In(\d+)\.Cu$/.exec(String(ln || ""));
+          if (m && +m[1] <= 30) maxInner = Math.max(maxInner, +m[1]);
+        }
+      }
+    }
+    const synthLayers = maxInner > 0 ? [["layers", ["0", "F.Cu", "signal"], ...Array.from({length: maxInner}, (_, i) => [String(i + 1), "In" + (i + 1) + ".Cu", "signal"]), ["31", "B.Cu", "signal"]]] : [];
     const audit = o.audit || K().observations(o.fidelity, name);
-    const board = K().readBoard(baseName(name), ["kicad_pcb", ["version", String(S().val(t, "version") || "20240108")], t], o.fidelity, true, audit);
+    const board = K().readBoard(baseName(name), ["kicad_pcb", ["version", String(S().val(t, "version") || "20240108")], ...synthLayers, t], o.fidelity, true, audit);
     const parsed = board.library[0];
     if (!parsed?.footprint) throw Error(baseName(name) + " has no footprint.");
     const fp = parsed.footprint;
     fp.name = entry;
-    const {items} = board.documents[0], placed = items.find(i => i.kind === "part"), m3 = model3d(t);
+    const {items} = board.documents[0], placed = items.find(i => i.kind === "part");
     // A rule area stays with the footprint as the keep-out the footprint editor draws. Other board objects have no place in one.
     for (const area of items) if (WaffleLayers.isKeepout(area)) {
       for (const key of ["id", "kicadSourceId", "locked"]) delete area[key];
       fp.shapes.push(Object.assign(area, {kind: "path", style: "body"}));
     }
-    if (m3) fp.model3d = m3;
     if (audit) {
       audit.children(t, "footprint " + entry);
-      const models = S().all(t, "model");
-      models.forEach((m, i) => {
-        const reason = i ? "Only the first 3D model reference is retained." : !m3 ? "There is no filename for the model." :
-          /\.wrl$/i.test(String(m[1])) ? "The VRML reference points to a STEP file with the same basename." : undefined;
-        audit.record("model3d", i || !m3 ? "dropped" : reason ? "approximated" : "kept", m, i ? null : m3, reason);
-      });
       if (!o.deferDefinition) audit.record("footprint-definition", "kept", "footprint " + entry, fp);
     }
     const tags = str(S().val(t, "tags")).trim(), descr = str(S().val(t, "descr")).trim();
     const prefix = PREFIX.find(([re]) => re.test(entry))?.[1] || "U";
-    const def = {id: id(), name: entry, description: descr, category: library ? categoryOf(library) : "KiCad footprints", prefix, value: entry, footprint: fp,
+    const def = {id: id(), name: entry, description: descr, category: library ? categoryOf(library) : "KiCad footprints", prefix, value: entry, footprint: fp, layerConvention: "kicad",
       parameters: tags ? {Keywords: tags} : {}, state: "draft", source: {...sourceOf("kicad-footprint", {name: o.path || name, sha256: o.sha256}, (library ? library + ":" : "") + entry), date: today()}};
     for (const [key, value] of Object.entries(placed?.parameters || {})) if (!Object.hasOwn(def.parameters, key)) def.parameters[key] = str(value);
     if (placed?.excludeFromBOM) def.excludeFromBOM = true;
     // Hostile numbers (non-finite or absurd coordinates) drop the object, as in design imports.
     F()?.scrub?.({library: [def], notes: []}, o.fidelity);
-    const graphics = t.filter(k => isL(k) && /^fp_/.test(k[0])), zones = S().all(t, "zone").filter(z => !S().one(z, "keepout")), models = S().all(t, "model");
-    const notes = board.notes.filter(n => !/^(Imported \d+ footprints?|3D model references|No board outline|Rule areas|Footprint-owned zones|Zones import)/.test(n));
+    const graphics = t.filter(k => isL(k) && /^fp_/.test(k[0])), zones = S().all(t, "zone").filter(z => !S().one(z, "keepout"));
+    const notes = board.notes.filter(n => !/^(Imported \d+ footprints?|No board outline|Rule areas|Footprint-owned zones|Zones import)/.test(n));
     if (graphics.some(k => S().val(k, "layer") === "Edge.Cuts")) notes.push("Board cut-outs (Edge.Cuts) in a footprint are not kept");
     if (zones.length) notes.push("Copper zones in a footprint are not kept");
-    if (models.length > 1) notes.push("Only the first of several 3D models is kept");
-    if (/^kicad-embed:/i.test(m3?.file || "")) notes.push("3D models embedded in the footprint file are not kept");
+    if (S().all(t, "model").some(m => /^kicad-embed:/i.test(m[1]))) notes.push("3D models embedded in the footprint file are not kept");
     if (placed?.dnp) notes.push("The do-not-populate mark is not kept: set it on the placed part");
-    return {def, library, notes};
+    return {def, library, notes, node: t};
   }
 
   // ------------------------------------------------------------------ pairing
@@ -308,17 +304,19 @@ globalThis.WaffleLibraryImportKiCad = (() => {
       return {want, chosen, hits, ambiguous, byFilter, alternates, broad};
     };
   }
+  // A footprint with its own description, beside the one of the symbol it joins.
+  const described = ({footprint, description}) => ({...clone(footprint), ...(description ? {description} : {})});
   // Gives a symbol's definition its footprint (returned), the switchable alternates and the footprint's own fields.
   // The symbol's fields and BOM choice come first, as when KiCad updates a board from its schematic.
   function attach(def, footprint, alternates = []) {
     const {Keywords, "Board only": boardOnly, ...fields} = footprint.parameters || {};
     for (const [key, value] of Object.entries(fields)) if (!Object.keys(def.parameters).some(k => k.toUpperCase() === key.toUpperCase())) def.parameters[key] = value;
-    def.footprint = clone(footprint.footprint);
+    def.footprint = described(footprint);
     def.footprintName = def.footprint.name;
     def.source.footprint = {...footprint.source};
     delete def.source.footprint.date;
     if (alternates.length) {
-      def.footprints = [def.footprint, ...alternates.map(alt => alt.footprint)].map(clone);
+      def.footprints = [clone(def.footprint), ...alternates.map(described)];
       def.activeFootprint = def.footprint.name;
     }
     return def.footprint;
@@ -357,7 +355,12 @@ globalThis.WaffleLibraryImportKiCad = (() => {
       if (chosen) {
         const footprint = attach(def, chosen.def, alternates.map(alt => alt.def));
         for (const f of [...hits, ...taken]) used.add(f);
-        for (const f of taken) { selected?.add(f); for (const note of f.notes || []) losses.add(note, nameOf(f)); }
+        for (const f of taken) {
+          selected?.add(f);
+          const audit = o.observers?.get(f.def)?.audit, drop = (node, reason) => audit?.record("footprint-setting", "dropped", node, null, reason);
+          if (f.def.parameters?.Keywords) drop(S().one(f.node, "tags"), "A component has the keywords of its symbol, not those of its footprint.");
+          if (f.def.parameters?.["Board only"]) drop(S().one(f.node, "attr"), "The mark board_only is not kept on a component that has a symbol.");
+          for (const note of f.notes || []) losses.add(note, nameOf(f)); }
         if (footprint.model3d) report.models.components++;
         const {noPad, noPin} = globalThis.WaffleLibraryPairing.difference(P().pinsOf(def), P().padsOf(footprint));
         if (noPad.length || noPin.length) report.mismatches.push({name: def.name, noPad, noPin});
@@ -397,7 +400,7 @@ globalThis.WaffleLibraryImportKiCad = (() => {
     if (report.unmatched.length) report.notes.push("Footprints not in the selected files: " + report.unmatched.slice(0, 8).map(u => u.symbol + " → " + u.footprint).join("; ") + (report.unmatched.length > 8 ? "…" : "") + ".");
     if (report.identical.length) report.notes.push("Identical footprints in several files were used once: " + report.identical.slice(0, 8).map(x => x.footprint).join(", ") + ".");
     if (report.mismatches.length) report.notes.push("Pins and pads that do not match: " + report.mismatches.slice(0, 8).map(m => m.name + (m.noPad.length ? " (pins without pads " + m.noPad.join(", ") + ")" : "") + (m.noPin.length ? " (pads without pins " + m.noPin.join(", ") + ")" : "")).join("; ") + ".");
-    if (report.models.components) report.notes.push(n(report.models.components, "component") + " keep their KiCad 3D model reference (${KICAD*_3DMODEL_DIR}); set the 3D model folder to see them in 3D.");
+    if (report.models.components) report.notes.push(n(report.models.components, "component") + " refer to KiCad 3D model files. Choose the folders of those files under KiCad 3D model folders in Library sources to see and export them.");
     if (report.skipped) report.notes.push(n(report.skipped, "component") + " already in the project from the same files were left as they are.");
     report.notes.push(...losses.list());
     return {library, report};
@@ -422,7 +425,7 @@ globalThis.WaffleLibraryImportKiCad = (() => {
           pending = K().pendingObservations(audit);
           const r = readFootprint(f.text ?? f.bytes, {file: label, path: label, sha256: f.sha256, library: f.library, fidelity: sink, audit: pending, deferDefinition: true});
           if (audit) (observers ||= new WeakMap()).set(r.def, {audit, pending});
-          footprints.push({def: r.def, library: r.library, file: f, notes: r.notes});
+          footprints.push({def: r.def, library: r.library, file: f, notes: r.notes, node: r.node});
         }
       } catch (e) {
         if (o.strict) throw e;

@@ -171,7 +171,7 @@ async function keyboardProfiles(browser){
     await press("Mod+s");assert.equal(await palette.count(),1,"ordinary palette opening does not start a Modern chord");
     await press("Escape");await focus();
     await press("Mod+k");await palette.waitFor();await press("Mod+s");
-    await waitFor(page.getByRole("dialog",{name:"Keyboard shortcuts editor",exact:true}));
+    await waitFor(page.getByRole("dialog",{name:"Keyboard shortcuts",exact:true}));
     await press("Escape");
 
     await profile("rts");
@@ -220,19 +220,26 @@ async function keyboardProfiles(browser){
     assert.equal(await scope.inputValue(),"pcb");
     assert.ok(await row("pcb-arc-center").count()>0);
     assert.equal(await row("sch-power").count(),0);
+    // Filtering keeps the window and its field where they are, and a filter that finds nothing says so.
+    await reference.evaluate(d=>Promise.all(d.getAnimations({subtree:true}).map(a=>a.finished)));
+    const place=async()=>JSON.stringify([await reference.boundingBox(),await search.boundingBox()]),opened=await place();
+    await search.fill("rout");
+    assert.equal(await place(),opened);
     await search.fill("sch-power");
     assert.equal(await reference.locator(".kcs-row:visible").count(),0);
+    await reference.getByText("No shortcuts match.",{exact:true}).waitFor();
+    assert.equal(await place(),opened);
     await scope.selectOption("schematic");
     assert.equal(await row("pcb-arc-center").count(),0);
     await row("sch-power").first().waitFor();
     await reference.getByRole("button",{name:"Customise…",exact:true}).click();
-    const custom=page.getByRole("dialog",{name:"Keyboard shortcuts editor",exact:true});
-    assert.equal(await custom.getByRole("combobox",{name:"Context"}).inputValue(),"schematic");
+    const custom=page.getByRole("dialog",{name:"Keyboard shortcuts",exact:true});
+    assert.equal(await custom.getByRole("combobox",{name:"Where",exact:true}).inputValue(),"schematic");
     await custom.getByRole("button",{name:"Close",exact:true}).click();
     await focus();
     await press("Mod+Shift+/");
     await reference.waitFor();
-    await reference.getByRole("button",{name:"Close keyboard shortcuts"}).click();
+    await reference.getByRole("button",{name:"Close shortcut reference"}).click();
     await reference.waitFor({state:"hidden"});
     await press("Mod+Shift+/");
     await reference.waitFor();
@@ -353,9 +360,9 @@ async function installedExtensionStartup(browser){
     }
     await page.reload();
     await waitForFunction(page,()=>globalThis.WaffleStartPage?.isOpen()&&
-      globalThis.WaffleExtensions?.list().some(row=>row.id==="test.startup-startup"&&row.status==="active"));
+      globalThis.WaffleExtensions?.list().some(row=>row.id==="test.startup-startup"&&!["inactive","activating"].includes(row.status)));
     assert.deepEqual(await page.evaluate(()=>WaffleExtensions.list().filter(row=>row.id.startsWith("test.startup-"))
-      .map(row=>[row.id,row.status])),[
+      .map(row=>[row.id,row.status,...row.errors])),[
       ["test.startup-startup","active"],["test.startup-command","inactive"],["test.startup-board","inactive"]
     ]);
     assert.equal(await page.evaluate(()=>WaffleExtensions.execute("startup.startup")),"ran");
@@ -453,8 +460,8 @@ async function firstUseDialogs(browser){
         await page.evaluate(()=>WaffleNavHost.act("redo"));
         assert.equal(await boardGrid(),.4);
         await page.evaluate(()=>WaffleNavHost.act("shortcuts"));
-        const reference=page.getByRole("dialog",{name:"Keyboard shortcuts",exact:true});
-        await reference.getByRole("button",{name:"Close keyboard shortcuts"}).click();
+        const reference=page.getByRole("dialog",{name:"Shortcut reference",exact:true});
+        await reference.getByRole("button",{name:"Close shortcut reference"}).click();
         await reference.waitFor({state:"hidden"});
         assert.equal(await page.evaluate(()=>!!globalThis.WafflePCBSelectionInspector),false);
         await page.getByRole("button",{name:"Snap options",exact:true}).click();
@@ -640,13 +647,13 @@ async function demoProjectWorkflow(browser){
     document.querySelector('#properties [data-dock-tab="properties"][aria-selected="true"]'));
   await waitForFunction(page,onDrawing);
   await page.locator("#project-name").click({button:"right"});
-  await waitFor(page.getByRole("menuitem",{name:"Add existing to project…",exact:true}));
+  await waitFor(page.getByRole("menuitem",{name:"Add existing document to project…",exact:true}));
   assert.equal(await page.locator(".nav-menu-portal > .nav-menu [aria-haspopup=menu]",{hasText:"Add new to project"}).count(),1);
   await page.keyboard.press("Escape");
   const sheet=page.locator("#documents button").filter({hasText:"Analog front end"});
   await sheet.click({button:"right"});
   await waitFor(page.getByRole("menuitem",{name:/Rename/}));
-  assert.equal(await page.getByRole("menuitem",{name:/^Validate project \(ERC\)/}).getAttribute("data-menu-action"),"compile");
+  assert.equal(await page.getByRole("menuitem",{name:/^Validate project/}).getAttribute("data-menu-action"),"compile");
   await page.keyboard.press("Escape");
   assert.deepEqual(await page.evaluate(()=>[!!globalThis.WaffleNetsTable,!!globalThis.WafflePartInspector]),[false,false]);
   for(const panel of ["nets","library"]){
@@ -783,12 +790,20 @@ async function demoProjectWorkflow(browser){
 }
 
 function resolvedGeometry(browser){return require("./e2e/a1-resolved-geometry.cjs").checkResolvedGeometry(browser);}
-function titlebarWindows(browser){return require("./editor/browser-titlebar-safe-area.cjs")(browser,{platform:"windows",viewports:[{width:770,height:500}]});}
+// One step for each window size: all of them in one would run out of time.
+const titlebar=(name,size,platform)=>Object.defineProperty(browser=>{
+  const check=require("./editor/browser-titlebar-safe-area.cjs");
+  return check(browser,{platform,viewports:[check.WINDOWS[size]]});
+},"name",{value:"titlebar"+name});
 
 // A step is a module that takes the browser, [module, browser => its arguments], or a function in this file.
 // Its name is the name of the module's file or of the function. Write each path in full: ci-suites.py reads them.
 // The groups of browser-typed-text.js that one step takes (all of them would run out of time).
 const typedText=(name,...groups)=>Object.defineProperty(()=>require("./editor/browser-typed-text.js").alone(...groups),"name",{value:"typedText"+name});
+// The walk of browser-dialog-refresh.cjs, on a board and on a sheet.
+const dialogRefresh=(name,kind)=>Object.defineProperty(browser=>require("./editor/browser-dialog-refresh.cjs")(browser,kind),"name",{value:"dialogRefresh"+name});
+// The checks of browser-live-tools.cjs in two halves.
+const liveTools=(name,part)=>Object.defineProperty(browser=>require("./pcb/browser-live-tools.cjs")(browser,part,2),"name",{value:"liveTools"+name});
 const groups={
   projects:[
     extensionPackages,
@@ -805,9 +820,11 @@ const groups={
     "./formats/browser-import-demand.js",
     "./formats/browser-import-report-only.js",
     "./formats/browser-damaged-json.cjs",
+    "./automation/browser-agent-draft.cjs",
     "./pcb/browser-pour-open-connectivity.js",
     "./pcb/browser-near-rule-open.js",
     "./formats/browser-translator-surfaces.js",
+    "./formats/browser-kicad-models.cjs",
     "./pcb/browser-placement-identity.js",
     "./formats/browser-translator-exchange.js",
     "./formats/browser-translator-rule-views.js",
@@ -825,10 +842,7 @@ const groups={
     "./checks/browser-overlay-press.js",
     "./editor/browser-canvas-hover.js",
     "./editor/browser-cursor-ownership.js",
-    "./editor/browser-command-targets.cjs",
     "./editor/browser-mirror-window-tools.js",
-    "./project/browser-detached-commands.cjs",
-    "./editor/browser-dialog-refresh.cjs",
     "./checks/browser-annular-problems.js",
     "./checks/browser-drc-messages.js",
     "./checks/browser-drc-unrouted.js",
@@ -837,26 +851,42 @@ const groups={
     "./canvas/browser-schematic-net-navigation.js",
     "./canvas/browser-minimap-clusters.js",
     "./editor/browser-schematic-worker.cjs",
-    ["./canvas/browser-view3d-open.js",browser=>[browser,["navigation","open","folder"]]],
+    ["./canvas/browser-view3d-open.js",browser=>[browser,["navigation","open","folder","shade"]]],
     "./editor/browser-editing-input.js",
     "./schematic/browser-sch-terminal-drag.js",
     "./schematic/browser-sch-transform.js",
     "./schematic/browser-sch-one-change.js",
     "./schematic/browser-scripted-poses.js",
-    "./pcb/browser-route-no-op.cjs",
-    "./pcb/browser-cold-drag-reroute.js",
-    "./pcb/browser-track-slide.js",
-    "./pcb/browser-bus-reroute.cjs",
-    "./pcb/browser-route-corridor.js",
-    "./pcb/browser-polygon-actions.cjs",
-    "./pcb/browser-live-tools.cjs",
-    "./editor/browser-live-commands.cjs",
+    "./checks/browser-rule-check-selection.js",
+    "./analysis/browser-spice-plot.js",
+    "./checks/browser-rules-query-ui.cjs",
+    "./notebook/browser-annotate-quick.cjs",
+    "./canvas/browser-dense-edit-refresh.js",
+    "./editor/browser-properties-keep.js",
+    "./editor/browser-views-frame.js",
+  ],
+  "editor-windows":[
+    "./editor/browser-command-targets.cjs",
+    "./project/browser-detached-commands.cjs",
+    dialogRefresh("Sheet","schematic"),
+  ],
+  "dialog-refresh":[dialogRefresh("Board","pcb")],
+  "live-commands":["./editor/browser-live-commands.cjs"],
+  "editor-commands":[
     "./editor/browser-state-follows.cjs",
     "./editor/browser-settings-follow.cjs",
     "./editor/browser-catalogue-commands.cjs",
     "./editor/browser-silent-press.cjs",
     "./editor/browser-command-edits.cjs",
     "./editor/browser-panel-edits.cjs",
+  ],
+  "editor-board":[
+    "./pcb/browser-route-no-op.cjs",
+    "./pcb/browser-cold-drag-reroute.js",
+    "./pcb/browser-track-slide.js",
+    "./pcb/browser-bus-reroute.cjs",
+    "./pcb/browser-route-corridor.js",
+    "./pcb/browser-polygon-actions.cjs",
     "./pcb/browser-board-cutouts.cjs",
     "./pcb/browser-pour-cutout.cjs",
     "./pcb/browser-waffle-icon.cjs",
@@ -866,13 +896,10 @@ const groups={
     "./pcb/browser-property-edits.cjs",
     "./pcb/browser-stackup-field-solver.cjs",
     "./pcb/browser-pcb-tool-dialogs.cjs",
-    "./checks/browser-rule-check-selection.js",
-    "./analysis/browser-spice-plot.js",
-    "./checks/browser-rules-query-ui.cjs",
-    "./notebook/browser-annotate-quick.cjs",
-    "./canvas/browser-dense-edit-refresh.js",
-    "./editor/browser-properties-keep.js",
-    "./editor/browser-views-frame.js",
+  ],
+  "live-tools":[
+    liveTools("One",1),
+    liveTools("Two",2),
   ],
   "editor-gpu":[
     ["./canvas/browser-zoom-geometry.js",()=>[["surfaces","settle"]]],
@@ -893,6 +920,7 @@ const groups={
     "./project/browser-close-editors.js",
     "./library/browser-library-dialogs.js",
     "./library/browser-library-demand.js",
+    "./library/browser-library-harvest.js",
     "./library/browser-group-library.js",
     "./library/browser-component-match.js",
     "./library/browser-generic-unused.js",
@@ -919,12 +947,6 @@ const groups={
     accessibility,
     "./editor/browser-focus-rings.js",
     "./editor/browser-no-quirks.js",
-    "./history/browser-project-history.js",
-    "./history/browser-visual-history.js",
-    "./history/browser-history-refs.js",
-    "./history/browser-butter-history.cjs",
-    "./history/browser-compare-release.js",
-    "./history/browser-history-dialogs.cjs",
     "./editor/browser-inspector-layout.js",
     "./checks/browser-class-filter.js",
     "./formats/browser-bom-ui.js",
@@ -950,6 +972,14 @@ const groups={
     "./project/browser-home-projects.js",
     keyboardProfiles,
   ],
+  history:[
+    "./history/browser-project-history.js",
+    "./history/browser-visual-history.js",
+    "./history/browser-history-refs.js",
+    "./history/browser-butter-history.cjs",
+    "./history/browser-compare-release.js",
+    "./history/browser-history-dialogs.cjs",
+  ],
   // First-party edits recorded from what they declare, under strict journal verification, with undo and redo.
   "declared-edits":[
     "./history/browser-declared-edits-board.cjs",
@@ -967,19 +997,23 @@ const groups={
   "resolved-geometry":[resolvedGeometry],
   saveback:[["./formats/browser-saveback-journey.js",browser=>[browser,{screenshotDir:snapshot()}]]],
   titlebar:[
-    "./editor/browser-titlebar-safe-area.cjs",
-    titlebarWindows,
+    titlebar("Roomy","roomy"),
+    titlebar("Smallest","smallest"),
+    titlebar("Touch","touch"),
+    titlebar("Windows","smallest","windows"),
     "./editor/browser-windows-caption.cjs",
     "./editor/browser-appbar-contrast.js",
     "./editor/browser-search-keys.js",
     "./project/browser-split-controls.js",
   ],
+  "late-openers":["./editor/browser-late-openers.js"],
   typing:[
-    "./editor/browser-late-openers.js",
     typedText("Properties","pcb properties","schematic properties","drawing properties"),
     typedText("Panels","panels","preferences"),
     typedText("Extensions","extension panels"),
     typedText("Fixtures","fixtures"),
+  ],
+  "typing-dialogs":[
     typedText("BoardDialogs","pcb dialogs","panel dialogs"),
     typedText("SheetDialogs","schematic dialogs","drawing dialogs"),
     typedText("Numbers","numbers","units"),

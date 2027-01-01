@@ -112,8 +112,7 @@ The [UI library](ui-library.md) is the full component reference. The notes below
   on their existing lifecycle.
   The shell uses `--surface`, `--r-lg`, `--elev-3`, 16/24 px padding and a semibold
   `--fs-14` title. Titles, body sections and action rows carry `.ui-dialog-title`,
-  `.ui-dialog-body` and `.ui-dialog-actions`. Add `.ui-sticky-actions` to keep a
-  standard-padded dialog’s action row visible while its content scrolls. [Dialog inventory](dialog-inventory.md)
+  `.ui-dialog-body` and `.ui-dialog-actions`. [Dialog inventory](dialog-inventory.md)
 - **Dialog actions.** In-app action rows place the primary action last, at the far end of the row,
   on every platform (owner, 2026-12-18; Windows used to put it first). The builder orders its footer by action
   role: options for the primary, utilities and the status line at the start; alternatives, the dismiss, Back and
@@ -147,8 +146,9 @@ The [UI library](ui-library.md) is the full component reference. The notes below
   caption that wraps is centred as one block, from its first line's cap line to
   its last line's baseline. Every single-line field of one height (text,
   number, search, combobox, select, a stepper's value) has one padding and one
-  line, the font's own, centred `--field-text-lift` (11/32 px) above the box's
-  middle, so their text shares one baseline with each other and with a
+  line, the font's own, centred `--field-text-lift` above the box's
+  middle (11/32 px for a Mac's system font; WaffleTheme measures any other), so
+  their text shares one baseline with each other and with a
   cap-centred caption in WebKit and Chromium. A unit
   beside the value (`.ui-field-unit`, `.prf-unit`) shares the value's
   alphabetic baseline within 0.5 CSS px. Beside a multiline field (a textarea
@@ -160,11 +160,11 @@ The [UI library](ui-library.md) is the full component reference. The notes below
   cap-height trim, no field-height slot) and its place at the start of its
   row. The dialog label rule lists the label layouts that stack
   (`shell/ui/controls.css`), and a layout that stacks only when narrow (Preferences
-  and its theme fields, the footprint wizard, Multichannel, the Rules form and
+  and its theme fields, the footprint wizard, the Rules form and
   the sheet widget editor) trims its captions only while they are side by
   side. Associate the caption through a native label,
   `aria-labelledby` or the shared field row. The shared rows (dialog labels,
-  `.ui-prop-row`, `.work-row`, `.work-form`, Preferences rows) centre their
+  `.ui-prop-row`, `.work-row`, Preferences rows) centre their
   cells and trim a same-row caption to its cap height with `text-box`, padded
   back to its line height, so the capitals are centred in any font and no box
   changes size. Where `text-box` is unavailable the row centres the caption's

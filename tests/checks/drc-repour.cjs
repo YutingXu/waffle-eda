@@ -1,7 +1,7 @@
 "use strict";
-// Online DRC and pour-only changes (app/packages/drc/drc-view.js, app/kernel/transactions/undo-store.js outer()): a live pour's repour
-// changes no board item, so the whole-board extra checks (WaffleDRCFixes.online: net antennae, missing
-// courtyards) are not run again; a real edit, a library edit or a layer-name edit still re-checks.
+// Online DRC and pour-only changes (app/packages/drc/drc-view.js, app/kernel/transactions/undo-store.js outer()):
+// a no-op change reuses the extra checks, while a pour-only repour refreshes extras (netAntennae reads poured copper),
+// and a real edit, a library edit or a layer-name edit still re-checks.
 // Node: node tests/checks/drc-repour.cjs   JSC: scripts/test-jsc.sh drc-repour
 const assert = require("node:assert/strict");
 for (const m of ["model", "nav-common", "spatial", "connectivity", "rules", "drc", "pcb-edit", "drc-view", "problem-marks", "drc-markers", "drc-fixes", "drc-pours", "diagnostics", "drc-findings", "checks", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
@@ -10,7 +10,7 @@ const V = WaffleDRCView, U = WaffleUndoStore, J = WaffleJournal, F0 = WaffleDRCF
 const page = require("../support/follow.cjs").page(), {jobs} = page;
 // Missing Courtyard is off by default; this board's user has turned it on (Preferences › Design Checks).
 let courtyardPref = true;
-globalThis.WafflePref = {get: (key, fallback) => key === "checks.courtyard" ? courtyardPref : fallback};
+WaffleKernelHost.provide("prefs", {get: (key, fallback) => key === "checks.courtyard" ? courtyardPref : fallback});
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 
@@ -21,9 +21,9 @@ const region = (n, x = 25 + n / 100, y = 6) => WafflePCBPours.region(
   [[[x,y],[x+2,y],[x+2,y+2],[x,y+2]]], "Top", "GND", {polygon:"poly1"});
 const pour = {kind: "polygon", id: "poly1", net: "GND", layer: "Top", points: [[-1, -1], [30, -1], [30, 10], [-1, 10]], closed: true};
 
-test("a pour-only repour reuses the extra checks; real edits re-check", () => {
+test("no-op changes reuse extra checks; pour-only repours refresh netAntennae and real edits re-check", () => {
   const doc = {kind: "pcb", id: "b1", name: "T", outline: [[-20, -20], [40, -20], [40, 20], [-20, 20]], layerNames: {},
-    items: [track("t1", "A", [[0, 0], [5, 0]]), track("t2", "B", [[0, 5], [5, 5]]), {kind: "part", id: "p1", def: "r2", ref: "R1", x: 20, y: 0, pinNets: {"1": "A", "2": "B"}},
+    items: [track("t1", "A", [[0, 0], [5, 0]]), track("t2", "B", [[0, 5], [5, 5]]), track("tgnd", "GND", [[10, 7], [11, 7]]), {kind: "part", id: "p1", def: "r2", ref: "R1", x: 20, y: 0, pinNets: {"1": "A", "2": "B"}},
       pour],
     pcbDrawing: {pours: [region(40)]}};
   let project = {format: "atrium", name: "P", library: [fp], documents: [doc]};
@@ -68,19 +68,21 @@ test("a pour-only repour reuses the extra checks; real edits re-check", () => {
       assert.ok(publications.completed >= 1 && publications.visible === 0, "the live store reports publication");
     } finally { recording.stop(); }
     const first = V.violations("b1");
-    assert.ok(first.some(v => v.type === "netAntennae"), JSON.stringify(types()));
+    assert.ok(first.some(v => v.type === "netAntennae" && v.id === "tgnd"), JSON.stringify(types()));
 
     // A live pour's exact repour: only pcbDrawing.pours changes (a new array of new regions).
+    // Moving the GND pour over tgnd must refresh netAntennae (clearing tgnd's antenna violation).
     const extraUpdates = updates;
-    [n, r] = count(() => { derive(d => { d.pcbDrawing.pours = [region(60), region(20)]; d.pcbDrawing.pourSignatures = {poly1: "2:ab"}; d.pcbDrawing.pourSignatureVersion = 2; d.sourcePourSignature = "s1"; }); return check(); });
-    assert.equal(r.mode, "copper"); assert.equal(n, 0, "a pour-only repour does not re-run the extra checks");
-    assert.deepEqual(V.violations("b1"), first, "same violations");
-    assert.equal(updates,extraUpdates,"the cursor advances without an extras update");
-    // A pour region edited in place, and the pours list spliced: still pour-only.
-    [n, r] = count(() => { derive(d => { Object.assign(d.pcbDrawing.pours[0],region(5)); d.pcbDrawing.pours.pop(); }); return check(); });
-    assert.equal(n, 0, "pour edits in place");
+    [n, r] = count(() => { derive(d => { d.pcbDrawing.pours = [region(0, 9.5, 6), region(20)]; d.pcbDrawing.pourSignatures = {poly1: "2:ab"}; d.pcbDrawing.pourSignatureVersion = 2; d.sourcePourSignature = "s1"; }); return check(); });
+    assert.equal(r.mode, "copper"); assert.equal(n, 1, "a pour-only repour refreshes extras so netAntennae reflects poured copper");
+    assert.ok(!V.violations("b1").some(v => v.type === "netAntennae" && v.id === "tgnd"), "pour-only repour covering tgnd clears its netAntennae violation");
+    assert.ok(updates > extraUpdates, "extras update runs on pour-only copper change");
+    // Moving the pour away in place brings tgnd's netAntennae back.
+    [n, r] = count(() => { derive(d => { Object.assign(d.pcbDrawing.pours[0], region(5)); d.pcbDrawing.pours.pop(); }); return check(); });
+    assert.equal(n, 1, "pour edits in place refresh extras");
+    assert.ok(V.violations("b1").some(v => v.type === "netAntennae" && v.id === "tgnd"), "removing pour from tgnd restores its netAntennae violation");
     // Nothing changed at all (a redraw-only change()).
-    [n] = count(() => { J.touch(project); return check(); }); assert.equal(n, 0, "no change");
+    [n] = count(() => { J.touch(project); return check(); }); assert.equal(n, 0, "no change reuses extras");
 
     // A real edit: a track moves; the extra checks run and see it.
     [n, r] = count(() => { edit(d => { d.items[1].points = [[0, 0], [5, 0]]; d.items[1].net = "A"; }); return check(); });
@@ -111,15 +113,17 @@ test("a pour-only repour reuses the extra checks; real edits re-check", () => {
     // A project replaced (Open): re-checks.
     [n] = count(() => { project = JSON.parse(JSON.stringify(project)); J.touch(project); return check(); });
     assert.equal(n, 1, "a replaced project re-checks");
-    // Repour after all that: reuse again.
+    // Repour after all that: copper change refreshes extras; a subsequent no-op reuses them.
     [n] = count(() => { derive(d => { d.pcbDrawing.pours = [region(10)]; }); return check(); });
-    assert.equal(n, 0, "repour reuses again");
+    assert.equal(n, 1, "repour refreshes extras");
+    [n] = count(() => { J.touch(project); return check(); });
+    assert.equal(n, 0, "no-op after repour reuses extras");
     // A rule change: full check.
     [n, r] = count(() => { edit(d => { d.rules = globalThis.WaffleRules.defaults(); d.rules.defaults.clearance = .3; }); return check(); });
     assert.equal(n, 1, "a rule change re-checks");
     // New copper near the track publishes an actual pour-clearance marker.
     [n] = count(() => { derive(d => { d.pcbDrawing.pours = [region(0,2,0)]; }); return check(true); });
-    assert.equal(n,0,"pour clearance still reuses the extra checks");
+    assert.equal(n, 1, "pour clearance repour refreshes extras");
     assert.ok(V.violations(doc.id).some(v => v.type === "pourClearance" && v.otherId === "t1"));
   } finally { WaffleFollow.reset(); U.reset(); globalThis.WaffleDRCFixes = F0; }
 });

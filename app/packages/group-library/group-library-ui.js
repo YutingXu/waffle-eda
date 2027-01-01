@@ -19,6 +19,8 @@ globalThis.WaffleGroupLibraryUI = (() => {
     "group.naming.pair": "Pair spelling",
     "group.naming.bus": "Bus spelling",
     "group.naming.case": "Capitalisation",
+    "group.naming.case.upper": "Capitals (USB_DP)",
+    "group.naming.case.mixed": "Mixed (Usb_Dp)",
     "group.naming.forget": "Forgotten styles",
     "group.naming.lone": "Lone _N suffix",
     "group.naming.lone.low": "Active low",
@@ -33,7 +35,7 @@ globalThis.WaffleGroupLibraryUI = (() => {
     "group.naming.never.kinds": "Excluded suggestion types"
   });
   const K = () => G.WaffleUIKit, el = (tag, cls, text) => K().el(tag, cls, text);
-  let sharing, view, member;
+  let sharing, view, pendingConnect = null;
   const project = ctx => ctx.currentProject ? ctx.currentProject() : ctx.project;
   function captureProject(ctx) {
     const owner = project(ctx), host = G.WaffleNavHost;
@@ -42,17 +44,15 @@ globalThis.WaffleGroupLibraryUI = (() => {
     return () => project(ctx) === owner && ctx.revision?.() === revision;
   }
   function displayName(name) {
-    if (member === undefined) {
-      try { member = JSON.parse(localStorage.getItem("atrium.group-member.v1"))?.name; } catch { /* first use */ }
-      member ||= "";
-    }
     if (name !== undefined) {
       name = String(name).trim();
       if (!name) throw Error("Enter your display name for the revision history.");
-      member = name;
-      try { localStorage.setItem("atrium.group-member.v1", JSON.stringify({name})); } catch { /* the key is in IndexedDB */ }
+      G.WaffleKernelHost.setPref("collab.displayName", name);
+      return name;
     }
-    return member;
+    const pref = String(G.WaffleKernelHost.pref("collab.displayName", "") || "").trim();
+    if (pref) return pref;
+    try { return String(JSON.parse(localStorage.getItem("atrium.group-member.v1"))?.name || "").trim(); } catch { return ""; /* silent: optional-cache */ }
   }
   const keyText = id => id.slice("member-".length).match(/.{1,8}/g).join(" ");
   // A signer: who, the signing key (and any it replaced) as the detail, the identity state as a badge.
@@ -88,12 +88,18 @@ globalThis.WaffleGroupLibraryUI = (() => {
   const nameOf = e => e?.kind === "naming" ? t("group.naming.name") : e?.def?.name || e?.component || "Component";
   const author = e => e.author.publicKey ? e.author.name : e.author.name + (e.localOnly ? " (local only)" : " (unsigned)");
   const label = e => "rev " + e.rev + " · " + author(e);
-  const time = e => new Date(e.at).toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"});
+  const time = e => WaffleNavCommon.when(e.at, {full: true});
   const note = s => el("p", null, s);
   const LOCAL_ONLY = "This browser cannot store a signing key. This revision will stay on this device.";
   // A failure about the whole action goes to the dialog's footer status; the dialog stays open.
   const fail = (d, e) => { d.update({status: K().statusLine(e.message, {tone: "danger"})}); return false; };
+  function cancelConnect() {
+    if (!pendingConnect) return;
+    pendingConnect.cancelled = true;
+    pendingConnect = null;
+  }
   function stopSharing() {
+    cancelConnect();
     if (!sharing) return;
     const old = sharing; sharing = null; old.off(); old.transport.close(); old.sync.close(); view?.refresh();
   }
@@ -116,26 +122,44 @@ globalThis.WaffleGroupLibraryUI = (() => {
   }
   function session() {
     if (sharing) return sharing.sync;
+    if (pendingConnect) throw Error("Stop the current library connection first.");
     const live = G.WaffleCollabLive;
     if (!live?.session()?.t) throw Error("Start or join a live session first.");
     const channel = sharingProtocol();
     channel.attach(live.bindGroupLibrary(channel.handlers)); return channel.sync;
   }
-  let connecting = false;
   async function libraryRoom(info, raw) {
-    if (connecting || sharing) throw Error("Stop the current library connection first.");
-    connecting = true;
+    if (pendingConnect || sharing) throw Error("Stop the current library connection first.");
+    const owner = view?.dialog || null;
+    const attempt = {cancelled: false, dialog: owner};
+    pendingConnect = attempt;
+    const cancelled = () => attempt.cancelled || (pendingConnect === attempt && owner && (!owner.open || view?.dialog !== owner));
+    let channel = null;
     try {
       if (!G.WaffleCollabTransport) await G.WaffleLazy.need("WaffleCollabTransport");
+      if (cancelled() || sharing) return null;
       const invite = raw ? G.WaffleGroupSync.parseInvitation(raw) : null;
       info = invite?.info || info;
       if (!info) throw Error("Choose a group library or paste an invitation.");
       await Local.edit(info, () => {});
-      const channel = sharingProtocol();
-      const transport = await G.WaffleGroupSync.room(info, invite, channel.handlers);
-      channel.room = true; channel.attach(transport); channel.sync.select(info.id);
+      if (cancelled() || sharing) return null;
+      channel = sharingProtocol();
+      const transport = await G.WaffleGroupSync.room(info, invite, channel.handlers, {cancelled});
+      if (!transport || cancelled() || sharing) {
+        transport?.close();
+        channel.sync.close();
+        return null;
+      }
+      channel.room = true; channel.attach(transport);
+      if (pendingConnect === attempt) pendingConnect = null;
+      channel.sync.select(info.id); transport.drain();
       return info;
-    } finally { connecting = false; }
+    } catch (e) {
+      channel?.sync.close();
+      throw e;
+    } finally {
+      if (pendingConnect === attempt) pendingConnect = null;
+    }
   }
   async function saveGit(ctx, group, archive = false) {
     const files = Core.gitFiles(group);
@@ -156,7 +180,7 @@ globalThis.WaffleGroupLibraryUI = (() => {
       }
       return "Git files saved in the selected checkout.";
     }
-    const zip = G.WaffleZip || await G.WaffleLazy.need("WaffleZip");
+    const zip = G.WaffleZip;
     return await ctx.exportFile("group-library-git.zip", zip.create(files)) ? "Extract the Git files in your checkout, then commit them with Git." : "";
   }
   function chooseCheckout() {
@@ -227,7 +251,7 @@ globalThis.WaffleGroupLibraryUI = (() => {
       "never.kinds": t("group.naming.never.kinds")
     };
     const add = (key, value) => rows.push(K().propRow(labels[key], String(value)));
-    for (const [key, value] of Object.entries(c.keep || {})) add(key, value.id || value);
+    for (const [key, value] of Object.entries(c.keep || {})) add(key, key === "case" ? (value.id || value) === "upper" ? t("group.naming.case.upper") : t("group.naming.case.mixed") : value.id || value);
     if (c.forget?.length) add("forget", c.forget.map(k => labels[k]).join(", "));
     for (const field of ["stems", "never"]) for (const [key, values] of Object.entries(c[field] || {})) add(field + "." + key, values.join(", "));
     if (c.loneN) add("lone", t(c.loneN === "pair" ? "group.naming.lone.pair" : "group.naming.lone.low"));
@@ -311,7 +335,8 @@ globalThis.WaffleGroupLibraryUI = (() => {
   async function dialog(ctx, initial, {onChoose, onClose} = {}) {
     if (view?.dialog.open) { view.dialog.focus(); return view.dialog; }
     await Local.restore();
-    const memberName = makeInput("Display name", 80, {value: displayName() || G.WafflePref?.get?.("collab.displayName") || ""});
+    const memberName = makeInput("Display name", 80, {value: displayName()});
+    memberName.onchange = () => { const v = memberName.value.trim(); if (v) displayName(v); };
     const who = () => Local.member(displayName(memberName.value));
     let d = null, chosen = initial || Local.libraries()[0]?.id, limit = 40, loading = 0;
     // The group libraries: a list under its own heading, whose + names a new one in place.
@@ -389,10 +414,11 @@ globalThis.WaffleGroupLibraryUI = (() => {
       } else {
         invitation.readOnly = false;
         if (!sync) {
-          if (g) roomButtons.push(click("Start library session", async () => { await libraryRoom(g.info); room.open = true; }));
+          if (g) roomButtons.push(click("Start library session", async () => { if (await libraryRoom(g.info)) room.open = true; }));
           roomButtons.push(click("Join library session", async () => {
             if (!invitation.value.trim()) throw Error("Paste a group library invitation.");
-            chosen = (await libraryRoom(null, invitation.value)).id; invitation.value = "";
+            const joined = await libraryRoom(null, invitation.value);
+            if (joined) { chosen = joined.id; invitation.value = ""; }
           }));
         }
       }
@@ -459,6 +485,7 @@ globalThis.WaffleGroupLibraryUI = (() => {
       actions: [{label: "Close", role: "primary", run: () => { onChoose?.(chosen); }}],
       onClose: () => {
         off(); document.removeEventListener("visibilitychange", wake);
+        if (pendingConnect?.dialog === d) cancelConnect();
         if (view?.dialog === d) view = null;
         if (sharing && !sharing.sync.selected()) stopSharing();
         onClose?.(chosen);

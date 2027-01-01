@@ -134,7 +134,7 @@ async function check(browser, origin) {
     await open("/calc 3 V * 2"); await choose("Calculation");
     const composer=page.getByRole("dialog",{name:"Place calculation"});
     assert.equal(await composer.getByLabel("Expression",{exact:true}).inputValue(),"3 V * 2");
-    await composer.getByRole("button",{name:"Insert calculation",exact:true}).click();
+    await composer.getByRole("button",{name:"Place calculation",exact:true}).click();
     await wait(()=>WaffleNavHost.doc().items.some(i=>i.calculation));
     const block=await page.evaluate(()=>{
       const item=WaffleNavHost.doc().items.at(-1);
@@ -162,7 +162,7 @@ async function check(browser, origin) {
     const item=await page.evaluate(()=>WaffleNavHost.doc().items.at(-1));
     assert.deepEqual([item.x,item.y],anchor); assert.equal(item.text,"x^2"); await undo(before);
     console.log("  Rich checklist, To-do list widget and TeX editor with Undo");
-    for (const [action,label] of [["Print","Print…"],["Export PDF","Export: PDF…"]]) {
+    for (const [action,label] of [["Print","Print…"],["Export PDF","Export PDF…"]]) {
       await open(">"+action); await choose(label);
       const output=page.getByRole("dialog",{name:new RegExp("^"+action+" · ")});
       await output.getByLabel("Attach portable project ZIP",{exact:true}).waitFor();

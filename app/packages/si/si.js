@@ -2,6 +2,7 @@
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleNetIntent && typeof require === "function") require("../insights/net-intent.js");
+if (!globalThis.WaffleVariants && typeof require === "function") require("../editor-tools/variants.js");
 // SI-lite in-design analysis (Tools › Signal integrity…), after Allegro Sigrity Aurora:
 // per-segment impedance, reference-plane continuity, return-path vias, a parallel-run
 // crosstalk estimate and differential-pair phase/coupling, as a table, a per-net impedance
@@ -30,7 +31,7 @@ if (!globalThis.WaffleNetIntent && typeof require === "function") require("../in
 //    are compared. A shared reference needs nothing; the same net on two layers needs a
 //    stitching via (or plated hole) of that net spanning both within `returnRadius`
 //    (default 1 mm); different nets need a stitching capacitor between them within
-//    `capRadius` (default 5 mm).
+//    `capRadius` (default 5 mm). A capacitor that the assembly variant leaves out is none.
 //  * Crosstalk (an ESTIMATE): backward (near-end) crosstalk with the saturation model
 //        Kb = 1/4 (Cm/C + Lm/L),  NEXT = Kb · min(1, 2·Lc / (v·Tr)),  Lsat = v·Tr / 2
 //    and forward (far-end) crosstalk  FEXT = Lc / (2·v·Tr) · |Cm/C − Lm/L|  (zero in a
@@ -60,15 +61,15 @@ if (!globalThis.WaffleNetIntent && typeof require === "function") require("../in
 //       pairs, violations, stats); WaffleSI.steps(...) is the same as a generator (yields per net)
 //   WaffleSI.kb(geom, w, s) / WaffleSI.crosstalk({kb, kf, length, v, rise}) / broadside(...)
 //   WaffleSI.headless(args, host) (MCP si_analysis); WaffleSI.open(ctx) (dialog)
-// Options: target (default 50 Ω) and diffTarget (100 Ω) with tolerance (10 %) for nets
-//   without a profile; rise (ns, 0.5); returnRadius (1 mm); capRadius (5 mm); maxGap
+// Options: target and diffTarget (none by default) with tolerance (10 %) for nets without a
+//   profile: a net with neither has its impedance worked out and not judged; rise (ns, 0.5); returnRadius (1 mm); capRadius (5 mm); maxGap
 //   (crosstalk search, edge gap mm; default 4 h clamped to 0.25..2 mm); maxCrosstalk (5 %);
 //   antipad (1.0 mm beyond a via land); includePower (power/ground nets are skipped by default).
 globalThis.WaffleSI = (() => {
   const EPS = 1e-9, C0 = 299.792458 /* mm/ns */, SIN_PAR = Math.sin(10 * Math.PI / 180);
   const COPPER = /^(Top|Bottom|Inner (?:[1-9]\d?|1[01]\d|12[0-6]))$/;
   const POWER = {test: n => !!globalThis.WaffleNetIntent?.isSupply(String(n ?? ""))};
-  const DEFAULTS = Object.freeze({target: 50, diffTarget: 100, tolerance: 10, rise: .5, returnRadius: 1, capRadius: 5, maxGap: null, maxCrosstalk: 5, antipad: 1, minVoid: .05});
+  const DEFAULTS = Object.freeze({target: null, diffTarget: null, tolerance: 10, rise: .5, returnRadius: 1, capRadius: 5, maxGap: null, maxCrosstalk: 5, antipad: 1, minVoid: .05});
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   const r4 = v => Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 + 0 : v;
   const r2 = v => Number.isFinite(v) ? Math.round(v * 100) / 100 + 0 : v;
@@ -78,10 +79,10 @@ globalThis.WaffleSI = (() => {
   // picometre, leaves the lengths shown to 0.1 µm as they were.)
   const PM = 1e9, pm = x => Math.round(x * PM);
   const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
-  const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  const lerp = (a, b, t) => t === 0 ? [a[0], a[1]] : t === 1 ? [b[0], b[1]] : [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
-  const I = () => globalThis.WaffleImpedance || fail("The impedance solver (impedance.js) is not loaded.");
-  const S = () => globalThis.WaffleStackup || fail("The layer stack (stackup.js) is not loaded.");
+  const I = () => globalThis.WaffleImpedance || fail("The impedance solver is not loaded.");
+  const S = () => globalThis.WaffleStackup || fail("The layer stack is not loaded.");
   function fail(m) { throw Error(m); }
   function segDist(p, a, b) {
     const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy;
@@ -89,6 +90,7 @@ globalThis.WaffleSI = (() => {
     return {d: Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy), t};
   }
   const inside = globalThis.WaffleGeometry.inRing;
+  const ptSegDistSq = globalThis.WaffleGeometry.pointSegmentDistanceSquared;
 
   // ------------------------------------------------------------------ crosstalk models
   // Coupling coefficients of an edge-coupled geometry (WaffleImpedance geometry) at width w
@@ -124,7 +126,7 @@ globalThis.WaffleSI = (() => {
   // work. The plain functions run the same generators to the end.
   const SLICE = 2, pace = {t: 0};
   // The cell of the neighbour grids (mm).
-  const GRID = 2;
+  const GRID = 2, CAPCELL = 8;
   const due = () => now() - pace.t >= SLICE;
   const drain = it => { let r = it.next(); while (!r.done) r = it.next(); return r.value; };
 
@@ -167,8 +169,8 @@ globalThis.WaffleSI = (() => {
   const sameRegions = (stamp, pours) => { pours = pours || []; if (stamp.length !== pours.length) return false; for (let i = 0; i < pours.length; i++) { const x = stamp[i], r = pours[i]; if (x.r !== r || x.c !== r.count || x.n !== r.net || x.a !== pourArcKey(r)) return false; } return true; };
   // The area of one opening of a hatched pour, 0 for solid copper. Return current flows round openings this small, so
   // the copper index reads the hatch as covered; a pad or via clearance joins the openings beside it and stays a void.
-  function hatchOpening(region, fills) {
-    const p = region.polygon != null && !region.hatchSkipped && fills.find(i => i.id === region.polygon);
+  function hatchOpening(region, fillsById) {
+    const p = region.polygon != null && !region.hatchSkipped && fillsById.get(region.polygon);
     return p && p.fillMode === "hatched" ? ((p.hatchPitch || .5) - (p.hatchWidth || .15)) ** 2 * 1.001 : 0;
   }
   const ringArea = q => {
@@ -188,12 +190,15 @@ globalThis.WaffleSI = (() => {
     pours = pours || []; fills = fills || [];
     const evaluated = extra?.evaluated || (extra?.doc ? WaffleCopper.evaluated(extra.doc) : new Set());
     const flat = pts => { const a = new Float64Array(pts.length * 2); pts.forEach((p, i) => { a[2 * i] = +p[0]; a[2 * i + 1] = +p[1]; }); return a; };
-    if (pours.length && Pours?.contours) for (const r of pours) {
+    if (pours.length && Pours?.contours) {
+      const fillsById = new Map();
+      for (const i of fills) if (i.id != null && !fillsById.has(i.id)) fillsById.set(i.id, i);
+      for (const r of pours) {
       // Copper of no net is never a return reference.
       if (!r.net) continue;
       // (a region's part holds while the region holds the same rings: the same object, count, net and arcs, as sameRegions)
       let part = last?.parts.get(r);
-      const ak = pourArcKey(r), mesh = hatchOpening(r, fills), isHatched = mesh > 0;
+      const ak = pourArcKey(r), mesh = hatchOpening(r, fillsById), isHatched = mesh > 0;
       if (!part || part.c !== r.count || part.n !== r.net || part.a !== ak || part.hatched !== isHatched) {
         // (copper held as runs is read where it is stored, and only the grid over it is kept; the count is the one
         // the rings were read at, so a region rewritten while its grid is built in slices is indexed again)
@@ -210,6 +215,7 @@ globalThis.WaffleSI = (() => {
         part = {c, n: r.net, a: ak, net: r.net, hatched: isHatched, index: ringQueries(grid, 1, 0)};
       }
       made.set(r, part); parts.push(part);
+      }
     }
     let assumed = 0;
     for (const i of fills) {
@@ -287,21 +293,23 @@ globalThis.WaffleSI = (() => {
       for (let j = 0; j + 4 < a.length; j += 5) record(a[j], a[j + 1], a[j + 2], a[j + 3], a[j + 4]);
     }
     if (!byRing.size) return base;
-    const cardinalPt = (cx, cy, r, deg) => {
-      const q = ((Math.round(deg / 90) % 4) + 4) % 4;
-      return q === 0 ? [cx + r, cy] : q === 1 ? [cx, cy - r] : q === 2 ? [cx - r, cy] : [cx, cy + r];
-    };
     const count = base.count, override = new Array(count), start = new Int32Array(count + 1);
     const arcMap = new Map();
     let maxVerts = 0;
     for (const z of byRing.keys()) maxVerts = Math.max(maxVerts, base.start[z + 1] - base.start[z]);
     const scratch = new Float64Array(2 * maxVerts);
+    let xyBuf = new Float64Array(Math.max(64, 2 * maxVerts + 32));
+    const cuts = new Float64Array(8);
     for (let z = 0; z < count; z++) {
       const marks = byRing.get(z);
       if (!marks) { start[z + 1] = start[z] + (base.start[z + 1] - base.start[z]); continue; }
       const len = base.ring(z, scratch), baseEdge = start[z];
-      const xy = [];
       let edgeCount = 0;
+      const pushXY = (x, y) => {
+        const o = 2 * edgeCount;
+        if (o + 4 > xyBuf.length) { const g = new Float64Array(xyBuf.length * 2); g.set(xyBuf); xyBuf = g; }
+        xyBuf[o] = x; xyBuf[o + 1] = y;
+      };
       for (let i = 0; i < len;) {
         const ax = scratch[2 * i], ay = scratch[2 * i + 1], mark = marks.get(i);
         if (mark && mark.last <= len) {
@@ -317,16 +325,23 @@ globalThis.WaffleSI = (() => {
             const mid = param(scratch[2 * mi], scratch[2 * mi + 1]);
             const rise = v => (v - s0 + 360) % 360, forward = rise(end), sw = rise(mid) <= forward ? forward : forward - 360;
             if (sw && Math.abs(sw) < 360 && radius > 0) {
-              const s1 = s0 + sw, cuts = [s0];
-              if (sw > 0) for (let d = Math.floor(s0 / 90) * 90 + 90; d < s1; d += 90) cuts.push(d);
-              else for (let d = Math.ceil(s0 / 90) * 90 - 90; d > s1; d -= 90) cuts.push(d);
-              cuts.push(s1);
-              for (let j = 0; j + 1 < cuts.length; j++) {
+              const s1 = s0 + sw;
+              let nCuts = 0;
+              cuts[nCuts++] = s0;
+              if (sw > 0) for (let d = Math.floor(s0 / 90) * 90 + 90; d < s1; d += 90) cuts[nCuts++] = d;
+              else for (let d = Math.ceil(s0 / 90) * 90 - 90; d > s1; d -= 90) cuts[nCuts++] = d;
+              cuts[nCuts++] = s1;
+              for (let j = 0; j + 1 < nCuts; j++) {
                 const a0 = cuts[j], a1 = cuts[j + 1];
-                const pa = j === 0 ? [ax, ay] : cardinalPt(cx, cy, radius, a0);
+                let pax = ax, pay = ay;
+                if (j !== 0) {
+                  const cq = ((Math.round(a0 / 90) % 4) + 4) % 4;
+                  pax = cq === 0 ? cx + radius : cq === 2 ? cx - radius : cx;
+                  pay = cq === 1 ? cy - radius : cq === 3 ? cy + radius : cy;
+                }
                 const q = ((Math.floor(Math.min(a0, a1) / 90) % 4) + 4) % 4;
                 const as = 4 | (q === 0 || q === 3 ? 1 : 0) | (q >= 2 ? 2 : 0);
-                xy.push(pa[0], pa[1]);
+                pushXY(pax, pay);
                 arcMap.set(baseEdge + edgeCount, [cx, cy, radius, as]);
                 edgeCount++;
               }
@@ -335,13 +350,13 @@ globalThis.WaffleSI = (() => {
             }
           }
         }
-        xy.push(ax, ay);
+        pushXY(ax, ay);
         edgeCount++;
         i++;
       }
       if (edgeCount > 0) {
         const buf = new Float64Array(2 * edgeCount + 2);
-        buf.set(xy); buf[2 * edgeCount] = xy[0]; buf[2 * edgeCount + 1] = xy[1];
+        buf.set(xyBuf.subarray(0, 2 * edgeCount)); buf[2 * edgeCount] = xyBuf[0]; buf[2 * edgeCount + 1] = xyBuf[1];
         override[z] = buf;
         start[z + 1] = start[z] + edgeCount + 1;
       } else {
@@ -759,17 +774,21 @@ globalThis.WaffleSI = (() => {
     const fp = (globalThis.WafflePCBAppearance?.readDefinition?.(defs, i.def, doc, i) ?? defs?.get?.(i.def))?.footprint, A = globalThis.Waffle;
     let out = null;
     if (fp && A?.world) for (const p of fp.pads || []) if (p.drill > 0 && p.plated !== false) {
-      const net = own(i.pinNets, p.number) ? i.pinNets[p.number] : "";
+      const net = WaffleResolvedLand.padNet(p, i);
       if (net) (out ??= []).push({id: i.id, net, at: A.world([p.x, p.y], i), r: Math.max(+p.w || 0, +p.h || 0, +p.diameter || 0) / 2, span: spanIn(p, i, order, regions, [0, last]), pad: p.number});
     }
     return out;
   }
-  const capOf = i => i.kind === "part" && /^C\d/i.test(i.ref || "") && i.pinNets ? {id: i.id, ref: i.ref, at: [i.x, i.y], nets: new Set(Object.values(i.pinNets).filter(Boolean))} : null;
+  // Reads an object as a capacitor that can carry a return current: one that the assembly variant fits. null for all else.
+  function capReader(project, doc, defs) {
+    const fits = globalThis.WaffleVariants.fitter(project, doc, defs);
+    return i => i.kind === "part" && /^C\d/i.test(i.ref || "") && i.pinNets && fits(i) ? {id: i.id, ref: i.ref, at: [i.x, i.y], nets: new Set(Object.values(i.pinNets).filter(Boolean))} : null;
+  }
   // options (besides the analysis options): items, the objects to read instead of the board's (in
   // the board's order: a context of the objects around what a caller works out); fills, cutouts and
   // pours (Maps by layer), the board's drawn copper when the items are not all of it; facts
   // (boardFacts); trust, a Set of the layers whose kept copper index (options.copper) is current;
-  // boardNets, the board's nets ({has}).
+  // boardNets, the board's nets ({has}); capOf, the board's capReader.
   function* buildContext(doc, defs, options, sig) {
     const t0 = now(), St = S(), F = options.facts || boardFacts(doc, defs, options), notes = new Set();
     const {stack, keys, order, layerOf, typeOf, zOf, subs, regions, pairs, pairOf} = F;
@@ -777,10 +796,29 @@ globalThis.WaffleSI = (() => {
     // (with the board's definitions: the rules compiled for the board once, as every other reader has them)
     try { q = globalThis.WaffleRules?.resolver?.(doc, {project: options.project, defs}) || null; } catch { q = null; }
     // Board objects: segments per net, vias, plated holes and capacitors.
-    const segs = [], byNet = new Map(), vias = [], holes = [], caps = [], viasByNet = new Map(), holesByNet = new Map();
+    // When options.board (K.board) is provided, its flat CSR segment grid and hole grid answer
+    // neighbour queries directly and track segments are materialized lazily per net on demand.
+    const board = options.board || null;
+    const segs = board ? {length: board.stats().slots} : [];
+    const tracksByNet = board ? new Map() : null, segCache = board ? new Map() : null;
+    const byNet = board ? {
+      has: n => tracksByNet.has(n),
+      keys: () => tracksByNet.keys(),
+      get(n) {
+        let list = segCache.get(n);
+        if (list !== undefined) return list;
+        const ts = tracksByNet.get(n);
+        if (!ts) return undefined;
+        list = [];
+        for (let j = 0; j < ts.length; j++) segmentsOf(ts[j], order, 0, list);
+        segCache.set(n, list);
+        return list;
+      }
+    } : new Map();
+    const vias = [], holes = [], caps = [], viasByNet = new Map(), holesByNet = new Map();
     const given = !!options.fills, fills = given ? options.fills : new Map(), cutouts = given ? options.cutouts || new Map() : new Map();
     const push = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
-    const last = keys.length - 1, planeDoc = options.boardNetsDoc || doc;
+    const last = keys.length - 1, planeDoc = options.boardNetsDoc || doc, capOf = options.capOf || capReader(options.project, doc, defs);
     let seen = 0;
     for (const i of options.items || doc.items || []) {
       if ((++seen & 2047) === 0 && due()) { yield; pace.t = now(); }
@@ -790,12 +828,13 @@ globalThis.WaffleSI = (() => {
       }
       if (i.kind === "track") {
         if (!analysed(i, order)) continue;
+        if (board) { push(tracksByNet, i.net || "", i); continue; }
         const from = segs.length;
         segmentsOf(i, order, 0, segs);
         for (let k = from; k < segs.length; k++) { segs[k].n = k; push(byNet, segs[k].net, segs[k]); }
         continue;
       }
-      const hs = holesOf(i, doc, defs, last, order, F.regions);
+      const hs = board ? board.holes(i) : holesOf(i, doc, defs, last, order, F.regions);
       if (hs) for (const h of hs) {
         if (h.via) { vias.push(h); push(viasByNet, h.net, h); }
         holes.push(h); push(holesByNet, h.net, h);
@@ -803,89 +842,97 @@ globalThis.WaffleSI = (() => {
       const c = capOf(i);
       if (c) caps.push(c);
     }
-    // Grids of segments, one per copper layer, for neighbour queries (crosstalk, partner search).
-    // A cell's list is in board order, so a query over several layers visits what one grid of
-    // all layers would, in the same order.
-    // (A context of some objects, options.items, places a layer's when that layer is first asked about.)
-    const CELL = GRID, grids = keys.map(() => new Map()), cellKey = (cx, cy) => cx * 73856093 ^ cy * 19349663;
-    const place = (grid, s) => {
-      const x0 = Math.floor((Math.min(s.a[0], s.b[0]) - s.w) / CELL), x1 = Math.floor((Math.max(s.a[0], s.b[0]) + s.w) / CELL);
-      const y0 = Math.floor((Math.min(s.a[1], s.b[1]) - s.w) / CELL), y1 = Math.floor((Math.max(s.a[1], s.b[1]) + s.w) / CELL);
-      for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) { const k = cellKey(cx, cy), c = grid.get(k); if (c) c.push(s); else grid.set(k, [s]); }
-    };
-    let unplaced = null;
-    if (options.items) unplaced = keys.map(() => []);
-    for (const s of segs) {
-      if (unplaced) { unplaced[s.li].push(s); continue; }
-      place(grids[s.li], s);
-      if ((s.n & 4095) === 4095 && due()) { yield; pace.t = now(); }
-    }
-    const stampNear = new Uint32Array(segs.length), byOrder = (p, q) => p.n - q.n;
-    let tickNear = 0;
-    // Segments near a-b (within m), on the copper layers lo..hi (indexes into keys; all when left out).
-    // (A caller may name nets it passes over after them; a kept board leaves them out first. A visit
-    // that returns true ends the search.)
-    function near(a, b, m, visit, lo = 0, hi = keys.length - 1) {
-      if (++tickNear === 0xffffffff) { stampNear.fill(0); tickNear = 1; }
-      if (lo < 0) lo = 0;
-      if (hi > keys.length - 1) hi = keys.length - 1;
-      if (unplaced) for (let l = lo; l <= hi; l++) { const list = unplaced[l]; if (list) { unplaced[l] = null; for (const s of list) place(grids[l], s); } }
-      const x0 = Math.floor((Math.min(a[0], b[0]) - m) / CELL), x1 = Math.floor((Math.max(a[0], b[0]) + m) / CELL);
-      const y0 = Math.floor((Math.min(a[1], b[1]) - m) / CELL), y1 = Math.floor((Math.max(a[1], b[1]) + m) / CELL);
-      for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
-        const k = cellKey(cx, cy);
-        let list = null, own = false;
-        for (let l = lo; l <= hi; l++) {
-          const c = grids[l].get(k);
-          if (!c) continue;
-          if (!list) list = c;
-          else { if (!own) { list = list.slice(); own = true; } for (const s of c) list.push(s); }
+    let near, nearNet, holesNear;
+    if (board) {
+      near = board.near;
+      nearNet = board.nearNet;
+      holesNear = board.holesNear;
+    } else {
+      // Grids of segments, one per copper layer, for neighbour queries (crosstalk, partner search).
+      // A cell's list is in board order, so a query over several layers visits what one grid of
+      // all layers would, in the same order.
+      // (A context of some objects, options.items, places a layer's when that layer is first asked about.)
+      const CELL = GRID, grids = keys.map(() => new Map()), cellKey = (cx, cy) => cx * 73856093 ^ cy * 19349663;
+      const place = (grid, s) => {
+        const x0 = Math.floor((Math.min(s.a[0], s.b[0]) - s.w) / CELL), x1 = Math.floor((Math.max(s.a[0], s.b[0]) + s.w) / CELL);
+        const y0 = Math.floor((Math.min(s.a[1], s.b[1]) - s.w) / CELL), y1 = Math.floor((Math.max(s.a[1], s.b[1]) + s.w) / CELL);
+        for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) { const k = cellKey(cx, cy), c = grid.get(k); if (c) c.push(s); else grid.set(k, [s]); }
+      };
+      let unplaced = null;
+      if (options.items) unplaced = keys.map(() => []);
+      for (const s of segs) {
+        if (unplaced) { unplaced[s.li].push(s); continue; }
+        place(grids[s.li], s);
+        if ((s.n & 4095) === 4095 && due()) { yield; pace.t = now(); }
+      }
+      const stampNear = new Uint32Array(segs.length), byOrder = (p, q) => p.n - q.n;
+      let tickNear = 0;
+      // Segments near a-b (within m), on the copper layers lo..hi (indexes into keys; all when left out).
+      // (A caller may name nets it passes over after them; a kept board leaves them out first. A visit
+      // that returns true ends the search.)
+      near = function(a, b, m, visit, lo = 0, hi = keys.length - 1) {
+        if (++tickNear === 0xffffffff) { stampNear.fill(0); tickNear = 1; }
+        if (lo < 0) lo = 0;
+        if (hi > keys.length - 1) hi = keys.length - 1;
+        if (unplaced) for (let l = lo; l <= hi; l++) { const list = unplaced[l]; if (list) { unplaced[l] = null; for (const s of list) place(grids[l], s); } }
+        const x0 = Math.floor((Math.min(a[0], b[0]) - m) / CELL), x1 = Math.floor((Math.max(a[0], b[0]) + m) / CELL);
+        const y0 = Math.floor((Math.min(a[1], b[1]) - m) / CELL), y1 = Math.floor((Math.max(a[1], b[1]) + m) / CELL);
+        for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
+          const k = cellKey(cx, cy);
+          let list = null, own = false;
+          for (let l = lo; l <= hi; l++) {
+            const c = grids[l].get(k);
+            if (!c) continue;
+            if (!list) list = c;
+            else { if (!own) { list = list.slice(); own = true; } for (const s of c) list.push(s); }
+          }
+          if (!list) continue;
+          if (own) list.sort(byOrder);
+          for (let j = 0; j < list.length; j++) {
+            const s = list[j];
+            if (stampNear[s.n] === tickNear) continue;
+            stampNear[s.n] = tickNear;
+            if (visit(s) === true) return;
+          }
         }
-        if (!list) continue;
-        if (own) list.sort(byOrder);
-        for (let j = 0; j < list.length; j++) {
-          const s = list[j];
-          if (stampNear[s.n] === tickNear) continue;
-          stampNear[s.n] = tickNear;
-          if (visit(s) === true) return;
+      };
+      // The segments of one net near a-b, on any layer (a pair's partner): its own grid, made when
+      // first asked for.
+      const netGrids = new Map();
+      nearNet = function(net, a, b, m, visit) {
+        let grid = netGrids.get(net);
+        if (!grid) { netGrids.set(net, grid = new Map()); for (const s of byNet.get(net) || []) place(grid, s); }
+        if (++tickNear === 0xffffffff) { stampNear.fill(0); tickNear = 1; }
+        const x0 = Math.floor((Math.min(a[0], b[0]) - m) / CELL), x1 = Math.floor((Math.max(a[0], b[0]) + m) / CELL);
+        const y0 = Math.floor((Math.min(a[1], b[1]) - m) / CELL), y1 = Math.floor((Math.max(a[1], b[1]) + m) / CELL);
+        for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
+          const list = grid.get(cellKey(cx, cy));
+          if (list) for (let j = 0; j < list.length; j++) { const s = list[j]; if (stampNear[s.n] !== tickNear) { stampNear[s.n] = tickNear; visit(s); } }
+        }
+      };
+      const holeGrid = new Map();
+      const holeStamp = new Int32Array(holes.length);
+      let holeTick = 0;
+      for (let hi = 0; hi < holes.length; hi++) {
+        const h = holes[hi], hr = Math.max(0, h.r || 0);
+        const hx0 = Math.floor((h.at[0] - hr) / CELL), hx1 = Math.floor((h.at[0] + hr) / CELL);
+        const hy0 = Math.floor((h.at[1] - hr) / CELL), hy1 = Math.floor((h.at[1] + hr) / CELL);
+        for (let cx = hx0; cx <= hx1; cx++) for (let cy = hy0; cy <= hy1; cy++) {
+          const k = cellKey(cx, cy);
+          if (!holeGrid.has(k)) holeGrid.set(k, []);
+          holeGrid.get(k).push(hi);
         }
       }
+      holesNear = function(p, r, visit) {
+        holeTick++;
+        const x0 = Math.floor((p[0] - r) / CELL), x1 = Math.floor((p[0] + r) / CELL), y0 = Math.floor((p[1] - r) / CELL), y1 = Math.floor((p[1] + r) / CELL);
+        for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
+          const list = holeGrid.get(cellKey(cx, cy));
+          if (list) for (let j = 0; j < list.length; j++) { const hi = list[j]; if (holeStamp[hi] !== holeTick) { holeStamp[hi] = holeTick; visit(holes[hi]); } }
+        }
+      };
     }
-    // The segments of one net near a-b, on any layer (a pair's partner): its own grid, made when
-    // first asked for.
-    const netGrids = new Map();
-    function nearNet(net, a, b, m, visit) {
-      let grid = netGrids.get(net);
-      if (!grid) { netGrids.set(net, grid = new Map()); for (const s of byNet.get(net) || []) place(grid, s); }
-      if (++tickNear === 0xffffffff) { stampNear.fill(0); tickNear = 1; }
-      const x0 = Math.floor((Math.min(a[0], b[0]) - m) / CELL), x1 = Math.floor((Math.max(a[0], b[0]) + m) / CELL);
-      const y0 = Math.floor((Math.min(a[1], b[1]) - m) / CELL), y1 = Math.floor((Math.max(a[1], b[1]) + m) / CELL);
-      for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
-        const list = grid.get(cellKey(cx, cy));
-        if (list) for (let j = 0; j < list.length; j++) { const s = list[j]; if (stampNear[s.n] !== tickNear) { stampNear[s.n] = tickNear; visit(s); } }
-      }
-    }
-    const holeGrid = new Map();
-    const holeStamp = new Int32Array(holes.length);
-    let holeTick = 0;
-    for (let hi = 0; hi < holes.length; hi++) {
-      const h = holes[hi], hr = Math.max(0, h.r || 0);
-      const hx0 = Math.floor((h.at[0] - hr) / CELL), hx1 = Math.floor((h.at[0] + hr) / CELL);
-      const hy0 = Math.floor((h.at[1] - hr) / CELL), hy1 = Math.floor((h.at[1] + hr) / CELL);
-      for (let cx = hx0; cx <= hx1; cx++) for (let cy = hy0; cy <= hy1; cy++) {
-        const k = cellKey(cx, cy);
-        if (!holeGrid.has(k)) holeGrid.set(k, []);
-        holeGrid.get(k).push(hi);
-      }
-    }
-    function holesNear(p, r, visit) {
-      holeTick++;
-      const x0 = Math.floor((p[0] - r) / CELL), x1 = Math.floor((p[0] + r) / CELL), y0 = Math.floor((p[1] - r) / CELL), y1 = Math.floor((p[1] + r) / CELL);
-      for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
-        const list = holeGrid.get(cellKey(cx, cy));
-        if (list) for (let j = 0; j < list.length; j++) { const hi = list[j]; if (holeStamp[hi] !== holeTick) { holeStamp[hi] = holeTick; visit(holes[hi]); } }
-      }
-    }
+    const capsNear = makeCapQuery(caps);
     // Copper indexes, one per layer, built when first asked for. layerSteps builds one in slices.
     if (!given && planeDoc !== doc) {
       for (const i of planeDoc.items || []) {
@@ -894,10 +941,15 @@ globalThis.WaffleSI = (() => {
         else if (isCutout(i)) push(cutouts, i.layer, i);
       }
     }
-    const evaluated = WaffleCopper.evaluated(doc), storedRegs = WaffleCopper.regions(doc);
-    const byId = new Map((doc.items || []).map(i => [i.id, i]));
-    const currency = WaffleCopper.currencyNote(doc, defs, {project: options.project, filter: (id, r) => r ? !!r.net : !!(byId.get(id)?.net || storedRegs.some(x => x.polygon === id && x.net))});
-    if (currency.note) notes.add(currency.note);
+    const evaluated = WaffleCopper.evaluated(doc);
+    let currency = {note: null, unverified: false};
+    // (a caller that reads only the findings of nets does without: the note and the verdict are a report's)
+    if (!options.skipCurrency) {
+      const byId = new Map((doc.items || []).map(i => [i.id, i])), netPourPolys = new Set();
+      for (const x of WaffleCopper.regions(doc)) if (x.polygon != null && x.net) netPourPolys.add(x.polygon);
+      currency = WaffleCopper.currencyNote(doc, defs, {project: options.project, filter: (id, r) => r ? !!r.net : !!(byId.get(id)?.net || netPourPolys.has(id))});
+      if (currency.note) notes.add(currency.note);
+    }
     const copper = new Map(), kept = options.copper instanceof Map ? options.copper : null, trust = kept && options.trust instanceof Set ? options.trust : null;
     let pours = options.pours;
     if (!pours) { pours = new Map(); for (const r of WaffleCopper.regions(doc)) push(pours, r.layer, r); }
@@ -937,7 +989,7 @@ globalThis.WaffleSI = (() => {
     };
     const supply = net => F.hasSupplies ? memo(ctx,"supply/"+net,()=>q?.("supplyNets",{net})??null) : null;
     const ctx = {sig, project: options.project, doc, defs, supply, stack, keys, order, typeOf, zOf, subs, regions, q, pairs, pairOf, segs, byNet, vias, holes, caps, viasByNet, holesByNet, fills, cutouts, pours, facts: F,
-      near, nearNet, holesNear, layer, layerSteps, waits: false, notes, copperUnverified: currency.unverified, cache: new Map(), pure: F.pure, nets: new Map(), opts: {...DEFAULTS, ...clean(options)}, built: now() - t0, partials: options.partials || null};
+      near, nearNet, holesNear, capsNear, layer, layerSteps, waits: false, notes, copperUnverified: currency.unverified, cache: new Map(), pure: F.pure, nets: new Map(), opts: {...DEFAULTS, ...clean(options)}, built: now() - t0, partials: options.partials || null};
     if (!segs.length) notes.add("The board has no routed tracks on nets.");
     if (sig) contexts.set(doc, ctx);
     return ctx;
@@ -945,8 +997,6 @@ globalThis.WaffleSI = (() => {
   function clean(o) {
     const out = {};
     for (const k of Object.keys(DEFAULTS)) if (o[k] !== undefined && o[k] !== null && o[k] !== "") out[k] = +o[k];
-    if (o.target === null) out.target = null;
-    if (o.diffTarget === null) out.diffTarget = null;
     return out;
   }
   // Answers worked out once per context. Those that read the layer stack and the layers that carry
@@ -967,7 +1017,7 @@ globalThis.WaffleSI = (() => {
       try { c = pair ? ctx.q?.("diffPairsRouting", {pairName: pair.name, layer: key, stack: stack || undefined}) : ctx.q?.("width", {net, layer: key, stack: stack || undefined}); } catch { c = null; }
       if (c?.impedance) return {target: c.impedance.target, tolerance: c.impedance.tolerance, profile: c.impedance.profile, diff: !!pair, source: "profile", gapMax: c.gapMax ?? null, gap: c.impedance.gap ?? null, maxUncoupled: c.maxUncoupled ?? null};
       const t = pair ? o.diffTarget : o.target;
-      return {target: Number.isFinite(t) && t > 0 ? t : null, tolerance: o.tolerance, profile: null, diff: !!pair, source: Number.isFinite(t) && t > 0 ? "default" : "none",
+      return {target: Number.isFinite(t) && t > 0 ? t : null, tolerance: o.tolerance, profile: null, diff: !!pair, source: Number.isFinite(t) && t > 0 ? "given" : "none",
         gapMax: c?.gapMax ?? null, gap: c?.gapPreferred ?? c?.gapMin ?? null, maxUncoupled: c?.maxUncoupled ?? null};
     });
   }
@@ -1097,17 +1147,17 @@ globalThis.WaffleSI = (() => {
   // ------------------------------------------------------------------ one segment
   // A diff pair's piece is coupled where the edge gap to the nearest parallel partner segment on
   // the same layer, at the piece's middle, is within the limit.
+  const spanTs = [], spanMates = [];
   function segmentSpans(ctx, a, b, w, up, down, diff = null) {
     const ax = a[0], ay = a[1], bx = b[0], by = b[1], L = dist(a, b);
     if (!(L > EPS)) return [];
     // Read on the centre line and on both edges (nx, ny to each side).
-    const nx = -(by - ay) / L * w / 2, ny = (bx - ax) / L * w / 2, ts = [0, 1];
+    const nx = -(by - ay) / L * w / 2, ny = (bx - ax) / L * w / 2;
+    const ts = spanTs;
+    ts.length = 2; ts[0] = 0; ts[1] = 1;
     const Cu = up ? ctx.layer(up) : null, Cd = down ? ctx.layer(down) : null;
-    for (let j = 0; j < 2; j++) {
-      const C = j ? Cd : Cu;
-      if (!C || C.empty) continue;
-      C.cuts(ax, ay, bx, by, ts); C.cuts(ax + nx, ay + ny, bx + nx, by + ny, ts); C.cuts(ax - nx, ay - ny, bx - nx, by - ny, ts);
-    }
+    if (Cu && !Cu.empty) { Cu.cuts(ax, ay, bx, by, ts); Cu.cuts(ax + nx, ay + ny, bx + nx, by + ny, ts); Cu.cuts(ax - nx, ay - ny, bx - nx, by - ny, ts); }
+    if (Cd && !Cd.empty) { Cd.cuts(ax, ay, bx, by, ts); Cd.cuts(ax + nx, ay + ny, bx + nx, by + ny, ts); Cd.cuts(ax - nx, ay - ny, bx - nx, by - ny, ts); }
     // Diff pairs: cut where the mate's segments start and end, so coupling is per piece. The mate's
     // segments on the layer and parallel to s are kept for the gaps (mates): any segment within the
     // limit of a point of the piece is among them.
@@ -1120,7 +1170,7 @@ globalThis.WaffleSI = (() => {
       const layer = s ? s.layer : diff.layer, li = s ? s.li : (layer ? ctx.order.get(layer) : undefined);
       // (mates: each kept mate's ends, width and reach along the piece, five values a mate; the visit keeps
       // nothing of the segment it is handed, which may be one object the search reuses)
-      mates = [];
+      mates = spanMates; mates.length = 0;
       const cut = q => { const t = ((q[0] - ax) * ux + (q[1] - ay) * uy) / L; if (t > 1e-6 && t < 1 - 1e-6) ts.push(t); };
       ctx.nearNet(diff.mate, a, b, lim + w + 1, m => {
         if (layer && m.layer !== layer) return;
@@ -1134,8 +1184,8 @@ globalThis.WaffleSI = (() => {
         }
       }, li, true);
     }
-    ts.sort((x, y) => x - y);
-    const out = [];
+    if (ts.length > 2) ts.sort((x, y) => x - y);
+    const out = [], sides = ctx._sides ??= new Map();
     let last = null;
     for (let k = 1; k < ts.length; k++) {
       if (ts[k] - ts[k - 1] < 1e-7) continue;
@@ -1147,24 +1197,31 @@ globalThis.WaffleSI = (() => {
       if (Cd) { d0 = netUnder(Cd, ax, ay, bx, by, tm); d1 = netUnder(Cd, ax + nx, ay + ny, bx + nx, by + ny, tm); d2 = netUnder(Cd, ax - nx, ay - ny, bx - nx, by - ny, tm); }
       let gap = null, coupled = null;
       if (diff) {
-        const p = [ax + (bx - ax) * tm, ay + (by - ay) * tm];
+        const px = ax + (bx - ax) * tm, py = ay + (by - ay) * tm;
         let g = null;
-        for (let j = 0, u = tm * L; j < mates.length; j += 5) { if (u < mates[j + 3] || u > mates[j + 4]) continue; const d = segDist(p, mates[j], mates[j + 1]).d - (w + mates[j + 2]) / 2; if (g == null || d < g) g = d; }
+        for (let j = 0, u = tm * L; j < mates.length; j += 5) { if (u < mates[j + 3] || u > mates[j + 4]) continue; const ma = mates[j], mb = mates[j + 1], d = Math.sqrt(ptSegDistSq(px, py, ma[0], ma[1], mb[0], mb[1])) - (w + mates[j + 2]) / 2; if (g == null || d < g) g = d; }
         coupled = g != null && g <= lim + EPS;
         if (coupled) gap = Math.max(g, .005);
       }
       const su = sideStatus(Cu, u0, u1, u2), sd = sideStatus(Cd, d0, d1, d2);
       if (last && last.up.status === su && last.up.net === u0 && last.down.status === sd && last.down.net === d0 &&
         last.coupled === coupled && (gap == null ? last.gap == null : last.gap != null && r4(gap) === r4(last.gap))) { last.t1 = ts[k]; continue; }
-      out.push(last = {t0: ts[k - 1], t1: ts[k], up: sideState(up, su, u0, u1, u2), down: sideState(down, sd, d0, d1, d2), gap, coupled});
+      out.push(last = {t0: ts[k - 1], t1: ts[k], up: sideState(sides, up, su, u0, u1, u2), down: sideState(sides, down, sd, d0, d1, d2), gap, coupled});
     }
+    if (mates) mates.length = 0;
     return out;
   }
   // The net of copper C under the line a-b at t.
   const netUnder = (C, ax, ay, bx, by, t) => C.net(C.at(ax + (bx - ax) * t, ay + (by - ay) * t));
   // What a side's reference gives a track at one place, from the nets under its centre line (n0) and edges.
   const sideStatus = (C, n0, n1, n2) => !C ? "none" : n0 == null ? "void" : n1 == null || n2 == null ? "partial" : n1 === n0 && n2 === n0 ? "ok" : "split";
-  const sideState = (layer, status, n0, n1, n2) => status === "split" ? {layer, status, net: n0, other: n1 !== n0 ? n1 : n2} : {layer, status, net: n0};
+  function sideState(sides, layer, status, n0, n1, n2) {
+    if (status === "split") return {layer, status, net: n0, other: n1 !== n0 ? n1 : n2};
+    const key = (layer || "") + "\u0001" + status + "\u0001" + (n0 ?? "");
+    let s = sides.get(key);
+    if (!s) sides.set(key, s = {layer, status, net: n0});
+    return s;
+  }
   // The copper layers a segment's pieces read, as a range of the main stack's copper layers (lo * 256 + hi; the
   // segment's own layer, inside it, is never read): on each side up to its nominal reference (the layers a run
   // takes as its reference lie between: nominalRefs), the whole side where the side has none, and every layer
@@ -1227,43 +1284,59 @@ globalThis.WaffleSI = (() => {
     return out;
   }
   function analyzeSegment(ctx, s, endHoles) {
-    const o = ctx.opts, pair = ctx.pairOf.get(s.net), out = [];
-    for (const rp of regionPieces(ctx, s)) {
-      const T = targetFor(ctx, s.net, s.layer, rp.stack), nom = nominalRefs(ctx, s.layer, rp.stack, T.profile, runOf(ctx, s.net, s.layer)), [up, down] = nom.refs;
-      for (const sp of segmentSpans(ctx, rp.a, rp.b, s.w, up, down, pair ? {s, T, mate: pair.mate} : null)) {
-        sp.stack = rp.stack; sp.T = T; sp.nom = nom; sp.ra = rp.a; sp.rb = rp.b;
-        out.push(sp);
-      }
-    }
-    // Finish pieces: geometry, antipads, references used, impedance and deviation.
-    const pieces = [];
-    for (const p of out) {
-      const a = lerp(p.ra, p.rb, p.t0), b = lerp(p.ra, p.rb, p.t1);
+    const o = ctx.opts, pair = ctx.pairOf.get(s.net), pieces = [];
+    const finishSpan = (ra, rb, stack, T, nom, p) => {
+      const a = lerp(ra, rb, p.t0), b = lerp(ra, rb, p.t1);
       // Antipad: a void within the clearance of a via or plated hole of this net at a segment end.
-      const voidSide = [p.up, p.down].some(x => x.status === "void" || x.status === "partial");
+      const us = p.up.status, ds = p.down.status;
+      const voidSide = us === "void" || us === "partial" || ds === "void" || ds === "partial";
       let antipad = false;
-      if (voidSide) for (const h of endHoles) { const r = h.r + o.antipad; if (dist(a, h.at) <= r + EPS && dist(b, h.at) <= r + EPS) { antipad = true; break; } }
+      if (voidSide) {
+        if (endHoles.length > 16 && ctx.holesNear) {
+          ctx.holesNear(a, o.antipad + EPS, h => {
+            if (antipad || h.net !== s.net) return;
+            const r = h.r + o.antipad;
+            if (dist(a, h.at) <= r + EPS && dist(b, h.at) <= r + EPS) antipad = true;
+          });
+        } else {
+          for (const h of endHoles) { const r = h.r + o.antipad; if (dist(a, h.at) <= r + EPS && dist(b, h.at) <= r + EPS) { antipad = true; break; } }
+        }
+      }
       const {gap, coupled} = p;
-      const hasFallback = p.up.status === "void" || p.down.status === "void";
-      const spans = hasFallback ? referencePieces(ctx, p, a, b) : [{t0: 0, t1: 1, refs: [p.up.layer, p.down.layer]}];
-      // Keep nominal continuity findings on the original span when its impedance is subdivided.
-      const referenceSpan = spans.length > 1 ? {a, b, len: dist(a, b)} : undefined;
-      for (const span of spans) {
-        const start = span.t0 === 0 ? a : lerp(a, b, span.t0), end = span.t1 === 1 ? b : lerp(a, b, span.t1);
-        const zr = solvePiece(ctx, s.layer, p.stack, span.refs[0], span.refs[1], s.w, gap, p.nom);
+      const pushPiece = (start, end, refs, referenceSpan) => {
+        const zr = solvePiece(ctx, s.layer, stack, refs[0], refs[1], s.w, gap, nom);
         // An uncoupled diff piece: Zdiff ≈ 2 Z0.
         let z = zr.z;
         if (pair && !coupled && z != null) z = 2 * z;
-        const target = p.T.target, dev = z != null && target ? (z - target) / target * 100 : null;
+        const target = T.target, dev = z != null && target ? (z - target) / target * 100 : null;
         let status = "ok";
         if (z == null) status = "nomodel";
         else if (antipad) status = "antipad";
-        else if (dev != null && Math.abs(dev) > p.T.tolerance + 1e-9) status = Math.abs(dev) > 2 * p.T.tolerance ? "fail" : "warn";
+        else if (dev != null && Math.abs(dev) > T.tolerance + 1e-9) status = Math.abs(dev) > 2 * T.tolerance ? "fail" : "warn";
         else if (dev == null) status = "info";
-        pieces.push({id: s.id, a: start, b: end, len: dist(start, end), referenceSpan, stack: p.stack, up: p.up, down: p.down, refs: span.refs, checks: p.nom.checks, z, model: zr.model, delay: zr.delay ?? null, target, tolerance: p.T.tolerance, source: p.T.source,
-          profile: p.T.profile, dev, status, antipad, coupled, gap});
+        pieces.push({id: s.id, a: start, b: end, len: dist(start, end), referenceSpan, stack, up: p.up, down: p.down, refs, checks: nom.checks, z, model: zr.model, delay: zr.delay ?? null, target, tolerance: T.tolerance, source: T.source,
+          profile: T.profile, dev, status, antipad, coupled, gap});
+      };
+      if (us !== "void" && ds !== "void") {
+        pushPiece(a, b, nom.refs, undefined);
+        return;
       }
-    }
+      p.stack = stack;
+      const spans = referencePieces(ctx, p, a, b);
+      // Keep nominal continuity findings on the original span when its impedance is subdivided.
+      const referenceSpan = spans.length > 1 ? {a, b, len: dist(a, b)} : undefined;
+      for (let i = 0; i < spans.length; i++) {
+        const span = spans[i];
+        pushPiece(lerp(a, b, span.t0), lerp(a, b, span.t1), span.refs, referenceSpan);
+      }
+    };
+    const runRegion = (ra, rb, stack) => {
+      const T = targetFor(ctx, s.net, s.layer, stack), nom = nominalRefs(ctx, s.layer, stack, T.profile, runOf(ctx, s.net, s.layer)), [up, down] = nom.refs;
+      const spans = segmentSpans(ctx, ra, rb, s.w, up, down, pair ? {s, T, mate: pair.mate} : null);
+      for (let i = 0; i < spans.length; i++) finishSpan(ra, rb, stack, T, nom, spans[i]);
+    };
+    if (!ctx.regions) runRegion(s.a, s.b, null);
+    else for (const rp of regionPieces(ctx, s)) runRegion(rp.a, rp.b, rp.stack);
     return pieces;
   }
 
@@ -1418,6 +1491,51 @@ globalThis.WaffleSI = (() => {
     return {gv: 0, tracks: tracks.slice(), ...walkPlaces(ex, X, Y, items, ks), len, layer, ex, vx: X, vy: Y, cnt};
   }
   // ------------------------------------------------------------------ return path
+  // Lazy spatial query over stitching capacitors (shared by buildContext and liveContext),
+  // keeping out-of-range / unsafe-cell coordinates in a fallback list so none are dropped.
+  function makeCapQuery(caps) {
+    let grid = null, big = null;
+    const fn = (p, r, visit) => {
+      if (caps.length <= 16) { for (let i = 0; i < caps.length; i++) visit(caps[i], i); return; }
+      if (!grid) {
+        const {boxGrid, safeCell} = globalThis.WaffleGeometry;
+        grid = boxGrid(CAPCELL); big = [];
+        for (let i = 0; i < caps.length; i++) {
+          const at = caps[i].at;
+          if (at && Number.isFinite(at[0]) && Number.isFinite(at[1]) && safeCell(Math.floor(at[0] / CAPCELL)) && safeCell(Math.floor(at[1] / CAPCELL))) {
+            grid.insert(i, at[0], at[1], at[0], at[1]);
+          } else big.push(i);
+        }
+      }
+      grid.query(p[0] - r, p[1] - r, p[0] + r, p[1] + r, i => visit(caps[i], i));
+      for (let j = 0; j < big.length; j++) { const i = big[j]; visit(caps[i], i); }
+    };
+    fn._caps = caps;
+    return fn;
+  }
+  // Spatial index over segment endpoints of one net (for touching-via and escape-stub lookups).
+  function makeSegEndGrid(segs) {
+    const {boxGrid, safeCell} = globalThis.WaffleGeometry;
+    const grid = boxGrid(GRID), big = [];
+    const safePt = pt => Number.isFinite(pt[0]) && Number.isFinite(pt[1]) && safeCell(Math.floor(pt[0] / GRID)) && safeCell(Math.floor(pt[1] / GRID));
+    let maxHalfW = 0;
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i], hw = (s.w || 0) / 2;
+      if (hw > maxHalfW) maxHalfW = hw;
+      if (safePt(s.a) && safePt(s.b)) {
+        grid.insert(i, s.a[0], s.a[1], s.a[0], s.a[1]);
+        grid.insert(i, s.b[0], s.b[1], s.b[0], s.b[1]);
+      } else big.push(i);
+    }
+    return (at, r, out) => {
+      out.length = 0;
+      const pad = r + maxHalfW;
+      grid.query(at[0] - pad, at[1] - pad, at[0] + pad, at[1] + pad, i => { out.push(i); });
+      for (let j = 0; j < big.length; j++) out.push(big[j]);
+      if (out.length > 1) out.sort((a, b) => a - b);
+      return out;
+    };
+  }
   // HDI via chains: blind/buried vias of one net whose spans meet on a layer, either stacked
   // (same place) or staggered (offset, joined by a track of the net on the shared layer). A chain
   // is one layer change from its top to its bottom layer, checked once (viastack.js stacks).
@@ -1427,22 +1545,56 @@ globalThis.WaffleSI = (() => {
     const vs = (opts?.vias || ctx.viasByNet.get(net) || []).filter(v => v.span && !(v.span[0] === 0 && v.span[1] === last));
     // (a context of the objects around some vias reads the net's count of partial vias from the board)
     if (vs.length < 2 || (opts?.vias ? vs.length : ctx.partials?.(net) ?? vs.length) > 400) return out;
+    const segGrid = !opts?.tracksAt && segs && segs.length > 16 ? (opts?._segGrid || makeSegEndGrid(segs)) : null;
+    const segCand = [];
     const tracksAt = opts?.tracksAt || ((v, li) => {
       const ids = new Set();
-      for (const s of segs) if (ctx.order.get(s.layer) === li && Math.min(dist(s.a, v.at), dist(s.b, v.at)) <= v.r + s.w / 2 + 1e-3) ids.add(s.id);
+      if (segGrid) {
+        segGrid(v.at, (v.r > 0 ? v.r : 0) + 1e-3, segCand);
+        for (let k = 0; k < segCand.length; k++) {
+          const s = segs[segCand[k]];
+          if (ctx.order.get(s.layer) === li && Math.min(dist(s.a, v.at), dist(s.b, v.at)) <= v.r + s.w / 2 + 1e-3) ids.add(s.id);
+        }
+      } else {
+        for (const s of segs) if (ctx.order.get(s.layer) === li && Math.min(dist(s.a, v.at), dist(s.b, v.at)) <= v.r + s.w / 2 + 1e-3) ids.add(s.id);
+      }
       return ids;
     });
     const up = vs.map((_, i) => i), find = i => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; }, staggered = new Set();
-    for (let i = 0; i < vs.length; i++) for (let j = i + 1; j < vs.length; j++) {
+    const linkPair = (i, j, li) => {
       const u = vs[i], w = vs[j];
-      if (u.net !== w.net) continue;
-      const li = u.span[1] === w.span[0] ? u.span[1] : w.span[1] === u.span[0] ? u.span[0] : -1;
-      if (li < 0) continue;
+      if (u.net !== w.net) return;
       const d = dist(u.at, w.at);
-      if (d <= Math.max(u.r, w.r) + 1e-3) { up[find(i)] = find(j); continue; }
-      if (d > STAGGER_REACH) continue;
+      if (d <= Math.max(u.r, w.r) + 1e-3) { up[find(i)] = find(j); return; }
+      if (d > STAGGER_REACH) return;
       const a = tracksAt(u, li), b = tracksAt(w, li);
       if ([...a].some(x => b.has(x))) { up[find(i)] = find(j); staggered.add(i); staggered.add(j); }
+    };
+    if (vs.length > 16) {
+      const {boxGrid, safeCell} = globalThis.WaffleGeometry, byStart = new Map();
+      let maxR = 0;
+      for (let i = 0; i < vs.length; i++) {
+        const v = vs[i];
+        if (v.r > maxR) maxR = v.r;
+        let g = byStart.get(v.span[0]);
+        if (!g) byStart.set(v.span[0], g = {grid: boxGrid(STAGGER_REACH), big: []});
+        if (Number.isFinite(v.at[0]) && Number.isFinite(v.at[1]) && safeCell(Math.floor(v.at[0] / STAGGER_REACH)) && safeCell(Math.floor(v.at[1] / STAGGER_REACH))) {
+          g.grid.insert(i, v.at[0], v.at[1], v.at[0], v.at[1]);
+        } else g.big.push(i);
+      }
+      for (let i = 0; i < vs.length; i++) {
+        const u = vs[i], li = u.span[1], g = byStart.get(li);
+        if (!g) continue;
+        const ur = u.r > 0 ? u.r : 0, reach = Math.max(STAGGER_REACH, Math.max(ur, maxR) + 1e-3);
+        g.grid.query(u.at[0] - reach, u.at[1] - reach, u.at[0] + reach, u.at[1] + reach, j => { if (j !== i) linkPair(i, j, li); });
+        for (let b = 0; b < g.big.length; b++) { const j = g.big[b]; if (j !== i) linkPair(i, j, li); }
+      }
+    } else {
+      for (let i = 0; i < vs.length; i++) for (let j = i + 1; j < vs.length; j++) {
+        const u = vs[i], w = vs[j];
+        const li = u.span[1] === w.span[0] ? u.span[1] : w.span[1] === u.span[0] ? u.span[0] : -1;
+        if (li >= 0) linkPair(i, j, li);
+      }
     }
     const groups = new Map();
     vs.forEach((v, i) => { const k = find(i); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(i); });
@@ -1510,12 +1662,16 @@ globalThis.WaffleSI = (() => {
     if (sameRefNet) return {status: "fail", kind: "missing-via", refNet: sameRefNet};
     if (!hasRealPair) return {status: "warn", kind: "unassigned-plane"};
     // Different reference nets: a stitching capacitor between them nearby.
-    let cap = null;
-    for (const c of ctx.caps) for (const a of A) for (const b of B) {
-      if (!isRef(a.net) || !isRef(b.net) || !c.nets.has(a.net) || !c.nets.has(b.net)) continue;
-      const d = dist(c.at, at);
-      if (d <= capR + EPS && (!cap || d < cap.d)) cap = {d, id: c.id, ref: c.ref, at: c.at};
-    }
+    let cap = null, capIdx = Infinity;
+    const checkCap = (c, ci) => {
+      for (const a of A) for (const b of B) {
+        if (!isRef(a.net) || !isRef(b.net) || !c.nets.has(a.net) || !c.nets.has(b.net)) continue;
+        const d = dist(c.at, at);
+        if (d <= capR + EPS && (!cap || d < cap.d || (d === cap.d && ci < capIdx))) { cap = {d, id: c.id, ref: c.ref, at: c.at}; capIdx = ci; }
+      }
+    };
+    if (ctx.capsNear && (!ctx.capsNear._caps || ctx.capsNear._caps === ctx.caps)) ctx.capsNear(at, capR + EPS, checkCap);
+    else for (let ci = 0; ci < ctx.caps.length; ci++) checkCap(ctx.caps[ci], ci);
     if (cap) return {status: "ok", kind: "capacitor", d: cap.d, by: cap.ref, byAt: cap.at};
     return {status: "fail", kind: "net-change"};
   }
@@ -1539,16 +1695,22 @@ globalThis.WaffleSI = (() => {
   // results: each segment's pieces, or their returnRun.
   // only: the ids of the vias (a chain's first) whose layer changes are read (all when left out).
   function returnPaths(ctx, net, results, only = null) {
-    const o = ctx.opts, out = [], segs = ctx.byNet.get(net) || [], chains = hdiChains(ctx, net, segs);
-    for (const v of ctx.viasByNet.get(net) || []) {
+    const o = ctx.opts, out = [], segs = ctx.byNet.get(net) || [], netVias = ctx.viasByNet.get(net) || [];
+    const segGrid = segs.length > 16 && netVias.length > 1 ? makeSegEndGrid(segs) : null;
+    const chains = hdiChains(ctx, net, segs, segGrid ? {_segGrid: segGrid} : null), cand = [];
+    for (const v of netVias) {
       const ch = chains.get(v);
       if (ch && ch.head !== v) continue; // a stacked or staggered chain is one layer change, checked at its first via
       if (only && !only.has(v.id)) continue;
       const touching = new Map();
-      for (const m of ch ? ch.vias : [v]) for (const s of segs) {
-        if (ch) { const li = ctx.order.get(s.layer); if (li > ch.lo && li < ch.hi) continue; } // the chain's own jogs
-        const da = dist(s.a, m.at), db = dist(s.b, m.at);
-        if (Math.min(da, db) <= m.r + s.w / 2 + 1e-3) { const e = da <= db ? 0 : 1; if (!touching.has(s.layer)) touching.set(s.layer, {s, e, m}); }
+      for (const m of ch ? ch.vias : [v]) {
+        const visitSeg = s => {
+          if (ch) { const li = ctx.order.get(s.layer); if (li > ch.lo && li < ch.hi) return; } // the chain's own jogs
+          const da = dist(s.a, m.at), db = dist(s.b, m.at);
+          if (Math.min(da, db) <= m.r + s.w / 2 + 1e-3) { const e = da <= db ? 0 : 1; if (!touching.has(s.layer)) touching.set(s.layer, {s, e, m}); }
+        };
+        if (segGrid) { segGrid(m.at, (m.r > 0 ? m.r : 0) + 1e-3, cand); for (let ci = 0; ci < cand.length; ci++) visitSeg(segs[cand[ci]]); }
+        else for (let si = 0; si < segs.length; si++) visitSeg(segs[si]);
       }
       if (touching.size < 2) continue;
       // The references of the first piece clear of the antipad, within RETURN_REACH of the via. A segment that
@@ -1566,11 +1728,16 @@ globalThis.WaffleSI = (() => {
           const end = e === 0 ? s.b : s.a, from = s;
           if (dist(end, m.at) > RETURN_REACH) return [];
           // (the end that takes over lies within the reach too: the kept analysis feeds a via those segments)
-          s = segs.find(t => {
+          const matchNext = t => {
             if (walked.has(t) || t.layer !== from.layer) return false;
             const da = dist(t.a, end), db = dist(t.b, end);
             return Math.min(da, db) <= Math.min(t.w, from.w) / 2 + 1e-3 && dist(da <= db ? t.a : t.b, m.at) <= RETURN_REACH;
-          });
+          };
+          if (segGrid) {
+            segGrid(end, (from.w > 0 ? from.w : 0) / 2 + 1e-3, cand);
+            s = null;
+            for (let ci = 0; ci < cand.length; ci++) if (matchNext(segs[cand[ci]])) { s = segs[cand[ci]]; break; }
+          } else s = segs.find(matchNext);
           if (s) e = dist(s.a, end) <= dist(s.b, end) ? 0 : 1;
         }
         return [];
@@ -1768,6 +1935,17 @@ globalThis.WaffleSI = (() => {
     const endHoles = ctx.holesByNet.get(net) || [];
     const results = new Map();
     for (const s of segs) { results.set(s, yield* withLayers(ctx, () => analyzeSegment(ctx, s, endHoles))); if (due()) { yield; pace.t = now(); } }
+    const events = [];
+    for (const s of segs) segmentEvents(ctx, net, s, results.get(s) || [], events);
+    const returns = returnPaths(ctx, net, results), kept = options.keep ? new Map() : null;
+    const xt = yield* crosstalkSteps(ctx, net, pair?.mate, kept);
+    if (kept) {
+      const mate = pair && pair.role === "P" ? yield* mateSteps(ctx, pair.mate) : null;
+      const diff = mate ? diffPairOf(ctx, pair.name, new Map([...results, ...mate]), {lite: true}) : null;
+      const res = {net, events, returns, crosstalk: xt, diff, results, contributions: kept, mate, ms: now() - t0};
+      ctx.nets.set(net, res);
+      return res;
+    }
     // Profile along the walk.
     const order = walk(segs), profile = [];
     for (const w of order) {
@@ -1777,10 +1955,7 @@ globalThis.WaffleSI = (() => {
         profile.push({d0: r4(w.d0 + off), d1: r4(w.d0 + off + p.len), z: p.z == null ? null : r2(p.z), target: p.target, tolerance: p.tolerance, layer: w.s.layer, refs: p.refs, controlling: [p.up.layer, p.down.layer].filter((k, j) => k && p.checks[j]), status: p.status, id: w.s.id});
       }
     }
-    const pieces = [...results.values()].flat(), events = [];
-    for (const s of segs) segmentEvents(ctx, net, s, results.get(s) || [], events);
-    const returns = returnPaths(ctx, net, results), kept = options.keep ? new Map() : null;
-    const xt = yield* crosstalkSteps(ctx, net, pair?.mate, kept);
+    const pieces = [...results.values()].flat();
     const zs = pieces.filter(p => p.z != null && !p.antipad).map(p => p.z);
     const devs = pieces.filter(p => p.dev != null && !p.antipad).map(p => p.dev);
     const worst = devs.reduce((m, d) => Math.abs(d) > Math.abs(m) ? d : m, 0);
@@ -1794,9 +1969,6 @@ globalThis.WaffleSI = (() => {
       ...(unmodeled > 0 ? {unmodeled} : null), events, returns, crosstalk: xt, results, profile, ms: 0};
     const mate = pair && pair.role === "P" ? yield* mateSteps(ctx, pair.mate) : null;
     res.diff = mate ? diffPairOf(ctx, pair.name, new Map([...results, ...mate])) : null;
-    // What a caller that keeps the analysis from pass to pass records: each segment's crosstalk
-    // contributions, and the partner's pieces the pair was read with.
-    if (kept) { res.contributions = kept; res.mate = mate; }
     const counts = {ref: events.length, ret: returns.filter(r => r.status !== "ok").length, xt: xt.filter(x => x.status !== "ok").length};
     res.counts = counts;
     res.status = pieces.some(p => p.status === "fail") || counts.ret || events.some(e => e.kind === "split" || e.kind === "split-crossing" || e.kind === "void") || res.diff?.status === "fail" ? "fail"
@@ -1834,7 +2006,7 @@ globalThis.WaffleSI = (() => {
         }
       }
     }
-    if (list.every(p => p.status === "nomodel") && list.length) events.push({kind: "no-reference", net, id: s.id, layer: s.layer, at: lerp(s.a, s.b, .5), a: s.a, b: s.b, length: r4(s.len), detail: "No reference plane: impedance undefined"});
+    if (list.every(p => p.status === "nomodel") && list.length) events.push({kind: "no-reference", net, id: s.id, layer: s.layer, at: lerp(s.a, s.b, .5), a: s.a, b: s.b, length: r4(s.len), detail: "No plane above or below this track, so its impedance is unknown"});
     return events;
   }
   function* steps(doc, defs, options = {}) {
@@ -1881,7 +2053,9 @@ globalThis.WaffleSI = (() => {
       }
     }
     const hatched = hatchedRefs.size ? I().hatchedReferenceNote(ctx.doc, [...hatchedRefs]) : null;
-    const out = {document_id: ctx.doc.id, nets, events, returns, crosstalk, pairs, notes: hatched ? [...ctx.notes, hatched] : [...ctx.notes], options: {...ctx.opts},
+    const open = nets.filter(n => n.segments && !n.target).length;
+    const notes = [...ctx.notes, ...(hatched ? [hatched] : []), ...(open ? [open + (open === 1 ? " net has" : " nets have") + " no impedance target: impedance shown, not judged. Give the rule of the net an impedance profile, or enter a target."] : [])];
+    const out = {document_id: ctx.doc.id, nets, events, returns, crosstalk, pairs, notes, options: {...ctx.opts},
       ...(ctx.copperUnverified ? {verdict: "unverified"} : null),
       stats: {ms: r2(ms), nets: nets.length, segments: ctx.segs.length, context_ms: r2(ctx.built)}};
     out.violations = violations(out);
@@ -1940,7 +2114,7 @@ globalThis.WaffleSI = (() => {
   //           in the board's order (any: in any order), rank(item) an object's place in it, has(net)
   //   change  {edits: [{id, was, now}], copper, placed}: each side {item, box(which)} or null, after a
   //           refill {before, after, boxes}, and whether an object came to its place in the list (WaffleInsights' change)
-  const SEG = 1, XT = 2, VIA = 4, SUG = 8, BREAK = Object.freeze({coupled: true}), CAPCELL = 8;
+  const SEG = 1, XT = 2, VIA = 4, SUG = 8, BREAK = Object.freeze({coupled: true});
   // The kinds of object a question asks the view about (view.itemsIn).
   const TRACKS = ["track"], VIAS = ["via"], HOLED = ["via", "part", "pad"], HOLED_TRACKS = ["via", "part", "pad", "track"];
   // The pieces of one segment of a pair as its pair reads them: each uncoupled piece, and one
@@ -1962,6 +2136,7 @@ globalThis.WaffleSI = (() => {
   function kept(doc, defs, options = {}) {
     const facts = boardFacts(doc, defs, {project: options.project, pure: true}), {order, keys, typeOf, pairOf} = facts, last = keys.length - 1;
     const opts = {...DEFAULTS, ...clean(options)}, copper = options.copper instanceof Map ? options.copper : new Map(), trust = new Set();
+    const capOf = capReader(options.project, doc, defs); // (which parts are fitted stands while it is kept: see the callers' stamp)
     const base = {doc, defs, opts, pure: facts.pure, cache: new Map(), subs: facts.subs, zOf: facts.zOf, pairOf, pairs: facts.pairs, order, keys};
     returnCopper(base); // (what follow compares the board's return copper with)
     const stackSig = JSON.stringify(facts.stack.layers);
@@ -2275,8 +2450,8 @@ globalThis.WaffleSI = (() => {
       try { K.gen = globalThis.WaffleSignals?.index?.(doc, options.project)?.gen ?? null; } catch { K.gen = null; }
       return K;
     };
-    const contextOptions = () => ({...options, facts, copper, trust, fills, cutouts, pours});
-    K.context = function* () { pace.t = now(); return yield* buildContext(doc, defs, contextOptions(), null); };
+    const contextOptions = () => ({...options, facts, copper, trust, fills, cutouts, pours, capOf});
+    K.context = function* () { pace.t = now(); return yield* buildContext(doc, defs, {...contextOptions(), board: B, skipCurrency: true}, null); };
     // ---- what each object gave
     const used = r => r.status !== "ok";
     const refOf = r => { try { return options.suggest?.reference?.(r) ?? null; } catch { return null; } };
@@ -2284,10 +2459,13 @@ globalThis.WaffleSI = (() => {
       if (!options.suggest) return;
       // (a via with two missing-via rows has two suggestions: its entry keeps neither's sites)
       const seen = new Set();
+      let viaById = null;
       for (const r of rows) if (r.kind === "missing-via") {
         let s = null; try { s = options.suggest(ctx, r); } catch { s = null; } r.sug = s;
         const two = seen.has(r.via); seen.add(r.via);
-        sugs.set(r.via, {net: r.net, at: r.at, r: ctx.vias.find(v => v.id === r.via)?.r ?? viaR, ref: two ? null : refOf(r), sug: s});
+        if (!viaById && rows.length > 1 && ctx.vias.length > 16) viaById = new Map(ctx.vias.map(v => [v.id, v]));
+        const vr = (viaById ? viaById.get(r.via) : ctx.vias.find(v => v.id === r.via))?.r ?? viaR;
+        sugs.set(r.via, {net: r.net, at: r.at, r: vr, ref: two ? null : refOf(r), sug: s});
       }
     }
     // The tracks of a pair's net whose walk or uncoupled pieces changed since its runs were read (N.uc:
@@ -2713,10 +2891,32 @@ globalThis.WaffleSI = (() => {
       }
       const segsOfTrack = t => segmentsOf(t, order, 0, []);
       const holeOf = v => ({id: v.id, at: [v.x, v.y], r: (+v.diameter || .6) / 2});
+      // Calls onHit(v) for each via in `vias` that touches any segment in `segLists` (Map values of segment arrays).
+      const viasTouchingSegs = (vias, segLists, skip, onHit) => {
+        if (!vias.length || !segLists.size) return;
+        const flat = [];
+        for (const ss of segLists.values()) for (let i = 0; i < ss.length; i++) flat.push(ss[i]);
+        if (!flat.length) return;
+        if (vias.length > 16 && flat.length > 16) {
+          const grid = makeSegEndGrid(flat), cand = [];
+          for (const v of vias) {
+            if (skip && skip.has(v)) continue;
+            const h = holeOf(v);
+            grid(h.at, Math.max(RETURN_REACH, h.r) + 1e-3, cand);
+            for (let i = 0; i < cand.length; i++) if (touching(h, flat[cand[i]])) { onHit(v); break; }
+          }
+          return;
+        }
+        for (const v of vias) {
+          if (skip && skip.has(v)) continue;
+          const h = holeOf(v);
+          for (let i = 0; i < flat.length; i++) if (touching(h, flat[i])) { onHit(v); break; }
+        }
+      };
       // The vias whose rows read reworked pieces; a chain of partial vias is read as one.
       const pieceSegs = new Map(); // track → its segments to work out
       for (const [t, ks] of mine.seg) pieceSegs.set(t, segsOfTrack(t).filter(s => !ks || ks.has(s.k)));
-      for (const v of own.v) if (!mine.via.has(v)) { const h = holeOf(v); for (const ss of pieceSegs.values()) if (ss.some(s => touching(h, s))) { mine.via.add(v); mine.sug.delete(v); break; } }
+      viasTouchingSegs(own.v, pieceSegs, mine.via, v => { mine.via.add(v); mine.sug.delete(v); });
       // A partial via is read with every partial via of its net it can join in a chain (hdiChains:
       // spans that meet, and within the staggered reach), found from it step by step. A net whose
       // partial vias pass hdiChains' limit, or come back under it, has every via read again.
@@ -2739,7 +2939,29 @@ globalThis.WaffleSI = (() => {
       if (mine.via.size) {
         // (a segment a via reads has an end within viaReach of it)
         const hs = [...mine.via].map(holeOf);
-        for (const t of view.itemsIn(hs.map(h => around(h.at, viaReach(h.r, wide) + 1e-3)), i => analysed(i, order) && i.net === net, TRACKS)) for (const s of segsOfTrack(t)) if (hs.some(h => touching(h, s))) push(feed, t, s);
+        let hGrid = null, hBig = null, maxHR = 0;
+        if (hs.length > 16) {
+          const {boxGrid, safeCell} = globalThis.WaffleGeometry;
+          hGrid = boxGrid(GRID); hBig = [];
+          for (let i = 0; i < hs.length; i++) {
+            const h = hs[i];
+            if (h.r > maxHR) maxHR = h.r;
+            if (Number.isFinite(h.at[0]) && Number.isFinite(h.at[1]) && safeCell(Math.floor(h.at[0] / GRID)) && safeCell(Math.floor(h.at[1] / GRID))) {
+              hGrid.insert(i, h.at[0], h.at[1], h.at[0], h.at[1]);
+            } else hBig.push(i);
+          }
+        }
+        const touchesAny = s => {
+          if (!hGrid) return hs.some(h => touching(h, s));
+          const pad = Math.max(RETURN_REACH, maxHR + s.w / 2) + 1e-3;
+          let hit = false;
+          const check = i => { if (touching(hs[i], s)) { hit = true; return true; } };
+          hGrid.query(s.a[0] - pad, s.a[1] - pad, s.a[0] + pad, s.a[1] + pad, check);
+          if (!hit) hGrid.query(s.b[0] - pad, s.b[1] - pad, s.b[0] + pad, s.b[1] + pad, check);
+          for (let j = 0; !hit && j < hBig.length; j++) check(hBig[j]);
+          return hit;
+        };
+        for (const t of view.itemsIn(hs.map(h => around(h.at, viaReach(h.r, wide) + 1e-3)), i => analysed(i, order) && i.net === net, TRACKS)) for (const s of segsOfTrack(t)) if (touchesAny(s)) push(feed, t, s);
       }
       const theirSegs = new Map();
       if (their) for (const [t, ks] of their.seg) theirSegs.set(t, segsOfTrack(t).filter(s => !ks || ks.has(s.k)));
@@ -2752,7 +2974,7 @@ globalThis.WaffleSI = (() => {
         K.read += items.length;
         pace.t = now();
         B.rank = view.rank;
-        const bc = K.bc ??= yield* buildContext(doc, defs, {...contextOptions(), items: [], boardNets: boardNetsOf(view)}, null);
+        const bc = K.bc ??= yield* buildContext(doc, defs, {...contextOptions(), items: [], skipCurrency: true, boardNets: boardNetsOf(view)}, null);
         const segs = [], byNet = new Map(), vias = [], holes = [], caps = [], viasByNet = new Map(), holesByNet = new Map();
         for (const i of items) {
           if (i.kind === "track") {
@@ -2773,7 +2995,14 @@ globalThis.WaffleSI = (() => {
         // (netRun: a net's every segment, for its runs: runOf)
         const runSegs = new Map();
         const netRun = n => { let out = runSegs.get(n); if (out) return out; runSegs.set(n, out = []); for (const i of view.netItems(n)) if (analysed(i, order) && i.net === n) segmentsOf(i, order, 0, out); return out; };
-        return {...bc, segs, byNet, vias, holes, caps, viasByNet, holesByNet, near: B.near, nearNet: B.nearNet, holesNear: B.holesNear, nets: new Map(), netRun, partials: partials && (n => partials.get(n))};
+        const RP = globalThis.WaffleReturnPath;
+        const obstaclesNear = RP?.itemObstacles ? (p, r, visit) => {
+          const nearItems = view.itemsIn([around(p, r + 2)], null, null, true);
+          RP.itemObstacles(defs, nearItems, (ob, x0, y0, x1, y1) => {
+            if (x1 >= p[0] - r && x0 <= p[0] + r && y1 >= p[1] - r && y0 <= p[1] + r) visit(ob);
+          });
+        } : undefined;
+        return {...bc, segs, byNet, vias, holes, caps, capsNear: null, viasByNet, holesByNet, near: B.near, nearNet: B.nearNet, holesNear: B.holesNear, obstaclesNear, nets: new Map(), netRun, partials: partials && (n => partials.get(n))};
       }
       const holed = i => i.kind === "via" || i.kind === "part" || i.kind === "pad" && i.drill > 0;
       const track = i => analysed(i, order);
@@ -2814,9 +3043,9 @@ globalThis.WaffleSI = (() => {
             const b = (M.stale?.get(t.id) || 0) & ~SEG;
             if (b) M.stale.set(t.id, b); else M.stale?.delete(t.id);
             M.segs?.delete(t.id);
-            // The partner's vias these segments touch read their pieces again when the partner is read.
-            for (const v of theirs.v) if (ss.some(s => touching(holeOf(v), s))) (M.stale ??= new Map()).set(v.id, (M.stale.get(v.id) || 0) | VIA);
           }
+          // The partner's vias these segments touch read their pieces again when the partner is read.
+          viasTouchingSegs(theirs.v, theirSegs, null, v => (M.stale ??= new Map()).set(v.id, (M.stale.get(v.id) || 0) | VIA));
           M.all &= ~SEG;
           if (M.segs && !M.segs.size) M.segs = null;
           M.result = null;
@@ -3000,7 +3229,7 @@ globalThis.WaffleSI = (() => {
     let nets = rep.nets;
     if (a.failing_only) nets = nets.filter(n => n.status !== "ok");
     const page = host.page || ((items) => ({items}));
-    return {document_id: doc.id, units: "mm", models: {impedance: "WaffleImpedance closed-form quasi-TEM (field-solver checked)", crosstalk: "estimate: Kb = (Cm/C + Lm/L)/4, NEXT = Kb·min(1, 2Lc/(v·Tr)); FEXT = Lc/(2v·Tr)·|Cm/C − Lm/L|"},
+    return {document_id: doc.id, variant: Waffle.variants.nameOf(p), units: "mm", models: {impedance: "WaffleImpedance closed-form quasi-TEM (field-solver checked)", crosstalk: "estimate: Kb = (Cm/C + Lm/L)/4, NEXT = Kb·min(1, 2Lc/(v·Tr)); FEXT = Lc/(2v·Tr)·|Cm/C − Lm/L|"},
       options: rep.options, stats: rep.stats, notes: rep.notes,
       summary: {nets: rep.nets.length, failing: rep.nets.filter(n => n.status === "fail").length, warnings: rep.nets.filter(n => n.status === "warn").length,
         reference_events: rep.events.length, return_path_issues: rep.returns.filter(r => r.status !== "ok").length, crosstalk_flags: rep.crosstalk.filter(x => x.status !== "ok").length},
@@ -3096,7 +3325,7 @@ globalThis.WaffleSI = (() => {
       scope: "pcb",
       defaultHost: "float",
       preferredDockArea: "right",
-      defaultSize: {w: 840, h: 620},
+      defaultSize: {w: 928, h: 620},
       minSize: {w: 340, h: 320},
       rememberPosition: true,
       tearable: true,
@@ -3142,15 +3371,15 @@ globalThis.WaffleSI = (() => {
         const targetsInfo = el("span", null, "si-targets-info");
         const fallbackRow = band("Fallback impedance targets"); fallbackRow.hidden = true;
         fallbackRow.append(
-          makeField("target", "Z target", "Ω", 50),
-          makeField("diffTarget", "Zdiff target", "Ω", 100),
+          makeField("target", "Z target", "Ω", ""),
+          makeField("diffTarget", "Zdiff target", "Ω", ""),
           makeField("tolerance", "Tolerance", "%", 10)
         );
         const fallbackBtn = button("Fallback defaults…", () => {
           const openRow = fallbackRow.hidden;
           fallbackRow.hidden = !openRow;
           fallbackBtn.setAttribute("aria-expanded", String(openRow));
-        }, "ui-button", "Default impedance targets for nets without a Layer Stack profile");
+        }, "ui-button", "Default impedance targets for nets without a layer stack profile");
         fallbackBtn.dataset.variant = "quiet"; fallbackBtn.dataset.size = "sm"; fallbackBtn.setAttribute("aria-expanded", "false");
         const editStackBtn = button("Edit in layer stack manager…", () => { H.act?.("stackup"); }, "ui-button", "Configure impedance profiles in the layer stack manager");
         editStackBtn.dataset.variant = "quiet"; editStackBtn.dataset.size = "sm";
@@ -3168,8 +3397,9 @@ globalThis.WaffleSI = (() => {
             }
             if (profs.length > 6) targetsInfo.append(el("span", "+" + (profs.length - 6) + " more", "ui-badge"));
           } else {
-            const z = inputs.target.value || "50", zd = inputs.diffTarget.value || "100", tol = inputs.tolerance.value || "10";
-            targetsInfo.append("No layer stack profiles, using fallback ", el("span", z + " / " + zd + " Ω ±" + tol + "\u00a0%", "ui-badge"));
+            const z = inputs.target.value, zd = inputs.diffTarget.value, tol = inputs.tolerance.value || "10";
+            if (z || zd) targetsInfo.append("No layer stack profiles, using fallback ", el("span", (z || "—") + " / " + (zd || "—") + " Ω ±" + tol + "\u00a0%", "ui-badge"));
+            else targetsInfo.append("No layer stack profiles. Impedance is shown, not judged.");
           }
         }
         refreshTargetBadges();
@@ -3190,7 +3420,7 @@ globalThis.WaffleSI = (() => {
         // Tab strip with live counts + keyboard roving tabindex.
         const tabs = el("div", null, "si-tabs ui-tabs", {"data-strip": "", role: "tablist", "aria-label": "Analysis results"});
         const TABS = [["nets", "Nets"], ["reference", "Reference"], ["return", "Return path"], ["crosstalk", "Crosstalk"], ["pairs", "Diff pairs"]];
-        let tab = "nets";
+        let tab = "nets", opened = null; // opened: the finding whose row was clicked, as a net can have many
         const tabButtons = {}, tabCounts = {};
         for (const [k, label] of TABS) {
           const b = el("button", null, "si-tab ui-tab", {type: "button", role: "tab", id: "si-tab-" + k});
@@ -3228,9 +3458,14 @@ globalThis.WaffleSI = (() => {
         toMessages.dataset.variant = "secondary";
         const analyseSelBtn = button("Analyse selected net", () => { const n = selectedNet(); if (n) quick(n); else H.info("Select a track or highlight a net first."); }, "ui-button");
         analyseSelBtn.dataset.variant = "secondary";
+        const askAgent = button("Ask agent", () => WaffleNavCommon.askAgent(H, () => {
+          const net = focusNet || selectedNet(), note = last && summary.textContent ? " (" + summary.textContent.trim() + ")" : "";
+          return {prompt: "Review the Signal Integrity results" + (net ? " for @" + net : "") + note + " and explain any impedance, return-path, or crosstalk issues.", net, documentId: H.doc()?.id};
+        }), "ui-button", "Ask the agent about this SI summary");
+        askAgent.dataset.variant = "quiet";
         const analyseBtn = button("Analyse board", () => run(), "ui-button is-primary");
         analyseBtn.dataset.variant = "primary";
-        footStart.append(toMessages, analyseSelBtn, status);
+        footStart.append(toMessages, analyseSelBtn, askAgent, status);
         footEnd.append(analyseBtn);
 
         let sliceTimer = null;
@@ -3260,7 +3495,7 @@ globalThis.WaffleSI = (() => {
             const ctx = context(H.doc(), H.defs(), opts()), n = analyzeNet(ctx, net);
             if (!last || last.document_id !== H.doc().id) last = summarize(ctx, [n], n.ms);
             else { last.nets = last.nets.filter(x => x.net !== net).concat(n); last = summarize(ctx, last.nets, last.stats.ms); }
-            focusNet = net;
+            focusNet = net; opened = null;
             refreshTargetBadges();
             syncHeader(last, n.ms);
             paint(); H.invalidate();
@@ -3303,21 +3538,28 @@ globalThis.WaffleSI = (() => {
         function table(cols, rows, onRow, emptyMsg) {
           if (!rows.length) {
             const ew = el("div", null, "si-empty-wrap"), eb = el("div", null, "ui-empty", {"data-centred": ""});
-            eb.append(el("p", emptyMsg || "Nothing to report", "ui-empty-title"), el("p", "No findings in this category for the current board."));
+            eb.append(el("p", emptyMsg[0], "ui-empty-title"), el("p", emptyMsg[1]));
             ew.append(eb); return ew;
           }
           const labels = cols.map(c => Array.isArray(c) ? c[0] : c);
           const wrap = WaffleUIKit.analysisTable(labels, rows.slice(0, 2000), row => {
             const tr = el("tr", null, "si-row si-" + (row.status || "ok"), row.selected ? {"aria-selected": "true"} : null); tr.tabIndex = 0;
             for (const v of row.cells) tr.append(v?.nodeType === 1 ? v : el("td", v == null ? "—" : String(v)));
-            tr.onclick = () => onRow(row);
-            tr.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onRow(row); } };
+            // Only the mark moves, so the list stays as it is scrolled.
+            tr.onclick = () => {
+              opened = row.of; onRow(row.of);
+              tr.parentElement.querySelector("[aria-selected]")?.removeAttribute("aria-selected"); tr.setAttribute("aria-selected", "true");
+              paintDetail(last);
+            };
+            tr.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); tr.click(); tr.focus(); } }; // the board took the focus with the selection
             return tr;
           }, {wrapClass: "si-table-wrap", tableClass: "ui-table si-table", labelledBy: tabButtons[tab], doc: tDoc()});
           wrap.querySelector("table")?.setAttribute("data-flush", "");
           wrap.querySelectorAll("thead th").forEach((th, i) => { if (Array.isArray(cols[i]) && cols[i][1] === "num") th.classList.add("is-number"); });
           return wrap;
         }
+        const KIND_WORDS = {void: "Gap in the plane", partial: "Over the plane's edge", split: "Along a plane split", "split-crossing": "Crosses a plane split", "no-reference": "No reference plane",
+          shared: "Same plane", via: "Stitching via", capacitor: "Stitching capacitor", "missing-via": "No stitching via", "net-change": "No stitching capacitor", "unassigned-plane": "Plane without a net"};
         const pct = v => v == null ? "—" : (v > 0 ? "+" : "") + v + " %";
         const numTd = v => el("td", v == null ? "—" : String(v), "is-number");
         function worstFindingFor(n, R) {
@@ -3350,10 +3592,10 @@ globalThis.WaffleSI = (() => {
           const mRow = (label, value, tone) => WaffleUIKit.propRow(label, tone ? WaffleUIKit.badge(value, TONES[tone]) : value);
           metrics.append(
             mRow("Impedance", n.zMin != null ? n.zMin + "–" + n.zMax + " Ω" : "No model"),
-            mRow("Target", n.target ? n.target + " Ω ±" + n.tolerance + " %" + (n.profileName ? " (" + n.profileName + ")" : n.source === "default" ? " (fallback)" : "") : "None"),
+            mRow("Target", n.target ? n.target + " Ω ±" + n.tolerance + " %" + (n.profileName ? " (" + n.profileName + ")" : n.source === "given" ? " (fallback)" : "") : "None"),
             mRow("Worst Δ", pct(n.worstDev), n.worstDev != null ? (n.status === "fail" ? "fail" : n.status === "warn" ? "warn" : "ok") : null),
             mRow("Length", fmt(n.length) + (n.outside > 0 ? " · " + fmt(n.outside) + " outside" : "")),
-            mRow("Findings", "Ref " + n.events.length + " · Ret " + n.counts.ret + " · Xtalk " + n.counts.xt)
+            mRow("Findings", "Reference " + n.events.length + " · Return path " + n.counts.ret + " · Crosstalk " + n.counts.xt)
           );
           if (n.supply) metrics.append(mRow("Supply", n.supply.voltage + " V (" + n.supply.rule + ")"));
 
@@ -3402,26 +3644,26 @@ globalThis.WaffleSI = (() => {
           setCount("crosstalk", xtIssues || R.crosstalk.length, xtIssues ? "warning" : "");
           setCount("pairs", R.pairs.length, pairFails ? "danger" : "");
 
-          if (tab === "nets") mainPane.append(table(["Net", ["Length", "num"], ["Z min–max", "num"], ["Target", "num"], ["Worst Δ", "num"], ["Ref", "num"], ["Ret", "num"], "Status"],
-            sortedNets(R).map(n => ({status: n.status, selected: n.net === focusNet, n,
-              cells: [n.net + (n.pair ? " (" + n.pair.role + ")" : ""), numTd(fmt(n.length)), numTd(n.zMin != null ? n.zMin + "–" + n.zMax + "\u00a0Ω" : "—"),
-                numTd(n.target ? n.target + "\u00a0Ω ±" + n.tolerance + "\u00a0%" + (n.source === "default" ? "*" : "") : "—"),
-                numTd(pct(n.worstDev)), numTd(n.events.length), numTd(n.counts.ret), statusPill(n.status)]})),
-            r => { locate(r.n.results.keys().next().value?.id, null, r.n.net); paint(); }, "No signal nets routed"));
-          if (tab === "reference") mainPane.append(table(["Net", "Kind", "Layer", "Reference", ["Length", "num"], "Detail"], R.events.map(e => ({status: e.kind === "partial" ? "warn" : "fail", selected: e.net === focusNet, e,
-            cells: [e.net, e.kind, e.layer, e.ref || "—", numTd(e.length != null ? fmt(e.length) : "—"), el("td", told(e), "si-detail-col")]})),
-            r => { locate(r.e.id, r.e.at, r.e.net); paint(); }, "No reference plane discontinuities"));
-          if (tab === "return") mainPane.append(table(["Net", "Layers", "Kind", ["Distance", "num"], "By", "Status"], R.returns.map(x => ({status: x.status, selected: x.net === focusNet, x,
-            cells: [x.net, x.from + " → " + x.to, x.kind, numTd(x.distance != null ? fmt(x.distance) : "—"), x.by || "—", statusPill(x.status)]})),
-            r => { locate(r.x.via, r.x.at, r.x.net); paint(); }, "No return path issues"));
-          if (tab === "crosstalk") mainPane.append(table(["Victim", "Aggressor", "Relation", ["Coupled", "num"], ["Min gap", "num"], ["NEXT (est.)", "num"], ["FEXT (est.)", "num"], "Status"], R.crosstalk.map(x => ({status: x.status, selected: x.victim === focusNet, x,
-            cells: [x.victim, x.aggressor, x.relation, numTd(fmt(x.length)), numTd(fmt(x.minGap)), numTd(x.nextPct + " %"), numTd(x.fextPct + " %"), statusPill(x.status)]})),
-            r => { locate(null, r.x.stretches[0]?.a, r.x.victim); paint(); }, "No coupled crosstalk runs"));
-          if (tab === "pairs") mainPane.append(table(["Pair", ["Length +", "num"], ["Length −", "num"], ["Skew", "num"], ["Delay skew", "num"], ["Uncoupled", "num"], "Status"], R.pairs.map(p => ({status: p.status, selected: p.positive === focusNet || p.negative === focusNet, p,
+          if (tab === "nets") mainPane.append(table(["Net", "Status", ["Length", "num"], ["Z min–max", "num"], ["Target", "num"], ["Worst Δ", "num"], ["Reference", "num"], ["Return path", "num"]],
+            sortedNets(R).map(n => ({status: n.status, selected: n.net === focusNet, of: n,
+              cells: [n.net + (n.pair ? " (" + n.pair.role + ")" : ""), statusPill(n.status), numTd(fmt(n.length)), numTd(n.zMin != null ? n.zMin + "–" + n.zMax + "\u00a0Ω" : "—"),
+                numTd(n.target ? n.target + "\u00a0Ω ±" + n.tolerance + "\u00a0%" + (n.source === "given" ? "*" : "") : "—"),
+                numTd(pct(n.worstDev)), numTd(n.events.length), numTd(n.counts.ret)]})),
+            n => locate(n.results.keys().next().value?.id, null, n.net), ["No routed signal nets", "Route a signal net, then analyse the board again."]));
+          if (tab === "reference") mainPane.append(table(["Net", "Kind", "Layer", "Reference", ["Length", "num"], "Detail"], R.events.map(e => ({status: e.kind === "partial" ? "warn" : "fail", selected: e === opened, of: e,
+            cells: [e.net, KIND_WORDS[e.kind], e.layer, e.ref || "—", numTd(e.length != null ? fmt(e.length) : "—"), el("td", told(e), "si-detail-col")]})),
+            e => locate(e.id, e.at, e.net), ["No gaps in the reference planes", "Every analysed track has an unbroken plane above or below it."]));
+          if (tab === "return") mainPane.append(table(["Net", "Layers", "Kind", ["Distance", "num"], "By", "Status"], R.returns.map(x => ({status: x.status, selected: x === opened, of: x,
+            cells: [x.net, x.from + " → " + x.to, KIND_WORDS[x.kind], numTd(x.distance != null ? fmt(x.distance) : "—"), x.kind === "capacitor" ? x.by : "—", statusPill(x.status)]})),
+            x => locate(x.via, x.at, x.net), ["No layer changes to check", "No analysed net changes its reference plane at a via."]));
+          if (tab === "crosstalk") mainPane.append(table(["Victim", "Aggressor", "Relation", ["Coupled", "num"], ["Min gap", "num"], ["NEXT (est.)", "num"], ["FEXT (est.)", "num"], "Status"], R.crosstalk.map(x => ({status: x.status, selected: x === opened, of: x,
+            cells: [x.victim, x.aggressor, x.relation === "adjacent" ? "Adjacent layers" : "Same layer", numTd(fmt(x.length)), numTd(fmt(x.minGap)), numTd(x.nextPct + " %"), numTd(x.fextPct + " %"), statusPill(x.status)]})),
+            x => locate(null, x.stretches[0]?.a, x.victim), ["No coupled tracks", "No analysed nets run side by side for long enough to couple."]));
+          if (tab === "pairs") mainPane.append(table(["Pair", ["Length +", "num"], ["Length −", "num"], ["Skew", "num"], ["Delay skew", "num"], ["Uncoupled", "num"], "Status"], R.pairs.map(p => ({status: p.status, selected: p === opened, of: p,
             cells: [p.name, numTd(fmt(p.lengthP)), numTd(fmt(p.lengthN)), numTd(fmt(p.skew)), numTd(p.delaySkew + " ps"), numTd(fmt(p.uncoupled)), statusPill(p.status)]})),
-            r => { locate(null, r.p.runs[0]?.a, r.p.positive); paint(); }, "No differential pairs defined"));
+            p => locate(null, p.runs[0]?.a, p.positive), ["No differential pairs", "Define a pair with Create from nets… in the Signals panel, then analyse the board again."]));
           if (tab === "crosstalk") mainPane.append(el("p", "Crosstalk estimate: Kb = (Cm/C + Lm/L)/4, NEXT = Kb·min(1, 2Lc/(v·Tr)), FEXT = Lc/(2v·Tr)·|Cm/C − Lm/L|. Broadside ±50 %.", "si-hint"));
-          if (tab === "nets") mainPane.append(el("p", "* Fallback target (no layer stack impedance profile assigned to this net's rule).", "si-hint"));
+          if (tab === "nets" && R.nets.some(n => n.source === "given")) mainPane.append(el("p", "* Fallback target (no layer stack impedance profile assigned to this net's rule).", "si-hint"));
           paintDetail(R);
         }
 
@@ -3472,7 +3714,7 @@ globalThis.WaffleSI = (() => {
       return {overlay: (g, info) => draw(g, last, modes, {scale: info.scale, focus: focusNet})};
     });
   }
-  if (typeof document !== "undefined" && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);
+  if (typeof document !== "undefined") globalThis.WaffleNavCommon?.ready(install);
 
   function ibisBinding(def) {
     if (globalThis.WaffleLibraryStore?.readIbisModel) return globalThis.WaffleLibraryStore.readIbisModel(def);
@@ -3484,6 +3726,6 @@ globalThis.WaffleSI = (() => {
     return {file: p.file || si.dataFiles?.[0]?.entity || "", component: p.component || "", model: p.model || si.name || "", text: p.text || si.text || "", pinMap: si.pinMap || {}};
   }
 
-  return Object.freeze({DEFAULTS, COLORS, COPPER, POWER, nominalRefs, run, runOf, solvePiece, regionPieces, segmentSpans, classifyReturn, refChain, hdiChains, context, contextSteps, analyzeNet, netSteps, analyze, steps, summarize, violations, walk, kb, broadside, crosstalk, copperIndex, planeNet, draw, headless, open, install, ibisBinding, kept, idTable, spots, walkPlaces, rewalk,
+  return Object.freeze({DEFAULTS, COLORS, COPPER, POWER, nominalRefs, run, runOf, solvePiece, regionPieces, segmentSpans, classifyReturn, refChain, hdiChains, makeCapQuery, capReader, context, contextSteps, analyzeNet, netSteps, analyze, steps, summarize, violations, walk, kb, broadside, crosstalk, copperIndex, planeNet, draw, headless, open, install, ibisBinding, kept, idTable, spots, walkPlaces, rewalk,
     state: () => ({result: last, open: isOpen, modes: [...modes], focus: focusNet})});
 })();

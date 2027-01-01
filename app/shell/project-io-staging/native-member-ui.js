@@ -152,7 +152,8 @@ globalThis.WaffleNativeMemberUI = (() => {
       dialog.close();
     };
     const drawings = [], editors = {};
-    // A preview is a well of one size: the drawing, or what is missing, centred in it. Each sits in its own column.
+    // A preview is a well of one size: the drawing, or what is missing, centred in it. Each sits in its own column;
+    // the heads share a row, so the wells line up also where one head carries a taller button.
     const preview = (kind,label) => {
       const shape = kind === "pcb" ? definition.footprint : definition.symbol, well = K.el("div","ui-cad-well");
       if (kind === "schematic") well.dataset.face = "paper";
@@ -165,9 +166,7 @@ globalThis.WaffleNativeMemberUI = (() => {
       const editor = editors[kind] = canEdit && shape && K.button("Edit " + label.toLowerCase() + "…",{variant:"quiet",size:"sm",run:() => edit(kind === "pcb" ? "footprint" : "symbol")});
       // What the drawing shows, after its head: the symbol's gate count, the footprint's name.
       const gates = kind === "schematic" && shape?.parts > 1 ? " · " + shape.parts + " gates" : kind === "pcb" && shape?.name ? " · " + shape.name : "";
-      const column = K.el("div");
-      column.append(K.section(label + gates,{actions:editor ? [editor] : []},well));
-      return column;
+      return K.section(label + gates,{actions:editor ? [editor] : []},well);
     };
     const previews = K.el("div","member-previews");
     previews.append(preview("schematic","Symbol"),preview("pcb","Footprint"));
@@ -268,7 +267,7 @@ globalThis.WaffleNativeMemberUI = (() => {
       if (!raw) owner.name = uniqueName(owner.name,host.documentRefs().map(doc => doc.name));
     }
     if (raw && globalThis.WaffleHost && (!member.proof?.grant || member.proof.sha256 !== F.sha256(member.bytes)))
-      throw Error("Choose the original file with Add Existing to Project so Waffle can verify the copy.");
+      throw Error("Choose the original file with Add existing document to project so Waffle can verify the copy.");
     const stage = raw && await folder.prepareNativeCopy(owner,member.kind,member.bytes,member.proof);
     if (host.fileSession() !== session || host.project() !== project || held() !== host.session()) throw Error("The open project changed. Add the file again.");
     options.current?.();

@@ -42,7 +42,7 @@ const components = altium.filter(l => !BOMDOC_ONLY.includes(lineKey(l)));
 
 // ---------------------------------------------------------------- Waffle's BOM with Altium's variant
 const FILES = ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"];
-const read = FILES.map(name => WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(FIX, name)))));
+const read = FILES.map(name => WaffleAltiumIO.read(name, new Uint8Array(fs.readFileSync(path.join(FIX, name)))));
 const p = A.project("PiDP-11 I/O Expander"); p.documents = []; p.library = [];
 for (const r of read) { p.documents.push(...(r.documents || [])); p.library.push(...(r.library || [])); }
 const manifest = read.find(r => r.manifest)?.manifest;

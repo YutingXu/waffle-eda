@@ -584,18 +584,90 @@ globalThis.WafflePolygonOverlay = (() => {
     return inside ? 1 : -1;
   }
   const pointIn = (px, py, r, memo) => { const G = bandsOf(memo, r); return G ? pointInBands(G, px, py, r) : pointInRing(px, py, r); };
+  // 3-way median-of-3 quickselect partitioning order[start..end) around `mid` by `keys`.
+  function selectMid(order, keys, start, end, mid) {
+    let lo = start, hi = end - 1;
+    while (lo < hi) {
+      const m = (lo + hi) >>> 1;
+      const a = keys[order[lo]], b = keys[order[m]], c = keys[order[hi]];
+      const pivot = a < b ? (b < c ? b : a < c ? c : a) : (a < c ? a : b < c ? c : b);
+      let lt = lo, i = lo, gt = hi;
+      while (i <= gt) {
+        const v = keys[order[i]];
+        if (v < pivot) { const t = order[lt]; order[lt++] = order[i]; order[i++] = t; }
+        else if (v > pivot) { const t = order[i]; order[i] = order[gt]; order[gt--] = t; }
+        else i++;
+      }
+      if (mid < lt) hi = lt - 1;
+      else if (mid > gt) lo = gt + 1;
+      else return;
+    }
+  }
+  // Median-split flat 2D BVH over outer rings (union box + [minA, maxA] per node), splitting on
+  // the wider centroid axis (or area when centroids coincide) for O((O + H) log O) across all layouts.
+  function outerTree(outers) {
+    const LEAF = 8, n = outers.length;
+    const order = new Int32Array(n), cx = new Float64Array(n), cy = new Float64Array(n), areas = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      order[i] = i;
+      const b = outers[i].box; cx[i] = b[0] + b[2]; cy[i] = b[1] + b[3]; areas[i] = outers[i].area;
+    }
+    const maxNodes = 4 * Math.ceil(n / LEAF) + 4;
+    const x0 = new Float64Array(maxNodes), y0 = new Float64Array(maxNodes);
+    const x1 = new Float64Array(maxNodes), y1 = new Float64Array(maxNodes);
+    const minA = new Float64Array(maxNodes), maxA = new Float64Array(maxNodes);
+    const left = new Int32Array(maxNodes), right = new Int32Array(maxNodes);
+    let count = 0;
+    function build(start, end) {
+      let lx = Infinity, ly = Infinity, hx = -Infinity, hy = -Infinity, loA = Infinity, hiA = 0;
+      let cx0 = Infinity, cy0 = Infinity, cx1 = -Infinity, cy1 = -Infinity;
+      for (let k = start; k < end; k++) {
+        const oi = order[k], o = outers[oi], b = o.box, x = cx[oi], y = cy[oi], a = o.area;
+        if (b[0] < lx) lx = b[0]; if (b[1] < ly) ly = b[1]; if (b[2] > hx) hx = b[2]; if (b[3] > hy) hy = b[3];
+        if (a < loA) loA = a; if (a > hiA) hiA = a;
+        if (x < cx0) cx0 = x; if (x > cx1) cx1 = x; if (y < cy0) cy0 = y; if (y > cy1) cy1 = y;
+      }
+      const u = count++;
+      x0[u] = lx; y0[u] = ly; x1[u] = hx; y1[u] = hy; minA[u] = loA; maxA[u] = hiA;
+      if (end - start <= LEAF) { left[u] = ~start; right[u] = end; return u; }
+      const mid = (start + end) >> 1;
+      selectMid(order, cx1 > cx0 || cy1 > cy0 ? (cx1 - cx0 >= cy1 - cy0 ? cx : cy) : areas, start, end, mid);
+      left[u] = build(start, mid);
+      right[u] = build(mid, end);
+      return u;
+    }
+    build(0, n);
+    return {order, x0, y0, x1, y1, minA, maxA, left, right};
+  }
   function islands(rings) {
     const outers = [], holes = [];
     for (const {ring: r, tags} of rings) { const a = area2(r) / 2, e = {ring: r, tags, area: Math.abs(a), box: boxOf(r)}; (a > 0 ? outers : holes).push(e); }
     for (const o of outers) o.holes = [];
-    const memo = new Map();
+    if (!outers.length || !holes.length) return outers;
+    const {order, x0, y0, x1, y1, minA, maxA, left, right} = outerTree(outers);
+    const memo = new Map(), stack = new Int32Array(64);
     for (const h of holes) {
-      let best = null;
-      for (const o of outers) {
-        if (o.area <= h.area || !contains(o.box, h.box) || (best && o.area >= best.area)) continue;
-        let side = 0;
-        for (let i = 0; i < h.ring.length && !side; i += 2) side = pointIn(h.ring[i], h.ring[i + 1], o.ring, memo);
-        if (side >= 0) best = o;
+      const hb = h.box;
+      let best = null, bestIdx = Infinity, sp = 1;
+      stack[0] = 0;
+      while (sp) {
+        const u = stack[--sp];
+        if (!(maxA[u] > h.area && x0[u] <= hb[0] && y0[u] <= hb[1] && x1[u] >= hb[2] && y1[u] >= hb[3])
+          || (best && minA[u] > best.area)) continue;
+        const l = left[u];
+        if (l >= 0) {
+          const r = right[u];
+          if (minA[l] <= minA[r]) { stack[sp++] = r; stack[sp++] = l; }
+          else { stack[sp++] = l; stack[sp++] = r; }
+          continue;
+        }
+        for (let k = ~l, end = right[u]; k < end; k++) {
+          const oi = order[k], o = outers[oi];
+          if (o.area <= h.area || !contains(o.box, hb) || (best && (o.area > best.area || (o.area === best.area && oi >= bestIdx)))) continue;
+          let side = 0;
+          for (let i = 0; i < h.ring.length && !side; i += 2) side = pointIn(h.ring[i], h.ring[i + 1], o.ring, memo);
+          if (side >= 0) { best = o; bestIdx = oi; }
+        }
       }
       if (best) best.holes.push(h);
     }
@@ -674,7 +746,7 @@ globalThis.WafflePolygonOverlay = (() => {
 
   // Source text for workers built from PourCore.toString() (polygon-pour.js).
   const WORKER_FNS = [strictlyOn, edgeWriter, pairCrosses, intersections, pairIndex, snapPixels, snapRound, planarize,
-    merge, rayCaster, emit, classifyRays, classify, simplify, trace, area2, boxOf, pointInRing, rayBands, bandsOf, pointInBands, islands, plainRead, buildEdgeList, makeCore];
+    merge, rayCaster, emit, classifyRays, classify, simplify, trace, area2, boxOf, pointInRing, rayBands, bandsOf, pointInBands, selectMid, outerTree, islands, plainRead, buildEdgeList, makeCore];
   let cachedSource = null;
   function source() {
     return cachedSource ??= "globalThis.WafflePolygonOverlay={core:(()=>{\n" +

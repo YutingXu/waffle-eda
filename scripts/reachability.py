@@ -99,17 +99,27 @@ STATEFUL = {
     "generic-bind": "Bind to Manufacturer Part dialog, for the selected generic part",
     "diffpair-retrace": "gap prompt, once a pair track is picked", "room-replicate": "Copy Room Formats dialog, when the board has rooms",
     "drc-waive": "waiver note dialog, on a DRC marker",
+    "library-harvest": "Add components to a library dialog, in an imported Altium project, exercised by tests/library/browser-library-harvest.js",
     "save-project-zip": "archive picker for a native project folder",
     "discard-import-data": "confirmation for retained imports in a native project folder",
     "git-commit": "Commit dialog for staged project members, exercised by tests/formats/browser-format-2-git.cjs",
-    "sch-smart-paste": "Smart Paste dialog, with ports, net labels, off-sheet connectors or a sheet symbol copied",
+    "sch-smart-paste": "Smart paste dialog, with ports, net labels, off-sheet connectors or a sheet symbol copied",
     "sch-sync-entries": "Synchronize Sheet Entries and Ports dialog, when a sheet symbol links to a child sheet",
     "board-channel-overrides": "Board-Level Channel Designators dialog, when the project has multichannel instances",
     "sch-repeat-channels": "Repeat as Channels dialog, with objects selected or once a region is picked (channels.js starts the region picker when nothing is selected)",
+    "assembly-connect": "Connect dialog, when the assembly has two or more installed boards",
+    "assembly-copy-pairing": "Copy Pairing dialog, when the assembly has a direct or harness connection",
+    "assembly-locate": "Locate dialog/folder picker, when the assembly has at least one board source",
+    "assembly-review-update": "Review Update dialog, when the assembly has at least one board source",
 }
 # Actions whose other control is drawn on the canvas, which the scan cannot see. Checked by hand.
 CANVAS_CONTROLS = {"sch-toggle-channel-collapse": "the Stack / Expand pill on a channel group's frame (channels.js)",
-                   "board-properties": "a double-click on the object (editor.js)"}
+                   "board-properties": "a double-click on the object (editor.js)",
+                   "agent-mode-toggle": "the EDA / Agent switch in the Agent panel (ai-ui.js)",
+                   "agent-new-thread": "New thread in the header and in the thread menu of the Agent panel (agent-view.js)",
+                   "agent-snip-region": "Snip a region of the canvas in the composer of the Agent panel (agent-view.js)",
+                   **dict.fromkeys(("assembly-add-board", "assembly-connect", "assembly-copy-pairing", "assembly-review-update", "assembly-locate", "assembly-release"),
+                                   "the toolbar and the properties of the Assembly tab (assembly-view.js)")}
 # Context-menu entries that run their own function rather than the action (custom:true from
 # WaffleContextMenu.labels); the label describes that function. Checked by hand.
 CUSTOM_DIALOG = {"Pour properties…": "the pour's properties dialog"}
@@ -156,7 +166,7 @@ async function collect(kind){
       contextMenu.close(false);
     }
   }
-  const active=[];for(const g of Object.values(globalThis.WaffleActiveBarMenu?.GROUPS||{}))for(const [action,label,scope] of g)if(!scope||scope===kind)active.push({action,label});
+  const AB=globalThis.WaffleActiveBar,active=Object.keys(AB?.GROUPS||{}).flatMap(k=>AB.rows(k,kind)).map(r=>({action:r.id,label:r.label}));
   return {menus:menus(),top:topCounts(),palette,keys,bars,context:ctx,ctxLabels,active};
 }
 // "…" audit: run every action that has a "…" label once and record whether a dialog opened.
@@ -319,8 +329,8 @@ def static(fixture=None):
     cm = APP / "shell/workbench/context-menu.js"
     if cm.is_file():
         src = cm.read_text(encoding="utf-8")
-        for m in re.finditer(r'^\s{4}(\w+):\s*\[(.*?)^\s{4}\]', src, re.S | re.M):
-            ctx[m.group(1)] = [a for _, a in re.findall(r'\["([^"]+)",\s*"([\w:-]+)"', m.group(2))]
+        for m in re.finditer(r'^\s{4}(\w+):\s*(?:objectMenu\()?\[(.*?)^\s{4}\]', src, re.S | re.M):
+            ctx[m.group(1)] = re.findall(r'\["(?:[^"]+",\s*")?([\w:-]+)"[,\]]', m.group(2))
     one = {"menus": menus, "top": {}, "palette": [{"action": r["action"], "label": (r["labels"] or [r["action"]])[0], "detail": "", "hint": ""} for r in rows
                                                    if r["menus"] or any(s.startswith(("shell/commands-keymap/keymap.js", "lazy.js")) or "registerCommand" in s for s in r["sources"])],
            "keys": keys, "bars": [], "context": ctx or None}

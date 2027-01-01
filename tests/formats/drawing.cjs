@@ -118,6 +118,27 @@ assert.doesNotThrow(() => A.validate(clone(base)), "projects without drawings ar
   assert.throws(() => A.validate(bad2));
 }
 
+// A cutout round an island is stored as one contour that is cut in to it. The views draw the void and the island and not the
+// cut between them, and a dimension still finds the stored corners.
+{
+  const S = WaffleBoardShape, p = clone(base), b = p.documents.find(d => d.kind === "pcb"), ring = q => q.map((a, i) => S.line(a, q[(i + 1) % q.length]));
+  const [x, y] = A.bounds(b.outline), at = q => q.map(v => [x + v[0], y + v[1]]), outer = at([[2, 2], [8, 2], [8, 8], [2, 8]]), island = at([[4, 4], [6, 4], [6, 6], [4, 6]]);
+  const cutIn = at([[2, 2], [8, 2], [8, 4], [6, 4], [4, 4], [4, 6], [6, 6], [6, 4], [8, 4], [8, 8], [2, 8]]);
+  S.apply(b, {version: 1, contour: ring(b.outline), cutouts: [ring(cutIn)]}, "altium");
+  b.boardShape.cutoutRegions = {0: {version: 1, contour: ring(outer), cutouts: [ring(island)], sig: S.signature(S.flattenContour(b.boardShape.cutouts[0]))}};
+  const G = DV.geometry(p, b);
+  assert.equal(G.cutouts[0].length, cutIn.length);
+  for (const type of ["board", "assembly"]) {
+    const lines = []; let from = null;
+    const c = new Proxy({}, {get: (_, k) => k === "moveTo" ? (...q) => { from = q; } : k === "lineTo" ? (...q) => { lines.push([from, q]); from = q; } : k === "measureText" ? () => ({width: 1}) : () => {}, set: () => true});
+    const view = {id: "v", type, side: "Top", x: 0, y: 0, scale: 1, options: {}};
+    DV.paintView(c, view, {...DR.contextFor(p, DR.create(p, {board: b.id, preset: "empty", name: "Island " + type}), {date}), geometry: () => G}, {ink: "#000", px: 0});
+    const map = DV.frame(view, G).map, near = (q, r) => Math.hypot(q[0] - r[0], q[1] - r[1]) < 1e-6;
+    const drawn = (q, r) => { const [f, t] = at([q, r]).map(map); return lines.some(l => near(l[0], f) && near(l[1], t) || near(l[0], t) && near(l[1], f)); };
+    assert.deepEqual([drawn([8, 2], [8, 8]), drawn([4, 4], [6, 4]), drawn([6, 4], [8, 4])], [true, true, false], type + " view: the void's edge, the island's edge, the cut between them");
+  }
+}
+
 // ---- live dimensions ----
 let s = DR.summary(project, doc, {date});
 assert.deepEqual(s.problems, []);
@@ -265,6 +286,9 @@ if (owner) {
 {
   const p = clone(project), d = DR.drawingOf(p, "Sensor drawing"), view = d.drawing.views.find(v => v.type === "board");
   const ctx0 = DR.contextFor(p, d, {date}), G = ctx0.geometry(view), e = G.extents, h = G.holes.find(x => x.plated && x.d > .5) || G.holes[0];
+  // A connector drawn by its pads alone stands as high as its library says. The heights that no one gives are told as estimates.
+  const pcb = p.documents.find(x => x.kind === "pcb"), J1 = pcb.items.find(i => i.ref === "J1"), tall = p.library.find(x => x.id === J1.def);
+  tall.footprint.shapes = []; tall.height = 22;
   const res = DR.apply(p, d, [
     {op: "add_view", type: "section", parent: view.id, a: [e[0] - 2, h.at[1]], b: [e[2] + 2, h.at[1]], x: 30, y: 200},
     {op: "add_view", type: "detail", parent: view.id, center: h.at, radius: 3, x: 300, y: 150}]);
@@ -277,6 +301,7 @@ if (owner) {
   const cut = S.cuts.find(c => Math.abs((c.t0 + c.t1) / 2 - (h.at[0] - (e[0] - 2))) < 1e-6);
   assert(cut && Math.abs(cut.t1 - cut.t0 - h.d) < 1e-6 && cut.plated === h.plated, "the hole on the cutting line is cut at its full diameter");
   assert(Math.abs(S.T - G.thickness) < 1e-9 && S.layers.length > 2, "the section shows the layer stack");
+  assert.equal(S.parts.find(q => q.ref === "J1").h, 22);
   const sb = DV.box(sec, ctx); assert(Math.abs(sb[2] - sb[0] - S.L * sec.scale) < 1e-6);
   const db = DV.box(det, ctx); assert(Math.abs(db[2] - db[0] - 6 * det.scale) < 1e-6);
   const F = DV.frame(det, G, ctx), q = F.map(h.at);
@@ -285,8 +310,8 @@ if (owner) {
   const r2 = DR.apply(p, d, [{op: "add_dimension", view: det.id, type: "radial", a: h.ref != null ? "hole:" + h.ref + "." + h.pin : h.at}]);
   assert(r2[0].resolved && Math.abs(r2[0].value - h.d) < 1e-9, "a radial dimension in the detail view");
   assert.throws(() => DR.apply(p, d, [{op: "add_dimension", view: sec.id, type: "linear", a: "corner:tl", b: "corner:tr"}]), /board, assembly or detail view/);
-  const sum = DR.summary(p, d, {date});
-  assert.deepEqual(sum.problems, []);
+  const sum = DR.summary(p, d, {date}), told = ["Section A–A: the design gives no height for " + S.parts.filter(q => q.estimated).map(q => q.ref).join(", ") + ". The height drawn is an estimate."];
+  assert.deepEqual(sum.problems, told);
   const views = sum.sheets[0].views;
   assert.equal(views.find(v => v.id === sec.id).label, "A"); assert.equal(views.find(v => v.id === det.id).parent, view.id);
   // Letters stay put; a third linked view takes the next free letter, a duplicate is renamed.
@@ -295,7 +320,7 @@ if (owner) {
   assert.equal(d.drawing.views.find(v => v.id === sec.id).label, "A");
   // The PDF: both views paint (cut hatching, barrels, magnified content) without problems.
   const pdf = DR.build(p, {date});
-  assert.deepEqual(pdf.notes, []);
+  assert.deepEqual(pdf.notes, told);
   assert(P.counts(pdf.pages[0].list).paths > P.counts(DR.build(project, {date}).pages[0].list).paths + 20, "section and detail line work on the sheet");
   // Removing the parent view removes the views taken from it.
   DR.apply(p, d, [{op: "remove", id: view.id}]);

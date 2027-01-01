@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("./pcb-appearance.js");
 if (!globalThis.WaffleStrokeFont && typeof require === "function") require("../../shared/geometry-graphics/stroke-font.js");
 
@@ -36,7 +37,7 @@ globalThis.WafflePCBText = (() => {
   function richText(must = false) {
     const R = globalThis.WafflePCBTextRich;
     if (R) return R;
-    if (must) throw Error("pcb-text-rich.js is not loaded.");
+    if (must) throw Error("The rich text module is not loaded.");
     if (!richRequested && globalThis.WaffleLazy) { richRequested = true; WaffleLazy.need("WafflePCBTextRich").catch(() => { richRequested = false; }); }
     return null;
   }
@@ -241,6 +242,9 @@ globalThis.WafflePCBText = (() => {
   // Properties
   const JUSTIFY = PCB.textAnchors;
   const num = (v, d) => typeof v === "number" && Number.isFinite(v) ? v : d;
+  // Whether a recorded ink box can be that of its text. Altium leaves the box of an earlier text or size in some records. The size
+  // of a TrueType text is its whole cell, room for descenders included, so capitals alone never fill it.
+  const holdsInk = (box, text) => box.height <= box.size * (box.font !== "stroke" && /^[A-Z0-9 ]+$/.test(text) ? .9 : 2 * text.split(/\r?\n/).length);
   // Normalised properties of an item (label or footprint text shape).
   function props(item, layer) {
     const font = item.font === "truetype" || item.font === "barcode" ? item.font : "stroke";
@@ -263,12 +267,14 @@ globalThis.WafflePCBText = (() => {
     return {
       normalised: true, font, height, justify,
       fontWidth,
-      sourceBox: sameStyle && sourceBox.text === item.text && sourceBox.mode !== "frame" ? sourceBox : null,
+      sourceBox: sameStyle && sourceBox.text === item.text && sourceBox.mode !== "frame" && holdsInk(sourceBox, String(item.text)) ? sourceBox : null,
       projectGrid: sameStyle && font==="stroke" ? importedGrid(item,sourceBox,height) : 0,
       sourceMode: native ? sourceBox.mode || "" : "",
       letters: sameStyle && item[sourceLetters] || null,
       letterSize: native ? sourceBox.size : height,
       sourceFrame: native && sourceBox.mode === "frame" ? sourceBox : null,
+      // The frame still holds what the file laid out in it.
+      framedAsRead: sameStyle && sourceBox.mode === "frame" && sourceBox.text === item.text && Math.abs(sourceBox.size - height) < 1e-6,
       width: pen,
       strokeFont,
       family: typeof item.family === "string" && item.family.trim() ? item.family.trim() : "Arial",
@@ -291,7 +297,7 @@ globalThis.WafflePCBText = (() => {
     return [text, text.includes("\\") && negate() ? +globalThis.WaffleSchAppearance.singleNegation() : "", p.font, p.height, p.fontWidth, p.width, p.strokeFont, p.family, p.bold, p.italic, p.justify, p.mirrored, p.lineSpacing,
       p.inverted, p.frame, p.margin, p.barcode ? JSON.stringify(p.barcode) : "",
       p.sourceMode,p.projectGrid,p.letters?letterKeys.get(p.letters):"",p.letterSize,p.sourceBox ? [p.sourceBox.width,p.sourceBox.height,p.sourceBox.size].join(",") : "",
-      p.sourceFrame ? [p.sourceFrame.width,p.sourceFrame.height,p.sourceFrame.margin || 0].join(",") : ""].join("\u0001");
+      p.sourceFrame ? [p.sourceFrame.width,p.sourceFrame.height,p.sourceFrame.margin || 0,p.framedAsRead].join(",") : ""].join("\u0001");
   }
 
   // ---------------------------------------------------------------------------
@@ -530,10 +536,19 @@ globalThis.WafflePCBText = (() => {
     }
     return library[k];
   }
-  function placedInscription(item, doc, project, placement) {
-    const frame = placement.frame, source = frame ? A().special(item, frame, placement.def || definitionOf(project, frame)) : item;
+  function inscribe(item, doc, project, placement, owner) {
+    const useDoc = owner ? owner.doc : doc, useProject = owner ? owner.project : project;
+    const frame = owner ? owner.part : placement?.frame;
+    const usePlacement = frame === placement?.frame ? placement : {...placement, frame};
+    const def = frame ? (placement?.def?.id === frame.def ? placement.def : definitionOf(useProject, frame) || placement?.def) : undefined;
+    const source = frame ? A().special(item, frame, def) : item;
     // Place the authored properties before attaching the inherited display value and saved lettering.
-    return projectItem(withLetters(positioned(source, placement), doc), project, null, doc);
+    return projectItem(withLetters(positioned(source, usePlacement), useDoc), useProject, null, useDoc);
+  }
+  function placedInscription(item, doc, project, placement) {
+    const layer = placement?.layer ?? item?.layer;
+    const owner = globalThis.WaffleCopper?.textOwner?.(doc, project, layer, placement?.frame ?? null);
+    return inscribe(item, doc, project, placement, owner);
   }
   // Primitives in model coordinates. The parent frame places footprint text
   // and the layer sets auto-mirroring. Writers with their own cut-ins can
@@ -648,9 +663,12 @@ globalThis.WafflePCBText = (() => {
     let key;
     for(const {source,layer,frame,def,role} of placedTexts(item,doc,defs,on)){
       key??="";
-      const own=frame?A().special(source,frame,def):source;
+      const owner=globalThis.WaffleCopper?.textOwner?.(doc,project,layer,frame??null);
+      const srcFrame=owner?owner.part:frame;
+      const srcDef=srcFrame?(def?.id===srcFrame.def?def:definitionOf(owner?owner.project:project,srcFrame)||def):def;
+      const own=srcFrame?A().special(source,srcFrame,srcDef):source;
       if(role==="text" && !hasDynamicText(own) && !own.sourceTextBox)continue;
-      const text=placedInscription(source,doc,project,{frame,layer,def});
+      const text=inscribe(source,doc,project,{frame,layer,def},owner);
       key+=[signature(String(text.text??""),props(text,layer)),layer,text.x,text.y,text.angle].join("\u0002")+"\u0003";
     }
     return key;
