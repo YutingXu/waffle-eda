@@ -109,8 +109,10 @@ globalThis.WaffleDatasheetReader = (() => {
     pane.append(bar, findRow, findList, notice, reader, library, foot);
     panel.append(head, pane);
     (document.getElementById("properties") || document.body).append(panel);
-    const spec = {id: "datasheet", title: "Datasheet reader", element: panel, area: "right", action: "butter.datasheets.reader"};
-    WaffleKernelHost.when("dock", d => d.register(spec), "dock:datasheet");
+    WaffleKernelHost.when("dock", d => d.register({
+      id: "datasheet", title: "Datasheet reader", element: panel, area: "right",
+      action: G.WaffleButter?.state("datasheets")?.enabled === false ? null : "butter.datasheets.reader"
+    }), "dock:datasheet");
 
     ui = {pane, bar, railBtn, zoomOut, zoom, zoomIn, zoomGroup, find, snip, more, findRow, search, matches, findListBtn, findList,
       notice, reader, rail, railTabs, strip, outlinePane, splitter, viewport, pages, library, pager, status};

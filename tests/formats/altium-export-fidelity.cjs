@@ -6,7 +6,7 @@
 //   2. Binary .SchLib and .PcbLib export (MS-CFB), including multi-part symbols, De Morgan
 //      alternate views, pin swap groups, pin maps, SPICE/IBIS models, long SectionKeys names,
 //      slotted/roundrect/TMB/custom pads, regions, keepouts, extruded & embedded STEP bodies,
-//      and paired round-trip through WaffleIO + WaffleLibraryImportAltium + WaffleTranslators.
+//      and paired round-trip through WaffleAltiumIO + WaffleLibraryImportAltium + WaffleTranslators.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const appFile = require("../support/app-source-paths.cjs").appFile;
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
@@ -321,7 +321,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   const schStreams = WaffleAltiumIO.streams(schLib.bytes);
   assert.ok(schStreams.has("fileheader") && schStreams.has("storage") && schStreams.has("sectionkeys"), ".SchLib has FileHeader, Storage, and SectionKeys");
 
-  // Re-import .SchLib via WaffleIO
+  // Re-import .SchLib via WaffleAltiumIO
   const schBack = WaffleAltiumIO.read(schLib.name, schLib.bytes);
   assert.equal(schBack.library.length, 2, "both symbols re-imported");
   const s1 = schBack.library.find(d => d.name === longName);
@@ -354,7 +354,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.equal(pcbStreams.get("fileheader").length, 53, "exact 53-byte PcbLib FileHeader");
   assert.ok(pcbStreams.has("library/data") && pcbStreams.has("library/models/data") && pcbStreams.has("library/models/0") && pcbStreams.has("sectionkeys"));
 
-  // Re-import .PcbLib via WaffleIO
+  // Re-import .PcbLib via WaffleAltiumIO
   const pcbBack = WaffleAltiumIO.read(pcbLib.name, pcbLib.bytes);
   assert.equal(pcbBack.library.length, 2, "both footprints re-imported");
   const f1 = pcbBack.library.find(d => d.footprint.name === longFp);

@@ -203,6 +203,58 @@ const previousDefault = {v:1, name:"Default", custom:false, areas:{
 
     // Clean up watchers before restoring dock.
     setFlag("datasheets", false); setFlag("slides", false);
+
+    // 5. Interleaved pre-dock sequences (panel module watcher + editor-command-host feature watcher):
+    //    distinct keys prevent one watcher from deleting the other; dynamic state at dock-start prevents stale title/action.
+    const hostSrc = read("app/shell/commands-keymap/editor-command-host.js");
+    const dsSrc = read("app/packages/datasheets/datasheet-reader.js");
+    const vwSrc = read("app/packages/slides-views/views-panel.js");
+    assert.ok(hostSrc.includes('"dock:datasheet:feature"') && hostSrc.includes('"dock:views:feature"'),
+      "editor-command-host uses distinct :feature watcher keys");
+    assert.ok(/WaffleKernelHost\.when\("dock",[\s\S]*?state\("datasheets"\)\?\.enabled === false[\s\S]*?"dock:datasheet"\)/.test(dsSrc),
+      "datasheet-reader computes action dynamically inside dock watcher");
+    assert.ok(/WaffleKernelHost\.when\("dock",[\s\S]*?panelTitle\(\)[\s\S]*?"dock:views"\)/.test(vwSrc),
+      "views-panel computes title and action dynamically inside dock watcher");
+
+    H.provide("dock", null);
+    calls.length = 0; registered.clear();
+    const dsEl = {id: "datasheet-el"}, vwEl = {id: "views-el"};
+    const regDatasheetPanel = () => H.when("dock", d => d.register({
+      id: "datasheet", title: "Datasheet reader", element: dsEl, area: "right",
+      action: globalThis.WaffleButter?.state("datasheets")?.enabled === false ? null : "butter.datasheets.reader"
+    }), "dock:datasheet");
+    const regViewsPanel = () => H.when("dock", d => {
+      const on = globalThis.WaffleButter?.state("slides")?.enabled === true || globalThis.WaffleButter?.state("savedViews")?.enabled === true;
+      d.register({id: "views", title: globalThis.WaffleButter?.state("savedViews")?.enabled === true ? "Views" : "Slides", element: vwEl, area: "right", action: on ? "views-panel" : null});
+    }, "dock:views");
+
+    // 5a. datasheets ON -> panel loads -> datasheets OFF -> dock loads: panel keeps element with action: null.
+    setFlag("datasheets", true);
+    const offDsPanel = regDatasheetPanel();
+    setFlag("datasheets", false);
+    // 5b. slides ON -> views-panel loads (when title was "Slides") -> savedViews ON -> dock loads:
+    //     views keeps element AND gets title "Views" with action "views-panel".
+    setFlag("slides", true);
+    const offVwPanel = regViewsPanel();
+    setFlag("savedViews", true);
+    H.provide("dock", mockDock);
+    assert.deepEqual(registered.get("datasheet"), {id: "datasheet", title: "Datasheet reader", element: dsEl, area: "right", action: null},
+      "toggling datasheets OFF after panel loaded before dock yields action: null");
+    assert.deepEqual(registered.get("views"), {id: "views", title: "Views", element: vwEl, area: "right", action: "views-panel"},
+      "toggling savedViews ON after views-panel loaded before dock preserves element and title 'Views'");
+
+    // 5c. slides ON -> views-panel loads -> slides & savedViews OFF -> dock loads: action: null.
+    offDsPanel(); offVwPanel();
+    setFlag("savedViews", false); setFlag("slides", false);
+    H.provide("dock", null);
+    calls.length = 0; registered.clear();
+    setFlag("slides", true);
+    const offVwPanel2 = regViewsPanel();
+    setFlag("slides", false);
+    H.provide("dock", mockDock);
+    assert.deepEqual(registered.get("views"), {id: "views", title: "Slides", element: vwEl, area: "right", action: null},
+      "toggling slides OFF after views-panel loaded before dock yields action: null");
+    offVwPanel2();
   } finally {
     H.provide("dock", prevDock);
     for (const [k, v] of Object.entries(saved)) if (v === undefined) delete globalThis[k]; else globalThis[k] = v;

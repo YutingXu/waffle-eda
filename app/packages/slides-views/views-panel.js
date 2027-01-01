@@ -43,8 +43,10 @@ globalThis.WaffleViewsPanel = (() => {
     ui.views = buildViews(); ui.slides = buildSlides();
     panel.append(head, tabs, ui.views.pane, ui.slides.pane);
     (document.getElementById("properties") || document.body).append(panel);
-    const spec = {id: "views", title, element: panel, area: "right", action: "views-panel"};
-    WaffleKernelHost.when("dock", d => d.register(spec), "dock:views");
+    WaffleKernelHost.when("dock", d => {
+      const on = enabled("slides") || enabled("savedViews");
+      d.register({id: "views", title: panelTitle(), element: panel, area: "right", action: on ? "views-panel" : null});
+    }, "dock:views");
     host.on?.("change", schedule); host.on?.("document", schedule);
   }
   function choose(id, repaint = true) {

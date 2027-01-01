@@ -37,7 +37,7 @@ if (!globalThis.WaffleKernelHost && typeof require === "function") require("../.
       // action; otherwise Window › Panels › Datasheet would do nothing. Dock registration merges by id.
       const spec = {id:"datasheet", title:"Datasheet reader", area:"right", action:"butter.datasheets.reader"};
       offDatasheetDock?.();
-      offDatasheetDock = G.WaffleKernelHost.when("dock", d => d.register(spec), "dock:datasheet");
+      offDatasheetDock = G.WaffleKernelHost.when("dock", d => d.register(spec), "dock:datasheet:feature");
       const placeRow = () => {
         const insp = G.document?.getElementById("inspector");
         if (!insp) return;
@@ -97,7 +97,7 @@ if (!globalThis.WaffleKernelHost && typeof require === "function") require("../.
     const spec = {id: "views", title: label, area: "right", action: on ? "views-panel" : null};
     offViewsDock?.(); offViewsDock = null;
     if (on) {
-      offViewsDock = G.WaffleKernelHost.when("dock", d => d.register(spec), "dock:views");
+      offViewsDock = G.WaffleKernelHost.when("dock", d => d.register(spec), "dock:views:feature");
     } else {
       const dock = G.WaffleKernelHost.get("dock");
       if (dock?.panels?.().some(p => p.id === "views")) dock.register(spec);

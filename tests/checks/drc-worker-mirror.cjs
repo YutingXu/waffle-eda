@@ -274,8 +274,8 @@ async function enclosureCancelEndToEnd() {
     postMessage: G.postMessage, onmessage: G.onmessage,
     WaffleDRCWorker: G.WaffleDRCWorker, WaffleSignals: G.WaffleSignals,
     WaffleDRCOnline: G.WaffleDRCOnline, WaffleDRCFixes: G.WaffleDRCFixes,
-    WaffleRules: G.WaffleRules, WafflePref: G.WafflePref
-  };
+    WaffleRules: G.WaffleRules
+  }, savedPrefsSlot = G.WaffleKernelHost.get("prefs");
   const seenEnc = [];
   let holdResolve = null, holdCalls = 0;
   try {
@@ -335,7 +335,54 @@ async function enclosureCancelEndToEnd() {
       "req 3 cached enclosure resolves full tris uploaded by cancelled queued req 2");
     c.close();
     console.log("enclosure cancel end-to-end: real WaffleDRCWorker preserves enclosure cache across cancelled queued DRC");
-  } finally { Object.assign(G, saved); }
+  } finally { Object.assign(G, saved); G.WaffleKernelHost.provide("prefs", savedPrefsSlot); }
+}
+
+// WaffleDRCWorker prefs lifecycle: single prefsService (no version churn across repeated checks)
+// and restoration of any pre-existing in-process "prefs" provider.
+async function drcWorkerPrefsLifecycle() {
+  const G = globalThis, H = G.WaffleKernelHost;
+  const saved = {
+    WaffleDRCWorker: G.WaffleDRCWorker, WaffleSignals: G.WaffleSignals,
+    WaffleDRCOnline: G.WaffleDRCOnline, WaffleDRCFixes: G.WaffleDRCFixes,
+    WaffleRules: G.WaffleRules
+  }, savedPrefsSlot = H.get("prefs");
+  try {
+    const seen = [];
+    G.WaffleSignals = {attach() {}};
+    G.WaffleDRCOnline = {create: () => ({update: () => ({complete:true, violations:[]}), seed: () => [], seeded: () => true, wantsStore: () => false})};
+    G.WaffleDRCFixes = {EXTRA:{}, extras: () => ({}), checks: () => { seen.push(H.pref("checks.courtyard", false)); return []; }, augment() {}};
+    G.WaffleRules = {stored: () => ({list:[]}), defaults: () => ({list:[]}), compiled: () => ({}), checkSelected: () => false,
+      kit: {featureTable: () => ({key() {}, prune() {}, of() {}})}};
+    new Function(readFileSync(resolve(app, "packages/drc/drc-worker.js"), "utf8"))();
+    const project = {documents:[], library:[]}, doc = {id:"b-pref", kind:"pcb", items:[]};
+
+    // 1. Real worker (slot starts null): installs prefsService once, zero version churn across checks.
+    H.provide("prefs", null);
+    const v0 = H.version("prefs");
+    await G.WaffleDRCWorker.check(project, doc, new Map(), {operation:"extra", extra:"courtyard", preferences:{"checks.courtyard": true}}, {});
+    const v1 = H.version("prefs"), installed = H.get("prefs");
+    assert.equal(v1, v0 + 1, "first check installs prefsService once");
+    await G.WaffleDRCWorker.check(project, doc, new Map(), {operation:"extra", extra:"courtyard", preferences:{"checks.courtyard": false}}, {});
+    await G.WaffleDRCWorker.check(project, doc, new Map(), {operation:"extra", extra:"courtyard", preferences:{"checks.courtyard": true}}, {});
+    assert.equal(H.version("prefs"), v1, "repeated checks do not bump version('prefs')");
+    assert.strictEqual(H.get("prefs"), installed, "same prefsService stays installed");
+    assert.deepEqual(seen, [true, false, true], "each check reads its own request.preferences");
+
+    // 2. In-process caller with pre-existing "prefs" provider: restored after normal completion and after throw.
+    const hostPrefs = {get: (k, fb) => k === "checks.courtyard" ? "host" : fb};
+    H.provide("prefs", hostPrefs);
+    seen.length = 0;
+    await G.WaffleDRCWorker.check(project, doc, new Map(), {operation:"extra", extra:"courtyard", preferences:{"checks.courtyard": true}}, {});
+    assert.deepEqual(seen, [true], "check sees request.preferences during run");
+    assert.strictEqual(H.get("prefs"), hostPrefs, "pre-existing in-process prefs provider is restored");
+    assert.equal(H.pref("checks.courtyard", false), "host");
+
+    G.WaffleDRCFixes.checks = () => { throw Error("boom"); };
+    await assert.rejects(G.WaffleDRCWorker.check(project, doc, new Map(), {operation:"extra", extra:"courtyard", preferences:{"checks.courtyard": false}}, {}), /boom/);
+    assert.strictEqual(H.get("prefs"), hostPrefs, "pre-existing in-process prefs provider is restored even on throw");
+    console.log("drc-worker prefs lifecycle: zero version churn in worker and clean in-process restoration");
+  } finally { Object.assign(G, saved); H.provide("prefs", savedPrefsSlot); }
 }
 
 // Issue #727: real client + real worker bundle part-nudge Net Antennae parity when part pads omit pinNets or inherit footprint pad.net.
@@ -441,6 +488,7 @@ require("../support/async-suite.cjs")(async () => {
   await queue();
   await client();
   await enclosureCancelEndToEnd();
+  await drcWorkerPrefsLifecycle();
   await antennaePartNudgeWorker();
   differential();
 });
