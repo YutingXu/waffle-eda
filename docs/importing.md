@@ -138,7 +138,7 @@ The MCP server imports headlessly with `import_design` (Altium, KiCad, Eagle, Ea
 ## What is not imported yet
 
 - Altium pin symbols (the inversion dot and clock mark), pin descriptions and some sheet-entry details. The import says how many pins have them.
-- Cadence® Allegro®/OrCAD®, PADS, CADSTAR and gEDA.
+- Cadence® Allegro® (`.brd`), OrCAD® libraries (`.olb`), PADS, CADSTAR and gEDA.
 - ODB++ import (ODB++ Design 8.1 and IPC-2581 rev C/B outputs are available).
 
 Missing something? Open a **Parity gap** issue with a small, redistributable sample file.
