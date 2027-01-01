@@ -1351,7 +1351,7 @@ globalThis.WaffleEagleImport = (() => {
     for (const el of preview) {
       const what = {soldermaskcolor: "mask", silkscreencolor: "silk"}[el.attrs.name], color = /^0x[0-9a-f]{2}([0-9a-f]{6})$/i.exec(el.attrs.color || "")?.[1].toLowerCase();
       if (what && color && (stack || singleStack)) { painted[what] = {Top: "#" + color, Bottom: "#" + color}; evidence?.use(el, null, what === "mask" && !/^0xff/i.test(el.attrs.color) ? "The colour is kept without its opacity." : undefined); }
-      else evidence?.drop(el, what ? "The board has no layer stack for this colour." : "Waffle has no setting for this preview colour.");
+      else evidence?.drop(el, what && !color ? "The colour could not be read." : what ? "The board has no layer stack for this colour." : "Waffle has no setting for this preview colour.");
     }
     if (stack || singleStack) WaffleStackup.paint(stack || singleStack, painted);
     if (stack) {

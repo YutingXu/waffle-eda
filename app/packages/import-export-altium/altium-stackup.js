@@ -880,6 +880,6 @@ globalThis.WaffleAltiumStackup = (() => {
     return notes;
   }
 
-  return Object.freeze({parse, board, fitRegions, backdrillPairsFromBoard});
+  return Object.freeze({parse, parseNumber, board, fitRegions, backdrillPairsFromBoard});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAltiumStackup;

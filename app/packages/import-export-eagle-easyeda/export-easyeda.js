@@ -230,7 +230,7 @@ globalThis.WaffleEasyEDAExport = (() => {
       }
       const body=(v,model,owner)=>{if(v?.length||model)add(v?.length?"3D body":"3D model","dropped",d,owner,"This writer exports the editable two-dimensional design.",v?.length||1);};
       body(d.bodies3d,null,null);
-      if(d.stackup || d.layerStack)add("Physical layer stack","approximated",d,null,"Physical layer identifiers are written; material and dielectric construction are omitted.");
+      if(d.stackup || d.layerStack)add("Physical layer stack","approximated",d,null,["Physical layer identifiers are written; material and dielectric construction are omitted.",WaffleStackup.unwritten(d.stackup,[])].filter(Boolean).join(" "));
       const flexLoss=d.kind==="pcb" && WaffleFlexTransfer.loss(d,"EasyEDA");
       if(flexLoss)add("Rigid-flex data","dropped",d,null,flexLoss);
       if(d.schPage || d.page)add("Schematic page setup","approximated",d,null,"The destination uses its own schematic canvas settings.");

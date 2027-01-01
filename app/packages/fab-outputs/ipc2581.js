@@ -164,7 +164,7 @@ globalThis.WaffleIPC2581 = (() => {
           rows.push({layer: seenCopper ? "SOLDERMASK_BOTTOM" : "SOLDERMASK_TOP", l});
         } else if (l.type === "Stiffener") {
           rows.push({layer: ensureSurface("Stiffener", seenCopper), l});
-        } else if (l.type === "Surface Finish" && revC) {
+        } else if (l.type === "Surface Finish" && revC && l.thickness > 0) { // an imported one has no known thickness
           rows.push({layer: ensureSurface("Surface Finish", seenCopper), l});
         }
       }

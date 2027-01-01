@@ -832,7 +832,11 @@ const BOARD_RULES = [
   // A stack layer's context: 0 on every layer of those boards.
   [/^(V9_STACK_LAYER<n>_|LAYER_V8_<n>_)\{substack\}CONTEXT$/, H(v => Number(v) === 0 || "layer context " + v)],
   [/^V9_STACK_LAYER<n>_COPPERORIENTATION$/, H(reportedBy("stack", "copper orientation not kept"))],
-  [/^(V9_STACK_LAYER<n>_|LAYER_V8_<n>)DIELLOSSTANGENT$/, H((v, e, o, M) => stackLayers(M).some(l => l.type === "Dielectric" && near(l.df, Number(v))) || "loss tangent " + v + " is not in the Waffle stack")],
+  [/^(V9_STACK_LAYER<n>_|LAYER_V8_<n>)DIELLOSSTANGENT$/, H((v, e, o, M, nf, f) => {
+    // The dielectrics of the list in order; type 3 is a mask.
+    const at = k => f.replace(/\d+(?=_?DIELLOSSTANGENT$)/, k).replace(/LOSSTANGENT$/, "TYPE"), k = Number(/(\d+)_?DIELLOSSTANGENT$/.exec(f)[1]);
+    const before = Array.from({length:k}, (_, i) => e.fields[at(i)]).filter(t => t != null && Number(t) !== 3).length, own = stackLayers(M).filter(l => l.type === "Dielectric")[before];
+    return near(own?.df, Number(v)) || "loss tangent " + v + " is " + own?.df + " in the Waffle stack"; })],
   [/^(V9_IMPEDANCEPROFILE<n>_.*|V9_TRACEIMPEDANCE<n>_.*|V9_STACKCUSTOMDATA)$/,
     H(reportedBy("stack", "Layer Stack Manager data (surface finish, material and impedance properties) not kept"))],
   [/^MECHPAIR<n>L<n>$/, H(reportedBy("mechPair", "mechanical layer pair not kept", (s, v) => s.split(", ").some(p => p.split(" and ").includes("Mechanical " + /\d+$/.exec(v)?.[0]))))],

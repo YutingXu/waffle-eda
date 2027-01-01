@@ -139,6 +139,17 @@ globalThis.WaffleStackup = (() => {
     return stack;
   }
 
+  // What a file that keeps only the fields `kept` of a saved stack leaves out, for the export report: "" for nothing.
+  const UNWRITTEN = Object.freeze({color:"layer colours", material:"materials", ink:"silkscreen material", dk:"dielectric constants", df:"loss tangents", dkFreq:"frequency data", dispersion:"frequency data",
+    dkTable:"frequency data", glassStyle:"glass and resin", resinPct:"glass and resin", foil:"copper foils", roughness:"copper foils", finish:"surface finish", second:"second surface finish", conductivity:"finish properties", rfLossFactor:"finish properties"});
+  function unwritten(stack, kept) {
+    const first = stack?.layers?.find(l => l.type === "Surface Finish");
+    const has = l => l.type === "Surface Finish" ? [!kept.includes("finish") ? "finish" : l.material !== first.material && "second", ["conductivity", "rfLossFactor"].find(k => l[k] != null)]
+      : Object.keys(l).filter(k => l[k] != null && l[k] !== "" && !(k === "material" && isCopper(l))).map(k => k === "material" && l.type === "Overlay" ? "ink" : k);
+    const words = [...new Set((stack?.layers || []).flatMap(has).filter(k => !kept.includes(k)).map(k => UNWRITTEN[k]).filter(Boolean))];
+    return words.length ? "The layer stack was written without its " + words.join(", ").replace(/, ([^,]*)$/, " and $1") + "." : "";
+  }
+
   // ---- Validation ----
   function cleanLayer(raw, where) {
     if (!obj(raw) || !TYPES.includes(raw.type)) throw Error(where + " has an unknown type.");
@@ -1433,7 +1444,7 @@ globalThis.WaffleStackup = (() => {
         : m?.material && m.material !== MASK.material ? " (material " + q(m.material) + ")" : "";
       const F = side === "Top" ? "F" : "B", word = side === "Top" ? "Top" : "Bottom";
       const color = l => l.color && l.type !== "Coverlay" ? " (color " + q(WaffleStackupMaterials.colorName(l.color, l.type === "Overlay") || l.color.toUpperCase() + "FF") + ")" : "";
-      return {silk:silk ? "(layer " + q(F + ".SilkS") + " (type " + q(word + " Silk Screen") + ")" + color(silk) + ")" : null,
+      return {silk:silk ? "(layer " + q(F + ".SilkS") + " (type " + q(word + " Silk Screen") + ")" + color(silk) + (silk.material ? " (material " + q(silk.material) + ")" : "") + ")" : null,
         mask:m ? "(layer " + q(F + ".Mask") + " (type " + q(word + " Solder Mask") + ")" + color(m) + " (thickness " + num(h) + ")" + material +
           (m.dk != null && m.dk > 0 ? " (epsilon_r " + num(m.dk) + ")" : "") +
           (m.df != null ? " (loss_tangent " + num(m.df) + ")" : "") + ")" : null};
@@ -1479,7 +1490,7 @@ globalThis.WaffleStackup = (() => {
     });
   }, "stackup-touch");
 
-  return Object.freeze({VERSION, OZ, TYPES, LAYER_KEYS, PRESETS, UNASSIGNED_PLANE, unreadable, guard, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, paint, preset, blank, normalize, problems,
+  return Object.freeze({VERSION, OZ, TYPES, LAYER_KEYS, PRESETS, UNASSIGNED_PLANE, unreadable, guard, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, paint, unwritten, preset, blank, normalize, problems,
     stored, derive, get, flexMaterials, copperLayers, copperStack, layerNames, thickness, maskColor, boardColors, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, turnedOver, plan, apply, kicad,
     substacks, flexCopper, flexLayers, flexRows, keepUnread, keepSaved, cleanFlex, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,

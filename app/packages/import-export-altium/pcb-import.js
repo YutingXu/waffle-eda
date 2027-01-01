@@ -2215,9 +2215,6 @@ globalThis.WafflePCB = (() => {
       const fail=error=>({p,ref,points:null,holes:0,why:error.message});
       try{const {rings}=geometry();return {p,ref,points:rings[0],holes:rings.length-1};}catch(error){return fail(error);}
     }
-    // Substacks, board regions and bending lines replace the legacy stack only on a board that uses them
-    // (altium-stackup.js board()). An import made before they were read has no stamp, and its Altium copy
-    // re-reads the source without them (source-copy.js passes rigidFlex: false).
     // What the layer table lacks: the colours of the 3D view and, in the list of Altium 9 and up, the loss tangents. An import made
     // before these were read has no stamp, and its Altium copy re-reads the source without them (stackDetail: false).
     function readStackDetail(p,ref){
@@ -2233,10 +2230,13 @@ globalThis.WafflePCB = (() => {
       const gaps=[[]];
       for(const l of layers)if(l.key)gaps.push([]);else if(l.type==="Dielectric")gaps.at(-1).push(l);
       if(gaps.length===losses.length&&gaps.every((own,k)=>own.length===losses[k].length))gaps.forEach((own,k)=>own.forEach((l,i)=>{
-        const df=losses[k][i]==null?NaN:Number(losses[k][i]);
-        if(l.df==null&&df>=0&&df<=1)l.df=df;
+        const df=WaffleAltiumStackup.parseNumber(losses[k][i]);
+        if(l.df==null&&df!=null&&df>=0&&df<=1)l.df=df;
       }));
     }
+    // Substacks, board regions and bending lines replace the legacy stack only on a board that uses them
+    // (altium-stackup.js board()). An import made before they were read has no stamp, and its Altium copy
+    // re-reads the source without them (source-copy.js passes rigidFlex: false).
     function readRigidFlex(p,rows){
       if(!rigidFlex)return false;
       // The layer list of a single-sided board ends at the top layer, and only the bottom layer still points back.
@@ -2384,7 +2384,7 @@ globalThis.WafflePCB = (() => {
           flexRows=data.filter(isBoardRegion).map(p=>flexRow(p,at(p),()=>asciiRegion(p)));
           if(!readRigidFlex(boardFields,flexRows))flexRows=[];
           const viewed=data.find(p=>p.RECORD?.toLowerCase()==="board"&&p["3DCONFIGURATION"]);
-          if(viewed)readStackDetail(boardFields,at(viewed));
+          readStackDetail(boardFields,viewed&&at(viewed));
           classLines.push(...pinPairLines(boardFields));
           if(boardFields["WAFFLE.DRC.BATCHOFF"]!=null||boardFields["WAFFLE.DRC.ONLINEOFF"]!=null){
             const cleanChecks=s=>[...new Set(String(s||"").split(",").map(x=>x.trim()).filter(x=>/^[A-Za-z][A-Za-z0-9]{0,63}$/.test(x)))];

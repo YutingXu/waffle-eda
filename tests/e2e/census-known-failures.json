@@ -4,776 +4,1086 @@
   {
    "fixture": "oneincheye",
    "check": "footprint/model",
+   "lost": 13,
+   "unmapped": 0,
    "bug": "13 lost of 79. First: model #34: not found in the imported model and not in the Import Report"
   },
   {
    "fixture": "oneincheye",
    "check": "gr_text",
+   "lost": 4,
+   "unmapped": 0,
    "bug": "4 lost of 32. First: 9b12faf0-a5cb-4556-a2ed-9fa83d8b074f: not found in the imported model and not in the Import Report"
   },
   {
    "fixture": "oneincheye",
    "check": "zone.connect_pads",
+   "lost": 5,
+   "unmapped": 0,
    "bug": "5 lost of 27. First: 3bd4c345-34e7-4cbf-a7a8-b1f1d681871f = \"yes\" (the model differs)"
   },
   {
    "fixture": "ds4-type-c-001",
    "check": "layers/layer.type",
+   "lost": 2,
+   "unmapped": 0,
    "bug": "2 lost of 29. First: F.Cu = \"signal\" (the model differs)"
   },
   {
    "fixture": "ds4-type-c-001",
    "check": "footprint/fp_line.layer",
+   "lost": 12,
+   "unmapped": 0,
    "bug": "12 lost of 36. First: a39f53a7-b62b-4fdb-aeef-8e0db4e7ff8a = \"F.Fab\" (the model differs)"
   },
   {
    "fixture": "ds4-type-c-001",
    "check": "footprint/fp_rect.layer",
+   "lost": 1,
+   "unmapped": 0,
    "bug": "1 lost of 2. First: 42627e2b-076b-4115-9a95-80ed9b6198f9 = \"F.Fab\" (the model differs)"
   },
   {
    "fixture": "nanocomp",
    "check": "footprint/model",
+   "lost": 2,
+   "unmapped": 0,
    "bug": "2 lost of 22. First: model #73: not found in the imported model and not in the Import Report"
   },
   {
    "fixture": "nanocomp",
    "check": "gr_text",
+   "lost": 5,
+   "unmapped": 0,
    "bug": "5 lost of 31. First: 159d8fe0-c8cf-4300-9269-f3d3090700be: not found in the imported model and not in the Import Report"
   },
   {
    "fixture": "nanocomp",
    "check": "gr_text.render_cache",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: ed5b5035-5bb2-4477-8227-5ff7f18ee162 = [\"nanoComp\",\"0\"] (unmapped: the census has no check for this field)"
   },
   {
    "fixture": "nanocomp",
    "check": "gr_text.render_cache.polygon.pts",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: ed5b5035-5bb2-4477-8227-5ff7f18ee162 = [[\"xy\",\"87.730704\",\"99.99\"],[\"xy\",\"87.730704\",\"98.745094\"... (unmapped: the census has no check for this field)"
   },
   {
    "fixture": "nanocomp",
    "check": "gr_text.render_cache.polygon.pts#2",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: ed5b5035-5bb2-4477-8227-5ff7f18ee162 = [[\"xy\",\"89.89274\",\"97.746373\"],[\"xy\",\"90.051492\",\"97.7734... (unmapped: the census has no check for this field)"
   },
   {
    "fixture": "nanocomp",
    "check": "gr_text.render_cache.polygon.pts#3",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: ed5b5035-5bb2-4477-8227-5ff7f18ee162 = [[\"xy\",\"92.631193\",\"99.99\"],[\"xy\",\"92.631193\",\"98.745094\"... (unmapped: the census has no check for this field)"
   },
   {
    "fixture": "nanocomp",
    "check": "gr_text.render_cache.polygon.pts#4",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: ed5b5035-5bb2-4477-8227-5ff7f18ee162 = [[\"xy\",\"94.914581\",\"97.746285\"],[\"xy\",\"95.065592\",\"97.767... (unmapped: the census has no check for this field)"
   },
   {
    "fixture": "nanocomp",
    "check": "gr_text.render_cache.polygon.pts#5",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: ed5b5035-5bb2-4477-8227-5ff7f18ee162 = [[\"xy\",\"97.659909\",\"99.567948\"],[\"xy\",\"97.822798\",\"99.554... (unmapped: the census has no check for this field)"
   },
   {
    "fixture": "nanocomp",
    "check": "gr_text.render_cache.polygon.pts#6",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: ed5b5035-5bb2-4477-8227-5ff7f18ee162 = [[\"xy\",\"100.509696\",\"97.746285\"],[\"xy\",\"100.660707\",\"97.7... (unmapped: the census has no check for this field)"
   },
   {
    "fixture": "nanocomp",
    "check": "gr_text.render_cache.polygon.pts#7",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: ed5b5035-5bb2-4477-8227-5ff7f18ee162 = [[\"xy\",\"103.224249\",\"99.99\"],[\"xy\",\"103.224249\",\"98.74509... (unmapped: the census has no check for this field)"
   },
   {
    "fixture": "nanocomp",
    "check": "gr_text.render_cache.polygon.pts#8",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: ed5b5035-5bb2-4477-8227-5ff7f18ee162 = [[\"xy\",\"107.098954\",\"97.753293\"],[\"xy\",\"107.2435\",\"97.795... (unmapped: the census has no check for this field)"
   },
   {
    "fixture": "snes-tap",
    "check": "Components6.COMPONENTKIND",
+   "lost": 0,
+   "unmapped": 29,
    "bug": "29 unmapped of 29. First: Components6/Data#0 COMPONENTKIND=\"0\": unmapped: the census has no rule for this field, so nothing has checked it"
   },
   {
    "fixture": "snes-tap",
    "check": "Components6.COMPONENTKINDVERSION<n>",
+   "lost": 0,
+   "unmapped": 29,
    "bug": "29 unmapped of 29. First: Components6/Data#0 COMPONENTKINDVERSION3=\"0\": unmapped: the census has no rule for this field, so nothing has checked it"
   },
   {
    "fixture": "snes-tap",
    "check": "Components6.FLIPPED",
+   "lost": 0,
+   "unmapped": 2,
    "bug": "2 unmapped of 2. First: Components6/Data#0 FLIPPED=\"TRUE\": unmapped: the census has no rule for this field, so nothing has checked it"
   },
   {
    "fixture": "snes-tap",
    "check": "Components6.FLIPPINGCHANGED",
+   "lost": 0,
+   "unmapped": 2,
    "bug": "2 unmapped of 2. First: Components6/Data#0 FLIPPINGCHANGED=\"TRUE\": unmapped: the census has no rule for this field, so nothing has checked it"
   },
   {
    "fixture": "snes-tap",
    "check": "WideStrings6",
+   "lost": 1,
+   "unmapped": 0,
    "bug": "1 lost of 82. First: WideStrings6/Data#81 not found in the model"
   },
   {
    "fixture": "midas-communication",
    "check": "Rules6/RULEKIND=SupplyNets.DEFINEDBYLOGICALDOCUMENT",
+   "lost": 1,
+   "unmapped": 0,
    "bug": "1 lost of 1. First: Rules6/Data#1 DEFINEDBYLOGICALDOCUMENT=\"TRUE\": defined by a schematic directive"
   },
   {
    "fixture": "midas-communication",
    "check": "Polygons6.NECKWIDTHFROMRULE",
+   "lost": 0,
+   "unmapped": 3,
    "bug": "3 unmapped of 3. First: Polygons6/Data#0 NECKWIDTHFROMRULE=\"TRUE\": unmapped: the census has no rule for this field, so nothing has checked it"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "Rules6/RULEKIND=SupplyNets.DEFINEDBYLOGICALDOCUMENT",
+   "lost": 72,
+   "unmapped": 0,
    "bug": "72 lost of 72. First: Rules6/Data#0 DEFINEDBYLOGICALDOCUMENT=\"TRUE\": defined by a schematic directive"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "Board6.V9_STACK_LAYER<n>_PULLBACKDISTANCE",
+   "lost": 0,
+   "unmapped": 2,
    "bug": "2 unmapped of 2. First: Board6/Data#0 V9_STACK_LAYER5_PULLBACKDISTANCE=\"20mil\": unmapped: the census has no rule for this field, so nothing has checked it"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "Board6.LAYER_V8_<n>PULLBACKDISTANCE",
+   "lost": 0,
+   "unmapped": 2,
    "bug": "2 unmapped of 2. First: Board6/Data#0 LAYER_V8_5PULLBACKDISTANCE=\"20mil\": unmapped: the census has no rule for this field, so nothing has checked it"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "Board6.PLANE<n>PULLBACK",
+   "lost": 0,
+   "unmapped": 2,
    "bug": "2 unmapped of 2. First: Board6/Data#0 PLANE1PULLBACK=\"20mil\": unmapped: the census has no rule for this field, so nothing has checked it"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "Board6.PLANE<n>PULLBACK.LAYER",
+   "lost": 0,
+   "unmapped": 2,
    "bug": "2 unmapped of 2. First: Board6/Data#0 PLANE1PULLBACK.LAYER=\"PLANE1\": unmapped: the census has no rule for this field, so nothing has checked it"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "Rules6/RULEKIND=Clearance.PRIORITY",
+   "lost": 2,
+   "unmapped": 0,
    "bug": "2 lost of 4. First: Rules6/Data#35 PRIORITY=\"4\": priority 3"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "Tracks6.POLYGON",
+   "lost": 8,
+   "unmapped": 0,
    "bug": "8 lost of 2005. First: Tracks6/Data#1993 POLYGON=65534: not tied to its pour"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "Polygons6.NECKWIDTHFROMRULE",
+   "lost": 0,
+   "unmapped": 19,
    "bug": "19 unmapped of 19. First: Polygons6/Data#0 NECKWIDTHFROMRULE=\"TRUE\": unmapped: the census has no rule for this field, so nothing has checked it"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "Components6.PATTERN",
+   "lost": 1,
+   "unmapped": 0,
    "bug": "1 lost of 105. First: Components6/Data#24 PATTERN=\"\": footprint name"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "ExtendedPrimitiveInformation.PRIMITIVEINDEX",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: ExtendedPrimitiveInformation/Data#0 PRIMITIVEINDEX=\"947\": unmapped: the census has no rule for this field, so nothing has checked it"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "ExtendedPrimitiveInformation.PRIMITIVEOBJECTID",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: ExtendedPrimitiveInformation/Data#0 PRIMITIVEOBJECTID=\"Track\": unmapped: the census has no rule for this field, so nothing has checked it"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "ExtendedPrimitiveInformation.TYPE",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: ExtendedPrimitiveInformation/Data#0 TYPE=\"Mask\": unmapped: the census has no rule for this field, so nothing has checked it"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "ExtendedPrimitiveInformation.SOLDERMASKEXPANSIONMODE",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: ExtendedPrimitiveInformation/Data#0 SOLDERMASKEXPANSIONMODE=\"Manual\": unmapped: the census has no rule for this field, so nothing has checked it"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "ExtendedPrimitiveInformation.SOLDERMASKEXPANSION_MANUAL",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: ExtendedPrimitiveInformation/Data#0 SOLDERMASKEXPANSION_MANUAL=\"0mil\": unmapped: the census has no rule for this field, so nothing has checked it"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "ExtendedPrimitiveInformation.PASTEMASKEXPANSIONMODE",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: ExtendedPrimitiveInformation/Data#0 PASTEMASKEXPANSIONMODE=\"None\": unmapped: the census has no rule for this field, so nothing has checked it"
   },
   {
    "fixture": "garganturam",
    "check": "Rules6/RULEKIND=SupplyNets.DEFINEDBYLOGICALDOCUMENT",
+   "lost": 2,
+   "unmapped": 0,
    "bug": "2 lost of 2. First: Rules6/Data#0 DEFINEDBYLOGICALDOCUMENT=\"TRUE\": defined by a schematic directive"
   },
   {
    "fixture": "garganturam",
    "check": "Polygons6.NECKWIDTHFROMRULE",
+   "lost": 0,
+   "unmapped": 2,
    "bug": "2 unmapped of 2. First: Polygons6/Data#0 NECKWIDTHFROMRULE=\"TRUE\": unmapped: the census has no rule for this field, so nothing has checked it"
   },
   {
    "fixture": "garganturam",
    "check": "Components6.SOURCEDESIGNATOR",
+   "lost": 3,
+   "unmapped": 0,
    "bug": "3 lost of 236. First: Components6/Data#20 SOURCEDESIGNATOR=\"RPwr3\": designator Rpwr3"
   },
   {
    "fixture": "oneincheye",
    "check": "lib_symbols/symbol",
+   "lost": 1,
+   "unmapped": 0,
    "bug": "1 lost of 24. First: OneInchEye.kicad_sch:Filter_EMI_LL_1: not found in imported model and not reported"
   },
   {
    "fixture": "oneincheye",
    "check": "lib_symbols/symbol/property",
+   "lost": 7,
+   "unmapped": 0,
    "bug": "7 lost of 165. First: OneInchEye.kicad_sch:Reference: not found in imported model and not reported"
   },
   {
    "fixture": "oneincheye",
    "check": "lib_symbols/symbol/symbol",
+   "lost": 2,
+   "unmapped": 0,
    "bug": "2 lost of 41. First: OneInchEye.kicad_sch/Filter_EMI_LL_1_0_1: not found in imported model and not reported"
   },
   {
    "fixture": "oneincheye",
    "check": "lib_symbols/symbol/symbol/polyline",
+   "lost": 6,
+   "unmapped": 0,
    "bug": "6 lost of 34. First: OneInchEye.kicad_sch:polyline #9: not found in imported model and not reported"
   },
   {
    "fixture": "oneincheye",
    "check": "lib_symbols/symbol/symbol/pin",
+   "lost": 4,
+   "unmapped": 0,
    "bug": "4 lost of 180. First: OneInchEye.kicad_sch/pin 1: not found in imported model and not reported"
   },
   {
    "fixture": "oneincheye",
    "check": "lib_symbols/symbol/symbol/arc",
+   "lost": 10,
+   "unmapped": 0,
    "bug": "10 lost of 16. First: OneInchEye.kicad_sch:arc #4: not found in imported model and not reported"
   },
   {
    "fixture": "oneincheye",
    "check": "lib_symbols/symbol/symbol/circle",
+   "lost": 2,
+   "unmapped": 0,
    "bug": "2 lost of 5. First: OneInchEye.kicad_sch:circle #2: not found in imported model and not reported"
   },
   {
    "fixture": "oneincheye",
    "check": "lib_symbols/symbol/symbol/text",
+   "lost": 3,
+   "unmapped": 0,
    "bug": "3 lost of 3. First: OneInchEye.kicad_sch:text #3: not found in imported model and not reported"
   },
   {
    "fixture": "oneincheye",
    "check": "lib_symbols/symbol/property.name",
+   "lost": 38,
+   "unmapped": 0,
    "bug": "38 lost of 165. First: OneInchEye.kicad_sch:ki_locked = \"ki_locked\" (differs)"
   },
   {
    "fixture": "oneincheye",
    "check": "lib_symbols/symbol/property.value",
+   "lost": 42,
+   "unmapped": 0,
    "bug": "42 lost of 165. First: OneInchEye.kicad_sch:Footprint = \"DRV0006B\" (differs)"
   },
   {
    "fixture": "oneincheye",
    "check": "lib_symbols/symbol/symbol/pin.shape",
+   "lost": 1,
+   "unmapped": 0,
    "bug": "1 lost of 180. First: OneInchEye.kicad_sch/pin 13 = \"clock\" (differs)"
   },
   {
    "fixture": "oneincheye",
    "check": "lib_symbols/symbol/symbol/arc.start",
+   "lost": 2,
+   "unmapped": 0,
    "bug": "2 lost of 16. First: OneInchEye.kicad_sch:arc #4 = [\"0\",\"0\"] (differs)"
   },
   {
    "fixture": "oneincheye",
    "check": "lib_symbols/symbol/symbol/arc.mid",
+   "lost": 6,
+   "unmapped": 0,
    "bug": "6 lost of 16. First: OneInchEye.kicad_sch:arc #2 = [\"0.2311\",\"-1.8066\"] (differs)"
   },
   {
    "fixture": "oneincheye",
    "check": "lib_symbols/symbol/symbol/arc.end",
+   "lost": 4,
+   "unmapped": 0,
    "bug": "4 lost of 16. First: OneInchEye.kicad_sch:arc #6 = [\"-1.778\",\"0.508\"] (differs)"
   },
   {
    "fixture": "oneincheye",
    "check": "global_label.property",
+   "lost": 0,
+   "unmapped": 50,
    "bug": "50 unmapped of 50. First: OneInchEye.kicad_sch:024f2f33-f06b-4a07-acb3-58d78cb8abd7 = [\"Intersheetrefs\",\"${INTERSHEET_REFS}\"] (unmapped)"
   },
   {
    "fixture": "oneincheye",
    "check": "global_label.property.at",
+   "lost": 0,
+   "unmapped": 50,
    "bug": "50 unmapped of 50. First: OneInchEye.kicad_sch:024f2f33-f06b-4a07-acb3-58d78cb8abd7 = [\"-120.65\",\"223.52\",\"0\"] (unmapped)"
   },
   {
    "fixture": "oneincheye",
    "check": "global_label.property.effects.font.size",
+   "lost": 0,
+   "unmapped": 50,
    "bug": "50 unmapped of 50. First: OneInchEye.kicad_sch:024f2f33-f06b-4a07-acb3-58d78cb8abd7 = [\"1.27\",\"1.27\"] (unmapped)"
   },
   {
    "fixture": "oneincheye",
    "check": "global_label.property.effects.hide",
+   "lost": 0,
+   "unmapped": 50,
    "bug": "50 unmapped of 50. First: OneInchEye.kicad_sch:024f2f33-f06b-4a07-acb3-58d78cb8abd7 = \"yes\" (unmapped)"
   },
   {
    "fixture": "oneincheye",
    "check": "global_label.property.effects.justify",
+   "lost": 0,
+   "unmapped": 33,
    "bug": "33 unmapped of 33. First: OneInchEye.kicad_sch:14916e83-227a-44f0-aa62-92f22ffd37a9 = \"left\" (unmapped)"
   },
   {
    "fixture": "oneincheye",
    "check": "symbol.lib_name",
+   "lost": 5,
+   "unmapped": 0,
    "bug": "5 lost of 5. First: OneInchEye.kicad_sch:FL5 = \"Filter_EMI_LL_1\" (differs)"
   },
   {
    "fixture": "ds4-type-c-001",
    "check": "lib_symbols/symbol/symbol/text",
+   "lost": 3,
+   "unmapped": 0,
    "bug": "3 lost of 3. First: 001-v2.kicad_sch:text #2: not found in imported model and not reported"
   },
   {
    "fixture": "ds4-type-c-001",
    "check": "lib_symbols/symbol/property.name",
+   "lost": 8,
+   "unmapped": 0,
    "bug": "8 lost of 40. First: 001-v2.kicad_sch:ki_keywords = \"ki_keywords\" (differs)"
   },
   {
    "fixture": "ds4-type-c-001",
    "check": "lib_symbols/symbol/property.value",
+   "lost": 8,
+   "unmapped": 0,
    "bug": "8 lost of 40. First: 001-v2.kicad_sch:ki_keywords = \"usb universal serial bus type-C USB2.0\" (differs)"
   },
   {
    "fixture": "ds4-type-c-001",
    "check": "lib_symbols/symbol/property.effects",
+   "lost": 0,
+   "unmapped": 20,
    "bug": "20 unmapped of 30. First: 001-v2.kicad_sch:Footprint = \"hide\" (unmapped)"
   },
   {
    "fixture": "ds4-type-c-001",
    "check": "lib_symbols/symbol/symbol/arc.start",
+   "lost": 6,
+   "unmapped": 0,
    "bug": "6 lost of 6. First: 001-v2.kicad_sch:arc #3 = [\"-8.89\",\"-3.81\"] (differs)"
   },
   {
    "fixture": "ds4-type-c-001",
    "check": "lib_symbols/symbol/symbol/arc.mid",
+   "lost": 6,
+   "unmapped": 0,
    "bug": "6 lost of 6. First: 001-v2.kicad_sch:arc #3 = [\"-6.985\",\"-5.7067\"] (differs)"
   },
   {
    "fixture": "ds4-type-c-001",
    "check": "lib_symbols/symbol/symbol/arc.end",
+   "lost": 6,
+   "unmapped": 0,
    "bug": "6 lost of 6. First: 001-v2.kicad_sch:arc #3 = [\"-5.08\",\"-3.81\"] (differs)"
   },
   {
    "fixture": "ds4-type-c-001",
    "check": "global_label.property",
+   "lost": 0,
+   "unmapped": 12,
    "bug": "12 unmapped of 12. First: 001-v2.kicad_sch:08b26f7e-7546-4808-b27c-18f163d12cb5 = [\"Intersheetrefs\",\"${INTERSHEET_REFS}\"] (unmapped)"
   },
   {
    "fixture": "ds4-type-c-001",
    "check": "global_label.property.at",
+   "lost": 0,
+   "unmapped": 12,
    "bug": "12 unmapped of 12. First: 001-v2.kicad_sch:08b26f7e-7546-4808-b27c-18f163d12cb5 = [\"68.58\",\"89.2243\",\"90\"] (unmapped)"
   },
   {
    "fixture": "ds4-type-c-001",
    "check": "global_label.property.effects",
+   "lost": 0,
+   "unmapped": 12,
    "bug": "12 unmapped of 12. First: 001-v2.kicad_sch:08b26f7e-7546-4808-b27c-18f163d12cb5 = \"hide\" (unmapped)"
   },
   {
    "fixture": "ds4-type-c-001",
    "check": "global_label.property.effects.font.size",
+   "lost": 0,
+   "unmapped": 12,
    "bug": "12 unmapped of 12. First: 001-v2.kicad_sch:08b26f7e-7546-4808-b27c-18f163d12cb5 = [\"1.27\",\"1.27\"] (unmapped)"
   },
   {
    "fixture": "ds4-type-c-001",
    "check": "global_label.property.effects.justify",
+   "lost": 0,
+   "unmapped": 12,
    "bug": "12 unmapped of 12. First: 001-v2.kicad_sch:08b26f7e-7546-4808-b27c-18f163d12cb5 = \"right\" (unmapped)"
   },
   {
    "fixture": "nanocomp",
    "check": "lib_symbols/symbol/symbol/text",
+   "lost": 1,
+   "unmapped": 0,
    "bug": "1 lost of 1. First: nanoComp.kicad_sch:text #3: not found in imported model and not reported"
   },
   {
    "fixture": "nanocomp",
    "check": "lib_symbols/symbol/property.name",
+   "lost": 23,
+   "unmapped": 0,
    "bug": "23 lost of 95. First: nanoComp.kicad_sch:ki_locked = \"ki_locked\" (differs)"
   },
   {
    "fixture": "nanocomp",
    "check": "lib_symbols/symbol/property.value",
+   "lost": 23,
+   "unmapped": 0,
    "bug": "23 lost of 95. First: nanoComp.kicad_sch:ki_locked = \"\" (differs)"
   },
   {
    "fixture": "nanocomp",
    "check": "lib_symbols/symbol/symbol/arc.start",
+   "lost": 6,
+   "unmapped": 0,
    "bug": "6 lost of 6. First: nanoComp.kicad_sch:arc #3 = [\"-8.89\",\"-1.27\"] (differs)"
   },
   {
    "fixture": "nanocomp",
    "check": "lib_symbols/symbol/symbol/arc.mid",
+   "lost": 6,
+   "unmapped": 0,
    "bug": "6 lost of 6. First: nanoComp.kicad_sch:arc #3 = [\"-6.985\",\"-3.1667\"] (differs)"
   },
   {
    "fixture": "nanocomp",
    "check": "lib_symbols/symbol/symbol/arc.end",
+   "lost": 6,
+   "unmapped": 0,
    "bug": "6 lost of 6. First: nanoComp.kicad_sch:arc #3 = [\"-5.08\",\"-1.27\"] (differs)"
   },
   {
    "fixture": "snes-tap",
    "check": "SheetSettings (RECORD=31).ROTATION2",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: maxout_conn.SchDoc:FileHeader#0.ROTATION2 = \"90\" (unmapped)"
   },
   {
    "fixture": "snes-tap",
    "check": "SheetSettings (RECORD=31).TITLEBLOCKON",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: maxout_conn.SchDoc:FileHeader#0.TITLEBLOCKON = \"T\" (unmapped)"
   },
   {
    "fixture": "snes-tap",
    "check": "Rectangle (RECORD=14).TRANSPARENT",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: maxout_conn.SchDoc:FileHeader#85.TRANSPARENT = \"T\" (unmapped)"
   },
   {
    "fixture": "midas-communication",
    "check": "SheetSettings (RECORD=31).ROTATION2",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: Communication.SchDoc:FileHeader#0.ROTATION2 = \"90\" (unmapped)"
   },
   {
    "fixture": "midas-communication",
    "check": "SheetSettings (RECORD=31).TITLEBLOCKON",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: Communication.SchDoc:FileHeader#0.TITLEBLOCKON = \"T\" (unmapped)"
   },
   {
    "fixture": "midas-communication",
    "check": "SheetSettings (RECORD=31).FILEVERSIONINFO",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: Communication.SchDoc:FileHeader#0.FILEVERSIONINFO = \"H4sIAAAAAAAACp3PzWrEIBAH8FfxBUzVGFcPe9qFpYdCKW3vEzO2QqJBTduFsM9el7KnwvbjIoPDzPx/h8UPW41gB9Ua2hvoqOzr03fKUKP"
   },
   {
    "fixture": "midas-communication",
    "check": "Component (RECORD=1).VAULTGUID",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: Communication.SchDoc:FileHeader#28.VAULTGUID = \"D414E7FE-CBD1-40A5-8032-73896885F63D\" (unmapped)"
   },
   {
    "fixture": "midas-communication",
    "check": "Component (RECORD=1).ITEMGUID",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: Communication.SchDoc:FileHeader#28.ITEMGUID = \"b5806c8c-4090-4aa3-a068-cb01a8e897f7\" (unmapped)"
   },
   {
    "fixture": "midas-communication",
    "check": "Component (RECORD=1).REVISIONGUID",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: Communication.SchDoc:FileHeader#28.REVISIONGUID = \"0a5e0b15-deb7-4438-9493-b37f98af1423\" (unmapped)"
   },
   {
    "fixture": "midas-communication",
    "check": "Component (RECORD=1).SYMBOLVAULTGUID",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: Communication.SchDoc:FileHeader#28.SYMBOLVAULTGUID = \"D414E7FE-CBD1-40A5-8032-73896885F63D\" (unmapped)"
   },
   {
    "fixture": "midas-communication",
    "check": "Component (RECORD=1).SYMBOLITEMGUID",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: Communication.SchDoc:FileHeader#28.SYMBOLITEMGUID = \"e7068cdf-a241-49ed-845b-09a4bbab5745\" (unmapped)"
   },
   {
    "fixture": "midas-communication",
    "check": "Component (RECORD=1).SYMBOLREVISIONGUID",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: Communication.SchDoc:FileHeader#28.SYMBOLREVISIONGUID = \"ac304a87-ddf2-4b25-9471-75906e12a871\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "Parameter (RECORD=41)",
+   "lost": 1,
+   "unmapped": 0,
    "bug": "1 lost of 1566. First: CM5 Adapter.SchDoc:FileHeader#3013 (RECORD=41): not found in model and not reported"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "SheetSettings (RECORD=31).TEMPLATEVAULTGUID",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: CM5 Adapter.SchDoc:FileHeader#0.TEMPLATEVAULTGUID = \"7aac4877-8d04-4181-b8ff-28252f5984c3\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "SheetSettings (RECORD=31).TEMPLATEITEMGUID",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: CM5 Adapter.SchDoc:FileHeader#0.TEMPLATEITEMGUID = \"16157570-B463-47C1-9D37-7D80DBD54744\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "SheetSettings (RECORD=31).TEMPLATEREVISIONGUID",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: CM5 Adapter.SchDoc:FileHeader#0.TEMPLATEREVISIONGUID = \"762ABC4A-2E0A-4C38-9DC1-D2C5C6376466\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "SheetSettings (RECORD=31).TEMPLATEVAULTHRID",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: CM5 Adapter.SchDoc:FileHeader#0.TEMPLATEVAULTHRID = \"Gamber - Johnson LLC\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "SheetSettings (RECORD=31).TEMPLATEREVISIONHRID",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: CM5 Adapter.SchDoc:FileHeader#0.TEMPLATEREVISIONHRID = \"SCHDOT-0007-1\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "SheetSettings (RECORD=31).FILEVERSIONINFO",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: CM5 Adapter.SchDoc:FileHeader#0.FILEVERSIONINFO = \"H4sIAAAAAAAACp3PzWrEIBAH8FfxBUzVGFcPe9qFpYdCKW3vEzO2QqJBTduFsM9el7KnwvbjIoPDzPx/h8UPW41gB9Ua2hvoqOzr03fKUKPtp"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "Rectangle (RECORD=14).TRANSPARENT",
+   "lost": 0,
+   "unmapped": 15,
    "bug": "15 unmapped of 19. First: CM5 Adapter.SchDoc:FileHeader#97.TRANSPARENT = \"T\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "Pin (RECORD=2).PINNAME_POSITIONCONGLOMERATE",
+   "lost": 0,
+   "unmapped": 400,
    "bug": "400 unmapped of 800. First: CM5 Adapter.SchDoc:FileHeader#513.PINNAME_POSITIONCONGLOMERATE = \"17\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "Pin (RECORD=2).NAME_CUSTOMPOSITION_MARGIN",
+   "lost": 0,
+   "unmapped": 400,
    "bug": "400 unmapped of 800. First: CM5 Adapter.SchDoc:FileHeader#513.NAME_CUSTOMPOSITION_MARGIN = \"3\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "Pin (RECORD=2).NAME_CUSTOMFONTID",
+   "lost": 0,
+   "unmapped": 400,
    "bug": "400 unmapped of 800. First: CM5 Adapter.SchDoc:FileHeader#513.NAME_CUSTOMFONTID = \"9\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "Pin (RECORD=2).NAME_CUSTOMCOLOR",
+   "lost": 0,
+   "unmapped": 400,
    "bug": "400 unmapped of 800. First: CM5 Adapter.SchDoc:FileHeader#513.NAME_CUSTOMCOLOR = \"4408131\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "Pin (RECORD=2).PINDESIGNATOR_POSITIONCONGLOMERATE",
+   "lost": 0,
+   "unmapped": 400,
    "bug": "400 unmapped of 800. First: CM5 Adapter.SchDoc:FileHeader#513.PINDESIGNATOR_POSITIONCONGLOMERATE = \"17\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "Pin (RECORD=2).DESIGNATOR_CUSTOMPOSITION_MARGIN",
+   "lost": 0,
+   "unmapped": 400,
    "bug": "400 unmapped of 800. First: CM5 Adapter.SchDoc:FileHeader#513.DESIGNATOR_CUSTOMPOSITION_MARGIN = \"5\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "Pin (RECORD=2).DESIGNATOR_CUSTOMFONTID",
+   "lost": 0,
+   "unmapped": 400,
    "bug": "400 unmapped of 800. First: CM5 Adapter.SchDoc:FileHeader#513.DESIGNATOR_CUSTOMFONTID = \"9\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "Pin (RECORD=2).SYMBOL_LINEWIDTH",
+   "lost": 0,
+   "unmapped": 400,
    "bug": "400 unmapped of 800. First: CM5 Adapter.SchDoc:FileHeader#513.SYMBOL_LINEWIDTH = \"1\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "Parameter (RECORD=41).ISMIRRORED",
+   "lost": 0,
+   "unmapped": 4,
    "bug": "4 unmapped of 28. First: CM5 Adapter.SchDoc:FileHeader#2858.ISMIRRORED = \"T\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "ParameterSet (RECORD=43).ORIENTATION",
+   "lost": 0,
+   "unmapped": 2,
    "bug": "2 unmapped of 2. First: CM5 Adapter.SchDoc:FileHeader#2812.ORIENTATION = \"2\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "Parameter (RECORD=41).JUSTIFICATION",
+   "lost": 0,
+   "unmapped": 4,
    "bug": "4 unmapped of 4. First: CM5 Adapter.SchDoc:FileHeader#2858.JUSTIFICATION = \"2\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "Parameter (RECORD=41).SHOWNAME",
+   "lost": 0,
+   "unmapped": 57,
    "bug": "57 unmapped of 57. First: CM5 Adapter.SchDoc:FileHeader#2915.SHOWNAME = \"T\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "Component (RECORD=1).VAULTGUID",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: CM5 Adapter.SchDoc:FileHeader#2950.VAULTGUID = \"7aac4877-8d04-4181-b8ff-28252f5984c3\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "Component (RECORD=1).ITEMGUID",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: CM5 Adapter.SchDoc:FileHeader#2950.ITEMGUID = \"36EEF5C5-217B-4199-BAAF-5B617B9D0458\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "Component (RECORD=1).REVISIONGUID",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: CM5 Adapter.SchDoc:FileHeader#2950.REVISIONGUID = \"E546583E-B2A8-4C86-88E2-A6308F5A153A\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "Component (RECORD=1).SYMBOLVAULTGUID",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: CM5 Adapter.SchDoc:FileHeader#2950.SYMBOLVAULTGUID = \"7aac4877-8d04-4181-b8ff-28252f5984c3\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "Component (RECORD=1).SYMBOLITEMGUID",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: CM5 Adapter.SchDoc:FileHeader#2950.SYMBOLITEMGUID = \"C03C8C1C-EF82-4A08-8A6B-9CADB5A7D57B\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "Component (RECORD=1).SYMBOLREVISIONGUID",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: CM5 Adapter.SchDoc:FileHeader#2950.SYMBOLREVISIONGUID = \"ACCFC802-A8DA-404E-AEA9-EC0EA4B1FAF8\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "Polygon (RECORD=7).TRANSPARENT",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: CM5 Adapter.SchDoc:FileHeader#2951.TRANSPARENT = \"T\" (unmapped)"
   },
   {
    "fixture": "cm4-5-shim",
    "check": "Pin (RECORD=2).SYMBOL_INNEREDGE",
+   "lost": 0,
+   "unmapped": 2,
    "bug": "2 unmapped of 2. First: CM5 Adapter.SchDoc:FileHeader#3146.SYMBOL_INNEREDGE = \"3\" (unmapped)"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "SheetSettings (RECORD=31).ROTATION2",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: ESP32-C3_V1.SchDoc:FileHeader#0.ROTATION2 = \"90\" (unmapped)"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "SheetSettings (RECORD=31).ROTATION3",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: ESP32-C3_V1.SchDoc:FileHeader#0.ROTATION3 = \"90\" (unmapped)"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "SheetSettings (RECORD=31).TITLEBLOCKON",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: ESP32-C3_V1.SchDoc:FileHeader#0.TITLEBLOCKON = \"T\" (unmapped)"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "SheetSettings (RECORD=31).FILEVERSIONINFO",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: ESP32-C3_V1.SchDoc:FileHeader#0.FILEVERSIONINFO = \"H4sIAAAAAAAACp3PzWrEIBAH8FfxBUzVGFcPe9qFpYdCKW3vEzO2QqJBTduFsM9el7KnwvbjIoPDzPx/h8UPW41gB9Ua2hvoqOzr03fKUKPtp"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "Designator (RECORD=34).ORIENTATION",
+   "lost": 0,
+   "unmapped": 42,
    "bug": "42 unmapped of 42. First: ESP32-C3_V1.SchDoc:FileHeader#216.ORIENTATION = \"1\" (unmapped)"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "Parameter (RECORD=41).ORIENTATION",
+   "lost": 0,
+   "unmapped": 52,
    "bug": "52 unmapped of 52. First: ESP32-C3_V1.SchDoc:FileHeader#217.ORIENTATION = \"1\" (unmapped)"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "Pin (RECORD=2).PINNAME_POSITIONCONGLOMERATE",
+   "lost": 0,
+   "unmapped": 38,
    "bug": "38 unmapped of 38. First: ESP32-C3_V1.SchDoc:FileHeader#328.PINNAME_POSITIONCONGLOMERATE = \"16\" (unmapped)"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "Pin (RECORD=2).NAME_CUSTOMFONTID",
+   "lost": 0,
+   "unmapped": 38,
    "bug": "38 unmapped of 38. First: ESP32-C3_V1.SchDoc:FileHeader#328.NAME_CUSTOMFONTID = \"1\" (unmapped)"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "Pin (RECORD=2).PINDESIGNATOR_POSITIONCONGLOMERATE",
+   "lost": 0,
+   "unmapped": 38,
    "bug": "38 unmapped of 38. First: ESP32-C3_V1.SchDoc:FileHeader#328.PINDESIGNATOR_POSITIONCONGLOMERATE = \"16\" (unmapped)"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "Pin (RECORD=2).DESIGNATOR_CUSTOMFONTID",
+   "lost": 0,
+   "unmapped": 38,
    "bug": "38 unmapped of 38. First: ESP32-C3_V1.SchDoc:FileHeader#328.DESIGNATOR_CUSTOMFONTID = \"1\" (unmapped)"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "Rectangle (RECORD=14).TRANSPARENT",
+   "lost": 0,
+   "unmapped": 12,
    "bug": "12 unmapped of 12. First: ESP32-C3_V1.SchDoc:FileHeader#1360.TRANSPARENT = \"T\" (unmapped)"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "Text (RECORD=4).ISMIRRORED",
+   "lost": 0,
+   "unmapped": 32,
    "bug": "32 unmapped of 32. First: ESP32-C3_V1.SchDoc:FileHeader#2723.ISMIRRORED = \"T\" (unmapped)"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "Pin (RECORD=2).PINDEFINEDFUNCTIONSCOUNT",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: ESP32-C3_V1.SchDoc:FileHeader#4336.PINDEFINEDFUNCTIONSCOUNT = \"2\" (unmapped)"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "Pin (RECORD=2).PINDEFINEDFUNCTION1",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: ESP32-C3_V1.SchDoc:FileHeader#4336.PINDEFINEDFUNCTION1 = \"PFM\" (unmapped)"
   },
   {
    "fixture": "esp32c3-haptic",
    "check": "Pin (RECORD=2).PINDEFINEDFUNCTION2",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: ESP32-C3_V1.SchDoc:FileHeader#4336.PINDEFINEDFUNCTION2 = \"PWM\" (unmapped)"
   },
   {
    "fixture": "garganturam",
    "check": "Parameter (RECORD=41)",
+   "lost": 6,
+   "unmapped": 0,
    "bug": "6 lost of 8697. First: FPGA.SchDoc:FileHeader#60 (RECORD=41): not found in model and not reported"
   },
   {
    "fixture": "garganturam",
    "check": "Record (RECORD=211)",
+   "lost": 9,
+   "unmapped": 0,
    "bug": "9 lost of 9. First: CPU_and_EXPANSION_BUS.SchDoc:FileHeader#1785 (RECORD=211): not found in model and not reported"
   },
   {
    "fixture": "garganturam",
    "check": "SheetSettings (RECORD=31).TITLEBLOCKON",
+   "lost": 0,
+   "unmapped": 11,
    "bug": "11 unmapped of 11. First: AddressBUS.SchDoc:FileHeader#0.TITLEBLOCKON = \"T\" (unmapped)"
   },
   {
    "fixture": "garganturam",
    "check": "SheetSettings (RECORD=31).CUSTOMX_FRAC",
+   "lost": 0,
+   "unmapped": 8,
    "bug": "8 unmapped of 8. First: AddressBUS.SchDoc:FileHeader#0.CUSTOMX_FRAC = \"10240\" (unmapped)"
   },
   {
    "fixture": "garganturam",
    "check": "SheetSettings (RECORD=31).CUSTOMY_FRAC",
+   "lost": 0,
+   "unmapped": 8,
    "bug": "8 unmapped of 8. First: AddressBUS.SchDoc:FileHeader#0.CUSTOMY_FRAC = \"40160\" (unmapped)"
   },
   {
    "fixture": "garganturam",
    "check": "SheetSettings (RECORD=31).CUSTOMMARGINWIDTH_FRAC",
+   "lost": 0,
+   "unmapped": 8,
    "bug": "8 unmapped of 8. First: AddressBUS.SchDoc:FileHeader#0.CUSTOMMARGINWIDTH_FRAC = \"68504\" (unmapped)"
   },
   {
    "fixture": "garganturam",
    "check": "Port (RECORD=18).NAME",
+   "lost": 4,
+   "unmapped": 0,
    "bug": "4 lost of 1177. First: CPU_and_EXPANSION_BUS.SchDoc:FileHeader#1060.NAME = \"RESET\" (port name)"
   },
   {
    "fixture": "garganturam",
    "check": "Port (RECORD=18).WIDTH_FRAC",
+   "lost": 0,
+   "unmapped": 417,
    "bug": "417 unmapped of 417. First: AddressBUS.SchDoc:FileHeader#57.WIDTH_FRAC = \"37008\" (unmapped)"
   },
   {
    "fixture": "garganturam",
    "check": "NetLabel (RECORD=25).TEXT",
+   "lost": 3,
+   "unmapped": 0,
    "bug": "3 lost of 418. First: Clock.SchDoc:FileHeader#116.TEXT = \"Clock_CPU\" (net/power text)"
   },
   {
    "fixture": "garganturam",
    "check": "Wire (RECORD=27).LOCATIONCOUNT",
+   "lost": 59,
+   "unmapped": 0,
    "bug": "59 lost of 2006. First: CPU_and_EXPANSION_BUS.SchDoc:FileHeader#1507.LOCATIONCOUNT = \"3\" (vertex count differs)"
   },
   {
    "fixture": "garganturam",
    "check": "Wire (RECORD=27).X<n>",
+   "lost": 159,
+   "unmapped": 0,
    "bug": "159 lost of 5398. First: CPU_and_EXPANSION_BUS.SchDoc:FileHeader#1507.X1 = \"1490\" (wire/bus vertex differs)"
   },
   {
    "fixture": "garganturam",
    "check": "Wire (RECORD=27).X<n>_FRAC",
+   "lost": 75,
+   "unmapped": 0,
    "bug": "75 lost of 2510. First: CPU_and_EXPANSION_BUS.SchDoc:FileHeader#1507.X1_FRAC = \"15496\" (wire/bus vertex differs)"
   },
   {
    "fixture": "garganturam",
    "check": "Wire (RECORD=27).Y<n>",
+   "lost": 159,
+   "unmapped": 0,
    "bug": "159 lost of 5398. First: CPU_and_EXPANSION_BUS.SchDoc:FileHeader#1507.Y1 = \"2322\" (wire/bus vertex differs)"
   },
   {
    "fixture": "garganturam",
    "check": "Wire (RECORD=27).Y<n>_FRAC",
+   "lost": 112,
+   "unmapped": 0,
    "bug": "112 lost of 2722. First: CPU_and_EXPANSION_BUS.SchDoc:FileHeader#1507.Y1_FRAC = \"83472\" (wire/bus vertex differs)"
   },
   {
    "fixture": "garganturam",
    "check": "SheetSettings (RECORD=31).ROTATION2",
+   "lost": 0,
+   "unmapped": 4,
    "bug": "4 unmapped of 4. First: CPU_and_EXPANSION_BUS.SchDoc:FileHeader#0.ROTATION2 = \"90\" (unmapped)"
   },
   {
    "fixture": "garganturam",
    "check": "SheetSettings (RECORD=31).FILEVERSIONINFO",
+   "lost": 0,
+   "unmapped": 9,
    "bug": "9 unmapped of 9. First: CPU_and_EXPANSION_BUS.SchDoc:FileHeader#0.FILEVERSIONINFO = \"H4sIAAAAAAAACp3PzWrEIBAH8FfxBUzVGFcPe9qFpYdCKW3vEzO2QqJBTduFsM9el7KnwvbjIoPDzPx/h8UPW41gB9Ua2hvoqOz"
   },
   {
    "fixture": "garganturam",
    "check": "Port (RECORD=18).BORDERWIDTH",
+   "lost": 0,
+   "unmapped": 24,
    "bug": "24 unmapped of 24. First: CPU_and_EXPANSION_BUS.SchDoc:FileHeader#1033.BORDERWIDTH = \"1\" (unmapped)"
   },
   {
    "fixture": "garganturam",
    "check": "PowerPort (RECORD=17).ISCROSSSHEETCONNECTOR",
+   "lost": 0,
+   "unmapped": 7,
    "bug": "7 unmapped of 7. First: Ethernet.SchDoc:FileHeader#226.ISCROSSSHEETCONNECTOR = \"T\" (unmapped)"
   },
   {
    "fixture": "garganturam",
    "check": "Port (RECORD=18).HEIGHT_FRAC",
+   "lost": 0,
+   "unmapped": 1,
    "bug": "1 unmapped of 1. First: FPGA.SchDoc:FileHeader#28.HEIGHT_FRAC = \"54199\" (unmapped)"
   },
   {
    "fixture": "garganturam",
    "check": "Rectangle (RECORD=14).TRANSPARENT",
+   "lost": 0,
+   "unmapped": 8,
    "bug": "8 unmapped of 64. First: FPGA.SchDoc:FileHeader#1834.TRANSPARENT = \"T\" (unmapped)"
   }
  ]

@@ -13,12 +13,15 @@ const plating = {type: "Surface Finish", material: "Immersion gold", thickness: 
 const layers = [
   {type: "Overlay", name: "Legend A", material: "Ink", thickness: .01, color: "#e3c52b"}, {...mask, name: "Mask A"}, {...plating, name: "Plating A"}, {...copper, name: "Copper A", key: "Top"},
   {type: "Dielectric", name: "Core A", dielectric: "Core", material: "Megtron 6", materialId: "meg6", thickness: 1.2, dk: 3.6, df: .004, dkFreq: 10, dispersion: "djordjevic-sarkar", dkTable: mask.dkTable, color: "Natural", glassStyle: "1080", resinPct: 62},
-  {...copper, type: "Plane", name: "Copper B", key: "Bottom"}, {...plating, name: "Plating B"}, {...mask, name: "Mask B"}, {type: "Overlay", name: "Legend B", material: "Ink", thickness: .01, color: "#1a1a1c"}];
+  {...copper, type: "Plane", name: "Copper B", key: "Bottom"}, {...plating, name: "Plating B"}, {...mask, name: "Mask B", color: "#26292e"}, {type: "Overlay", name: "Legend B", material: "Ink", thickness: .01, color: "#1a1a1c"}];
 const stack = S.normalize({version: 1, layers, drillPairs: []});
 for (const k of S.LAYER_KEYS) assert.ok(NOT_DATA.includes(k) || stack.layers.some(l => l[k] != null), "the board sets every field of a layer: " + k);
 
+// What the export report says of a field that does not return. The names of the layers are the file format's own.
+const SAYS = {color: /colours/, material: /material/, dk: /dielectric/, df: /loss tangent|dielectric/, dkFreq: /frequency/, dispersion: /frequency/, dkTable: /frequency/, materialId: /material|frequency/,
+  glassStyle: /glass/, resinPct: /resin/, foil: /copper foil/, roughness: /copper foil/, conductivity: /finish/, rfLossFactor: /finish/};
 const KEPT = {
-  kicad: {Overlay: "color", "Solder Mask": "color df dk material thickness", "Surface Finish": "material", Signal: "key material thickness", Dielectric: "color df dielectric dk material thickness", Plane: "key material thickness"},
+  kicad: {Overlay: "color material", "Solder Mask": "color df dk material thickness", "Surface Finish": "material", Signal: "key material thickness", Dielectric: "color df dielectric dk material thickness", Plane: "key material thickness"},
   altium: {"Solder Mask": "dk material thickness", Signal: "key material name thickness", Dielectric: "dielectric dk material thickness"},
   eagle: {Signal: "key material thickness", Dielectric: "dielectric thickness"},
   "easyeda pro": {Signal: "key material thickness", Dielectric: "df dielectric dk material thickness"},
@@ -35,8 +38,28 @@ for (const [id, options] of [["kicad", {}], ["altium", {}], ["eagle", {}], ["eas
     for (const k of Object.keys(l)) if (!NOT_DATA.includes(k) && k !== "type") (kept[l.type] ||= {})[k] = (kept[l.type][k] ?? true) && !!g && (typeof l[k] === "number" ? Math.abs(g[k] - l[k]) < 1e-4 * l[k] : JSON.stringify(g[k]) === JSON.stringify(l[k]));
   }
   const list = Object.fromEntries(Object.entries(kept).map(([type, own]) => [type, Object.keys(own).filter(k => own[k]).sort().join(" ")]).filter(([, own]) => own));
+  const says = JSON.stringify(out.report);
+  for (const [type, own] of Object.entries(kept)) for (const k of Object.keys(own)) if (!own[k] && SAYS[k]) assert.match(says, type === "Surface Finish" && k === "material" ? /surface finish/ : SAYS[k], name + " says that " + type + "." + k + " is not written");
   if (process.argv.includes("--print")) console.log(name, JSON.stringify(list, null, 1)); else assert.deepEqual(list, KEPT[name], name);
 }
+
+assert.match(S.unwritten({layers: [plating, {...plating, material: "OSP"}]}, ["finish"]), /second surface finish/); // KiCad has one
+// Each side has its own colour, also on a board with one copper layer, and a loss tangent goes to its own dielectric.
+const colorsOf = doc => { const {mask, silk} = WaffleStackup.boardColors(doc); return {mask, silk, layers: doc.stackup.layers.filter(l => l.color && /Mask|Overlay/.test(l.type)).map(l => l.name + " " + l.color)}; };
+const view = "3DCONFIGURATION=`RECORD=Board`CFG3D.TOPSOLDERMASKCOLOR=1`CFG3D.BOTSOLDERMASKCOLOR=512`CFG3D.TOPSILKSCREENCOLOR=196608`CFG3D.BOTSILKSCREENCOLOR=4";
+const list = [["Top", 1], ["Dielectric 1", 0, 1, ".01"], ["Mid", 1], ["Dielectric 2", 0, 2, "0,02"], ["Mid 2", 1], ["Dielectric 3", 0, 1, ""], ["Bottom", 1]].map(([name, copper, type, df], k) =>
+  "V9_STACK_LAYER" + k + "_NAME=" + name + "|V9_STACK_LAYER" + k + (copper ? "_COPTHICK=1.4mil" : "_DIELTYPE=" + type + "|V9_STACK_LAYER" + k + "_DIELLOSSTANGENT=" + df)).join("|");
+const legacy = "LAYER1NAME=Top|LAYER1NEXT=2|LAYER2NAME=Mid|LAYER2NEXT=3|LAYER3NAME=Mid 2|LAYER3NEXT=32|LAYER32NAME=Bottom|LAYER32NEXT=0";
+const [altium] = WafflePCB.read("a.PcbDoc", null, "|RECORD=Board|" + [legacy, list, view].join("|") + "\n").documents;
+assert.deepEqual(colorsOf(altium).layers, ["Top Overlay #000003", "Top Solder #010000", "Bottom Solder #000200", "Bottom Overlay #040000"]);
+assert.deepEqual(altium.stackup.layers.filter(l => l.type === "Dielectric").map(l => l.df), [.01, .02, undefined]);
+assert.deepEqual(WafflePCB.read("a.PcbDoc", null, "|RECORD=Board|" + [legacy, list].join("|") + "\n").documents[0].stackup.layers[3].df, .01);
+const single = T.import([{name: "b.kicad_pcb", bytes: new TextEncoder().encode(`(kicad_pcb (version 20240108) (generator pcbnew) (general (thickness 1.6)) (paper "A4") (layers (0 "F.Cu" signal) (44 "Edge.Cuts" user))
+  (setup (stackup (layer "F.SilkS" (type "Top Silk Screen") (color "Black")) (layer "F.Mask" (type "Top Solder Mask") (color "White") (thickness 0.01)) (layer "F.Cu" (type "copper") (thickness 0.035))
+    (layer "dielectric 1" (type "core") (thickness 1.5) (material "FR4")) (copper_finish "OSP"))) (net 0 "")
+  (gr_rect (start 0 0) (end 60 50) (stroke (width 0.05) (type solid)) (fill none) (layer "Edge.Cuts")))`)}], {source_rules: "use"}).model.documents.find(d => d.kind === "pcb");
+assert.deepEqual(WaffleStackup.boardColors(single), {...WaffleStackup.boardColors(single), mask: "#e8eaed", finish: "#a8683f"});
+assert.equal(WaffleStackup.boardColors(single).silk.Top, "#1a1a1c");
 
 // An Altium board imported before its colours were read has none in its stack, and its Altium copy is still the same file.
 const fs = require("node:fs"), dir = require("node:path").join(__dirname, "../fixtures/altium/pidp11-io-expander"), file = fs.readdirSync(dir).find(f => /\.PcbDoc$/i.test(f));

@@ -388,7 +388,7 @@ globalThis.WaffleKiCadImport = (() => {
       });
       const {thick, material, extra} = sheet, side = /^B/.test(name) ? "Bottom" : "Top";
       const color = /silk|solder mask/.test(type) && WaffleStackupMaterials.namedColor(sheet.color, /silk/.test(type));
-      if (/silk/.test(type)) layers.push({type: "Overlay", name: side + " Overlay", material: "", thickness: 0, ...(color && {color})});
+      if (/silk/.test(type)) layers.push({type: "Overlay", name: side + " Overlay", material: /^not specified$/i.test(material) ? "" : material, thickness: 0, ...(color && {color})});
       else if (/solder mask/.test(type) && /coverlay/i.test(material)) layers.push({type: "Coverlay", name: side + " Coverlay", material, thickness: usual(thick, .0125), ...extra});
       else if (/solder mask/.test(type)) layers.push({type: "Solder Mask", name: side + " Solder", material: material || "Solder Resist", thickness: usual(thick, .01), ...extra, ...(color && {color})});
       else if (type === "copper") {
@@ -405,7 +405,9 @@ globalThis.WaffleKiCadImport = (() => {
     WaffleStackup.paint({layers}, {plating: platingOf(st)});
     if (copper.length === 1) {
       const flex = layers.some(l => l.type === "Coverlay" || l.type === "Dielectric" && /polyimide|kapton/i.test(l.material + " " + (l.color || "")));
-      return singleLayerStackup(layers, flex);
+      // The stack of the whole board shows them too.
+      const of = type => Object.fromEntries(layers.filter(l => l.type === type && l.color).map(l => [l.name.split(" ")[0], l.color]));
+      return WaffleStackup.paint(singleLayerStackup(layers, flex), {mask: of("Solder Mask"), silk: of("Overlay"), plating: platingOf(st)});
     }
     return {version: 1, source: "KiCad", layers, drillPairs: []};
   }
@@ -1195,7 +1197,7 @@ globalThis.WaffleKiCadImport = (() => {
       for (const l of all(stack, "layer")) {
         const type = String(val(l, "type") || "").toLowerCase();
         const kept = !!doc.stackup && (/silk|solder mask/.test(type) || ["core", "prepreg"].includes(type) || type === "copper" && isCopper(L.key(l[1])));
-        const color = ["core", "prepreg"].includes(type) ? "" : String(val(l, "color") || ""), read = WaffleStackupMaterials.namedColor(color, /silk/.test(type));
+        const color = ["core", "prepreg"].includes(type) ? "" : String(val(l, "color") || ""), read = !/coverlay/i.test(val(l, "material") || "") && WaffleStackupMaterials.namedColor(color, /silk/.test(type));
         outcome(audit, "stackup-layer", l, null, !read && color && !/^not specified$/i.test(color) ? "The layer colour is not kept." : /^#.{6}(?!ff$)..$/i.test(color) && "The layer colour's opacity is not kept.", !kept && "This layer was omitted from the imported stackup.");
       }
       if (one(stack, "copper_finish")) outcome(audit, "stackup-setting", one(stack, "copper_finish"), null, "", !doc.stackup && unsupported);
