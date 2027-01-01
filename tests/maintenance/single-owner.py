@@ -1112,8 +1112,6 @@ DOCUMENT_NAME_READS = {
     "app/shell/palette-search/search-index.js": ("ds.name !== d.name + SEP + d.kind",),
     "app/shell/navigation/navigator-panel.js": ("c.doc !== d || c.name !== d.name",),
     "app/shell/workbench/workbench.js": ("if(label.textContent!==doc.name)",),
-    # Are the sheets in the order the project lists them? Nothing is picked by its name.
-    "app/packages/import-export-eagle-easyeda/import-easyeda.js": ('d.kind === "schematic" ? place.get(d.name) : null',),
     # Sheets that are not documents: a drawing's own and a spreadsheet's.
     "app/packages/drawings/drawing.js": ("D.sheets.find(s => s.id === ref || s.name === ref)",),
     "app/packages/library/library-import-dblib.js": ("sheets.find(s => norm(s.name) === norm(opts.sheet))", "state.xlsx.sheets.find(s => s.name === state.sheetName)"),

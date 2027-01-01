@@ -594,6 +594,8 @@ globalThis.WaffleSchAppearance = (() => {
       }
     }
   }
+  // A part's text with the name of its field before it, where the paint says to show one.
+  const captioned=(paint,text)=>(paint?.caption?paint.caption+": ":"")+text;
   // Designator and Comment are navy system-font text, like Altium's parameters.
   function refs(ctx,i,pos,scale,selected,doc,def){
     for(const [key,offset,show,defaultAt] of [["ref",i.refAt,i.showRef,pos.ref],["value",i.valueAt,i.showValue,pos.value]]){
@@ -602,7 +604,7 @@ globalThis.WaffleSchAppearance = (() => {
       const source=i.schPaint?.[key];
       const paint=source?{...source,angle:source.angle+(i.angle||0)}:{...face,align:offset?"left":pos.align};
       const shown=key==="value"?displayText(i[key],doc,context,i,def):i[key];
-      glyph(ctx,shown,at[0],at[1],paint,scale,selected?select:null);
+      glyph(ctx,captioned(source,shown),at[0],at[1],paint,scale,selected?select:null);
     }
   }
   function portOutline(p){
@@ -866,5 +868,5 @@ globalThis.WaffleSchAppearance = (() => {
   }), "validator:schAppearance");
   WaffleKernelHost.when("apiCalls", C => C.registerDocumentField("sheet", setSheetSetup), "docField:sheet");
   // canvas.js paints junctions and free graphics in `body`; Altium draws both in navy.
-  return {sheetSizes:SIZES,importedGrid,visibleGrid,isInfinite,drawingBounds,sheetOf,validateSheet,sheetSetup,setSheetSetup,resolveSpecialStrings,convertSpecialStrings,displayText,setProject,sheetSettings,pageBounds,zoneOf,page,shape,glyph,textQuad,textAdvance,upright,negation,singleNegation,refs,pinText,label,labelBox,fontStack,baselineShift,crossReferences,drawCrossRefText,selection,grip,wire,body:wire,component,select,get workspace(){return palette.workspace;},get paper(){return palette.paper;},get marquee(){return palette.marquee;},setTheme,fontSize,eligible,sourceKey,planRestore,restore,displayItem,displayDef};
+  return {sheetSizes:SIZES,importedGrid,visibleGrid,isInfinite,drawingBounds,sheetOf,validateSheet,sheetSetup,setSheetSetup,resolveSpecialStrings,convertSpecialStrings,displayText,captioned,setProject,sheetSettings,pageBounds,zoneOf,page,shape,glyph,textQuad,textAdvance,upright,negation,singleNegation,refs,pinText,label,labelBox,fontStack,baselineShift,crossReferences,drawCrossRefText,selection,grip,wire,body:wire,component,select,get workspace(){return palette.workspace;},get paper(){return palette.paper;},get marquee(){return palette.marquee;},setTheme,fontSize,eligible,sourceKey,planRestore,restore,displayItem,displayDef};
 })();

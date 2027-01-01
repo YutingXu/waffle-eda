@@ -307,7 +307,7 @@ async function usedRulesInFirstSave() {
       assert.equal(intoPro.report.kinds.find(k=>k.kind==="Board design rules").approximated,1);
     }
     const all=await C.import([fixture("demo-easyeda-pcb.json")]),real=await prepare(all);
-    assert.deepEqual(Object.keys(table(real)).sort(),["clearance","trackWidth","viaHoleD"]);
+    assert.deepEqual(Object.keys(table(real)).sort(),["clearance","trackWidth","viaHoleD","viaHoleDiameter"]);
     assert.equal(features(real).reduce((n,r)=>n+r.kept,0),3);assert.ok(features(real).every(r=>r.dropped===0));
     const authored=projected(src),width=authored.model.rules.list.find(r=>r.type==="width");
     width.min=.15; // A deliberate edit back to the native stock value, distinct from inherited .25.
