@@ -497,7 +497,7 @@ try{
   const fx=process.argv.indexOf("--fixtures");
   if(fx>=0){
     global.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");require("../../app/packages/import-export-altium/sch-import.js");require("../../app/packages/import-export-altium/io.js");
-    const name="Level.Shifter.SchDoc",real=WaffleIO.read(name,fs.readFileSync(path.join(process.argv[fx+1],name)));
+    const name="Level.Shifter.SchDoc",real=WaffleAltiumIO.read(name,fs.readFileSync(path.join(process.argv[fx+1],name)));
     const result=verify(real,real.documents[0],dir).out;
     assert.deepEqual([result.counts.symbols,result.counts.pins,result.counts.wires,result.counts.junctions,result.counts.labels],[5,20,34,7,13]);
     console.log("PASS real Level.Shifter.SchDoc, 20 electrical endpoints and complete pin-net partitions");

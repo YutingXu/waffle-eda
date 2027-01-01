@@ -471,5 +471,5 @@ function check(streams,real=false){
   return {tracks:tracks.length,vias:original.items.filter(i=>i.kind==='via').length,changed:plan.changes.length};
 }
 check(sample());
-const idx=process.argv.indexOf('--fixtures');if(idx>=0){const bytes=fs.readFileSync(path.join(process.argv[idx+1],'qfsae-0.PcbDoc'));const out=check(WaffleIO.streams(bytes),true);assert.equal(out.tracks,501);assert.equal(out.vias,53);console.log('PDP V3:',out.tracks,'tracks,',out.vias,'vias;',out.changed,'fields verified.');}
+const idx=process.argv.indexOf('--fixtures');if(idx>=0){const bytes=fs.readFileSync(path.join(process.argv[idx+1],'qfsae-0.PcbDoc'));const out=check(WaffleAltiumIO.streams(bytes),true);assert.equal(out.tracks,501);assert.equal(out.vias,53);console.log('PDP V3:',out.tracks,'tracks,',out.vias,'vias;',out.changed,'fields verified.');}
 console.log('PASS native copper edits, existing nets, fixed-point precision, both layer IDs, simple via pad stacks, source boundaries and rejection cases.');

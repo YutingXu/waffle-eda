@@ -21,7 +21,7 @@ const file = (dir, name) => ({name, bytes: new Uint8Array(fs.readFileSync(path.j
 const text = (name, body) => ({name, bytes: enc.encode(body)});
 const clone = v => JSON.parse(JSON.stringify(v));
 function open(files, workspace = A.project("x", WaffleParts.catalogue), into = false) {
-  const all = files.map(f => WaffleIO.read(f.name, f.bytes));
+  const all = files.map(f => WaffleAltiumIO.read(f.name, f.bytes));
   return A.validate(clone(WaffleImport.assemble(all, files, workspace, null, into).after));
 }
 const imported = p => p.documents.filter(d => d.sourceName);
@@ -71,7 +71,7 @@ for (const [name, files] of Object.entries(sets)) {
 }
 {
   // Read as an earlier import was (no locks, no stamp), the PiDP-11 board has the same ids as with its 107 locks.
-  const {name, bytes} = pidp[2], streams = WaffleIO.streams(bytes), read = locks => WafflePCB.read(name, streams, null, {locks}).documents[0];
+  const {name, bytes} = pidp[2], streams = WaffleAltiumIO.streams(bytes), read = locks => WafflePCB.read(name, streams, null, {locks}).documents[0];
   const now = read(true), earlier = read(false);
   assert.deepEqual([now.sourceLockVersion, now.items.filter(i => i.locked).length, earlier.sourceLockVersion, earlier.items.filter(i => i.locked).length], [1, 107, undefined, 0]);
   assert.deepEqual([earlier.id, ...earlier.items.map(i => i.id)], [now.id, ...now.items.map(i => i.id)], "locks and their stamp change no id");
@@ -150,7 +150,7 @@ const project = (sch, board, workspace) => open([text("Demo.SchDoc", sch), text(
   assert.deepEqual(locked.items.map(i => ({...i, locked: undefined})), unlocked.items.map(i => ({...i, locked: undefined})), "and nothing else");
   assert.deepEqual({...locked, items: [], sourceLockVersion: undefined}, {...unlocked, items: [], sourceLockVersion: undefined});
   // A lock on a primitive inside a component has no place in the footprint: the import notes count it.
-  const inside = board("TRUE").replace(/\|RECORD=Pad\|COMPONENT=/g, "|RECORD=Pad|LOCKED=TRUE|COMPONENT="), read = WaffleIO.read("Demo.PcbDoc", enc.encode(inside));
+  const inside = board("TRUE").replace(/\|RECORD=Pad\|COMPONENT=/g, "|RECORD=Pad|LOCKED=TRUE|COMPONENT="), read = WaffleAltiumIO.read("Demo.PcbDoc", enc.encode(inside));
   assert.ok(read.notes.includes("Locks on primitives inside components not kept (4)."));
   assert.ok(read.library.every(d => d.footprint.pads.every(q => !Object.hasOwn(q, "locked"))));
 }
@@ -189,7 +189,7 @@ const project = (sch, board, workspace) => open([text("Demo.SchDoc", sch), text(
 
 // ---------------------------------------------------------------- 3. two files of one name
 {
-  const one = file("pairs-xsignals", "PairsXSignals.PcbDoc"), all = [one, one].map(f => WaffleIO.read(f.name, f.bytes));
+  const one = file("pairs-xsignals", "PairsXSignals.PcbDoc"), all = [one, one].map(f => WaffleAltiumIO.read(f.name, f.bytes));
   const [x, y] = WaffleAltiumIds.distinct(all);
   assert.equal(x, all[0], "the first keeps its ids");
   assert.notEqual(y.documents[0].id, x.documents[0].id);
@@ -199,7 +199,7 @@ const project = (sch, board, workspace) => open([text("Demo.SchDoc", sch), text(
   assert.equal(ids.size, y.documents[0].items.length);
   const p = A.validate(clone(WaffleImport.assemble(all, [one, one], A.project("x", WaffleParts.catalogue), null).after));
   assert.equal(imported(p).length, 2, "both open in one project");
-  const again = WaffleAltiumIds.distinct([one, one].map(f => WaffleIO.read(f.name, f.bytes)));
+  const again = WaffleAltiumIds.distinct([one, one].map(f => WaffleAltiumIO.read(f.name, f.bytes)));
   assert.equal(JSON.stringify(again[1].documents[0].items.map(i => i.id)), JSON.stringify(y.documents[0].items.map(i => i.id)), "deterministic");
 }
 

@@ -10,7 +10,7 @@ const V = WaffleDRCView, U = WaffleUndoStore, J = WaffleJournal, F0 = WaffleDRCF
 const page = require("../support/follow.cjs").page(), {jobs} = page;
 // Missing Courtyard is off by default; this board's user has turned it on (Preferences › Design Checks).
 let courtyardPref = true;
-globalThis.WafflePref = {get: (key, fallback) => key === "checks.courtyard" ? courtyardPref : fallback};
+WaffleKernelHost.provide("prefs", {get: (key, fallback) => key === "checks.courtyard" ? courtyardPref : fallback});
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 

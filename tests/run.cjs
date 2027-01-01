@@ -145,11 +145,11 @@ require("../app/packages/import-export-altium/sch-import.js"); require("../app/p
 
 test("the file opener accepts Altium ASCII schematics and rejects unrelated documents", () => {
   const bytes = new TextEncoder().encode("|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0\r\n|RECORD=31\r\n|RECORD=27|LocationCount=2|X1=10|Y1=12|X2=20|Y2=12\r\n");
-  const result = WaffleIO.read("test.SchDoc",bytes);
+  const result = WaffleAltiumIO.read("test.SchDoc",bytes);
   const [wire] = result.documents[0].items;
   assert.equal(wire.kind,"wire"); close(wire.points[0][0],2.54); close(wire.points[0][1],-3.048);
-  assert.throws(()=>WaffleIO.read("broken.SchDoc",new TextEncoder().encode("garbage")));
-  assert.throws(()=>WaffleIO.read("image.png",bytes));
+  assert.throws(()=>WaffleAltiumIO.read("broken.SchDoc",new TextEncoder().encode("garbage")));
+  assert.throws(()=>WaffleAltiumIO.read("image.png",bytes));
 });
 
 test("two unnamed Altium ports do not join unrelated wires", () => {
@@ -158,7 +158,7 @@ test("two unnamed Altium ports do not join unrelated wires", () => {
     "|RECORD=27|LocationCount=2|X1=10|Y1=30|X2=20|Y2=30",
     "|RECORD=18|LOCATION.X=10|LOCATION.Y=10|WIDTH=10",
     "|RECORD=18|LOCATION.X=10|LOCATION.Y=30|WIDTH=10|NAME=  "].join("\r\n");
-  const result=WaffleIO.read("ports.SchDoc",new TextEncoder().encode(file)),doc=result.documents[0];
+  const result=WaffleAltiumIO.read("ports.SchDoc",new TextEncoder().encode(file)),doc=result.documents[0];
   assert.equal(count(doc.items,"netlabel"),0);
   assert.equal(count(doc.items,"wire"),2);
   assert.equal(A.connectivity(doc,new Map()).nets.length,2);
@@ -167,7 +167,7 @@ test("two unnamed Altium ports do not join unrelated wires", () => {
 
 test("ASCII PCB copper retains dimensions, layer and assigned net", () => {
   const bytes = new TextEncoder().encode("|RECORD=Board|VX0=0mil|VY0=0mil|VX1=300mil|VY1=0mil|VX2=300mil|VY2=300mil\r\n|RECORD=Net|ID=0|NAME=SIGNAL\r\n|RECORD=Track|LAYER=BOTTOM|NET=0|X1=100mil|Y1=200mil|X2=300mil|Y2=200mil|WIDTH=10mil\r\n");
-  const result = WaffleIO.read("test.PcbDoc",bytes);
+  const result = WaffleAltiumIO.read("test.PcbDoc",bytes);
   const t = result.documents[0].items.find(i=>i.kind==="track");
   assert.equal(t.net,"SIGNAL");assert.equal(t.layer,"Bottom");close(t.width,0.254);
   close(t.points[0][0],2.54);close(t.points[0][1],-5.08);
@@ -215,7 +215,7 @@ test("Project History summarises Altium revisions with a net identifier scope", 
 if(fixtures){
   function read(file,sha){
     const {reopenAltium}=require("./support/altium-folder.cjs");
-    const bytes=sourceFixture(file,sha), original={name:file,bytes}, r=WaffleIO.read(file,bytes), p=A.project("Imported",r.library);
+    const bytes=sourceFixture(file,sha), original={name:file,bytes}, r=WaffleAltiumIO.read(file,bytes), p=A.project("Imported",r.library);
     if(r.documents.length)p.documents = r.documents;
     const saved=reopenAltium(p,original), again=reopenAltium(saved.project,original,saved.entry);
     assert.deepEqual(again.files,saved.files,"every native document and library record survives a second save");

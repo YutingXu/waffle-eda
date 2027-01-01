@@ -26,7 +26,7 @@ function fixtures() {
   WaffleProjectRules.store(p,board,set);
   const big=Waffle.project("PiDP-11 I/O expander");big.documents=[];big.library=[];
   for(const n of ["PCB-PiDP11IOExpander.PrjPcb","PiDP11IOExpander.SchDoc","PiDP11IOExpander.PcbDoc"]){
-    const e=WaffleIO.read(n,new Uint8Array(fs.readFileSync(path.join(__dirname,"../fixtures/altium/pidp11-io-expander",n))));
+    const e=WaffleAltiumIO.read(n,new Uint8Array(fs.readFileSync(path.join(__dirname,"../fixtures/altium/pidp11-io-expander",n))));
     big.documents.push(...(e.documents||[]));big.library.push(...(e.library||[]));
   }
   WaffleImportLink.reconcile(big,big.documents);

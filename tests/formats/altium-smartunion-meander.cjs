@@ -171,7 +171,7 @@ function buildFixture(extra = []) {
 const {streams, bytes} = buildFixture();
 
 // 1. Import maps SmartUnion accordions into doc.lengthTuning.meanders
-const imported = WaffleIO.read("AccordionFixture.PcbDoc", bytes);
+const imported = WaffleAltiumIO.read("AccordionFixture.PcbDoc", bytes);
 assert.equal(imported.documents.length, 1);
 const doc = imported.documents[0];
 const defs = new Map(imported.library.map(d => [d.id, d]));
@@ -220,7 +220,7 @@ assert.deepEqual(L.meanderStatus(doc, defs).map(s => s.stale), [false, false]);
 // Validate in Waffle model
 // A track of no length on the pattern's end (Altium leaves them) does not hide that end.
 {
-  const nil = WaffleIO.read("Nil.PcbDoc", buildFixture([makeTrack(20, 10.4, 20, 10.4, 0.15, 2, 6)]).bytes).documents[0], m = L.meanders(nil).find(x => x.kind === "pair");
+  const nil = WaffleAltiumIO.read("Nil.PcbDoc", buildFixture([makeTrack(20, 10.4, 20, 10.4, 0.15, 2, 6)]).bytes).documents[0], m = L.meanders(nil).find(x => x.kind === "pair");
   assert.equal(m.source.itemIds.length, mPair.source.itemIds.length + 1);
   assert.deepEqual([m.source.pa, m.source.pb], [mPair.source.pa, mPair.source.pb]);
 }
@@ -485,7 +485,7 @@ try {
     ["smartunions/header", countHeader(2)],
   ]);
   const realBytes = buildCfb(realStreams);
-  const realImp = WaffleIO.read("SensorHubLike.PcbDoc", realBytes);
+  const realImp = WaffleAltiumIO.read("SensorHubLike.PcbDoc", realBytes);
   const realDoc = realImp.documents[0];
   const realDefs = new Map(realImp.library.map(d => [d.id, d]));
 
@@ -602,11 +602,11 @@ try {
       ].join("|"))],
       ["smartunions/header", countHeader(1)]
     ]));
-    const f1Imp = WaffleIO.read("Shifted.PcbDoc", shiftedBytes);
+    const f1Imp = WaffleAltiumIO.read("Shifted.PcbDoc", shiftedBytes);
     const f1Doc = JSON.parse(JSON.stringify(f1Imp.documents[0]));
     f1Doc.items = f1Doc.items.filter(i => i.net !== "FREE");
     const f1Copy = WaffleSourceCopy.prepare(f1Doc, f1Imp.library, shiftedBytes);
-    const f1Re = WaffleIO.read("Shifted-edited.PcbDoc", f1Copy.bytes);
+    const f1Re = WaffleAltiumIO.read("Shifted-edited.PcbDoc", f1Copy.bytes);
     assert.ok(!f1Re.documents[0].items.some(i => i.net === "FREE"));
     assert.equal(L.meanderStatus(f1Re.documents[0], new Map(f1Re.library.map(d => [d.id, d])))[0].stale, false);
 

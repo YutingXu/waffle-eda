@@ -761,7 +761,7 @@ function folderFixture() {
   for (const name of ["model", "parts", "board-shape", "altium-ids", "altium-rules", "pcb-import", "io"])
     require(require("../support/app-source-paths.cjs").appFile(name));
   const name = "PiDP11IOExpander.PcbDoc";
-  const parsed = WaffleIO.read(name, Uint8Array.from(fs.readFileSync(path.join(__dirname, "../fixtures/altium/pidp11-io-expander", name))));
+  const parsed = WaffleAltiumIO.read(name, Uint8Array.from(fs.readFileSync(path.join(__dirname, "../fixtures/altium/pidp11-io-expander", name))));
   const project = {...Waffle.project("PiDP Format 2"), documents:parsed.documents, library:parsed.library}, [board] = project.documents;
   const record = board.items.flatMap(i => i.bodies3d || []).find(b => b.type === "step");
   const shared = board.bodyModels.find(a => a.id === record.modelId);

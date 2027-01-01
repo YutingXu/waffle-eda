@@ -5,7 +5,7 @@ for(const m of ["model","board-shape","board-shape-sources","stackup","query","a
 
 require("../support/async-suite.cjs")(async()=>{
   const name="PiDP11IOExpander.PcbDoc",dir=path.join(__dirname,"../fixtures/altium/pidp11-io-expander");
-  const parsed=WaffleIO.read(name,fs.readFileSync(path.join(dir,name))),raw=parsed.documents[0];
+  const parsed=WaffleAltiumIO.read(name,fs.readFileSync(path.join(dir,name))),raw=parsed.documents[0];
   const source=raw.sourceRules,expected=WaffleAltiumRuleConversion.sourceReport(source,raw);
   const clean=()=>{const p=Waffle.project("PiDP");p.documents=[{...raw}];p.library=parsed.library;
     delete p.documents[0].sourceRules;delete p.documents[0].sourceClasses;delete p.documents[0].sourceRuleLayers;return p;};

@@ -11,7 +11,7 @@ const vm = require("node:vm");
 const root = path.join(__dirname, "../.."), member = ".waffle .wsch .wpcb .wdraw .wpanel .wlib .wblock";
 const namedElsewhere = {
   "kernel/runtime/atrium-api.js":"", "commands-keymap/editor-command-host.js":"", "extension-host/extensions.js":"!.js !.port",
-  "project-io-staging/io-browser.js":"", "workbench/editor.js":"", "translator-worker/import-rules.js":"", "onboarding-compat/vscode-keys.js":"",
+  "project-io-staging/io-browser.js":"", "workbench/editor.js":"", "prefs-theme-i18n/prefs.js":"!.ui-settings-", "translator-worker/import-rules.js":"", "onboarding-compat/vscode-keys.js":"",
   "eco-netlist/netlist.js":"", "import-export-altium/altium-project-export.js":"", "library/library-panel-ui.js":"", "mcad-dxf/mcad-panel.js":"",
   "bom/bom-ui.js":".csv .xlsx .html", "review/revision-panel.js":".md .html .json", "bom-template/main.js":".csv .md", "spice/main.js":"!.end",
   "onboarding-compat/tutorial.js":".zip !.title !.body !.lead !.keys !.wait", "project-io-staging/project-archive-ui.js":".zip",
@@ -61,7 +61,7 @@ function exportTypes() {
 // is each ask that does not spell its types out, by the argument it gives, with those types (none: a caller's).
 const askedElsewhere = {
   "runtime/atrium-api.js":{"S.ext":"", "exts":".txt", "S":""}, "extension-host/extensions.js":{"accept":""},
-  "project-io-staging/io-browser.js":{"exts":""}, "eco-netlist/eco-view.js":{"accept":""}, "insights/naming.js":{"extensions":""},
+  "project-io-staging/io-browser.js":{"exts":""}, "workbench/editor.js":{"exts":""}, "prefs-theme-i18n/prefs.js":{"exts":""}, "eco-netlist/eco-view.js":{"accept":""}, "insights/naming.js":{"extensions":""},
   "mcad-dxf/mcad-panel.js":{"exts":""}, "pcb-stackup/viastack-ui.js":{"exts":""},
   "project-io-staging/folder-project-ui.js":{"[detail.path.match(/\\.[^.]+$/)?.[0]]":".wsch .wpcb .wdraw .wpanel .wlib"}
 };

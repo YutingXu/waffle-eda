@@ -288,7 +288,7 @@ globalThis.WaffleHistoryPanel = (() => {
     ui = {list, branches, branchList, branchCount, times, gitBox, foot, tabs};
     list.addEventListener("pointerleave", () => preview(null));
     const spec = {id: "history", title: "History", element: panel, area: "right", action: "history-panel"};
-    if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
+    WaffleKernelHost.when("dock", d => d.register(spec), "dock:history");
     return true;
   }
   function updateVisual() {
