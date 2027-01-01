@@ -121,10 +121,12 @@ they refill such a pour with its own clearance alone, and their check of the cop
 [Physical project](../tests/fixtures/format-2/pour-minimum-clearance) · [Pours](../app/packages/pcb-pours/polygon-pour.js)
 
 The immutable `altium-details` project carries the optional field `sourceDetailVersion: 1` on a sheet and a board. An Altium
-import writes it where it read a detail that earlier imports left out or read otherwise: the alternate functions of a pin and the
-switches of its own text places, the fill and text height of a text frame, a colour or pin type that the file leaves out because
-it is 0, the colours and loss tangents of the layer stack, and the colours of nets. A copy of the original Altium file compares
-the design with the same reading. Releases 0.8.0 to 0.8.10 open, check and re-save the project with the field and the details
+import writes it since it reads details that earlier imports left out or read otherwise, among them: the alternate functions of a
+pin and the switches of its own text places, the fill, colours and text height of a text frame, a colour or pin type that the file leaves
+out because it is 0, texts in the record of another part of a component, mask openings set by a rule, the colours and loss
+tangents of the layer stack, and the colours of nets. A copy of the original Altium file compares the design with the same
+reading, so a design without the field copies as 0.8.10 read it ([stored imports](../tests/fixtures/altium/reads-0.8.10)). When a
+release has the field, a reading that changes later needs a new field and a stored import of that release. Releases 0.8.0 to 0.8.10 open, check and re-save the project with the field and the details
 intact, but refuse an Altium copy where the details differ from their own reading. The other fields of this kind (`sourceSheetVersion`, `sourceRecordVersion` and
 their like) must not get a new value: a release that does not know the value opens the file, and then refuses the design in
 every function that checks the whole model.

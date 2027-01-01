@@ -466,7 +466,7 @@ globalThis.WaffleAltiumExport = (() => {
         const rich=i.richText || i.math || i.widget || i.calculation || i.sticky || i.callout;
         const note=rich && globalThis.WaffleNotebook?.describe(project,doc,i);
         const value=note?.text ?? i.text ?? "",x0=Math.min(i.x,i.x+i.w),x1=Math.max(i.x,i.x+i.w),y0=Math.min(i.y,i.y+i.h),y1=Math.max(i.y,i.y+i.h);
-        push([["RECORD",i.note?209:28],...at("LOCATION",[x0,y1]),...at("CORNER",[x1,y0]),["FONTID",i.size>0?fonts.id({family:"Arial",size:i.size}):1],...(i.fill?[["AREACOLOR",AR.colorRef(i.fill,16777215)],["ISSOLID","T"]]:[]),["WORDWRAP","T"],["CLIPTORECT","T"],
+        push([["RECORD",i.note?209:28],...at("LOCATION",[x0,y1]),...at("CORNER",[x1,y0]),["FONTID",i.size>0?fonts.id({family:"Arial",size:i.size}):1],...(i.fill?[["AREACOLOR",AR.colorRef(i.fill,16777215)],["ISSOLID","T"]]:[]),["COLOR",AR.colorRef(i.schPaint?.ink,i.note?40371:0)],["TEXTCOLOR",AR.colorRef(i.schPaint?.textInk,8388608)],["WORDWRAP","T"],["CLIPTORECT","T"],
           ["SHOWBORDER",T(i.border!==false)],["ALIGNMENT",1],["TEXT",text(value.replace(/\r?\n/g,"~1"))]]);counts.graphics++;
         if(rich) report(note?"Notebook content was exported as a static text frame with its current field values.":"Notebook content used its plain-text projection because its field reader was unavailable.");
       } else if (i.kind === "compilemask") {

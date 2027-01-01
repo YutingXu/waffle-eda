@@ -71,12 +71,14 @@ globalThis.WaffleAltiumStackup = (() => {
     return fields;
   }
 
-  const decimalComma = s => String(s).trim().replace(/^([+-]?\d*),(\d)/, "$1.$2");
+  // false while board() reads for an import from before doc.sourceDetailVersion, whose Altium copy must find what it holds.
+  let detailed = true;
+  const decimalComma = s => detailed ? String(s).trim().replace(/^([+-]?\d*),(\d)/, "$1.$2") : String(s).trim();
 
   function parseLengthMm(text) {
     if (text == null || text === "") return null;
     const m = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(mm|mils?|inch(?:es)?|in|um|\u00b5m|\u03bcm|oz)?\s*$/i.exec(decimalComma(text));
-    if (!m) return null;
+    if (!m || !detailed && /^(?:mils|inches)$/i.test(m[2] || "")) return null;
     const val = Number(m[1]);
     if (!Number.isFinite(val) || val < 0) return null;
     const factor = m[2] ? TO_MM[m[2].toLowerCase()] : 1;
@@ -86,7 +88,7 @@ globalThis.WaffleAltiumStackup = (() => {
 
   function parseCopperWeightMm(text) {
     const direct = parseLengthMm(text);
-    if (direct != null) return direct;
+    if (direct != null || !detailed) return direct;
     if (text == null || text === "") return null;
     const m = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(?:g|gm|grams?)\s*$/i.exec(decimalComma(text));
     if (!m) return null;
@@ -157,7 +159,7 @@ globalThis.WaffleAltiumStackup = (() => {
     const typeId = (layer.TYPEID || "").toUpperCase();
     if (typeId && Object.hasOwn(TYPE_GUIDS, typeId)) {
       const mapped = TYPE_GUIDS[typeId];
-      if (mapped.type === "Dielectric") {
+      if (detailed && mapped.type === "Dielectric") {
         if (/adhesive/i.test(name) || dielType === "5") return {type: "Adhesive"};
         if (/coverlay/i.test(name)) return {type: "Coverlay"};
       }
@@ -207,7 +209,7 @@ globalThis.WaffleAltiumStackup = (() => {
 
     const out = {type, name, material, thickness: round(thickness, 6)};
     if (type === "Dielectric") out.dielectric = mapped.dielectric || "Core";
-    if (type === "Solder Mask") {
+    if (type === "Solder Mask" && detailed) {
       const col = parseMaskColor(raw["$LSM$MATERIAL.COLOR"] ?? raw.$LSM$COLOR);
       if (col) out.color = col;
     }
@@ -219,7 +221,7 @@ globalThis.WaffleAltiumStackup = (() => {
     if (hasDf(type)) {
       const df = parseNumber(raw.$LSM$LOSSTANGENT);
       if (df != null && df >= 0 && df <= 1) out.df = df;
-      const freqRaw = raw.$LSM$FREQUENCY ?? raw.$LSM$DKFREQUENCY ?? raw["$LSM$MATERIAL.FREQUENCY"];
+      const freqRaw = raw.$LSM$FREQUENCY ?? raw.$LSM$DKFREQUENCY ?? (detailed ? raw["$LSM$MATERIAL.FREQUENCY"] : null);
       if (freqRaw != null && freqRaw !== "") {
         const fm = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*(ghz|mhz|khz|hz)?\s*$/i.exec(decimalComma(freqRaw));
         if (fm) {
@@ -235,13 +237,13 @@ globalThis.WaffleAltiumStackup = (() => {
       const rc = parseNumber(raw.$LSM$RESINCONTENT, /%$/);
       if (rc != null && rc >= 10 && rc <= 95) out.resinPct = round(rc, 2);
     }
-    if (type === "Plane") {
+    if (type === "Plane" && detailed) {
       const pb = parseLengthMm(raw.PULLBACKDISTANCE ?? raw.$LSM$PULLBACKDISTANCE);
       if (pb != null && pb >= 0 && pb < 100) out.pullback = pb;
     }
     if (isCopperType(type)) {
       const foil = String(raw.$LSM$PROCESS || "").trim();
-      if (foil) out.foil = foil.slice(0, 32);
+      if (foil && detailed) out.foil = foil.slice(0, 32);
       const hrRaw = raw.$LSM$HURAYRADIUS ?? raw.$LSM$SNOWBALLRADIUS;
       const hrMm = hrRaw != null ? parseLengthMm(hrRaw) : null;
       const rqRaw = raw.$LSM$ROUGHNESS ?? raw.$LSM$ROUGHNESSFACTOR ?? raw.COPPERROUGHNESS;
@@ -490,7 +492,7 @@ globalThis.WaffleAltiumStackup = (() => {
     }
 
     // Parse DRILLPAIR_V8_*BACKDRILL=True into backdrillPairs.
-    const backdrillPairs = parseV8BackdrillPairs(fields, layerGuidToKey, copperLayers.map(l => l.key), warnings);
+    const backdrillPairs = detailed ? parseV8BackdrillPairs(fields, layerGuidToKey, copperLayers.map(l => l.key), warnings) : [];
 
     // Parse IMPEDANCEPROFILE_V8_<i>* and TRACEIMPEDANCE_V8_<j>*.
     const rawProfiles = collectIndexed(fields, /^IMPEDANCEPROFILE_V8_(\d+)(.+)$/);
@@ -595,7 +597,7 @@ globalThis.WaffleAltiumStackup = (() => {
   // The rigid-flex build of a PcbDoc: `fields` is its Board6 record, `rows` its board region records as
   // {p: properties, points: outline in mm or null, holes: their count, why: the reason for no outline},
   // `legacy` the stack read from the older LAYER<id> fields, whose copper keys the board's objects use, and
-  // `outline` the board's. Returns null for a board without rigid-flex data, else {stackup, notes}; stackup is
+  // `outline` the board's. detail: see `detailed`. Returns null for a board without rigid-flex data, else {stackup, notes}; stackup is
   // null when the legacy stack has to stay.
   // What the field meanings rest on:
   // - Substacks, their layers, CONTEXT and the region's LAYERSTACKID: every Altium board in the local test corpus,
@@ -606,7 +608,11 @@ globalThis.WaffleAltiumStackup = (() => {
   // - Radius, angle sign and fold index: Altium's public "Defining bending lines" page. The radius runs from the
   //   bent surface to the bend's centre. The page does not say towards which side a positive angle folds. Fold
   //   index 0 is a bend nobody gave an index.
-  function board(fields, rows, legacy, outline) {
+  function board(fields, rows, legacy, outline, detail = true) {
+    detailed = detail;
+    try { return rigidFlex(fields, rows, legacy, outline); } finally { detailed = true; }
+  }
+  function rigidFlex(fields, rows, legacy, outline) {
     const mm = globalThis.WaffleAltiumRecords.tickMM, id = v => String(v ?? "").trim().toUpperCase(), quoted = v => "\"" + String(v ?? "").slice(0, 80) + "\"";
     const subs = collectIndexed(fields, /^LAYERSUBSTACK_V8_(\d+)(.+)$/), named = new Set(rows.map(r => id(r.p.LAYERSTACKID)).filter(Boolean));
     const members = named.size ? subs.filter(s => named.has(id(s.ID))) : subs, unused = subs.filter(s => !members.includes(s));
@@ -640,7 +646,7 @@ globalThis.WaffleAltiumStackup = (() => {
       for (const key of keys) {
         const parts = p[key].split(";");
         const bendNum = v => { const s = decimalComma(v); return s ? Number(s) : NaN; };
-        const bendLen = v => /(?:mm|mils?|inch(?:es)?|in|um|\u00b5m|\u03bcm|oz)\s*$/i.test(v) ? (parseLengthMm(v) ?? NaN) : mm(bendNum(v));
+        const bendLen = v => detailed && /(?:mm|mils?|inch(?:es)?|in|um|\u00b5m|\u03bcm|oz)\s*$/i.test(v) ? (parseLengthMm(v) ?? NaN) : mm(bendNum(v));
         const angle = bendNum(parts[0] ?? ""), fold = bendNum(parts[2] ?? "");
         const radius = round(bendLen(parts[1] ?? ""), 4);
         const at = (x, y) => [round(x0 + bendLen(x)), round(y1 - bendLen(y))], a = at(parts[3] ?? "", parts[4] ?? ""), b = at(parts[5] ?? "", parts[6] ?? "");
@@ -659,12 +665,12 @@ globalThis.WaffleAltiumStackup = (() => {
     let stackup;
     try {
       stackup = globalThis.WaffleStackup.normalize({...legacy, main: parsed.stackup.main, substacks: parsed.stackup.substacks, regions, bends,
-        ...(parsed.stackup.drillPairs?.length && !legacy.drillPairs?.length ? {drillPairs: parsed.stackup.drillPairs} : {}),
+        ...(detailed && parsed.stackup.drillPairs?.length && !legacy.drillPairs?.length ? {drillPairs: parsed.stackup.drillPairs} : {}),
         ...(parsed.stackup.backdrillPairs?.length && !legacy.backdrillPairs?.length ? {backdrillPairs: parsed.stackup.backdrillPairs} : {}),
         layers: parsed.stackup.layers.map(l => {
           if (!l.key) return l;
           const oldL = plane.get(l.key), pb = oldL?.pullback ?? l.pullback;
-          return {...l, ...(oldL?.planeNet != null ? {planeNet: oldL.planeNet} : {}), ...(pb != null ? {pullback: pb} : {})};
+          return {...l, ...(oldL?.planeNet != null || !detailed ? {planeNet: oldL.planeNet} : {}), ...(pb != null || !detailed ? {pullback: pb} : {})};
         })});
     } catch (error) { return fail(error.message.replace(/\.$/, "")); }
     const rowsOf = layerRows(fields).filter(l => !isNonStackupLayer(l)), quotedNames = list => list.map(l => quoted(l.NAME)).join(", ");

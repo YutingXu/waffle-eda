@@ -715,9 +715,11 @@ function lookOf(M, e, target, name, rawName = name) {
   if (rec === 28 || rec === 209) {
     if (name === "AREACOLOR" || name === "ISSOLID") return held((target.fill || null) === (truthy(f.ISSOLID) ? hexOf(f.AREACOLOR) : null), "fill colour " + target.fill);
     if (name === "FONTID" && !near(target.size, fontSize(sheetRecord(M, e).fields, num(f.FONTID, 1)))) return {lost:"text height " + target.size};
-    // Waffle draws the lines and text black.
-    const what = {COLOR:"line and text colour", TEXTCOLOR:"line and text colour", FONTID:"font face"}[name];
-    return name === "COLOR" && !num(f.COLOR) ? {held:true} : what ? {reason:new RegExp("Not kept of this text: .*" + what)} : null;
+    if (name === "COLOR" || name === "TEXTCOLOR") {
+      const own = (name === "COLOR" ? target.schPaint?.ink : target.richText ? target.richText.blocks[0].runs[0].color : target.schPaint?.textInk);
+      return held(own === hexOf(f[name]), (name === "COLOR" ? "line colour " : "text colour ") + own);
+    }
+    return name === "FONTID" ? {reason:/Not kept of this text: .*font face/} : null;
   }
   const ownText = rec === 34 || rec === 41 && e.extra.ownerRecord === 1;  // a component's designator or parameter
   if (rec === 41 && !ownText) return null;
@@ -1177,9 +1179,9 @@ function checkField(M, e, target, normName, rawName) {
   return null;
 }
 
-// Altium writes no zeros: in the files of the corpus no record has one of these fields as 0, and the records without it are
-// those where 0 is common (black lines and texts, input pins). So a record without it is checked as if it said 0.
-const ZEROS = {COLOR:new Set([...SHAPE_RECORDS, ...TEXT_RECORDS, 22, 27, 29]), TEXTCOLOR:new Set([18]), ELECTRICAL:new Set([2]), ALIGNMENT:new Set([28, 209]),
+// Altium leaves a 0 out: black lines and texts, and input pins, have none of these fields. A record without one is checked
+// as if it said 0. The paper of a sheet (31) is not among them: no file shows that its absence is black.
+const ZEROS = {COLOR:new Set([...SHAPE_RECORDS, ...TEXT_RECORDS, 22, 27, 28, 29, 209]), TEXTCOLOR:new Set([18, 28, 209]), ELECTRICAL:new Set([2]), ALIGNMENT:new Set([28, 209]),
   AREACOLOR:new Set([7, 8, 10, 14, 18, 28, 209])};
 function withZeros(e) {
   const gone = Object.keys(ZEROS).filter(k => e.fields[k] === undefined && ZEROS[k].has(e.extra.recordNo) && (k !== "AREACOLOR" || e.extra.recordNo === 18 || truthy(e.fields.ISSOLID)));

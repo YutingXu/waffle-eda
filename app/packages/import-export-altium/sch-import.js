@@ -189,7 +189,7 @@ globalThis.WaffleSCH = (() => {
     // Altium writes BORDERON like the grid flags, only when on, so absent means the border is off. It is
     // read as on here only because Waffle draws zones inside the border (zoneLayout): the three Mosaic
     // template sheets leave BORDERON out, and Altium still draws their zones, which are not tied to the border.
-    return {width:w,height:h,paper:ink(r,"AREACOLOR","#fffff8"),border:r.BORDERON===undefined||isTrue(r.BORDERON),
+    return {width:w,height:h,paper:R.colorHex(r.AREACOLOR)||"#fffff8",border:r.BORDERON===undefined||isTrue(r.BORDERON),
       grid:mm(r,"VISIBLEGRIDSIZE")||2.54,showGrid:sheetFlag(r,"VISIBLEGRIDON"),
       zonesX:Math.max(1,Math.min(32,numeric(r.CUSTOMXZONES,6))),zonesY:Math.max(1,Math.min(26,numeric(r.CUSTOMYZONES,4))),
       zones:r.SHEETNUMBERSPACESIZE!==undefined?numeric(r.SHEETNUMBERSPACESIZE)>0:!isTrue(r.HIDEZONES),
@@ -229,9 +229,10 @@ globalThis.WaffleSCH = (() => {
   // legacySheet reads a SchDoc as Waffle did before doc.sourceSheetVersion: without the Additional stream,
   // sheet entry offsets ten times too long, harness connectors without a side pointing right, a port on the end
   // that a wire or pin is on, long wires in two and wire ends where the file has them.
-  // detail: false reads a sheet as Waffle did before doc.sourceDetailVersion: no alternate functions of a pin, a custom place of its name
-  // or number also where the record does not switch it on, text frames without their fill and text height, and what a
-  // record leaves out not as 0 (a colour, and the type of a pin, an input).
+  // detail: false reads a sheet as Waffle 0.8.10 did, before doc.sourceDetailVersion: no alternate functions of a pin, a custom
+  // place of its name or number also where the record does not switch it on, text frames without their fill and text height,
+  // what a record leaves out not as 0 (a colour, and the type of a pin, an input), only the older field of a component's
+  // kind, no designator and parameters that stand in the record of another part, and the last visible value's place.
   function read(name,streams,ascii,{appearance=true,textPlacement=2,fidelity=null,selectedImage=null,legacySheet=false,detail=!legacySheet}={}) {
     if(textPlacement && textPlacement!==1)textPlacement=2;
     const library=[],documents=[],notes=[], placedFrom=new Set(), skipped=new Map(), simplified=new Set();
@@ -242,11 +243,10 @@ globalThis.WaffleSCH = (() => {
     // Stable ids (altium-ids.js): record UniqueIDs, else content; libraries keep fresh ids.
     const ids=doc&&globalThis.WaffleAltiumIds?WaffleAltiumIds.scope(name):null;let recs=[];
     if(ids)doc.id=ids.doc();
-    // The stamp is only on a sheet that the two readings differ on.
-    const newReading=()=>{if(doc&&detail)doc.sourceDetailVersion=1;return detail;};
+    if(doc&&detail)doc.sourceDetailVersion=1;
     // Altium writes no zeros: what a record leaves out is 0, for a colour black. Before the stamp it was read as the fallback,
     // which is for a malformed colour and for what has no source record.
-    const omitted=(zero,fallback)=>zero===fallback||newReading()?zero:fallback;
+    const omitted=(zero,fallback)=>detail?zero:fallback;
     const ink=(r,key,fallback)=>r[key]!=null?R.colorHex(r[key])||fallback:r.RECORD===undefined?fallback:omitted("#000000",fallback);
     const stroke=strokeWith.bind(null,ink),sheetSettings=sheetSettingsWith.bind(null,ink),textPaint=textPaintWith.bind(null,ink);
     if(doc){doc.sourceName=name;if(appearance)doc.schDrawing=sheetSettings({});documents.push(doc);}
@@ -479,7 +479,7 @@ globalThis.WaffleSCH = (() => {
           const c={origin:at(r),activePart:numeric(r.CURRENTPARTID,1)||1,partCount:numeric(r.PARTCOUNT),mode,modeCount:totalModes,
             angle:libraryStream?0:componentAngle(r),mirror:!libraryStream&&isTrue(r.ISMIRRORED),
             symbol:alternate?{shapes:[],pins:[],alternate:true,...(displayModes?{displayModes}:{})}:{shapes:[],pins:[]},params:Object.create(null),paramNames:Object.create(null),paramExact:Object.create(null),refExact:false,prefix:"U",ref:"",value:"",name:defName,
-            footprintName:"",desc:r.COMPONENTDESCRIPTION||"",index:idx,pinText:[],captions:[],kind:R.componentKind(r),pinRanges:[]};
+            footprintName:"",desc:r.COMPONENTDESCRIPTION||"",index:idx,pinText:[],captions:[],kind:R.componentKind(detail?r:{COMPONENTKIND:r.COMPONENTKIND}),pinRanges:[]};
           if(!libraryStream)placedFrom.add(R.libraryPart(r.SOURCELIBRARYNAME,defName));
           kept();ancestors[idx]=c;components.set(idx,c);activeLibraryRoot=idx;recognized++;continue;
         }
@@ -489,7 +489,7 @@ globalThis.WaffleSCH = (() => {
         const ownerPart=numeric(r.OWNERPARTID,-1),gates=libraryStream && c && c.partCount>2;
         const recMode=numeric(r.OWNERPARTDISPLAYMODE);
         const modeMatch=c && (c.symbol.alternate ? (recMode>=0 && recMode<c.modeCount) : recMode===c.mode);
-        const componentWide=c && (t===34 || (t===41 && (libraryStream || owner===c.index)));
+        const componentWide=c && detail && (t===34 || (t===41 && (libraryStream || owner===c.index)));
         const partMatch=c && (gates || componentWide || ownerPart<=0 || ownerPart===c.activePart);
         if(c && (!partMatch || !modeMatch)){
           dropped("Inactive component part or alternate display mode.");
@@ -602,7 +602,7 @@ globalThis.WaffleSCH = (() => {
             }else if(exactPart || !c.paramExact[field]){
               c.params[key]=r.TEXT||"";
               if(exactPart)c.paramExact[field]=true;
-              c.captions=c.captions.filter(x=>x.field!==field);
+              if(detail)c.captions=c.captions.filter(x=>x.field!==field);
               if(appearance && textPlacement && doc && !isTrue(r.ISHIDDEN) && r.NAME && r.TEXT){
                 c.captions.push({name:r.NAME,field,key,text:r.TEXT,at:local(position),paint:textPaint(r,fonts,"#000080",c.angle),showName:isTrue(r.SHOWNAME)});
               }
@@ -610,7 +610,7 @@ globalThis.WaffleSCH = (() => {
                 const visible=!isTrue(r.ISHIDDEN);
                 // Prioritize exact part > visible > Comment > Value so a hidden Value parameter never clobbers Comment's placement/font.
                 const rank=(exactPart?4:0)|(visible?2:0)|(field==="COMMENT"?1:0);
-                if(rank>(c.valueRank??-1) || (rank===c.valueRank && c.valueField===field)){
+                if(detail?rank>(c.valueRank??-1) || (rank===c.valueRank && c.valueField===field):visible || !c.valueAt){
                   c.valueAt=local(position);if(appearance)c.valuePaint=textPaint(r,fonts,"#000080",c.angle);
                   c.valueRank=rank;c.valueField=field;
                 }
@@ -643,7 +643,7 @@ globalThis.WaffleSCH = (() => {
           const swap=r.SWAPIDPIN!=null?String(r.SWAPIDPIN).trim():"";
           const swapPart=R.parseSwapIdPart(r.SWAPIDPART),alternates=R.pinAlternates(r,pinName);
           const nameUse=numeric(r.PINNAME_POSITIONCONGLOMERATE),numberUse=numeric(r.PINDESIGNATOR_POSITIONCONGLOMERATE);
-          c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:r.ELECTRICAL==null?omitted(0,4):numeric(r.ELECTRICAL,4),...(connectTo?{connectTo}:{}),...(swap&&swap!=="0"?{swapGroup:swap}:{}),...(swapPart?{partSwapGroup:swapPart.group,...(swapPart.seq?{partSwapSeq:swapPart.seq}:{})}:{}),...(flags&8?{}:{showName:false}),...(flags&16?{}:{showDesignator:false}),...(alternates.length&&newReading()?{alternates}:{})});
+          c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:r.ELECTRICAL==null?omitted(0,4):numeric(r.ELECTRICAL,4),...(connectTo?{connectTo}:{}),...(swap&&swap!=="0"?{swapGroup:swap}:{}),...(swapPart?{partSwapGroup:swapPart.group,...(swapPart.seq?{partSwapSeq:swapPart.seq}:{})}:{}),...(flags&8?{}:{showName:false}),...(flags&16?{}:{showDesignator:false}),...(alternates.length&&detail?{alternates}:{})});
           kept(c.symbol.pins.at(-1));if(hidden&&!pinName&&!connectTo)approximated("Implicit hidden-pin net assignment requires review.");
           const symbols=["INNER","INNEREDGE","OUTER","OUTEREDGE"].some(k=>numeric(r["SYMBOL_"+k])>0),described=!!String(r.DESCRIPTION??"").trim();
           if(symbols)pinSymbols++;
@@ -664,7 +664,7 @@ globalThis.WaffleSCH = (() => {
               }
               // A custom position moves the text along the pin from the body end (Altium's defaults:
               // name 70 mil inside, number 80 mil outside; sch-appearance.js pinText).
-              const placed=(use,margin)=>margin!=null&&(use&1||!newReading());
+              const placed=(use,margin)=>margin!=null&&(use&1||!detail);
               if(placed(nameUse,r.NAME_CUSTOMPOSITION_MARGIN))pin.nameMargin=-mm(r,"NAME_CUSTOMPOSITION_MARGIN");
               if(placed(numberUse,r.DESIGNATOR_CUSTOMPOSITION_MARGIN))pin.numberMargin=mm(r,"DESIGNATOR_CUSTOMPOSITION_MARGIN");
               c.pinText.push(pin);
@@ -761,10 +761,11 @@ globalThis.WaffleSCH = (() => {
         if((t===28 || t===209) && doc && !c) {
           const end=at(r,"CORNER"),x=Math.min(position[0],end[0]),y=Math.min(position[1],end[1]),
             value=String(r.TEXT || "").replace(/~1/g,"\n"),richText=liveString(value);
+          if(richText&&appearance&&detail)richText.blocks[0].runs[0].color=ink(r,"TEXTCOLOR","#000000");
           addItem({id:A.id(),kind:"textframe",x,y,w:Math.max(.1,Math.abs(end[0]-position[0])),h:Math.max(.1,Math.abs(end[1]-position[1])),
-            text:value,border:isTrue(r.SHOWBORDER),...(appearance&&newReading()?{...(isTrue(r.ISSOLID)?{fill:ink(r,"AREACOLOR","#ffffff")}:{}),size:textPaint(r,fonts).size}:{}),...(t===209?{note:true}:{}),...(richText?{richText}:{})},idx);
+            text:value,border:isTrue(r.SHOWBORDER),...(appearance&&detail?{...(isTrue(r.ISSOLID)?{fill:ink(r,"AREACOLOR","#ffffff")}:{}),size:textPaint(r,fonts).size,schPaint:{ink:ink(r,"COLOR","#000000"),textInk:ink(r,"TEXTCOLOR","#000000")}}:{}),...(t===209?{note:true}:{}),...(richText?{richText}:{})},idx);
           // Waffle wraps and clips such a text, and aligns it left (1).
-          const lost=[(r.COLOR??r.TEXTCOLOR)!=null&&"line and text colour",r.FONTID!=null&&"font face",numeric(r.ALIGNMENT)!==1&&"alignment",
+          const lost=[r.FONTID!=null&&"font face",numeric(r.ALIGNMENT)!==1&&"alignment",
             (r.TEXTMARGIN??r.TEXTMARGIN_FRAC)!=null&&"text margin",r.AUTHOR&&"author"].filter(Boolean);
           if(lost.length)approximated("Not kept of this text: "+lost.join(", ")+".");
           recognized++;continue;

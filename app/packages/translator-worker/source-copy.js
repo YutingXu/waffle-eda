@@ -9,9 +9,9 @@ globalThis.WaffleSourceCopy = (() => {
   // Net identifier scope comes from the project manifest, outside the binary sheet or board.
   // The lock stamp says the source was read with its locks; the locks themselves are compared on every item,
   // and a copy whose locks were all removed reopens without the stamp. So for a copy without the objects that
-  // sourceLayerVersion, sourceRecordVersion (pcb-import.js) or sourceDetailVersion (also sch-import.js) were set for.
+  // sourceLayerVersion or sourceRecordVersion (pcb-import.js) was set for.
   const editorFields = new Set(["id", "name", "grid", "notes", "netScope", "sourceName", "sourceProject", "sourceSha256", "schRestored", "sourcePourSignature", "layerSpellings",
-    "items", "rules", "appliedSourceRuleRecords", "ruleCheckSelection", "sourceRuleChecks", "sourceLockVersion", "sourceLayerVersion", "sourceRecordVersion", "sourceDetailVersion"]);
+    "items", "rules", "appliedSourceRuleRecords", "ruleCheckSelection", "sourceRuleChecks", "sourceLockVersion", "sourceLayerVersion", "sourceRecordVersion"]);
   // Copper certification records Waffle's current fill inputs. The source geometry and
   // every editable polygon field remain independently checked against the original.
   const itemFields = new Set(["id", "link", "def", "sourceRecord", "schSource", "copperBasis"]);
@@ -514,16 +514,9 @@ globalThis.WaffleSourceCopy = (() => {
     return changed?{...source,items}:source;
   }
   const baseCache = new Map(), MAX_BASE_CACHE = 2;
-  function readOptions(doc) {
-    const kind=doc.kind, drawing=kind==="pcb"?doc.pcbDrawing:doc.schDrawing;
-    return {kind,appearance:!!drawing,drillDrawing:!!doc.sourceDrillDrawing,textPlacement:drawing?.textPlacement||false,nativeText:!!drawing?.nativeText,
-      legacyArcPaths:doc.sourceArcVersion!==1,locks:doc.sourceLockVersion===1,unions:doc.sourceUnionVersion===1,smartUnions:doc.sourceMeanderVersion===1,
-      rigidFlex:doc.sourceFlexVersion===1,highLayers:doc.sourceLayerVersion===1,legacySheet:!doc.sourceSheetVersion,detail:doc.sourceDetailVersion===1,fullRecords:doc.sourceRecordVersion||0,
-      bodyGeometry:!!doc.bodyModelVersion,hasOrigin:kind!=="pcb"||Object.hasOwn(doc,"origin")};
-  }
   function cloneDefs(defs) { return new Map([...defs].map(([k,v])=>[k,Waffle.clone(v)])); }
   function readSource(name,doc,bytes,{cache = false,digest = null,renamed = null,forceModernArcs = false} = {}) {
-    const opts=readOptions(doc), kind=opts.kind;
+    const opts=WaffleAltiumRecords.readOptions(doc), kind=opts.kind;
     if(forceModernArcs)opts.legacyArcPaths=false;
     let entry=null, cacheKey=null;
     if(cache){
