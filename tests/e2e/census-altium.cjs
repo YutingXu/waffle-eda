@@ -538,7 +538,6 @@ const NOTE = {
   bodyUnion:/^3D bodies in Altium unions, which Waffle does not keep as unions \(\d+\)\./,
   footprintParams:/^Footprint parameters of components not kept \(\d+\)\.$/,
   pourOver:/^Pours set to pour over same-net polygons only \(Altium's pour-over style 2\), which Waffle does not keep \(\d+\)\.$/,
-  netColor:/^Nets whose copper Altium draws in a colour of their own, which the import does not keep \((\d+)\)\.$/,
   directiveRules:/^Design rules that Altium takes from the schematic, kept as rules of the board alone \((\d+)\)\.$/,
   neckRule:/^Pours that take their neck width from a design rule in Altium, kept as a fixed width \((\d+)\)\.$/,
   flipped:/^Components mirrored without a change of side in Altium, a mark Waffle does not keep\. .* \((\d+)\)\.$/,
@@ -568,8 +567,10 @@ const OUT = (why, when) => ({outside:why, ...(when ? {when} : {})});
 const sameNum = (a, b, t = 1e-4) => near(Number(a), Number(b), t);
 // A union (UNIONINDEX, a track's or an arc's union word) is held by the editor's unionId: every member of one source union has
 // the same unionId, and two unions have two. A primitive inside a component (and a 3D body) has no unionId: reported by its note.
-const netColor = H((v, e, o, M) => (falsy(e.fields.OVERRIDECOLORFORDRAW) ? {outside:WHY.colour}
-  : countedBy("netColor", "colour of the net's copper", x => x.kind === "Nets6" && truthy(x.fields.OVERRIDECOLORFORDRAW))(v, e, o, M)));
+// A net's copper has the net's colour only with the switch.
+const netColor = H((v, e, o, M) => { const have = M.doc.netColors?.[e.fields.NAME], on = truthy(e.fields.OVERRIDECOLORFORDRAW), want = on ? Number(e.fields.COLOR) : null;
+  const ok = on ? !!have && (have.match(/\w\w/g).reduceRight((n, c) => n * 256 + parseInt(c, 16), 0)) === want : have === undefined;
+  return !ok ? "net colour " + have : on ? true : {outside:WHY.colour}; });
 const noGroup = H((v, e, o, M) => {
   const n = Number(v);
   if (!n) return o?.obj?.unionId == null || "in a union in Waffle (" + o.obj.unionId + "), in none in the source";

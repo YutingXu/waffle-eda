@@ -43,8 +43,8 @@ function schFile(extra=[]){
     "|RECORD=1|LibReference=Resistor|Location.X=10|Location.Y=20",
     "|RECORD=34|OwnerIndex=1|Name=Designator|Text=R1",
     "|RECORD=41|OwnerIndex=1|Name=Value|Text=1k",
-    "|RECORD=2|OwnerIndex=1|Location.X=10|Location.Y=20|PinLength=5|Designator=1",
-    "|RECORD=2|OwnerIndex=1|Location.X=30|Location.Y=20|PinLength=5|Designator=2",
+    "|RECORD=2|OwnerIndex=1|Location.X=10|Location.Y=20|PinLength=5|Designator=1|Electrical=4",
+    "|RECORD=2|OwnerIndex=1|Location.X=30|Location.Y=20|PinLength=5|Designator=2|Electrical=4",
     "|RECORD=27|LocationCount=2|X1=5|Y1=8|X2=8|Y2=8",
     "|RECORD=29|Location.X=8|Location.Y=8",
     "|RECORD=225|Unmapped=Retained",...extra

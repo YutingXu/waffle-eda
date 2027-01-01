@@ -141,17 +141,11 @@ globalThis.WaffleSCH = (() => {
     return {points,controlPoints:controls.map(q=>[q[0]-controls[0][0],q[1]-controls[0][1]])};
   }
   const sheetSizes=[[1150,760],[1550,1110],[2230,1570],[3150,2230],[4460,3150],[950,750],[1500,950],[2000,1500],[3200,2000],[4200,3200],[1100,850],[1400,850],[1700,1100],[990,790],[1540,990],[2060,1560],[3260,2060],[4280,3280]];
-  function ink(raw,fallback){
-    if(raw==null||raw==="")return fallback;
-    const n=Number(raw);
-    if(!Number.isInteger(n)||n<0||n>0xffffff)return fallback;
-    const hex=v=>v.toString(16).padStart(2,"0");
-    return "#"+hex(n&255)+hex(n>>>8&255)+hex(n>>>16&255);
-  }
+  // strokeWith, sheetSettingsWith and textPaintWith read colours with the ink() of read().
   // Altium's line widths by LINEWIDTH: Smallest (the default when absent), Small (10 mil), Medium, Large.
   const pens=[.10,.254,.508,.762],smallPen=pens[1];
-  function stroke(r,fallback="#800000"){
-    return {ink:ink(r.COLOR,fallback),width:pens[numeric(r.LINEWIDTH)]||smallPen,fill:ink(r.AREACOLOR,"#ffffb0")};
+  function strokeWith(ink,r,fallback="#800000"){
+    return {ink:ink(r,"COLOR",fallback),width:pens[numeric(r.LINEWIDTH)]||smallPen,fill:r.AREACOLOR==null&&!isTrue(r.ISSOLID)?"#ffffb0":ink(r,"AREACOLOR","#ffffb0")};
   }
   // Altium leaves a false flag out of the sheet record. Without a sheet record the defaults (on) hold.
   const sheetFlag=(r,key)=>r.RECORD===undefined||isTrue(r[key]);
@@ -183,7 +177,7 @@ globalThis.WaffleSCH = (() => {
     if(r.DISPLAY_UNIT!==undefined&&String(r.DISPLAY_UNIT).trim()!==""&&Number.isInteger(Number(r.DISPLAY_UNIT))&&Number(r.DISPLAY_UNIT)>=0)out.displayUnit=Number(r.DISPLAY_UNIT);
     return Object.keys(out).length?out:null;
   }
-  function sheetSettings(r) {
+  function sheetSettingsWith(ink,r) {
     const standard=sheetSizes[numeric(r.SHEETSTYLE)]||sheetSizes[0];
     let [w,h]=standard.map(v=>v*.254);
     if(isTrue(r.USECUSTOMSHEET)&&mm(r,"CUSTOMX")>0&&mm(r,"CUSTOMY")>0){w=mm(r,"CUSTOMX");h=mm(r,"CUSTOMY");}
@@ -196,7 +190,7 @@ globalThis.WaffleSCH = (() => {
     // Altium writes BORDERON like the grid flags, only when on, so absent means the border is off. It is
     // read as on here only because Waffle draws zones inside the border (zoneLayout): the three Mosaic
     // template sheets leave BORDERON out, and Altium still draws their zones, which are not tied to the border.
-    return {width:w,height:h,paper:ink(r.AREACOLOR,"#fffff8"),border:r.BORDERON===undefined||isTrue(r.BORDERON),
+    return {width:w,height:h,paper:ink(r,"AREACOLOR","#fffff8"),border:r.BORDERON===undefined||isTrue(r.BORDERON),
       grid:mm(r,"VISIBLEGRIDSIZE")||2.54,showGrid:sheetFlag(r,"VISIBLEGRIDON"),
       zonesX:Math.max(1,Math.min(32,numeric(r.CUSTOMXZONES,6))),zonesY:Math.max(1,Math.min(26,numeric(r.CUSTOMYZONES,4))),
       zones:r.SHEETNUMBERSPACESIZE!==undefined?numeric(r.SHEETNUMBERSPACESIZE)>0:!isTrue(r.HIDEZONES),
@@ -211,10 +205,10 @@ globalThis.WaffleSCH = (() => {
     const o=((numeric(r.ORIENTATION,0)%4)+4)%4;
     return (isTrue(r.ISMIRRORED)?o:(4-o)%4)*90;
   }
-  function textPaint(r,fonts,fallback="#000080",relativeAngle=0){
+  function textPaintWith(ink,r,fonts,fallback="#000080",relativeAngle=0){
     const font=fonts[Math.max(0,numeric(r.FONTID,1)-1)]||{family:"Arial",size:2.032};
     const just=numeric(r.JUSTIFICATION);
-    return {...font,ink:ink(r.COLOR,fallback),align:["left","center","right"][just%3]||"left",
+    return {...font,ink:ink(r,"COLOR",fallback),align:["left","center","right"][just%3]||"left",
       baseline:["bottom","middle","top"][Math.floor(just/3)]||"bottom",angle:((-numeric(r.ORIENTATION)*90-relativeAngle)%360+360)%360};
   }
   const objectNames = {1:"Component", 2:"Pin", 3:"IEEE symbol", 4:"Text", 5:"Bézier curve", 6:"Polyline", 7:"Polygon", 8:"Ellipse",
@@ -236,9 +230,10 @@ globalThis.WaffleSCH = (() => {
   // legacySheet reads a SchDoc as Waffle did before doc.sourceSheetVersion: without the Additional stream,
   // sheet entry offsets ten times too long, harness connectors without a side pointing right, a port on the end
   // that a wire or pin is on, long wires in two and wire ends where the file has them.
-  // pinRecords: false reads pins as Waffle did before version 2: no alternate functions, and a custom place of the
-  // pin's name or number also where the record does not switch it on.
-  function read(name,streams,ascii,{appearance=true,textPlacement=2,fidelity=null,selectedImage=null,legacySheet=false,pinRecords=!legacySheet}={}) {
+  // detail: false reads a sheet as Waffle did before doc.sourceDetailVersion: no alternate functions of a pin, a custom place of its name
+  // or number also where the record does not switch it on, text frames without their fill and text height, and what a
+  // record leaves out not as 0 (a colour, and the type of a pin, an input).
+  function read(name,streams,ascii,{appearance=true,textPlacement=2,fidelity=null,selectedImage=null,legacySheet=false,detail=!legacySheet}={}) {
     if(textPlacement && textPlacement!==1)textPlacement=2;
     const library=[],documents=[],notes=[], placedFrom=new Set(), skipped=new Map(), simplified=new Set();
     const count=key=>skipped.set(key,(skipped.get(key)||0)+1);
@@ -248,6 +243,13 @@ globalThis.WaffleSCH = (() => {
     // Stable ids (altium-ids.js): record UniqueIDs, else content; libraries keep fresh ids.
     const ids=doc&&globalThis.WaffleAltiumIds?WaffleAltiumIds.scope(name):null;let recs=[];
     if(ids)doc.id=ids.doc();
+    // The stamp is only on a sheet that the two readings differ on.
+    const newReading=()=>{if(doc&&detail)doc.sourceDetailVersion=1;return detail;};
+    // Altium writes no zeros: what a record leaves out is 0, for a colour black. Before the stamp it was read as the fallback,
+    // which is for a malformed colour and for what has no source record.
+    const omitted=(zero,fallback)=>zero===fallback||newReading()?zero:fallback;
+    const ink=(r,key,fallback)=>r[key]!=null?R.colorHex(r[key])||fallback:r.RECORD===undefined?fallback:omitted("#000000",fallback);
+    const stroke=strokeWith.bind(null,ink),sheetSettings=sheetSettingsWith.bind(null,ink),textPaint=textPaintWith.bind(null,ink);
     if(doc){doc.sourceName=name;if(appearance)doc.schDrawing=sheetSettings({});documents.push(doc);}
     function liveString(text) {
       const name=/^\s*=(Title|CurrentDate|Revision|ProjectName)\s*$/i.exec(text)?.[1].toLowerCase();
@@ -260,8 +262,6 @@ globalThis.WaffleSCH = (() => {
     const sourceName=i=>i<additional?section+"#"+i:"Additional#"+(i-additional);
     // The new-file export needs the stamp on every sheet, also for the entries drawn on it later (altium-export.js entry).
     if(doc&&!legacySheet)doc.sourceSheetVersion=1;
-    // Version 2 only on a sheet with a pin that the two readings differ on, so Waffle 0.8 opens all other sheets.
-    const newPin=()=>{if(doc&&pinRecords)doc.sourceSheetVersion=2;return pinRecords;};
     function mark(i,status,object,reason) {
       if (!evidence) return;
       const old = evidence[i];
@@ -644,7 +644,7 @@ globalThis.WaffleSCH = (() => {
           const swap=r.SWAPIDPIN!=null?String(r.SWAPIDPIN).trim():"";
           const swapPart=R.parseSwapIdPart(r.SWAPIDPART),alternates=R.pinAlternates(r,pinName);
           const nameUse=numeric(r.PINNAME_POSITIONCONGLOMERATE),numberUse=numeric(r.PINDESIGNATOR_POSITIONCONGLOMERATE);
-          c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:numeric(r.ELECTRICAL,4),...(connectTo?{connectTo}:{}),...(swap&&swap!=="0"?{swapGroup:swap}:{}),...(swapPart?{partSwapGroup:swapPart.group,...(swapPart.seq?{partSwapSeq:swapPart.seq}:{})}:{}),...(flags&8?{}:{showName:false}),...(flags&16?{}:{showDesignator:false}),...(alternates.length&&newPin()?{alternates}:{})});
+          c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:r.ELECTRICAL==null?omitted(0,4):numeric(r.ELECTRICAL,4),...(connectTo?{connectTo}:{}),...(swap&&swap!=="0"?{swapGroup:swap}:{}),...(swapPart?{partSwapGroup:swapPart.group,...(swapPart.seq?{partSwapSeq:swapPart.seq}:{})}:{}),...(flags&8?{}:{showName:false}),...(flags&16?{}:{showDesignator:false}),...(alternates.length&&newReading()?{alternates}:{})});
           kept(c.symbol.pins.at(-1));if(hidden&&!pinName&&!connectTo)approximated("Implicit hidden-pin net assignment requires review.");
           const symbols=["INNER","INNEREDGE","OUTER","OUTEREDGE"].some(k=>numeric(r["SYMBOL_"+k])>0),described=!!String(r.DESCRIPTION??"").trim();
           if(symbols)pinSymbols++;
@@ -665,7 +665,7 @@ globalThis.WaffleSCH = (() => {
               }
               // A custom position moves the text along the pin from the body end (Altium's defaults:
               // name 70 mil inside, number 80 mil outside; sch-appearance.js pinText).
-              const placed=(use,margin)=>margin!=null&&(use&1||!newPin());
+              const placed=(use,margin)=>margin!=null&&(use&1||!newReading());
               if(placed(nameUse,r.NAME_CUSTOMPOSITION_MARGIN))pin.nameMargin=-mm(r,"NAME_CUSTOMPOSITION_MARGIN");
               if(placed(numberUse,r.DESIGNATOR_CUSTOMPOSITION_MARGIN))pin.numberMargin=mm(r,"DESIGNATOR_CUSTOMPOSITION_MARGIN");
               c.pinText.push(pin);
@@ -716,7 +716,7 @@ globalThis.WaffleSCH = (() => {
           const points=vertices(r,!legacySheet);if(points.length>=2)addItem({id:A.id(),kind:"wire",points,...(appearance?{schPaint:stroke(r,"#000080")}:{})},idx);
           recognized++;continue;
         }
-        if(t===29 && doc && !c){addItem({id:A.id(),kind:"junction",...xy(position),...(appearance?{schPaint:{ink:ink(r.COLOR,"#800000")}}:{})},idx);recognized++;continue;}
+        if(t===29 && doc && !c){addItem({id:A.id(),kind:"junction",...xy(position),...(appearance?{schPaint:{ink:ink(r,"COLOR","#800000")}}:{})},idx);recognized++;continue;}
         if(t===18 && doc && !c){
           const text=[r.NAME,r.TEXT].find(value=>value?.trim());
           const harnessType=r.HARNESSTYPE?String(r.HARNESSTYPE).trim():"";
@@ -763,9 +763,9 @@ globalThis.WaffleSCH = (() => {
           const end=at(r,"CORNER"),x=Math.min(position[0],end[0]),y=Math.min(position[1],end[1]),
             value=String(r.TEXT || "").replace(/~1/g,"\n"),richText=liveString(value);
           addItem({id:A.id(),kind:"textframe",x,y,w:Math.max(.1,Math.abs(end[0]-position[0])),h:Math.max(.1,Math.abs(end[1]-position[1])),
-            text:value,border:isTrue(r.SHOWBORDER),...(t===209?{note:true}:{}),...(richText?{richText}:{})},idx);
+            text:value,border:isTrue(r.SHOWBORDER),...(appearance&&newReading()?{...(isTrue(r.ISSOLID)?{fill:ink(r,"AREACOLOR","#ffffff")}:{}),size:textPaint(r,fonts).size}:{}),...(t===209?{note:true}:{}),...(richText?{richText}:{})},idx);
           // Waffle wraps and clips such a text, and aligns it left (1).
-          const lost=[isTrue(r.ISSOLID)&&r.AREACOLOR!=null&&"fill colour",(r.COLOR??r.TEXTCOLOR)!=null&&"line and text colour",r.FONTID!=null&&"font",r.ALIGNMENT!=null&&numeric(r.ALIGNMENT)!==1&&"alignment",
+          const lost=[(r.COLOR??r.TEXTCOLOR)!=null&&"line and text colour",r.FONTID!=null&&"font face",numeric(r.ALIGNMENT)!==1&&"alignment",
             (r.TEXTMARGIN??r.TEXTMARGIN_FRAC)!=null&&"text margin",r.AUTHOR&&"author"].filter(Boolean);
           if(lost.length)approximated("Not kept of this text: "+lost.join(", ")+".");
           recognized++;continue;
@@ -784,13 +784,13 @@ globalThis.WaffleSCH = (() => {
           // Altium names the symbol (Thin Cross, Thick Cross, Small Cross, Checkbox, Triangle).
           const symbol=String(r.SYMBOL??"").trim().toLowerCase();
           const sym=NOERC_SYMBOLS[symbol]??(/^\d+$/.test(symbol)?["cross","thinCross","triangle","circle","checkbox"][+symbol]:undefined);
-          const color=r.COLOR!=null?ink(r.COLOR,"#ff0000"):undefined;
+          const color=ink(r,"COLOR","#ff0000");
           const checks=r.SUPPRESSALL==="F"&&typeof r.SPECIFICVIOLATION==="string"&&r.SPECIFICVIOLATION.trim()?r.SPECIFICVIOLATION.split(/[,;]+/).map(s=>s.trim()).filter(Boolean):undefined;
           // A No ERC limited to some violation kinds or connection pairs names Altium's ERC checks,
           // which Waffle's checks do not match; it suppresses every check here.
           const only=r.SUPPRESSALL==="F"&&[r.ERRORKINDSETTOSUPPRESS,r.CONNECTIONPAIRSTOSUPPRESS].map(v=>String(v??"").replace(/^"|"$/g,"").trim()).filter(Boolean).join("; ");
           if(only&&!checks?.length)approximated("No ERC limited to "+only+" suppresses every check.");
-          addItem({id:A.id(),kind:"noerc",...xy(position),...(checks?.length?{checks}:{}),...(sym&&sym!=="cross"?{symbol:sym}:{}),...(color&&color!=="#ff0000"?{color}:{})},idx);
+          addItem({id:A.id(),kind:"noerc",...xy(position),...(checks?.length?{checks}:{}),...(sym&&sym!=="cross"?{symbol:sym}:{}),...(color!=="#ff0000"?{color}:{})},idx);
           recognized++;continue;
         }
         const cornerRect = () => { const end = at(r, "CORNER"); return {x: Math.min(position[0], end[0]), y: Math.min(position[1], end[1]), w: Math.max(.5, Math.abs(end[0] - position[0])), h: Math.max(.5, Math.abs(end[1] - position[1]))}; };
@@ -1063,7 +1063,7 @@ globalThis.WaffleSCH = (() => {
             addItem({id:A.id(),kind,points:[start,end]},index,"portBridge");
           }
           const paint=appearance?{...textPaint(r,fonts),type:"port",style:numeric(r.STYLE),width,height:mm(r,"HEIGHT")||2.54,
-            offset:delta(start,p),ink:ink(r.COLOR,"#800000"),paper:ink(r.AREACOLOR,"#ffff80"),textInk:ink(r.TEXTCOLOR,"#800000"),
+            offset:delta(start,p),ink:ink(r,"COLOR","#800000"),paper:ink(r,"AREACOLOR","#ffff80"),textInk:ink(r,"TEXTCOLOR","#800000"),
             align:["center","right","left"][numeric(r.ALIGNMENT)]||"center"}:null;
           const item={id:A.id(),kind:"netlabel",...xy(p),text,...(harnessType?{harnessType}:{}),...(paint?{schPaint:paint}:{})};
           addItem(item,index,"portLabel");if(crossRefs.has(index))connectorLabels.set(index,item);

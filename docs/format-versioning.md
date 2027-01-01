@@ -120,6 +120,16 @@ KiCad zone does. Releases 0.8.0 to 0.8.8 open and re-save the project with the f
 they refill such a pour with its own clearance alone, and their check of the copper reports where a rule asks for more.
 [Physical project](../tests/fixtures/format-2/pour-minimum-clearance) · [Pours](../app/packages/pcb-pours/polygon-pour.js)
 
+The immutable `altium-details` project carries the optional field `sourceDetailVersion: 1` on a sheet and a board. An Altium
+import writes it where it read a detail that earlier imports left out or read otherwise: the alternate functions of a pin and the
+switches of its own text places, the fill and text height of a text frame, a colour or pin type that the file leaves out because
+it is 0, the colours and loss tangents of the layer stack, and the colours of nets. A copy of the original Altium file compares
+the design with the same reading. Releases 0.8.0 to 0.8.10 open, check and re-save the project with the field and the details
+intact, but refuse an Altium copy where the details differ from their own reading. The other fields of this kind (`sourceSheetVersion`, `sourceRecordVersion` and
+their like) must not get a new value: a release that does not know the value opens the file, and then refuses the design in
+every function that checks the whole model.
+[Physical project](../tests/fixtures/format-2/altium-details) · [Altium copies](../app/packages/translator-worker/source-copy.js)
+
 A layer stack edit in an older release loses flex data. Releases 0.8.0 to 0.8.8 keep the whole stack through every other
 edit of the board. Saving their Layer Stack Manager writes a stack of what they know, which leaves out free-standing
 stiffeners (`stackup.stiffeners`), the region that stays flat (`fixed` on a region) and every field they do not know, and

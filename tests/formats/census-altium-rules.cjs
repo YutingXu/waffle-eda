@@ -182,14 +182,14 @@ const made = make(true);
   assert.deepEqual(bad.map(r => r.id + " " + (r.detail || [])[0]), [], "every row of the made board is accounted for");
   assert.equal(m("Rules6/RULEKIND=Clearance").held, 2, "the clearance rule for one net is not imported");
   assert.equal(m("Rules6/RULEKIND=Clearance.PRIORITY").held, 2);
-  for (const id of ["Components6.FLIPPED", "Polygons6.NECKWIDTHFROMRULE", "Rules6/RULEKIND=SupplyNets.DEFINEDBYLOGICALDOCUMENT", "WideStrings6", "Nets6.COLOR", "Nets6.OVERRIDECOLORFORDRAW"])
+  for (const id of ["Components6.FLIPPED", "Polygons6.NECKWIDTHFROMRULE", "Rules6/RULEKIND=SupplyNets.DEFINEDBYLOGICALDOCUMENT", "WideStrings6"])
     assert.equal(m(id).reported, 1, id + " is reported");
   assert.deepEqual([m("Components6.SOURCEDESIGNATOR").held, m("Components6.SOURCEDESIGNATOR").reported], [2, 1], "R1A and R1_CH2 are R1 of a repeated sheet");
   const of = (e, kind) => e.find(x => x.kind === kind).fields, item = (i, test) => pcbOf(i).items.find(test), ground = i => pcbOf(i).stackup.layers.find(l => l.type === "Plane");
   const list = i => i.model.rules.list, voidOf = i => item(i, x => x.planeVoid), [opened, ruled] = [.1016, .0762].map(v => i => item(i, x => x.kind === "track" && Math.abs(x.maskExpansion - v) < 1e-6));
   const reject = (id, edit) => rejects(made, id, edit);
   // A note that is gone, or that counts fewer records than the source has, reports nothing.
-  for (const [id, note] of [["Components6.FLIPPED", /without a change of side/], ["Components6.SOURCEDESIGNATOR", /another designator/], ["Nets6.COLOR", /colour of their own/], ["Nets6.OVERRIDECOLORFORDRAW", /colour of their own/], ["Polygons6.NECKWIDTHFROMRULE", /neck width from a design rule/],
+  for (const [id, note] of [["Components6.FLIPPED", /without a change of side/], ["Components6.SOURCEDESIGNATOR", /another designator/], ["Polygons6.NECKWIDTHFROMRULE", /neck width from a design rule/],
     ["Rules6/RULEKIND=SupplyNets.DEFINEDBYLOGICALDOCUMENT", /takes from the schematic/]]) reject(id, (e, i) => dropNote(i, note));
   reject("Components6.FLIPPED", e => { e.push({...e.find(x => x.kind === "Components6"), id:"Components6/Data#1"}); });
   reject("Components6.SOURCEDESIGNATOR", (e, i) => { item(i, x => x.kind === "part").ref = "J2"; });
@@ -204,6 +204,8 @@ const made = make(true);
   for (const f of ["PLANE<n>PULLBACK", "V9_STACK_LAYER<n>_PULLBACKDISTANCE", "LAYER_V8_<n>PULLBACKDISTANCE"]) reject("Board6." + f, (e, i) => { item(i, x => x.powerPlane).boardClearance = .508; });
   for (const [f, k, v] of [["SLOTSIZE", "slotLength", 2], ["SLOTROTATION", "slotAngle", 45], ["TOPCORNERRADIUS", "roundrectRadiusRatio", .25]])
     reject("Pads6." + f, (e, i) => { item(i, x => x.kind === "pad")[k] = v; });
+  for (const f of ["COLOR", "OVERRIDECOLORFORDRAW"]) for (const colours of [undefined, {GND:"#0000ff"}]) reject("Nets6." + f, (e, i) => { pcbOf(i).netColors = colours; });
+  reject("Nets6.COLOR", e => { of(e, "Nets6").OVERRIDECOLORFORDRAW = "FALSE"; });   // the copper has the layer's colour
   reject("Polygons6.KEEPOUT", (e, i) => { item(i, x => x.kind === "polygon" && !x.powerPlane).cutout = true; });
   reject("Polygons6.UNIONINDEX", (e, i) => { item(i, x => x.kind === "polygon" && !x.powerPlane).unionId = "union:another"; });
   reject("Board6.PLANE<n>PULLBACK.LAYER", (e, i, b) => { b["PLANE1PULLBACK.LAYER"] = "PLANE2"; });
@@ -227,7 +229,7 @@ const made = make(true);
 // The notes name the settings of the made board that Waffle does not keep, with their number, and none of them for a board without.
 {
   const said = ["Components mirrored without a change of side in Altium, a mark Waffle does not keep. Their pads are mirrored as in Altium; check that the real part fits them (1).", "Components with another designator on the board than in the schematic, where the board's is kept (1).",
-    "Pours that take their neck width from a design rule in Altium, kept as a fixed width (1).", "Nets whose copper Altium draws in a colour of their own, which the import does not keep (1)."];
+    "Pours that take their neck width from a design rule in Altium, kept as a fixed width (1)."];
   const notes = pcbOf(made.imported).notes, other = pcbOf(pidp.imported).notes;
   for (const n of said) assert.ok(notes.includes(n) && !other.some(o => o.startsWith(n.slice(0, 40))), n);
   // Only the rules that become rules of the board are counted, and none where the import leaves the source rules out.

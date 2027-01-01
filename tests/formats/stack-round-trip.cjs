@@ -68,7 +68,7 @@ for (const old of [false, true]) {
   const {documents: [board], library} = WaffleIO.read(file, bytes), colors = board.stackup.layers.filter(l => l.color);
   board.sourceName = file;
   assert.equal(colors.length, 4);
-  if (old) { for (const l of colors) delete l.color; delete board.sourceStackVersion; }
+  if (old) { for (const l of colors) delete l.color; delete board.sourceDetailVersion; }
   assert.deepEqual(Buffer.from(WaffleSourceCopy.prepare(board, library, bytes).bytes), bytes);
 }
 console.log("PASS the layer stack through KiCad, Altium, EAGLE and EasyEDA files");

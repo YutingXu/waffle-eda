@@ -476,7 +476,8 @@ globalThis.WaffleAltiumRecords = (() => {
     });
     return p => ends.get(key(p)) || [];
   }
-  // An Altium colour (0x00BBGGRR) from "#rrggbb" (sch-import.js ink reads it back).
+  // "#rrggbb" of an Altium colour (0x00BBGGRR), null when it is none, and back.
+  const colorHex = v => { const n = v === "" ? NaN : Number(v); return Number.isInteger(n) && n >= 0 && n <= 0xffffff ? "#" + [n, n >> 8, n >> 16].map(c => (c & 255).toString(16).padStart(2, "0")).join("") : null; };
   function colorRef(hex, fallback) {
     const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || "");
     return m ? parseInt(m[1], 16) | parseInt(m[2], 16) << 8 | parseInt(m[3], 16) << 16 : fallback;
@@ -1071,7 +1072,7 @@ globalThis.WaffleAltiumRecords = (() => {
     frame, properties, propertyRecord, asciiPropertyRecord, decodeAsciiUtf8Line, textLine,
     cleanField, record, encodeWideText, decodeWideText, wideStringRows, wideStrings, encodeParamText, decodeParamText,
     concatBytes, u32Bytes, binaryFrame, textBlock, shortStringBytes, shortStringBlock, readShortString,
-    schLibSectionKeys, pcbLibSectionKeys, parseSwapIdPart, formatSwapIdPart, pinAlternates, pinFunctions, readBinaryPin, writeBinaryPin, modelRecords, componentValue, componentParameters, placedPart, pinLeads, colorRef, lineWidthCode, justCode, textOrient, strokeFields, fillFields, fontTable,
+    schLibSectionKeys, pcbLibSectionKeys, parseSwapIdPart, formatSwapIdPart, pinAlternates, pinFunctions, readBinaryPin, writeBinaryPin, modelRecords, componentValue, componentParameters, placedPart, pinLeads, colorHex, colorRef, lineWidthCode, justCode, textOrient, strokeFields, fillFields, fontTable,
     uniqueId, guid,
     pcbLayerFromAltium, highMechanical, pcbLayerToName, pcbLayerToByte, pcbCopperCode, pcbCopperStackIndex,
     V7_LAYER_BY_BYTE, v7LayerId,

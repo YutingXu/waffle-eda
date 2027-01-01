@@ -1039,7 +1039,7 @@ globalThis.WafflePCB = (() => {
   // has none, or takes those of the program.
   function viewColors(p){
     const view=new Map(String(p["3DCONFIGURATION"]||"").split("`").map(s=>[s.slice(0,s.indexOf("=")).toUpperCase(),s.slice(s.indexOf("=")+1)]));
-    const color=k=>{const v=view.get("CFG3D."+k+"COLOR"),n=v?Number(v):NaN;return Number.isInteger(n)&&n>=0&&n<=0xffffff?"#"+[n,n>>8,n>>16].map(c=>(c&255).toString(16).padStart(2,"0")).join(""):null;};
+    const color=k=>{const v=view.get("CFG3D."+k+"COLOR");return v?WaffleAltiumRecords.colorHex(v):null;};
     const sides=k=>({Top:color("TOP"+k),Bottom:color("BOT"+k)}),mask=sides("SOLDERMASK"),silk=sides("SILKSCREEN");
     return truth(view.get("CFG3D.USESYSCOLORSFOR3D"))||![mask,silk].some(c=>c.Top||c.Bottom)?null:{mask,silk};
   }
@@ -2187,7 +2187,7 @@ globalThis.WafflePCB = (() => {
     if (counts.undrawn) notes.push(counts.undrawn + (counts.undrawn === 1 ? " body record uses" : " body records use") + " an unsupported 3D model type.");
     if (counts.union) notes.push("3D bodies in Altium unions, which Waffle does not keep as unions (" + counts.union + "). Their parts keep their own union.");
   }
-  function read(name,streams,ascii,{appearance=true,drillDrawing=true,textPlacement=2,bodyGeometry=true,legacyArcPaths=false,nativeText=true,locks=true,unions=true,smartUnions=unions,rigidFlex=true,stackDetail=true,highLayers=true,fullRecords=recordVersion,fidelity=null}={}) {
+  function read(name,streams,ascii,{appearance=true,drillDrawing=true,textPlacement=2,bodyGeometry=true,legacyArcPaths=false,nativeText=true,locks=true,unions=true,smartUnions=unions,rigidFlex=true,detail=true,highLayers=true,fullRecords=recordVersion,fidelity=null}={}) {
     if(textPlacement && textPlacement!==1)textPlacement=2;
     const isLib=/\.pcblib$/i.test(name),doc=A.sheet("pcb",name.replace(/\.[^.]+$/,""));
     // Stable ids (altium-ids.js): UNIQUEIDs and primitive GUIDs, else content; libraries keep fresh ids.
@@ -2207,7 +2207,11 @@ globalThis.WafflePCB = (() => {
     const counts=new Map(),notes=[],library=[],placedFrom=new Set(),parts=new Map(),instances=new Map(),nets=new Map(),pours=[],ruleMaskQueue=[],zeroPads=[];
     let ruleRefs,libraryRules;
     const report=(key,n=1)=>counts.set(key,(counts.get(key)||0)+n);
-    const netColor=net=>{if(yes(net.OVERRIDECOLORFORDRAW))report("Nets whose copper Altium draws in a colour of their own, which the import does not keep");};
+    // The colour that Altium draws the copper of a net in. Without the switch it is only that of the net's airwires.
+    const netColor=(name,net)=>{
+      const color=detail&&name&&yes(net.OVERRIDECOLORFORDRAW)&&WaffleAltiumRecords.colorHex(net.COLOR??0);
+      if(color){doc.netColors={...doc.netColors,[name]:color};doc.sourceDetailVersion=1;}
+    };
     const coverlayDropped=src=>{
       report("Coverlay outlines not kept, as Waffle draws the coverlay from the layer stack and the board regions");
       evidence?.("Coverlay outline",src,"dropped",null,"Waffle draws the coverlay from the layer stack and the board regions.");
@@ -2274,11 +2278,10 @@ globalThis.WafflePCB = (() => {
       try{const {rings}=geometry();return {p,ref,points:rings[0],holes:rings.length-1};}catch(error){return fail(error);}
     }
     // What the layer table lacks: the colours of the 3D view and, in the list of Altium 9 and up, the loss tangents. An import made
-    // before these were read has no stamp, and its Altium copy re-reads the source without them (stackDetail: false).
+    // before these were read has no stamp, and its Altium copy re-reads the source without them (detail: false).
     function readStackDetail(p,ref){
-      if(!stackDetail)return;
-      const colors=viewColors(p),layers=doc.stackup?.layers||[],losses=[[]];
-      if(layers.length)doc.sourceStackVersion=1;
+      if(!detail)return;
+      const colors=viewColors(p),layers=doc.stackup?.layers||[],losses=[[]],plain=JSON.stringify(layers);
       if(colors&&layers.length)WaffleStackup.paint(doc.stackup,colors);
       if(colors)evidence?.("3D view colours",ref,layers.length?"approximated":"dropped",null,layers.length?"The solder mask and overlay colours are kept in the layer stack. The colours of copper and core, and the opacities, are not.":"The board has no layer stack for these colours.");
       for(let k=0;p["V9_STACK_LAYER"+k+"_NAME"]!=null;k++){
@@ -2291,6 +2294,7 @@ globalThis.WafflePCB = (() => {
         const df=WaffleAltiumStackup.parseNumber(losses[k][i]);
         if(l.df==null&&df!=null&&df>=0&&df<=1)l.df=df;
       }));
+      if(JSON.stringify(layers)!==plain)doc.sourceDetailVersion=1;
     }
     // Substacks, board regions and bending lines replace the legacy stack only on a board that uses them
     // (altium-stackup.js board()). An import made before they were read has no stamp, and its Altium copy
@@ -2474,7 +2478,7 @@ globalThis.WafflePCB = (() => {
           else boardClass(doc,p,/^(0|6|10)$/,evidence&&((status,reason)=>evidence("Class",at(p),status,null,reason)),decided("Class",at(p)));
         }
         if(t==="net")evidence?.("Net",at(p),"kept");
-        if(t==="net"){netColor(p);nets.set(p.ID!=null?Number(p.ID):netIndex,netName[netIndex]);netIndex++;}
+        if(t==="net"){netColor(netName[netIndex],p);nets.set(p.ID!=null?Number(p.ID):netIndex,netName[netIndex]);netIndex++;}
       }
       const asciiZones=new Map(),artworkZones=new Map(),artworkList=[],stored=[],damaged=new Set(),fillSources=fidelity?new Map():null;
       let ordinal=0;
@@ -2707,10 +2711,9 @@ globalThis.WafflePCB = (() => {
       if(!doc.outline.length)notes.push("No editable board perimeter was present in the Board6 record.");
       const dataPath=key=>streams.has(key+"6/data")?key+"6/data":key+"/data";
       evidence?.("Board settings",dataPath("board")+"#0","approximated",null,"Board geometry, layer stack and supported settings translated.");
-      for(const p of eachRecord(get("nets")))netColor(p);
-      const plainNets=fullRecords&&netNames(streams,false);
+      const netRows=[...eachRecord(get("nets"))],plainNets=fullRecords&&netNames(streams,false);
       netNames(streams,!!fullRecords,sharedNet).forEach((net,i)=>{
-        nets.set(i,net);if(plainNets&&net!==plainNets[i]&&!isLib)doc.sourceRecordVersion=Number(fullRecords);
+        nets.set(i,net);netColor(net,netRows[i]);if(plainNets&&net!==plainNets[i]&&!isLib)doc.sourceRecordVersion=Number(fullRecords);
         evidence?.("Net",dataPath("nets")+"#"+i,"kept");
       });
       if(drillDrawing && board.DRILLSYMBOLASENUM==="0"){

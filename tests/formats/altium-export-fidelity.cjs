@@ -1013,6 +1013,18 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
     }
   };
   const hidRead = WaffleIO.read("hid.SchLib", X.exportSchLib([hidSym]).bytes);
+  // The colour of a net's copper is written.
+  const tinted = A.project("Tinted"), tintedBoard = tinted.documents.find(d => d.kind === "pcb");
+  tintedBoard.items.push(...["A", "B"].map((net, k) => ({id: "t" + k, kind: "track", points: [[0, k], [5, k]], width: .2, layer: "Top", net}))); tintedBoard.netColors = {A: "#12ab00"};
+  const tintedFile = X.exportBoard(tinted, tintedBoard);
+  assert.deepEqual(WaffleIO.read(tintedFile.name, tintedFile.bytes).documents[0].netColors, {A: "#12ab00"});
+  // Black is 0, which a library leaves out as a sheet does: it is written and read as black.
+  const dark = {id: "dark", name: "Dark", prefix: "U", value: "", symbol: {pins: [], shapes: [{kind: "path", points: [[0, 0], [5.08, 2.54]], schPaint: {ink: "#000000", width: 0.254}}]}};
+  const bytesOf = X.exportSchLib([dark]).bytes, inks = bytes => WaffleIO.read("Dark.SchLib", bytes).library[0].symbol.shapes.map(s => s.schPaint.ink);
+  const without = CFB.read(bytesOf, {type: "array"}), at = without.FullPaths.findIndex(p => /Dark\/Data$/.test(p)), data = Buffer.from(without.FileIndex[at].content).toString("latin1");
+  assert.match(data, /\|COLOR=0(?=[|\0])/);
+  without.FileIndex[at].content = Buffer.from(data.replace(/\|COLOR=0(?=[|\0])/, "|C=00000"), "latin1");
+  assert.deepEqual([bytesOf, new Uint8Array(CFB.write(without, {type: "buffer"}))].map(inks), [["#000000"], ["#000000"]]);
   assert.equal(hidRead.library[0].symbol.shapes.filter(s => s.kind === "path").length, 1, "visible pin retains its lead when overlapping hidden pin precedes it");
 
   // Round-3 polish checks: Bottom-side TH (no Bottom silk) keeps its body over its pins, same-named footprints with colliding b.modelId + distinct bodyModels do not false-dedup, empty-ring STEP does not embed orphan stream

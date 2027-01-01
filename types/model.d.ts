@@ -532,6 +532,10 @@ interface DocumentBase {
   outline: Point[];
   notes: string[];
   rules?: Rules;
+  /** Set by an Altium import that read details earlier imports left out, where the source has some (source-copy.js). Sheets: alternate
+      pin functions, the switches of a pin's own text places, fills and text heights of text frames, and what Altium leaves out
+      as 0. Boards: stack colours, loss tangents and net colours. */
+  sourceDetailVersion?: 1;
   [extra: string]: any;
 }
 type DocumentMetadata = Pick<DocumentBase, "id" | "kind" | "name"> & {

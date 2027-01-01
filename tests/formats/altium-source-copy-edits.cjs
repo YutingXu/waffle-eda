@@ -17,14 +17,27 @@ const close = (a, b, tol = 2e-5) => Math.abs(a - b) <= tol;
 const bodyPose = b => WaffleAltiumRecords.bodyRotZ(b.type === "extruded", b.side, b.angle, b.rotation[2]);
 const closeAng = (a, b, tol = 1e-4) => Math.abs(((a - b) % 360 + 540) % 360 - 180) <= tol;
 
+// The values of each released stamp that the model of 0.8.10 takes. It opens a file with another
+// value, but every function that checks the whole model refuses the design. A new reading needs a new field, which it ignores.
+const RELEASED = {sourceArcVersion: [1], sourceLockVersion: [1], sourceUnionVersion: [1], sourceFlexVersion: [1], sourceLayerVersion: [1], sourceMeanderVersion: [1], sourceRecordVersion: [1, 2], sourceSheetVersion: [1]};
+function released(documents) {
+  for (const d of documents) for (const [stamp, values] of Object.entries(RELEASED)) assert.ok(d[stamp] === undefined || values.includes(d[stamp]), d.name + ": " + stamp + " " + d[stamp] + " is refused by 0.8.10");
+}
+for (const [stamp, values] of Object.entries(RELEASED)) for (const value of [1, 2, 3]) {
+  const p = Waffle.project("Stamps", []); p.documents = [Object.assign(Waffle.sheet(stamp === "sourceSheetVersion" ? "schematic" : "pcb", "Stamps"), {[stamp]: value})];
+  (values.includes(value) ? assert.doesNotThrow : assert.throws)(() => Waffle.validate(p), undefined, stamp + " " + value);
+}
+
 function readPcb(name, bytes) {
   const parsed = WaffleIO.read(name, bytes);
+  released(parsed.documents);
   const project = Waffle.project(name, parsed.library);
   project.documents = parsed.documents;
   return project;
 }
 function readSch(name, bytes) {
   const parsed = WaffleIO.read(name, bytes);
+  released(parsed.documents);
   const project = Waffle.project(name, parsed.library);
   project.documents = parsed.documents;
   return project;
@@ -1391,19 +1404,23 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   const harness = clone(now); harness.documents[0].items.find(i => i.kind === "harnessconnector").x += 2.54;
   assert.throws(() => copy(harness, bytes), /Signal harnesses and blankets cannot be changed/);
 
-  // Imports of version 1 read no alternate functions of a pin, and its name's own place also where no flag switches it on.
+  // Imports before doc.sourceDetailVersion read no alternate functions of a pin, its name's own place also where no flag switches it on, and what
+  // a record leaves out as the importer's own colour or a passive pin, not as 0.
   {
     const bytes = file([label("N", 10, 10), {RECORD: 1, LIBREFERENCE: "U", CURRENTPARTID: 1, PARTCOUNT: 2, ...at(300, 300)},
-      {RECORD: 2, OWNERINDEX: 2, OWNERPARTID: 1, DESIGNATOR: 1, NAME: "A", PINCONGLOMERATE: 24, PINLENGTH: 20, ...at(320, 300), NAME_CUSTOMPOSITION_MARGIN: 3, PINDEFINEDFUNCTIONSCOUNT: 2, PINDEFINEDFUNCTION1: "A", PINDEFINEDFUNCTION2: "B"}]);
-    const r = WaffleSCH.read("Pins.SchDoc", WaffleIO.streams(bytes), null, {pinRecords: false}), first = Waffle.project("Pins", r.library);
+      {RECORD: 2, OWNERINDEX: 2, OWNERPARTID: 1, DESIGNATOR: 1, NAME: "A", PINCONGLOMERATE: 24, PINLENGTH: 20, ...at(320, 300), NAME_CUSTOMPOSITION_MARGIN: 3, PINDEFINEDFUNCTIONSCOUNT: 2, PINDEFINEDFUNCTION1: "A", PINDEFINEDFUNCTION2: "B"},
+      {RECORD: 13, OWNERINDEX: 2, OWNERPARTID: 1, ...at(300, 300), "CORNER.X": 320, "CORNER.Y": 300, LINEWIDTH: 1}, {RECORD: 28, ...at(400, 400), "CORNER.X": 450, "CORNER.Y": 420, TEXT: "T", ISSOLID: "T", AREACOLOR: 255, ALIGNMENT: 1}]);
+    const r = WaffleSCH.read("Pins.SchDoc", WaffleIO.streams(bytes), null, {detail: false}), first = Waffle.project("Pins", r.library);
     first.documents = r.documents; first.documents[0].sourceSha256 = WaffleSourceFile.sha256(bytes); first.documents[0].sourceSheetVersion = 1;
-    const second = readSch("Pins.SchDoc", bytes), pinOf = p => [p.documents[0].sourceSheetVersion, p.library[0].symbol.pins[0].alternates, p.library[0].schDrawing.pins[0].nameMargin];
-    assert.deepEqual([first, second].map(pinOf), [[1, undefined, -.762], [2, ["B"], undefined]]);
-    assert.equal(Waffle.validate(clone(second)).documents[0].sourceSheetVersion, 2);
+    const second = readSch("Pins.SchDoc", bytes), pinOf = p => [p.documents[0].sourceDetailVersion, p.library[0].symbol.pins[0].alternates, p.library[0].schDrawing.pins[0].nameMargin,
+      p.library[0].symbol.pins[0].electrical, p.library[0].symbol.shapes.at(-1).schPaint.ink, p.documents[0].items.find(i => i.kind === "netlabel").schPaint.ink, p.documents[0].items.find(i => i.kind === "textframe").fill];
+    assert.deepEqual([first, second].map(pinOf), [[undefined, undefined, -.762, 4, "#800000", "#000080", undefined], [1, ["B"], undefined, 0, "#000000", "#000000", "#ff0000"]]);
+    assert.equal(Waffle.validate(clone(second)).documents[0].sourceDetailVersion, 1);
     for (const p of [first, second]) {
       p.documents[0].items.find(i => i.kind === "netlabel").text = "M";
       const out = records(copy(p, bytes).bytes), pin = out.find(x => x.RECORD === "2");
       assert.ok(out.some(x => x.TEXT === "M"));
+      assert.ok(!out.some(x => x.COLOR), "and no record got a colour");
       assert.deepEqual([pin.PINDEFINEDFUNCTION2, pin.NAME_CUSTOMPOSITION_MARGIN], ["B", "3"], "the pin's record is as it was");
       p.library[0].symbol.pins[0].alternates = ["C"];
       assert.throws(() => copy(p, bytes), /library definition for Component .* differs from the source/, "changed functions are refused, not left out");
@@ -1412,10 +1429,10 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   // What the import takes from a library's own streams, and what it only reports of a pin and a line, changes the reading of
   // no sheet: a sheet read by any earlier version reads the same, and needs no stamp for it.
   {
-    const bytes = file([label("N", 10, 10), {RECORD: 1, LIBREFERENCE: "U", CURRENTPARTID: 1, PARTCOUNT: 2, ...at(300, 300)},
-      {RECORD: 2, OWNERINDEX: 2, OWNERPARTID: 1, DESIGNATOR: 1, NAME: "A", PINCONGLOMERATE: 24, PINLENGTH: 20, PINLENGTH_FRAC: 30000, ...at(320, 300), "LOCATION.X_FRAC": 50000, PINNAME_POSITIONCONGLOMERATE: 18, NAME_CUSTOMFONTID: 1},
-      {RECORD: 41, OWNERINDEX: 3, NAME: "Delay", TEXT: "5"}, {RECORD: 13, OWNERINDEX: 2, OWNERPARTID: 1, ...at(300, 300), "CORNER.X": 310, "CORNER.Y": 310, LINESTYLE: 1}]);
-    const reads = [{legacySheet: true}, {pinRecords: false}, {}].map(o => WaffleSCH.read("Same.SchDoc", WaffleIO.streams(bytes), null, o));
+    const bytes = file([{...label("N", 10, 10), COLOR: 8388608}, {RECORD: 1, LIBREFERENCE: "U", CURRENTPARTID: 1, PARTCOUNT: 2, ...at(300, 300)},
+      {RECORD: 2, OWNERINDEX: 2, OWNERPARTID: 1, DESIGNATOR: 1, NAME: "A", ELECTRICAL: 4, PINCONGLOMERATE: 24, PINLENGTH: 20, PINLENGTH_FRAC: 30000, ...at(320, 300), "LOCATION.X_FRAC": 50000, PINNAME_POSITIONCONGLOMERATE: 18, NAME_CUSTOMFONTID: 1},
+      {RECORD: 41, OWNERINDEX: 3, NAME: "Delay", TEXT: "5"}, {RECORD: 13, OWNERINDEX: 2, OWNERPARTID: 1, ...at(300, 300), "CORNER.X": 310, "CORNER.Y": 310, LINESTYLE: 1, COLOR: 128}]);
+    const reads = [{legacySheet: true}, {detail: false}, {}].map(o => WaffleSCH.read("Same.SchDoc", WaffleIO.streams(bytes), null, o));
     const [first, second, third] = reads.map(r => { const {id, ...def} = r.library[0]; return def; });
     assert.deepEqual(first, third); assert.deepEqual(second, third);
     assert.ok(close(third.symbol.pins[0].x, 40.8 * .254) && third.parameters.Delay === undefined);
@@ -1700,6 +1717,17 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   assert.deepEqual(["电源", "接地"].map(n => uses(own.doc, n)), named.slice(0, 2).map(n => uses(source, n)));
   assert.equal(own.doc.sourceRecordVersion, WafflePCB.recordVersion);
   const track = doc => doc.items.find(i => i.kind === "track" && !i.arc && i.net !== "电源");
+  // A net whose copper Altium draws in the net's colour keeps it. An import from before has no colour, and its copy is not refused for it.
+  {
+    const bytes = rename((r, k) => k > 1 ? r : r.replace(/\|COLOR=\d+/, "|COLOR=" + [255, 65280][k]).replace(/\|OVERRIDECOLORFORDRAW=\w+/, "|OVERRIDECOLORFORDRAW=" + ["TRUE", "FALSE"][k]));
+    const red = {[named[0]]: "#ff0000"}, now = readPcb("Colours.PcbDoc", bytes), r = WafflePCB.read("Colours.PcbDoc", WaffleIO.streams(bytes), null, {detail: false}), old = Object.assign(Waffle.project("Colours", r.library), {documents: [{...r.documents[0], sourceSha256: now.documents[0].sourceSha256}]});
+    assert.deepEqual([now.documents[0].netColors, now.documents[0].sourceDetailVersion, source.netColors, old.documents[0].netColors, old.documents[0].sourceDetailVersion], [red, 1, undefined, undefined, undefined]);
+    for (const p of [Waffle.validate(now), Waffle.validate(old)]) assert.deepEqual(Buffer.from(WaffleSourceCopy.prepare(p.documents[0], p.library, bytes, {project: p}).bytes), Buffer.from(bytes));
+    const stamps = ["TRUE", "FALSE"].map(own => WafflePCB.read("Net.PcbDoc", null, "|RECORD=Board|VX0=0|VY0=0|VX1=1000|VY1=0|VX2=1000|VY2=1000\r\n|RECORD=Net|ID=0|NAME=GND|COLOR=255|OVERRIDECOLORFORDRAW=" + own).documents[0].sourceDetailVersion);
+    assert.deepEqual(stamps, [1, undefined], "only what the new reading reads otherwise is stamped");
+    now.documents[0].netColors = {[named[0]]: "#00ff00"};
+    assert.throws(() => WaffleSourceCopy.prepare(now.documents[0], now.library, bytes, {project: now}), /netColors field changed/);
+  }
   const joined = edit(twoNets, doc => { track(doc).net = "电源"; });
   assert.equal(uses(joined.doc, "电源"), uses(own.doc, "电源") + 1);
   const old = earlier(twoNets);

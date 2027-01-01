@@ -683,12 +683,14 @@ const TEXT_RECORDS = new Set([4, 17, 18, 25, 34, 41]), SHAPE_RECORDS = new Set([
 const sheetRecord = (M, e) => M.sheets.get(e.extra.file).find(s => (e.extra.library ? s.kind === "FileHeader" : s.extra.recordNo === 31)) || {fields:{}, extra:{}};
 const isValue = name => /^(VALUE|COMMENT)$/i.test(name);
 
+// The text height of a slot of the sheet's font table; that of Arial 10 for a slot it does not have.
+const fontSize = (f, slot) => (slot >= 1 && slot <= num(f.FONTIDCOUNT) ? Math.min(50, Math.max(0.4, num(f["SIZE" + slot], 10) * 0.2032)) : 2.032);
 // Whether a font is that of a slot of the sheet's font table.
 function fontRight(M, e, font, slot) {
-  const sheet = sheetRecord(M, e), f = sheet.fields, size = f["SIZE" + slot];
-  if (!font) return false;
-  if (!(slot >= 1 && slot <= num(f.FONTIDCOUNT))) return font.family === "Arial" && near(font.size, 2.032);
-  return font.family === (textVal(sheet, "FONTNAME" + slot) || "Arial") && near(font.size, Math.min(50, Math.max(0.4, num(size, 10) * 0.2032))) &&
+  const sheet = sheetRecord(M, e), f = sheet.fields;
+  if (!font || !near(font.size, fontSize(f, slot))) return false;
+  if (!(slot >= 1 && slot <= num(f.FONTIDCOUNT))) return font.family === "Arial";
+  return font.family === (textVal(sheet, "FONTNAME" + slot) || "Arial") &&
     ["BOLD", "ITALIC", "UNDERLINE"].every(k => !!font[k.toLowerCase()] === truthy(f[k + slot]));
 }
 const held = (ok, what) => (ok ? {held:true} : {lost:what});
@@ -706,9 +708,11 @@ function lookOf(M, e, target, name, rawName = name) {
     return null;
   }
   if (rec === 28 || rec === 209) {
-    const what = {AREACOLOR:"fill colour", ISSOLID:"fill colour", COLOR:"line and text colour", TEXTCOLOR:"line and text colour", FONTID:"font"}[name];
-    if (what === "fill colour" && !(truthy(f.ISSOLID) && f.AREACOLOR !== undefined)) return {outside:"Fill of a text that has none."};
-    return what ? {reason:new RegExp("Not kept of this text: .*" + what)} : null;
+    if (name === "AREACOLOR" || name === "ISSOLID") return held((target.fill || null) === (truthy(f.ISSOLID) ? hexOf(f.AREACOLOR) : null), "fill colour " + target.fill);
+    if (name === "FONTID" && !near(target.size, fontSize(sheetRecord(M, e).fields, num(f.FONTID, 1)))) return {lost:"text height " + target.size};
+    // Waffle draws the lines and text black.
+    const what = {COLOR:"line and text colour", TEXTCOLOR:"line and text colour", FONTID:"font face"}[name];
+    return name === "COLOR" && !num(f.COLOR) ? {held:true} : what ? {reason:new RegExp("Not kept of this text: .*" + what)} : null;
   }
   const ownText = rec === 34 || rec === 41 && e.extra.ownerRecord === 1;  // a component's designator or parameter
   if (rec === 41 && !ownText) return null;
@@ -918,7 +922,7 @@ function checkField(M, e, target, normName, rawName) {
   if (rec === 2) {
     if (normName === "DESIGNATOR") return String(target.number ?? "") === String(f.DESIGNATOR ?? "") ? {held:true} : {lost:"pin number"};
     if (normName === "NAME") return (target.name || "") === (f.NAME || "") ? {held:true} : {lost:"pin name"};
-    if (normName === "ELECTRICAL") return target.electrical === ELEC_NAMES[num(f.ELECTRICAL, 4)] ? {held:true} : {lost:"pin electrical type"};
+    if (normName === "ELECTRICAL") return target.electrical === ELEC_NAMES[num(f.ELECTRICAL)] ? {held:true} : {lost:"pin electrical type"};
     if (normName === "PINCONGLOMERATE") {
       const flags = num(f.PINCONGLOMERATE, 0), hidden = !!(flags & 4);
       return !!target.hidden === hidden ? {held:true} : {lost:"pin hidden flag"};
@@ -1170,7 +1174,16 @@ function checkField(M, e, target, normName, rawName) {
   return null;
 }
 
-function account(entries, imported, files) {
+// Altium writes no zeros: in the files of the corpus no record has one of these fields as 0, and the records without it are
+// those where 0 is common (black lines and texts, input pins). So a record without it is checked as if it said 0.
+const ZEROS = {COLOR:new Set([...SHAPE_RECORDS, ...TEXT_RECORDS, 22, 27, 29]), TEXTCOLOR:new Set([18]), ELECTRICAL:new Set([2]), ALIGNMENT:new Set([28, 209]),
+  AREACOLOR:new Set([7, 8, 10, 14, 18, 28, 209])};
+function withZeros(e) {
+  const gone = Object.keys(ZEROS).filter(k => e.fields[k] === undefined && ZEROS[k].has(e.extra.recordNo) && (k !== "AREACOLOR" || e.extra.recordNo === 18 || truthy(e.fields.ISSOLID)));
+  return gone.length ? {...e, fields:{...e.fields, ...Object.fromEntries(gone.map(k => [k, "0"]))}} : e;
+}
+function account(source, imported, files) {
+  const entries = source.map(withZeros);
   const M = indexContext(entries, imported, files);
   // First pass: locate components and sheet symbols so child records can resolve their owner.
   const compByFileIdx = M.parts = new Map(), sheetSymByFileIdx = new Map();
