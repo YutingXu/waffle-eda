@@ -5,7 +5,7 @@
 // Message in: {before, after, opts}. Messages out: {progress: true} heartbeats, then {result} or {error}.
 globalThis.WaffleDiffWorker = (() => {
   let loaded = false;
-  // The lists below share files. Each file is loaded once, or its module would start again without its state.
+  // The lists below share files. A file that this worker has loaded is not loaded again, or its module would start again without its state.
   const have = new Set();
   function importScripts(...names) {
     const files = names.map(name => name.replace(/^\.\//, "../history-diff-merge/").replace(/^\.\.\/(?!\.\.\/)/, "../../packages/")).filter(name => !have.has(name));
@@ -35,7 +35,7 @@ globalThis.WaffleDiffWorker = (() => {
   }
   // The rule check of a board with several stacks needs their readers.
   function loadStacks(...projects) {
-    if (!globalThis.WaffleRigidFlex && projects.some(p => p?.documents?.some(d => WaffleLayers.splitStack(d))))
+    if (projects.some(p => p?.documents?.some(d => WaffleLayers.splitStack(d))))
       importScripts("../pcb-stackup/stackup-materials.js", "../pcb-stackup/stackup.js", "../pcb-stackup/viastack.js", "../../kernel/geometry/mask-openings.js", "../pcb-stackup/rigid-flex.js");
   }
   function strip(result) {

@@ -186,6 +186,10 @@ require("../support/async-suite.cjs")(async () => {
     let reply; reader.postMessage = m => { reply = m; };
     await reader.onmessage({data: {history: true, sources: true, before: side("1"), after: side("2")}});
     assert.ok(reply?.result, file + ": " + reply?.error);
+    if (/\.PcbDoc$/.test(file)) {   // and the same worker can still check boards of several stacks
+      await reader.onmessage({data: {before: split, after: split, opts: {drc: true}}});
+      assert.ok(reply?.result && reader.WaffleMaskOpenings, reply?.error || "the stack readers are loaded after an import");
+    }
   }
 
   const route = coldWorker("packages/pcb-routing/route-suggest-worker.js");
