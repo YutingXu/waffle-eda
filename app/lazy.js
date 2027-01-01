@@ -223,7 +223,7 @@ globalThis.WaffleLazy = (() => {
     // i18n: plurals, Intl formatting and other locales (the eager i18n.js shim is English only).
     WaffleI18nCore: {scripts: ["shell/prefs-theme-i18n/i18n-core.js"]},
     // Keyboard shortcuts editor dialog (keymap-editor.js); WaffleKeymap.open() loads it.
-    WaffleKeymapEditor: {scripts: ["shell/commands-keymap/keymap-editor.js"], deps: ["WaffleUIKit"]},
+    WaffleKeymapEditor: {scripts: ["shell/commands-keymap/keymap-editor.js"], deps: ["WaffleUIKit", "WaffleKeymapPresets"]},
     WaffleEditorKeyDialogs: {scripts: ["shell/commands-keymap/editor-key-dialogs.js"]},
     // Key-map presets Waffle Classic and KiCad-like (keymap.js loads them when chosen or saved).
     WaffleKeymapPresets: {scripts: ["shell/commands-keymap/keymap-presets.js"]},

@@ -209,20 +209,16 @@ const show = process.argv.includes("--show");
     });
     await test("changes in the shortcuts dialog, one after another", async () => {
       await clean(); await page.waitForTimeout(80); await page.evaluate(() => { WaffleKeymap.resetAll(); WaffleKeymap.setPreset("altium"); WaffleKeymap.setBindings("save", [{key: "F9"}, {key: "F8"}]); WaffleKeymap.open({}); });
-      const at = () => page.evaluate(() => { const a = document.activeElement; return (a.closest("tr")?.dataset.command || "") + ":" + (a.getAttribute("aria-label") || a.className); }), save = page.locator('.keymap-dialog tr[data-command="save"]');
-      await save.locator(".km-add").focus(); await page.keyboard.press("Enter"); await page.keyboard.press("F7"); await page.keyboard.press("Enter"); assert.match(await at(), /^save:Add a key for /);
+      const at = () => page.evaluate(() => { const a = document.activeElement, row = a.closest("tr")?.dataset; return (row?.command || row?.more || "") + ":" + (a.getAttribute("aria-label") || a.className); }), save = page.locator('.keymap-dialog tr[data-command="save"]');
+      await save.locator(".km-add").focus(); await page.keyboard.press("Enter"); await page.keyboard.press("F7"); await page.keyboard.press("Enter"); assert.match(await at(), /^save:Where .*F7 works for /);
       await save.locator(".ui-shortcut-edit").first().focus(); await page.keyboard.press("Enter"); await page.keyboard.press("F6"); await page.keyboard.press("Enter"); assert.match(await at(), /^save:Change .*F6/);
       await page.keyboard.press("Enter"); await page.keyboard.press("Escape"); assert.match(await at(), /^save:Change .*F6/);
       await save.locator(".ui-chip-remove").first().focus(); await page.keyboard.press("Enter"); assert.match(await at(), /^save:Remove F8/);
-      await save.locator(".km-ctx").first().focus(); await page.keyboard.press("Enter"); await page.keyboard.type("pcb"); await page.keyboard.press("Enter"); await page.waitForTimeout(150); assert.match(await at(), /^save:Edit the context of /);
-      await page.keyboard.press("Enter"); await page.keyboard.type(" "); await page.keyboard.press("ControlOrMeta+a"); await page.keyboard.type("schematic");
-      await page.locator('.keymap-dialog tr[data-command="undo"] .km-ctx').first().click(); await page.waitForTimeout(200);
-      assert.equal(await page.locator('.keymap-dialog tr[data-command="undo"] .km-when input').count(), 1, "one click goes from a context to the next");
-      await page.keyboard.press("Escape"); await save.locator(".km-ctx").first().focus();
-      await page.keyboard.press("Enter"); await page.evaluate(() => WaffleKeymap.addBinding("undo", "Ctrl+Alt+7")); await page.waitForTimeout(150);
-      await page.keyboard.type(" && !placing"); await page.keyboard.press("Enter"); await page.waitForTimeout(150);
-      assert.ok(await page.evaluate(() => WaffleKeymap.bindingsFor("save").some(b => /!placing/.test(b.when))), "a change of the key map leaves a context that is being typed");
-      assert.match(await page.locator('.keymap-dialog tr[data-command="undo"]').textContent(), /7/, "and shows when it is done");
+      await page.evaluate(() => WaffleKeymap.addBinding("save", "F5")); await page.locator('.keymap-dialog [data-more="save"] .ui-chip-remove').last().focus(); await page.keyboard.press("Enter"); assert.match(await at(), /^save:Remove F/, "the last shortcut gone, the keyboard stays with the command");
+      await save.locator("[data-key=where]").focus(); await page.keyboard.press("Enter"); await page.locator(".nav-menu.action-menu").waitFor(); await page.evaluate(() => WaffleKeymap.addBinding("undo", "Ctrl+Alt+7")); await page.waitForTimeout(150);
+      assert.equal(await page.locator(".nav-menu.action-menu").count(), 1, "a change of the key map leaves an open menu");
+      await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); await page.waitForTimeout(150); assert.match(await at(), /^save:Where .* Schematics$/);
+      assert.match(await page.locator('.keymap-dialog tr[data-more="undo"]').last().textContent(), /7/, "and shows when it is done");
     });
 
     const rules = sel => async () => {

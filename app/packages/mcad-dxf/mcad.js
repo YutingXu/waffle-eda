@@ -281,11 +281,14 @@ globalThis.WaffleMCAD = (() => {
     return {get outline() { return generated(); }, height: r4(P.paramHeight(item, mDef) ?? S.packageHeight(item, mDef)), source: "generated", ...known};
   }
   const modelName = (item, def) => { const m = G.Waffle.pcbMirror.modelHolder(item, footprintModel(def)); return m ? String(m.file || m.name || (def?.footprint?.name || def?.name || "model") + ".step") : null; };
+  // The board shape as the files have it: an island in a cutout is cut in to it (board-shape-sources.js).
+  const joined = shape => shape?.cutoutRegions ? G.WaffleBoardShapeSources.joinIslands(shape) : shape;
   function outlineOf(doc) {
-    const B = BS(), fresh = B?.fresh(doc), shape = fresh || B?.current(doc), cutoutContours = fresh?.cutouts || [];
+    const B = BS(), fresh = joined(B?.fresh(doc)), shape = fresh || B?.current(doc), cutoutContours = fresh?.cutouts || [];
     const points = p => p.map(([x,y]) => [r4(x),r4(y)]);
     return {outline: points(shape ? B.flattenContour(shape.contour, .005) : doc.outline || []),
-      cutouts: cutoutContours.map(c => points(B.flattenContour(c, .005))), contour: shape?.contour || null, cutoutContours};
+      cutouts: cutoutContours.map(c => points(B.flattenContour(c, .005))), contour: shape?.contour || null, cutoutContours,
+      voids: cutoutContours.map((c, i) => points(B.flattenContour(B.cutoutRegion(fresh, i)?.contour || c, .005)))};
   }
   // Interpret legacy baselines as base only when their recorded population permits it.
   // A recorded ID must never fall back to another variant with that name.
@@ -356,7 +359,7 @@ globalThis.WaffleMCAD = (() => {
       if (!drawn.has(def.footprint)) drawn.set(def.footprint, {});
       return drawn.get(def.footprint)[mirror] ||= footprintOutline(def, mirror);
     }
-    const shape = outlineOf(doc);
+    const {voids, ...shape} = outlineOf(doc);
     const board = {key: "board", name: String(doc.name || project.name || "Board"), thickness: r4(datum.nominal), ...shape};
     const parts = [], omitted = [], holes = [], keepouts = keepoutsOf(doc, opts.single), bends = [], regions = [], stiffeners = [];
     // On a flex board the faces differ from place to place. Heights here are IDX's: from the bottom of the main stack.
@@ -417,7 +420,7 @@ globalThis.WaffleMCAD = (() => {
     }
     // unreadable: why the heights and regions here are not those of the saved stack (stackup.js), or "". islands: what
     // the files make of one in a cutout (board-shape-core.js islandNote).
-    const boardShape = BS()?.fresh(doc), snap = {frame: G.WaffleGeometryMaterial.frame(datum, opts.single ? "idf" : "idx"), omitted, board, parts, holes, keepouts, bends, regions, stiffeners, variant, pinHoles: !!opts.pinHoles, vias: !!opts.vias, unreadable: flex?.unreadable || "", islands: boardShape ? BS().islandNote(boardShape) : "", index: new Map()};
+    const boardShape = joined(BS()?.fresh(doc)), snap = {frame: G.WaffleGeometryMaterial.frame(datum, opts.single ? "idf" : "idx"), omitted, board, voids, parts, holes, keepouts, bends, regions, stiffeners, variant, pinHoles: !!opts.pinHoles, vias: !!opts.vias, unreadable: flex?.unreadable || "", islands: boardShape ? BS().islandNote(boardShape) : "", index: new Map()};
     snap.index.set("board", board);
     for (const list of [parts, holes, keepouts, bends, regions, stiffeners]) for (const o of list) snap.index.set(o.key, o);
     return snap;
@@ -678,21 +681,26 @@ globalThis.WaffleMCAD = (() => {
     if (design.board?.outline?.length >= 3) {
       seen.add("board");
       // Both sides as the board's material.
-      const b = snap.board, file = design.board, was = boardMaterial(snap), now = materialOf(file.outline, file.cutouts ?? b.cutouts);
+      // A STEP file has an island as a body of its own, which is not read: the cutout alone is the board's own.
+      const b = snap.board, step = design.source === "step" && design.board.cutouts && polyIndex(snap.voids, tol), once = new Set();
+      const file = step ? {...design.board, cutouts: design.board.cutouts.map(c => { const k = step.find(c, once); once.add(k); return b.cutouts[k] || c; })} : design.board;
+      const was = boardMaterial(snap), now = materialOf(file.outline, file.cutouts ?? b.cutouts);
       const sameOuter = samePoly(now.outline, was.outline, tol), sameCuts = file.cutouts == null || sameSet(now.cutouts, was.cutouts, tol);
       if (!sameOuter || !sameCuts) {
         const parts = [!sameOuter && "outline", !sameCuts && "cutouts"].filter(Boolean).join(" and ");
         // A contour the file did not change stays the board's own; a changed one is the file's exact lines and arcs.
         const copy = v => JSON.parse(JSON.stringify(v ?? null)), round = P => P.map(p => [r4(p[0]), r4(p[1])]);
-        const own = i => ({points: copy(b.cutouts[i]), contour: copy(b.cutoutContours[i])}), used = new Set();
+        const own = i => ({points: copy(b.cutouts[i]), contour: copy(b.cutoutContours[i])}), used = new Set(), changed = [];
         const outer = samePoly(file.outline, b.outline, tol) ? {points: copy(b.outline), contour: copy(b.contour)} : {points: round(file.outline), contour: copy(file.contour)};
         const cutIndex = file.cutouts && polyIndex(b.cutouts, tol);
         const cuts = file.cutouts ? file.cutouts.map((c, i) => {
           const k = cutIndex.find(c, used);
           if (k >= 0) { used.add(k); return own(k); }
+          changed.push(c);
           return {points: round(c), contour: copy(file.cutoutContours?.[i])};
         }) : b.cutouts.map((_, i) => own(i));
-        add("outline", "board", file.ident, "Board " + parts + " changed" + (file.cutouts ? " (" + file.cutouts.length + " cutout" + (file.cutouts.length === 1 ? "" : "s") + ")" : ""),
+        const lost = changed.length ? G.WaffleBoardShapeSources.islandsLost(b.cutouts.filter((_, i) => !used.has(i)), changed) : 0, what = lost + " island" + (lost === 1 ? "" : "s");
+        add("outline", "board", file.ident, "Board " + parts + " changed" + (file.cutouts ? " (" + file.cutouts.length + " cutout" + (file.cutouts.length === 1 ? "" : "s") + (lost > 0 ? step ? ", and " + what + " would go: islands are not read from a STEP file" : ", " + what + " removed" : "") + ")" : ""),
           {outline: b.outline, cutouts: b.cutouts}, {outline: outer.points, cutouts: cuts.map(c => c.points), contour: outer.contour, cutoutContours: cuts.map(c => c.contour)});
       }
     }
@@ -1173,36 +1181,6 @@ globalThis.WaffleMCAD = (() => {
 
   // ---------------------------------------------------------------- apply
   const newId = () => A()?.id ? A().id() : "m" + Math.random().toString(36).slice(2, 12);
-  // Many tools write a curve as short lines: runs of lines are fitted with arcs, the arcs the file states stay as they are.
-  // An arc further from its lines than two outlines may be apart would change the shape, and the file would propose it again.
-  function fitRuns(contour, chordTolerance) {
-    const B = BS(), at = contour.findIndex(s => s.kind === "arc"), out = [], fit = {fitArcs: true, chordTolerance};
-    if (at < 0) return B.polySegments(contour.map(s => s.a), true, fit);
-    let run = [];
-    const flush = () => { out.push(...B.polySegments(run, false, fit)); run = []; };
-    for (const s of [...contour.slice(at), ...contour.slice(0, at)]) if (s.kind === "arc") { flush(); out.push(s); } else run.push(...run.length ? [s.b] : [s.a, s.b]);
-    flush();
-    return out;
-  }
-  function setOutline(doc, after, source) {
-    const B = BS();
-    if (!B) { doc.outline = after.outline.map(p => [p[0], p[1]]); return; }
-    // A contour the proposal leaves alone keeps the board's own segments, points and voids, untouched.
-    const tol = matchTolerance(source), own = B.current(doc), outline = doc.outline, used = new Set(), flat = c => B.flattenContour(c);
-    const segments = (points, exact) => exact?.length ? fitRuns(exact, tol) : B.polySegments(points, true, {fitArcs: true, chordTolerance: tol});
-    const keep = own && samePoly(flat(own.contour), after.outline), mine = (own?.cutouts || []).map(flat);
-    const exact = after.cutoutContours?.length === (after.cutouts || []).length ? after.cutoutContours : [];
-    const kept = (after.cutouts || []).map(c => { const k = mine.findIndex((q, i) => !used.has(i) && samePoly(q, c)); used.add(k); return k; });
-    const shape = B.apply(doc, {contour: keep ? own.contour : segments(after.outline, after.contour),
-      cutouts: (after.cutouts || []).map((c, i) => kept[i] >= 0 ? own.cutouts[kept[i]] : segments(c, exact[i]))}, "mcad");
-    if (keep) { shape.contour = own.contour; doc.outline = outline; shape.sig = B.signature(outline); }
-    kept.forEach((k, i) => {
-      if (k < 0) return;
-      shape.cutouts[i] = own.cutouts[k];
-      const region = B.cutoutRegion(own, k);
-      if (region) (shape.cutoutRegions ||= {})[i] = region;
-    });
-  }
   function apply(project, doc, p) {
     if (!p.id) pcbOf(project, doc);
     else if (pendingProposal(project, doc, p.id) !== p) throw Error("This MCAD proposal does not belong to this board.");
@@ -1229,7 +1207,7 @@ globalThis.WaffleMCAD = (() => {
           throw Error("This placement no longer matches the assembly variant. Import the MCAD changes again.");
         moves.set(part.id, p.after); return {};
       }
-      case "outline": setOutline(doc, p.after, p.source); return {outline: true};
+      case "outline": G.WaffleBoardShapeSources.updateOutline(doc, p, matchTolerance(p.source), samePoly); return {outline: true};
       case "hole-add": {
         const a = p.after, s = a.slot ? slotMetrics(a.d, a.slot) : null;
         const w = s ? (a.plated ? r4(s.length + 0.6) : s.length) : (a.plated ? r4(a.d + 0.6) : a.d);

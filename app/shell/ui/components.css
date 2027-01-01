@@ -134,7 +134,7 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 :is(.ui-chip)[data-invalid=true] {border-color:var(--error);color:var(--error)}
 :is(.ui-chip):focus-visible {outline:var(--focus-w) solid var(--accent);outline-offset:1px}
 :is(.ui-chip-remove) {
-  position:relative;display:inline-grid;place-items:center;flex:none;inline-size:var(--s-16);block-size:var(--s-16);margin-inline:var(--s-2) calc(-1 * var(--s-4));
+  position:relative;display:inline-grid;place-content:center;flex:none;inline-size:var(--s-16);block-size:var(--s-16);margin-inline:var(--s-2) calc(-1 * var(--s-4));
   padding:0;border:0;border-radius:var(--r-sm);background:transparent;color:var(--faint);font-size:0;line-height:0;
 }
 :is(.ui-chip-remove)::before {content:"";inline-size:var(--s-12);block-size:var(--s-12);background:currentColor;
@@ -454,7 +454,7 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-settings-row):has(> :is(.ui-settings-help)) > :is(.ui-settings-reset) {grid-row:1 / span 2}
 :is(.ui-settings-reset)[hidden] {display:none}
 @media (hover:hover) and (pointer:fine) {
-  :is(.ui-settings-reset) {opacity:0;pointer-events:none;transition:opacity var(--motion-instant) var(--ease-decelerate)}
+  :where(:root:not([data-pointer=touch])) :is(.ui-settings-reset) {opacity:0;pointer-events:none;transition:opacity var(--motion-instant) var(--ease-decelerate)}
   :is(.ui-settings-row):is(:hover,:focus-within) :is(.ui-settings-reset) {opacity:1;pointer-events:auto}
 }
 /* The control column fits its control (data-fit; K.settingRow sets it for a lone switch, checkbox or button), so a
@@ -555,8 +555,8 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :where(:root:not([data-pointer=touch])) :is(.ui-row):not(:hover,:focus-within,[aria-selected=true],[aria-current]:where(:not([aria-current=false])),[aria-checked=true]) > :is(.ui-row-actions[data-reveal]) {visibility:hidden}
 /* In a list whose selected row stays selected while something else is worked on, that row is as quiet as the others. */
 :where(:root:not([data-pointer=touch])) :is(.ui-row):not(:hover,:focus-within) > :is(.ui-row-actions[data-reveal=hover]) {visibility:hidden}
-/* A table row is no tab stop, so Tab must reach the actions that its focus shows. */
-:where(:root:not([data-pointer=touch])) :is(.ui-table) tr:not(:hover,:focus-within,[aria-selected=true],[aria-current]:where(:not([aria-current=false]))) > td > :is(.ui-row-actions[data-reveal]) {opacity:0}
+/* A table row is no tab stop, so Tab must reach the actions that its focus shows. A row with a menu open is in use. */
+:where(:root:not([data-pointer=touch])) :is(.ui-table) tr:not(:hover,:focus-within,[aria-selected=true],[aria-current]:where(:not([aria-current=false])),:has([aria-haspopup][aria-expanded=true])) > td > :is(.ui-row-actions[data-reveal]) {opacity:0}
 /* A pressable row runs a command: its title takes the accent text ink (an info row stays in ink). */
 :is(.ui-row)[data-press]:not([aria-selected=true],[aria-current]:where(:not([aria-current=false])),[aria-pressed=true]) > .ui-row-text > .ui-row-title {color:var(--accent-text)}
 :where(:root:not([data-pointer=touch])) :is(.ui-row):not(:where(.ui-list:is([data-layout=flush],[data-layout=stacked]) .ui-row)):is(button,a,[role=option],[role=treeitem],[tabindex]):where(:not([aria-selected=true],[aria-current]:where(:not([aria-current=false])),[aria-pressed=true],[aria-checked=true])):hover:not(:disabled,[aria-disabled=true]),
