@@ -1874,16 +1874,21 @@ globalThis.WaffleAltiumExport = (() => {
   // The file of each sheet and board. Altium names the parts of a sheet that is placed more than once by the designator and the
   // channel, and under the global net scope joins its net labels. Where Waffle has other designators or nets the sheet is written
   // once for each place, and so are the repeated sheets above and below it, as a sheet symbol opens one file. Repeat() channels
-  // are one symbol, so they keep one sheet.
+  // are one symbol, so they keep one sheet, and so do the repeated sheets next to them.
   function placedSheets(project, docs, reserveName, nets, report) {
     const H = globalThis.WaffleHierarchy, SO = globalThis.WaffleSchObjects, places = new Map(docs.map(d => [d.id, []])), copied = new Map(), word = s => String(s || "").replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
     const {instances} = H.instances(project), inRepeat = inst => !!inst && (inst.channel != null || inRepeat(inst.parent));
     for (const inst of instances) places.get(inst.doc.id)?.push(inst);
     const repeated = [...places].filter(([, insts]) => insts.length > 1), free = new Set(repeated.filter(([, insts]) => !insts.some(inRepeat)).map(([id]) => id));
+    const stays = i => !!i && places.get(i.doc.id)?.length > 1 && !free.has(i.doc.id);
+    for (let size = -1; size !== free.size;) {
+      size = free.size;
+      for (const [id, insts] of repeated) if (insts.some(i => stays(i.parent) || i.children.some(stays))) free.delete(id);
+    }
     const {texts, joined} = WaffleAltiumNetCase.channelNames(project, inst => free.has(inst.doc.id), nets.name);
     for (const [id, insts] of repeated) {
       const named = insts.some(inst => inst.doc.items.some(i => i.kind === "part" && H.refIn(inst, i) !== (i.ref || "") + inst.suffix));
-      if (!free.has(id)) { if (named) report(insts[0].doc.name + ": Repeat() multi-channel sheet keeps a single Altium sheet; per-instance designators require Altium channel annotation."); }
+      if (!free.has(id)) { if (named) report(insts[0].doc.name + ": " + (insts.some(inRepeat) ? "Repeat() multi-channel sheet" : "a sheet next to a Repeat() multi-channel sheet") + " keeps a single Altium sheet; per-instance designators require Altium channel annotation."); }
       else if (named) copied.set(id, "its parts have other designators in each");
       else if (insts.some(inst => texts.has(inst.id))) copied.set(id, "its net labels are on other nets in each");
     }

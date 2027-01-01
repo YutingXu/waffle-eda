@@ -358,6 +358,9 @@ async function repeatedSheets() {
       assert.match(says,/Leaf: written as one Altium sheet for each place it is used \(2\), because its net labels are on other nets in each\./);
       assert.deepEqual(files.filter(f=>/\.SchDoc$/.test(f.name)).map(f=>[f.name,...new Set(text(f).match(/LOC(?:_CH\d)?(?=[|\r])/g))]),[['Top.SchDoc','LOC'],['Leaf-CH1.SchDoc','LOC_CH1'],['Leaf-CH2.SchDoc','LOC_CH2']]);}},
     'Repeat() channels under a project-wide net scope':{scope:'global',tree:{Top:[['Repeat(CH,1,2)','Leaf']],Leaf:[]},only:'altium',annotate:()=>{},change:p=>p.documents.pop(),altium:says=>assert.match(says,/these nets, which Waffle keeps apart: LOC and LOC_CH1 and LOC_CH2\./)},
+    // A symbol opens one file, so the sheets next to a Repeat() sheet are written once as well.
+    'a Repeat() sheet below and beside ordinary channels':{scope:'global',tree:{Top:[['A','Mid'],['B','Mid'],['Repeat(K,1,2)','Sub']],Mid:[['Repeat(CH,1,2)','Leaf']],Leaf:[],Sub:[['X','Leaf']]},only:'altium',annotate:()=>{},change:p=>p.documents.pop(),
+      altium:(says,files)=>assert.deepEqual(files.filter(f=>/\.SchDoc$/.test(f.name)).map(f=>f.name),['Top.SchDoc','Mid.SchDoc','Leaf.SchDoc','Sub.SchDoc'])},
     // An entry of a variant for a part's link is for all its placements, but not for one that has its own.
     'variants':{scope:'hierarchical',tree:twice,only:'altium',variant:true,annotate:p=>{p.multichannel={naming:'index'};}},
     'variants without a board':{scope:'hierarchical',tree:twice,only:'altium',variant:true,annotate:p=>{p.multichannel={naming:'index'};},change:p=>p.documents.pop()},
