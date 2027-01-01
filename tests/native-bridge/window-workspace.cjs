@@ -819,9 +819,8 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(guardCalls, [[schematic, {silent: true}]], "detached window checks guardDocument with {silent: true}");
     const mirrorLeaveCalls = [];
     mirrorScope.WaffleKernelHost.provide("collab", Object.freeze({leave: immediate => mirrorLeaveCalls.push(immediate)}));
-    assert.deepEqual(mirrorLeaveCalls, [true], "late collab registration in an active mirror tears down live session via collab.leave(true)");
     await mirrorWin.receive({type: "arrival", tab: schematic});
-    assert.deepEqual(mirrorLeaveCalls, [true, true], "mirror window arrival also tears down live session via collab.leave(true)");
+    assert.deepEqual(mirrorLeaveCalls, [true], "mirror window arrival tears down live session via collab.leave(true)");
   }
   console.log("Window workspaces preserve tab ownership, recover removed documents, refresh after writer replacement, and publish the writer's edits only");
 });

@@ -946,7 +946,7 @@ globalThis.WaffleCollabPresence = (() => {
         }, {touched: plan.scopes, persistDerived: true});
         if (fromPeer && G.WaffleLabs?.butterEnabled("visualHistory") && G.WaffleJournal?.peerPatch) G.WaffleJournal.peerPatch(project, apply); else apply();
         // Run board followers after plan.apply() has been recorded so WaffleBoardEdit.settle()'s
-        // scoped WaffleJournal.wrote() calls never collide with unrecorded library/document mutations.
+        // scoped journal declarations never collide with unrecorded library/document mutations.
         if (options?.settleFollowers) {
           const more = host.derive(() => { settled = settleBoardFollowers(project, plan.scopes); }, {persistDerived: true});
           if (more?.length) followed = [...(followed || []), ...more];

@@ -734,8 +734,6 @@ globalThis.WaffleProjectWindowClient = (() => {
   // A detached window closes once the main window has every edit made in it: one that is refused keeps it open.
   G.WaffleLeaveProject.register("window-edits", {order:"project", ask:t => t.sameProject || !pendingEdits.size ||
     Promise.all(pendingEdits).then(() => true)});
-  // A mirror window never hosts or joins a standalone live session of its own.
-  G.WaffleKernelHost.when("collab", collab => { if (isMirror()) collab?.leave?.(true); }, "project-window-client-mirror");
 
   function install() {
     if (installed || !G.WaffleHost?.workspaceWindow) return;
