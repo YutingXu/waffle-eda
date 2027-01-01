@@ -217,7 +217,7 @@ MODULES = ModuleTable({
     "sch-harness": _app("packages/schematic-authoring/sch-harness", "model", "sch-objects"),
     "sch-place": _app("packages/schematic-authoring/sch-place", "edit-selection", "auto-wire", "wire-edit", "sch-harness", "hierarchy", optional=True),
     "sch-author": _app("packages/schematic-authoring/sch-author", "model", "sch-objects", "wire-edit", "parts", "eco", "pcb-edit"),
-    "annotate": _app("packages/annotate/annotate", "model", "eco"),
+    "annotate": _app("packages/annotate/annotate", "model", "eco", "mentions-parse"),
     "erc": _app("packages/erc/erc", "model", "messages", "hierarchy", "net-ties", "rules"),  # settings: the project rule book
     "rule-scope-demand": _app("kernel/records/rule-scope-demand"),
     "polygon-overlay": _app("shared/geometry-graphics/polygon-overlay"),

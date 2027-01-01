@@ -195,7 +195,7 @@ async function lanBridge(ctx, state) {
 }
 const BRIDGE = fs.readFileSync(path.join(ROOT, "native/bridge.js"), "utf8");
 const LAN_SOCKET_CODE = BRIDGE.slice(BRIDGE.indexOf("  const lanSockets = new Map();"), BRIDGE.indexOf("  window.__waffleFolderChanged"));
-const LAN_SOCKET_CLASS = /async lanSocket\(\)\{return (.+?);\}\}/.exec(BRIDGE)?.[1];
+const LAN_SOCKET_CLASS = /async lanSocket\((?:options)?\)\{return (.+?);\}\}/.exec(BRIDGE)?.[1];
 async function hostSockets(ctx, state) {
   state.connects = []; state.held = null; state.release = () => { const h = state.held || []; state.held = null; for (const f of h) f(); };
   const sockets = new Map(), queues = new Map(); let next = 0;
@@ -231,7 +231,7 @@ async function sameNetwork(browser, port, viaHost = false) {
     if (viaHost) await e.page.evaluate(`(() => {
       const request = (a, p) => testLanRequest(a, p), send = t => testLanPost(t), stringify = JSON.stringify;
       ${LAN_SOCKET_CODE}
-      window.__testLanEvent = lanSocketEvent; window.__testLanSockets = lanSockets; window.WaffleHost.lanSocket = async () => ${LAN_SOCKET_CLASS};
+      window.__testLanEvent = lanSocketEvent; window.__testLanSockets = lanSockets; window.WaffleHost.lanSocket = async options => ${LAN_SOCKET_CLASS};
       const Plain = window.WebSocket; window.__plainSockets = []; window.WebSocket = new Proxy(Plain, {construct(t, a) { window.__plainSockets.push(String(a[0])); return new t(...a); }});
     })()`);
   }

@@ -274,7 +274,8 @@ def verify_debian(path, source, expected, mac_app):
         for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
             installed.pop(name)
         for name in ("native/linux/waffle.py", "native/linux/folder_project.py", "native/linux/notebook_media.py",
-                     "native/external_tools.py", "native/agent_tools.py", "native/linux/lan_relay.py", "native/linux/self_update.py",
+                     "native/external_tools.py", "native/agent_tools.py", "native/linux/lan_relay.py",
+                     "native/linux/ssh_tunnel.py", "native/linux/self_update.py",
                      "collab/relay/waffle_relay.py"):
             installed[name] = (source / name).read_bytes()
         root = Path(stage)

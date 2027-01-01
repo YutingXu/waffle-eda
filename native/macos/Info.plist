@@ -16,6 +16,7 @@
 <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
 <key>NSLocalNetworkUsageDescription</key><string>Waffle uses your local network only while you share a live session as “Visible on this network”, or look for one, so that people near you can join with its code.</string>
 <key>NSBonjourServices</key><array><string>_waffle._tcp</string></array>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 <key>CFBundleURLTypes</key><array><dict>
 <key>CFBundleURLName</key><string>org.waffle.editor.record</string>
 <key>CFBundleTypeRole</key><string>Editor</string>

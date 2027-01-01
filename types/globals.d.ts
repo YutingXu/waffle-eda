@@ -76,10 +76,13 @@ interface WaffleHostAPI {
   collabLockRemove?(grant: string, key: string): Promise<{removed: boolean; owner?: boolean}>;
   // Same-network sessions (native/macos/LanRelay.swift, native/linux/lan_relay.py); false in the Windows app.
   lanAvailable?: boolean;
-  lanStart?(room: string, salt: string, name: string): Promise<{port: number; addresses: string[]; advertised: boolean; name: string}>;
+  lanStart?(room: string, salt: string, name: string, options?: {includeTailscale?: boolean; allowCidrs?: string[]; blockCidrs?: string[]; host?: string}): Promise<{port: number; addresses: string[]; primary?: string | null; tailscale?: string[]; networks?: {address: string; kind?: string; iface?: string}[]; advertised: boolean; name: string}>;
+  lanSocket?(options?: {includeTailscale?: boolean; allowCidrs?: string[]; blockCidrs?: string[]}): Promise<typeof WebSocket>;
+  sshAvailable?: boolean;
+  sshSocket?(): Promise<typeof WebSocket>;
   lanHost?(host: string): Promise<{ok: boolean}>;
   lanStop?(): Promise<{stopped: boolean}>;
-  lanBrowse?(): Promise<{sessions: {name: string; address: string; port: number}[]}>;
+  lanBrowse?(options?: {includeTailscale?: boolean}): Promise<{sessions: {name: string; address: string; port: number}[]}>;
   setDirty(dirty: boolean, projectName?: string | null): void;
   crashHistory(): Promise<unknown[]>;
   supportDiagnostics?(): Promise<{
@@ -961,6 +964,7 @@ declare var WaffleChecks: WaffleGen<"WaffleChecks">; // app/checks.js
 declare var WaffleChecksCross: WaffleGen<"WaffleChecksCross">; // app/packages/cross-checks/checks-cross.js
 declare var WaffleCrossFindings: WaffleGen<"WaffleCrossFindings">; // app/packages/cross-checks/cross-findings.js
 declare var WaffleClipHistory: WaffleGen<"WaffleClipHistory">; // app/clip-history.js
+declare var WaffleCollabAccessPolicy: WaffleGen<"WaffleCollabAccessPolicy">; // app/packages/collab-ui/collab-access-policy.js
 declare var WaffleCollabCRDT: WaffleGen<"WaffleCollabCRDT">; // app/packages/collab-ui/collab-crdt.js
 declare var WaffleCollabCursors: WaffleGen<"WaffleCollabCursors">; // app/collab-cursors.js
 declare var WaffleCollabLock: WaffleGen<"WaffleCollabLock">; // app/collab-lock.js

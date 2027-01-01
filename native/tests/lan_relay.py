@@ -10,7 +10,7 @@ its limits. The suite checks, against each target:
   * info: only the session's public facts, once, before the join;
   * joining: only the shared room, only with its token, nothing else first; the joined shape;
   * peer notices, `m` to everyone or to named peers and `sig` to one peer, never echoed;
-  * oversize, unmasked and binary frames close the connection; fragments, ping;
+  * oversize, unmasked and malformed or unknown-magic binary frames close the connection; routed 0x51 binary frames, fragments, ping;
   * capacity (16) with the owner allowed past it; the owner may rejoin and stays the owner;
   * limits: join timeout, idle timeout, joins per address and per room, connections per address and
     overall, the rate limit that slows a sender (never cuts it off), a stalled reader is cut off,
@@ -43,16 +43,19 @@ import platform
 import re
 import shlex
 import shutil
+import signal
 import socket
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "native" / "linux"))
 import lan_relay as L  # noqa: E402
+import ssh_tunnel as S  # noqa: E402
 R = L.R   # the reference relay (collab/relay/waffle_relay.py)
 
 # The relay test's WebSocket client (handshake check, masked frames, close codes).
@@ -288,8 +291,8 @@ async def check_routing(t):
     try:
         host = await Client.open(d.port)
         hj = await host.join(t.room, t.auth, own="owner-token-0123456789")
-        assert set(hj) == {"t", "v", "id", "peers", "ice", "ttl", "owner"}, ("joined keys", hj)
-        assert hj["v"] == 2 and CID.match(hj["id"]) and hj["peers"] == [] and hj["ice"] == [] and hj["owner"] is True, hj
+        assert set(hj) == {"t", "v", "bin", "id", "peers", "ice", "ttl", "owner"}, ("joined keys", hj)
+        assert hj["v"] == 2 and hj["bin"] == 1 and CID.match(hj["id"]) and hj["peers"] == [] and hj["ice"] == [] and hj["owner"] is True, hj
         assert isinstance(hj["ttl"], int), hj
         g1 = await Client.open(d.port)
         await g1.send({"t": "info"})
@@ -391,7 +394,7 @@ async def check_http(t):
 
 
 async def check_frames(t):
-    """Unmasked, oversized and binary frames close the connection, before and after joining."""
+    """Unmasked, oversized and unknown-magic binary frames close the connection, before and after joining."""
     d = await t.launch()
     try:
         host = await Client.open(d.port)
@@ -738,7 +741,93 @@ async def check_stop(t):
         d.kill()
 
 
-CHECKS = [check_replies, check_info, check_join_rules, check_routing, check_owner_pinned, check_http, check_frames,
+
+async def check_binary_frames(t):
+    """Routed binary frames (op=0x2, magic 0x51) and RFC 6455 control-frame validation across all hosts."""
+    d = await t.launch()
+    try:
+        # Pre-join binary frame closes with 1002.
+        pre = await Client.open(d.port)
+        pre.frame(CR.encode_bin(1, 0, b"early"), op=0x2)
+        await pre.writer.drain()
+        assert closed_code(await pre.expect("closed", 5)) in (1002, "eof"), "pre-join binary frame refused"
+
+        host = await Client.open(d.port)
+        hj = await host.join(t.room, t.auth, own="owner-token-0123456789")
+        g1 = await Client.open(d.port)
+        j1 = await g1.join(t.room, t.auth)
+        g2 = await Client.open(d.port)
+        j2 = await g2.join(t.room, t.auth)
+        for c in (host, g1):
+            while await c.nothing(0.15, ignore=()) is not None:
+                pass
+
+        # Broadcast preserving COMPRESSED flag (0x08), no echo.
+        host.frame(CR.encode_bin(1, 0x08, b"lan-bin-broadcast"), op=0x2)
+        await host.writer.drain()
+        for c in (g1, g2):
+            op, data = await c.frames(5)
+            assert op == 0x2, (op, data)
+            dec = CR.decode_bin(data)
+            assert dec == {"lane": 1, "flags": R.BIN_FLAG_HAS_SENDER | 0x08, "from": hj["id"], "payload": b"lan-bin-broadcast"}, dec
+        assert await host.nothing(0.2) is None, "no echo on binary broadcast"
+
+        # Unicast list deduplicated, ignores self and unknown CIDs.
+        g1.frame(CR.encode_bin(3, 0, b"only-g2", to=[j2["id"], j2["id"], j1["id"], "c0000000000000000"]), op=0x2)
+        await g1.writer.drain()
+        op, data = await g2.frames(5)
+        assert op == 0x2 and CR.decode_bin(data) == {"lane": 3, "flags": R.BIN_FLAG_HAS_SENDER, "from": j1["id"], "payload": b"only-g2"}
+        assert await g2.nothing(0.2) is None and await host.nothing(0.2) is None, "unicast binary reaches target once"
+
+        # Transient lane (lane=2) broadcast forwards cleanly without closing peers.
+        host.frame(CR.encode_bin(2, 0, b"cursor-lan"), op=0x2)
+        await host.writer.drain()
+        for c in (g1, g2):
+            op, data = await c.frames(5)
+            assert op == 0x2 and CR.decode_bin(data) == {"lane": 2, "flags": R.BIN_FLAG_HAS_SENDER, "from": hj["id"], "payload": b"cursor-lan"}
+
+        # Malformed 0x51 headers (including empty payload even with no targets and truncated CID) close with 1002; unknown magic closes with 1003.
+        for label, bad_raw, codes in (
+            ("short-0x51", bytes([R.BIN_MAGIC_VER, 1, 1]), (1002, "eof")),
+            ("empty-broadcast", bytes([R.BIN_MAGIC_VER, 1, R.BIN_FLAG_BROADCAST, 0]), (1002, "eof")),
+            ("empty-unicast-no-target", bytes([R.BIN_MAGIC_VER, 1, R.BIN_FLAG_UNICAST, 1, 1]) + b"x", (1002, "eof")),
+            ("bad-lane", bytes([R.BIN_MAGIC_VER, 4, 1, 0]) + b"x", (1002, "eof")),
+            ("client-has-sender", bytes([R.BIN_MAGIC_VER, 1, R.BIN_FLAG_HAS_SENDER | 1, 0]), (1002, "eof")),
+            ("broadcast-nonzero-addr", bytes([R.BIN_MAGIC_VER, 1, R.BIN_FLAG_BROADCAST, 1]) + b"x", (1002, "eof")),
+            ("truncated-unicast-cid", bytes([R.BIN_MAGIC_VER, 1, R.BIN_FLAG_UNICAST, 1, 10]) + b"abc", (1002, "eof")),
+            ("unknown-magic", b"\x99\x01\x01\x00", (1003, "eof")),
+        ):
+            bad = await Client.open(d.port)
+            await bad.join(t.room, t.auth)
+            bad.frame(bad_raw, op=0x2)
+            try:
+                await bad.writer.drain()
+            except ConnectionError:
+                pass
+            assert closed_code(await bad.expect("closed", 5)) in codes, label
+
+        # RFC 6455 control-frame validation: fragmented ping/close and >125-byte ping close with 1002.
+        for label, payload, op, fin in (
+            ("frag-ping", b"hi", 0x9, False),
+            ("big-ping", b"p" * 126, 0x9, True),
+            ("frag-close", b"\x03\xe8", 0x8, False),
+        ):
+            bad = await Client.open(d.port)
+            await bad.join(t.room, t.auth)
+            bad.frame(payload, op=op, fin=fin)
+            try:
+                await bad.writer.drain()
+            except ConnectionError:
+                pass
+            assert closed_code(await bad.expect("closed", 5)) in (1002, "eof"), label
+
+        for c in (host, g1, g2):
+            c.close()
+    finally:
+        d.kill()
+
+
+CHECKS = [check_replies, check_info, check_join_rules, check_routing, check_binary_frames, check_owner_pinned, check_http, check_frames,
           check_capacity, check_join_timeout, check_idle, check_room_joins, check_joins, check_per_address,
           check_connections, check_rate, check_rate_bytes, check_stall, check_quiet_room, check_ping, check_stop]
 
@@ -815,7 +904,9 @@ def swift_build(tmp, driver_source, name):
     driver, binary = folder / "main.swift", Path(tmp) / ("bin-" + name)   # top-level code: main.swift
     driver.write_text(driver_source)
     subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-module-cache-path", str(Path(tmp) / "cache"),
-                    str(ROOT / "native" / "macos" / "LanRelay.swift"), str(driver), "-o", str(binary)], check=True)
+                    str(ROOT / "native" / "macos" / "LanRelay.swift"),
+                    str(ROOT / "native" / "macos" / "SshTunnel.swift"),
+                    str(driver), "-o", str(binary)], check=True)
     return binary
 
 
@@ -897,7 +988,203 @@ def linux_unit():
         raise AssertionError("a bad session id is refused")
     except ValueError as e:
         assert str(e) == "Not a session id.", e
-    return "addresses, avahi parsing, loopback binding"
+    # Tailscale detection vs ISP CGNAT and generic VPNs.
+    with tempfile.TemporaryDirectory() as sysfs2:
+        for name, device in (("eth0", True), ("tailscale0", False), ("wg0", False), ("tun0", False)):
+            os.makedirs(os.path.join(sysfs2, name, "device") if device else os.path.join(sysfs2, name))
+        ts_links = json.dumps([
+            {"ifname": "eth0", "flags": ["BROADCAST", "UP"], "operstate": "UP", "link_type": "ether",
+             "addr_info": [{"local": "192.168.1.20"}, {"local": "100.64.12.34"}]},   # ISP CGNAT on physical NIC
+            {"ifname": "wg0", "flags": ["POINTOPOINT", "UP"], "operstate": "UP", "link_type": "none",
+             "addr_info": [{"local": "100.64.99.1"}, {"local": "fd7a:115c:a1e0::9"}]},   # generic VPN
+            {"ifname": "tailscale0", "flags": ["POINTOPOINT", "UP"], "operstate": "UP", "link_type": "none",
+             "addr_info": [{"local": "fd7a:115c:a1e0::42"}, {"local": "100.101.102.103"}, {"local": "192.168.5.5"}]},
+        ])
+        routes2 = json.dumps([{"dst": "default", "gateway": "192.168.1.1", "dev": "eth0", "metric": 100}])
+        no_ts = L.discover_networks(ts_links, routes2, sysfs2, include_tailscale=False)
+        assert no_ts["addresses"] == ["192.168.1.20"] and no_ts["tailscale"] == [], ("ISP CGNAT and tailscale0 excluded when off", no_ts)
+        with_ts = L.discover_networks(ts_links, routes2, sysfs2, include_tailscale=True)
+        assert with_ts["addresses"] == ["192.168.1.20", "100.101.102.103", "fd7a:115c:a1e0::42"], ("LAN first, then Tailscale v4/v6; no ISP CGNAT or wg0", with_ts)
+        assert with_ts["primary"] == "192.168.1.20", "physical LAN ranks ahead of Tailscale for primary"
+        assert with_ts["networks"] == [
+            {"address": "192.168.1.20", "kind": "lan"},
+            {"address": "100.101.102.103", "kind": "tailscale"},
+            {"address": "fd7a:115c:a1e0::42", "kind": "tailscale"},
+        ], with_ts
+        # Tailscale-only host promotes Tailscale IPv4 to primary; DOWN tailscale0 is ignored.
+        ts_only = json.dumps([json.loads(ts_links)[2]])
+        assert L.discover_networks(ts_only, "[]", sysfs2, include_tailscale=True)["primary"] == "100.101.102.103"
+        ts_down = json.dumps([{**json.loads(ts_links)[2], "operstate": "DOWN"}])
+        assert L.discover_networks(ts_down, "[]", sysfs2, include_tailscale=True)["addresses"] == []
+
+    # Tailscale IPv6 (fd7a:115c:a1e0::/48) must never be treated as private LAN when includeTailscale=False.
+    import ipaddress
+    assert L.lan_address(ipaddress.ip_address("fd7a:115c:a1e0::42")) is False
+    assert L.lan_address(ipaddress.ip_address("fd12:3456::7")) is True
+    assert L.truncate_dnssd_label("Board\x00\x07review") == "Board review"
+    ts_browse = "\n".join([
+        "=;wlp2s0;IPv4;LAN;_waffle._tcp;local;a.local;192.168.1.20;48765;\"v=2\"",
+        "=;tailscale0;IPv4;TS4;_waffle._tcp;local;a.local;100.101.102.103;48765;\"v=2\"",
+        "=;tailscale0;IPv6;TS6;_waffle._tcp;local;a.local;fd7a:115c:a1e0::42;48765;\"v=2\"",
+    ])
+    assert [s["address"] for s in L.parse_browse(ts_browse, include_tailscale=False)] == ["192.168.1.20"]
+    assert [s["address"] for s in L.parse_browse(ts_browse, include_tailscale=True)] == ["192.168.1.20", "100.101.102.103", "fd7a:115c:a1e0::42"]
+
+    # CIDR allow/blocklist via single-owner waffle_relay.Relay (LAN mode).
+    lan_pol = R.Relay(
+        quiet=True,
+        lan={"room": "a" * 64, "salt": "S" * 22, "name": "Bench", "host": None},
+        allow_cidrs=["10.0.0.0/8", "fd7a:115c:a1e0::/48", "::ffff:192.168.2.0/120"],
+        block_cidrs=["10.1.2.0/24"],
+    )
+    assert lan_pol.ip_allowed("10.1.3.4") is True
+    assert lan_pol.ip_allowed("10.1.2.4") is False
+    assert lan_pol.ip_allowed("::ffff:10.1.2.4") is False
+    assert lan_pol.ip_allowed("192.168.2.55") is True
+    assert lan_pol.ip_allowed("127.0.0.1") is True
+    assert lan_pol.ip_allowed("192.168.1.20") is False
+    for bad_cidr in ([""], ["   "], ["10.0.0.1/99"]):
+        try:
+            R.parse_cidrs(bad_cidr)
+            raise AssertionError("expected ValueError for bad CIDR: %r" % (bad_cidr,))
+        except ValueError:
+            pass
+
+    # SSH target validation & argv construction (native/linux/ssh_tunnel.py: no shell, strict validation).
+    assert S.MAX_SSH_SOCKETS == 4
+    assert S.parse_ssh_target("ssh://dgx") == ("dgx", None, L.PORT)
+    assert S.parse_ssh_target("ssh://gpu_box") == ("gpu_box", None, L.PORT)
+    assert S.parse_ssh_target("ssh://alice@dgx.ts.net:2222/49000") == ("alice@dgx.ts.net", 2222, 49000)
+    assert S.parse_ssh_target("alice@100.64.1.5", remote_port=48765, ssh_port=22) == ("alice@100.64.1.5", 22, 48765)
+    assert S.parse_ssh_target("ssh://alice@[fd7a:115c:a1e0::1]:22/48765") == ("alice@fd7a:115c:a1e0::1", 22, 48765)
+    assert S.parse_ssh_target("alice@fd7a:115c:a1e0::1") == ("alice@fd7a:115c:a1e0::1", None, L.PORT)
+    for bad_target in ("", "-oProxyCommand=id", "ssh://-bad", "alice@-host", "dgx;id", "dgx|cat", "dgx name",
+                       "dgx'x", "a..b", "http://dgx", "a@b@dgx", "ssh://dgx:0", "ssh://dgx:65536",
+                       "ssh://dgx/0", "ssh://dgx/48765/extra", "dgx\nid"):
+        try:
+            S.parse_ssh_target(bad_target)
+            raise AssertionError("expected ValueError for bad SSH target: %r" % (bad_target,))
+        except ValueError:
+            pass
+    argv = S.build_ssh_argv("/usr/bin/ssh", "alice@dgx", 51234, 48765, ssh_port=2222)
+    assert argv[:4] == ["/usr/bin/ssh", "-N", "-T", "-o"] and "BatchMode=yes" in argv and "ExitOnForwardFailure=yes" in argv
+    assert argv[-6:] == ["-p", "2222", "-L", "127.0.0.1:51234:127.0.0.1:48765", "--", "alice@dgx"]
+
+    # Rapid double close_all(permanent=False, sync=False) + close_all(permanent=True, sync=False)
+    # during a slow-exiting (SIGTERM-ignoring) child must still SIGKILL/reap it and clear _live_procs.
+    with tempfile.TemporaryDirectory() as ssh_tmp:
+        pid_file = Path(ssh_tmp) / "child.pid"
+        fake_ssh = Path(ssh_tmp) / "fake_ssh.py"
+        fake_ssh.write_text(
+            "#!%s\nimport os, signal, time\n"
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            "open(%r, 'w').write(str(os.getpid()))\n"
+            "time.sleep(60)\n" % (sys.executable, str(pid_file)),
+            encoding="utf-8",
+        )
+        fake_ssh.chmod(0o755)
+        mgr = S.SshTunnels(on_event=None, ssh_bin=str(fake_ssh))
+        conn_exc = []
+
+        def run_connect():
+            try:
+                mgr.connect("ssh://127.0.0.1", remote_port=48765, timeout=10.0)
+            except BaseException as exc:
+                conn_exc.append(exc)
+
+        t = threading.Thread(target=run_connect, daemon=True)
+        t.start()
+        child_pid = None
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            if pid_file.exists():
+                raw_pid = pid_file.read_text(encoding="utf-8").strip()
+                if raw_pid.isdigit():
+                    child_pid = int(raw_pid)
+                    break
+            time.sleep(0.02)
+        assert child_pid is not None, "fake ssh child did not start"
+        try:
+            mgr.close_all(permanent=False, sync=False)
+            time.sleep(0.05)
+            mgr.close_all(permanent=True, sync=False)
+            if mgr._thread is not None:
+                mgr._thread.join(timeout=5.0)
+            t.join(timeout=5.0)
+            assert mgr._thread is None or not mgr._thread.is_alive(), "SSH tunnel event loop did not stop"
+            assert conn_exc, "connect() should have aborted on close_all()"
+            assert len(mgr._live_procs) == 0, ("_live_procs must be empty after reap", mgr._live_procs)
+            alive = True
+            for _ in range(25):
+                try:
+                    os.kill(child_pid, 0)
+                    time.sleep(0.02)
+                except ProcessLookupError:
+                    alive = False
+                    break
+            assert not alive, ("child pid %d survived rapid double close_all()" % child_pid)
+        finally:
+            try:
+                os.kill(child_pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+    # Reload race regression: close_all(permanent=False) must only SIGKILL processes from
+    # closing_gen or earlier, never a newer-generation process added while old tasks are reaping.
+    mgr2 = S.SshTunnels(on_event=None)
+    old_proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+    new_proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+    try:
+        loop = mgr2._ensure_loop()
+        gate_entered = threading.Event()
+        gate_release = []
+
+        async def hold_reap():
+            ev = asyncio.Event()
+            gate_release.append(ev)
+            gate_entered.set()
+            await ev.wait()
+
+        def install_gate():
+            task = loop.create_task(hold_reap())
+            mgr2._reap_tasks.add(task)
+            task.add_done_callback(mgr2._reap_tasks.discard)
+
+        with mgr2._lock:
+            mgr2._live_procs[old_proc] = mgr2._generation
+        loop.call_soon_threadsafe(install_gate)
+        assert gate_entered.wait(timeout=3.0), "reap gate did not start"
+
+        mgr2.close_all(permanent=False, sync=False)
+        with mgr2._lock:
+            assert mgr2._generation == 1
+            mgr2._live_procs[new_proc] = mgr2._generation
+
+        loop.call_soon_threadsafe(gate_release[0].set)
+        assert old_proc.wait(timeout=5.0) is not None, "old-generation process must be SIGKILLed"
+
+        async def _sync_loop():
+            return None
+
+        asyncio.run_coroutine_threadsafe(_sync_loop(), loop).result(timeout=3.0)
+        try:
+            new_proc.wait(timeout=0.1)
+            raise AssertionError("close_all(permanent=False) killed a newer-generation process")
+        except subprocess.TimeoutExpired:
+            pass
+
+        mgr2.close_all(permanent=True, sync=True)
+        assert new_proc.wait(timeout=5.0) is not None, "close_all(permanent=True) must SIGKILL remaining processes"
+    finally:
+        for proc in (old_proc, new_proc):
+            if proc.poll() is None:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    proc.kill()
+                proc.wait(timeout=5.0)
+        mgr2.close_all(permanent=True, sync=True)
+    return "addresses, tailscale vs CGNAT, CIDR, SSH validation & teardown, avahi parsing, loopback binding"
 
 
 # The default port is taken (another window or app already shares on this network): a second relay must
@@ -906,6 +1193,47 @@ def linux_unit():
 FALLBACK_DRIVER = r'''
 import Foundation
 let a = CommandLine.arguments
+// Pure macOS unit checks: Tailscale utun* (requires both v6 ULA + v4 CGNAT) vs ISP CGNAT on en0, and SshTunnels validation.
+let upFlag = Int32(IFF_UP)
+let samples: [LanRelay.InterfaceAddress] = [
+    .init(name: "en0", flags: upFlag, ip: LanIP.parse("192.168.1.20")!),
+    .init(name: "en0", flags: upFlag, ip: LanIP.parse("100.64.12.34")!),          // ISP CGNAT on physical NIC: never Tailscale
+    .init(name: "utun2", flags: upFlag, ip: LanIP.parse("100.64.55.1")!),         // CGNAT-only VPN utun: not Tailscale
+    .init(name: "utun3", flags: upFlag, ip: LanIP.parse("100.101.102.103")!),     // real Tailscale utun (both v4 + v6)
+    .init(name: "utun3", flags: upFlag, ip: LanIP.parse("fd7a:115c:a1e0::42")!),
+]
+let invOn = LanRelay.classifyInterfaces(samples, includeTailscale: true)
+precondition(invOn.lan == ["192.168.1.20"], "en0 LAN only, no ISP CGNAT: \(invOn.lan)")
+precondition(invOn.tailscale == ["100.101.102.103", "fd7a:115c:a1e0::42"], "dual-stack Tailscale utun only: \(invOn.tailscale)")
+let invOff = LanRelay.classifyInterfaces(samples, includeTailscale: false)
+precondition(invOff.lan == ["192.168.1.20"] && invOff.tailscale.isEmpty, "Tailscale disabled: \(invOff)")
+precondition(!LanIP.parse("fd7a:115c:a1e0::42")!.isPrivateLan && LanIP.parse("fd7a:115c:a1e0::42")!.isTailscaleV6)
+precondition(LanCIDR.parse("10.1/16") == nil && LanCIDR.parse("10.0.0.1/99") == nil && LanCIDR.parse("10.0.0.0/+24") == nil && LanCIDR.parse("10.0.0.0/-1") == nil && LanCIDR.parse("10.0.0.0/") == nil)
+precondition(LanRelay.cleanServiceName("Board\0\u{07}review\u{7F}") == "Board review", "cleanServiceName strips ASCII control chars")
+let macAllow = [LanCIDR.parse("203.0.113.0/24")!, LanCIDR.parse("10.0.0.0/8")!, LanCIDR.parse("::ffff:192.168.2.0/120")!]
+let macBlock = [LanCIDR.parse("10.1.2.0/24")!, LanCIDR.parse("127.0.0.0/8")!]
+precondition(LanRelay.isRemoteAllowed(LanIP.parse("203.0.113.5")!, loopbackOnly: false, includeTailscale: false, allowCidrs: macAllow, blockCidrs: macBlock), "explicitly allowlisted routed subnet permitted")
+precondition(LanRelay.isRemoteAllowed(LanIP.parse("127.0.0.1")!, loopbackOnly: false, includeTailscale: false, allowCidrs: macAllow, blockCidrs: macBlock), "loopback always allowed")
+precondition(!LanRelay.isRemoteAllowed(LanIP.parse("10.1.2.9")!, loopbackOnly: false, includeTailscale: false, allowCidrs: macAllow, blockCidrs: macBlock), "blocklist overrides allowlist")
+precondition(!LanRelay.isRemoteAllowed(LanIP.parse("::ffff:10.1.2.9")!, loopbackOnly: false, includeTailscale: false, allowCidrs: macAllow, blockCidrs: macBlock), "IPv4-mapped IPv6 blocked by IPv4 blocklist")
+precondition(LanRelay.isRemoteAllowed(LanIP.parse("192.168.2.7")!, loopbackOnly: false, includeTailscale: false, allowCidrs: macAllow, blockCidrs: macBlock), "::ffff:/120 normalizes to IPv4")
+precondition(!LanRelay.isRemoteAllowed(LanIP.parse("198.51.100.5")!, loopbackOnly: false, includeTailscale: false, allowCidrs: macAllow, blockCidrs: macBlock), "unlisted subnet denied")
+precondition(SshTunnels.maxTunnels == 4)
+precondition(SshTunnels.validateTarget("dgx") && SshTunnels.validateTarget("gpu_box") && SshTunnels.validateTarget("alice@dgx.ts.net") &&
+             SshTunnels.validateTarget("alice@[fd7a:115c:a1e0::1]") && SshTunnels.validateTarget("alice@fd7a:115c:a1e0::1") &&
+             SshTunnels.validateTarget("[fd7a:115c:a1e0::1]") && SshTunnels.validateTarget("fd7a:115c:a1e0::1"))
+precondition(SshTunnels.normalizeTarget("alice@[fd7a:115c:a1e0::1]") == "alice@fd7a:115c:a1e0::1")
+precondition(SshTunnels.normalizeTarget("[fd7a:115c:a1e0::1]") == "fd7a:115c:a1e0::1")
+precondition(SshTunnels.normalizeTarget("fd7a:115c:a1e0::1") == "fd7a:115c:a1e0::1")
+for bad in ["", "-oProxyCommand=id", "alice@-bad", "dgx;id", "dgx name", "a..b", "a@b@c", "alice@[not-v6]", "alice@[fd7a::1", "fd7a::1]", "fd7a::1%utun0", "192.168.1.1:22"] {
+    precondition(!SshTunnels.validateTarget(bad), "rejected bad SSH target: \(bad)")
+}
+let sshArgs = SshTunnels.buildArguments(target: "alice@dgx", sshPort: 2222, localPort: 51234, remotePort: 48765)
+precondition(sshArgs.contains("BatchMode=yes") && sshArgs.contains("ExitOnForwardFailure=yes") && sshArgs.suffix(4) == ["-L", "127.0.0.1:51234:127.0.0.1:48765", "--", "alice@dgx"])
+let sshV6Args = SshTunnels.buildArguments(target: "alice@[fd7a:115c:a1e0::1]", sshPort: nil, localPort: 51235, remotePort: 48765)
+precondition(sshV6Args.suffix(2) == ["--", "alice@fd7a:115c:a1e0::1"], "brackets stripped before passing to /usr/bin/ssh: \(sshV6Args)")
+let sshBareV6Args = SshTunnels.buildArguments(target: "fd7a:115c:a1e0::1", sshPort: nil, localPort: 51236, remotePort: 48765)
+precondition(sshBareV6Args.suffix(2) == ["--", "fd7a:115c:a1e0::1"], "bare IPv6 passed cleanly to /usr/bin/ssh: \(sshBareV6Args)")
 let first = LanRelay(), second = LanRelay()
 first.start(room: a[1], salt: a[2], name: "First", advertise: false, loopbackOnly: true) { r in
     guard case .success(let one) = r else { print("ERROR first \(r)"); fflush(stdout); exit(1) }

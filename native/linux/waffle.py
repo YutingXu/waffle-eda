@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import re
+import signal
 import sys
 import stat
 import subprocess
@@ -48,8 +49,8 @@ class _LazyModule:
     def __delattr__(self, attr): delattr(self._load(), attr)
 
 
-webbrowser, git_head, external_tools, agent_tools, folder_project, import_export, notebook_media, self_update = (
-    _LazyModule(n) for n in ("webbrowser", "git_head", "external_tools", "agent_tools", "folder_project", "import_export", "notebook_media", "self_update")
+webbrowser, git_head, external_tools, agent_tools, folder_project, import_export, notebook_media, self_update, lan_relay, ssh_tunnel = (
+    _LazyModule(n) for n in ("webbrowser", "git_head", "external_tools", "agent_tools", "folder_project", "import_export", "notebook_media", "self_update", "lan_relay", "ssh_tunnel")
 )
 _LAZY_GIT_ATTRS = {"ProjectHistory": "ProjectHistory", "baseline": "baseline", "git_query": "query",
                    "HISTORY_TYPES": "SOURCE_EXTENSIONS", "SOURCE_QUERIES": "SOURCE_QUERIES", "FOLDER_QUERIES": "FOLDER_QUERIES"}
@@ -1534,7 +1535,25 @@ def main():
         return 0
 
     application.connect("command-line", command_line)
-    return application.run([sys.argv[0], str(args.project)] if args.project else [sys.argv[0]])
+    def cleanup_network():
+        for name in ("lan_relay", "ssh_tunnel"):
+            mod = sys.modules.get(name)
+            if mod is not None:
+                mod.cleanup_all()
+    def on_terminate_signal():
+        cleanup_network()
+        application.quit()
+        return False
+    if hasattr(GLib, "unix_signal_add"):
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            try:
+                GLib.unix_signal_add(GLib.PRIORITY_HIGH, sig, on_terminate_signal)
+            except (TypeError, ValueError):
+                pass
+    try:
+        return application.run([sys.argv[0], str(args.project)] if args.project else [sys.argv[0]])
+    finally:
+        cleanup_network()
 
 
 class PowerSaver:
@@ -2192,9 +2211,31 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     closed = False
     # Lock and presence sidecars (CollabLocks): their own worker, so a slow share never delays a save.
     collab_locks = CollabLocks()
-    from lan_relay import LanRelay, handle as lan_handle   # same-network sessions: listens only while shared
-    lan = LanRelay()
-    collab_queue = ThreadPoolExecutor(max_workers=1)
+    # Same-network, Tailscale & SSH sessions: loaded lazily on first use (respecting pre-imported test patches).
+    lan = sys.modules["lan_relay"].LanRelay() if "lan_relay" in sys.modules else None
+    lan_generation = 0
+    ssh_tunnels = None
+    browse_inflight = 0
+    def active_lan():
+        nonlocal lan
+        if lan is None:
+            lan = lan_relay.LanRelay()
+        return lan
+    def emit_ssh_event(event):
+        def deliver():
+            if closed or renderer_failed or editor is None:
+                return False
+            editor.run_javascript("globalThis.__waffleSshSocketEvent?.(" + json.dumps(event, ensure_ascii=True) + ");", None, None, None)
+            return False
+        GLib.idle_add(deliver)
+    def active_ssh():
+        nonlocal ssh_tunnels
+        if ssh_tunnels is None:
+            ssh_tunnels = ssh_tunnel.SshTunnels(emit_ssh_event)
+        return ssh_tunnels
+    collab_queue = ThreadPoolExecutor(max_workers=1, thread_name_prefix="waffle-collab")
+    lan_queue = ThreadPoolExecutor(max_workers=1, thread_name_prefix="waffle-lan")
+    browse_queue = ThreadPoolExecutor(max_workers=1, thread_name_prefix="waffle-lan-browse")
     folder_queue = ThreadPoolExecutor(max_workers=1, thread_name_prefix="waffle-folder")
     folder_saving = False   # the folder worker is writing a save now
 
@@ -2441,6 +2482,29 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         except Exception as failure:
             value, error = None, refusal(failure)
         GLib.idle_add(reply, request_id, value, error)
+
+    def run_lan_async(request_id, gen, work, on_ok=None, on_stale=None, on_done=None):
+        """Run a LAN/SSH task off GTK's thread and deliver on GTK only if gen is still current."""
+        try:
+            value, error = work(), None
+        except Exception as failure:
+            value, error = None, refusal(failure)
+        def deliver():
+            try:
+                if closed or renderer_failed or gen != lan_generation:
+                    if error is None and on_stale is not None:
+                        on_stale(value)
+                elif error is not None:
+                    reply(request_id, error=error)
+                elif on_ok is not None:
+                    on_ok(value)
+                else:
+                    reply(request_id, value)
+            finally:
+                if on_done is not None:
+                    on_done()
+            return False
+        GLib.idle_add(deliver)
 
     def folder_event(grant, record, paths, overflow, status=None, locks=False):
         if closed or renderer_failed or folders.get(grant) is not record or not (paths or overflow or status or locks):
@@ -3338,6 +3402,17 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         if action == "agentMcpReply":
             agent_runner.mcp_reply(str(request.get("requestId") or ""), request.get("response"))
             return
+        if action == "sshSend":
+            ok = ssh_tunnels.send(request.get("socket"), request.get("data"), binary=request.get("binary") is True) if ssh_tunnels is not None else False
+            if type(request.get("id")) is int:
+                reply(request["id"], {"ok": ok})
+            return
+        if action == "sshClose":
+            if ssh_tunnels is not None:
+                ssh_tunnels.close(request.get("socket"), tell=False)
+            if type(request.get("id")) is int:
+                reply(request["id"], {"closed": True})
+            return
         if action == "foreignCloseReviewed":
             expected = closing["foreign"]
             if expected is not None and request.get("importId") == expected:
@@ -3572,19 +3647,56 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 value = agent_runner.start(request.get("spec"))
             elif action == "agentSend":
                 value = agent_runner.send_stdin(str(request.get("turnId") or ""), str(request.get("text") or ""))
-            elif action in ("lanStart", "lanHost", "lanStop", "lanBrowse"):
-                request_id = request["id"]
-                def lan_work(action=action, request=request):
-                    return lan_handle(lan, action, request)
-                def lan_done(job, request_id=request_id):
+            elif action in ("lanStart", "lanHost", "lanStop"):
+                request_id, gen = request["id"], lan_generation
+                relay = active_lan() if action != "lanStop" else lan
+                def lan_work(action=action, request=request, gen=gen, relay=relay):
+                    if (action == "lanStart" and gen != lan_generation) or relay is None:
+                        return {"stopped": True}
+                    return lan_relay.handle(relay, action, request)
+                def lan_done(job, request_id=request_id, gen=gen):
                     def deliver():
+                        if closed or renderer_failed or gen != lan_generation:
+                            return False
                         try:
                             reply(request_id, job.result())
                         except Exception as error:
                             reply(request_id, error=refusal(error))
                         return False
                     GLib.idle_add(deliver)
-                collab_queue.submit(lan_work).add_done_callback(lan_done)
+                lan_queue.submit(lan_work).add_done_callback(lan_done)
+                return
+            elif action == "lanBrowse":
+                if browse_inflight >= 2:
+                    raise HostError("A network search is already in progress.")
+                browse_inflight += 1
+                request_id, gen = request["id"], lan_generation
+                def finish_browse():
+                    nonlocal browse_inflight
+                    browse_inflight = max(0, browse_inflight - 1)
+                browse_queue.submit(
+                    run_lan_async, request_id, gen,
+                    lambda req=request: lan_relay.browse(include_tailscale=bool(req.get("includeTailscale", True))),
+                    on_done=finish_browse,
+                )
+                return
+            elif action == "sshConnect":
+                request_id, gen = request["id"], lan_generation
+                target = request.get("target") if "target" in request else request.get("url")
+                remote_port, ssh_port = request.get("remotePort"), request.get("sshPort")
+                mgr = active_ssh()
+                def open_ssh(result, request_id=request_id, mgr=mgr):
+                    reply(request_id, result)
+                    mgr.start_io(result["socket"])
+                def cancel_ssh(result, mgr=mgr):
+                    if isinstance(result, dict) and isinstance(result.get("socket"), int):
+                        mgr.close(result["socket"], tell=False)
+                threading.Thread(
+                    target=run_lan_async,
+                    args=(request_id, gen, lambda: mgr.connect(target, remote_port=remote_port, ssh_port=ssh_port)),
+                    kwargs={"on_ok": open_ssh, "on_stale": cancel_ssh},
+                    name="waffle-ssh-connect", daemon=True,
+                ).start()
                 return
             elif action == "crashHistory":
                 value = crash_history(support)
@@ -4227,11 +4339,15 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         return False
 
     def loaded(_editor, event):
-        nonlocal startup_link
+        nonlocal startup_link, lan_generation
         if event == WebKit2.LoadEvent.STARTED:
             close_all_tool_windows()
             project_open.finished(False)
-            lan.stop()   # a reloaded page has no session to share
+            lan_generation += 1
+            if lan is not None:
+                lan_queue.submit(lan.stop)   # a reloaded page has no session to share
+            if ssh_tunnels is not None:
+                ssh_tunnels.close_all()
             agent_runner.stop_all()
         if event == WebKit2.LoadEvent.FINISHED:
             accent_changed(editor)
@@ -4322,7 +4438,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         editor.load_uri(PAGE.as_uri())
 
     def renderer_terminated(_editor, reason):
-        nonlocal renderer_failed, startup
+        nonlocal renderer_failed, startup, lan_generation
         if renderer_failed:
             return
         renderer_failed = True
@@ -4341,9 +4457,12 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         retire_typed_drop()
         save_to_close.abandon()
         finish_update_save(False)
-        lan.stop()
+        lan_generation += 1
+        if lan is not None:
+            lan_queue.submit(lan.stop)  # a lanStart of the lost page may still be queued
+        if ssh_tunnels is not None:
+            ssh_tunnels.close_all()
         agent_runner.stop_all()
-        collab_queue.submit(lan.stop)  # a lanStart of the lost page may still be queued
         release_project()
         if launch_failed:
             return
@@ -4404,8 +4523,9 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         close_all_tool_windows()
         if workspace_group is not None:
             workspace_group.close(workspace_peer)
-        nonlocal closed, editor, manager
+        nonlocal closed, editor, manager, lan_generation
         closed = True
+        lan_generation += 1
         finish_update_save(False)
         cancel_launch_timer()
         # Each handler captures this window or its WebKit view. Break the cycles on GTK's thread
@@ -4422,9 +4542,20 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         # Let ordered writes, Git reads and their queued resource cleanup drain
         # without holding GTK's thread while a window closes.
         folder_queue.shutdown(wait=False)
+        browse_queue.shutdown(wait=False, cancel_futures=True)
+        if ssh_tunnels is not None:
+            ssh_tunnels.close_all(permanent=True, sync=False)
+        if lan is not None:
+            try:
+                lan_queue.submit(lan.stop)
+            except RuntimeError:
+                pass
+            lan_queue.shutdown(wait=True)
+            # A previously queued lanStart may still have been running when the window closed.
+            lan.stop()
+        else:
+            lan_queue.shutdown(wait=False, cancel_futures=True)
         collab_queue.shutdown(wait=True)
-        # A previously queued lanStart may still have been running when the window closed.
-        lan.stop()
         agent_runner.stop_all()
         library_queue.shutdown(wait=False, cancel_futures=True)
         windows.pop(window, None)

@@ -151,11 +151,13 @@ namespace Waffle.Windows.Tests
                     {
                         if (Kind(path, out size) != EntryKind.None) return false;
                         int code = ex.HResult & 0xFFFF;
-                        if (OperatingSystem.IsWindows() && attempt < 4 && (code == 5 || code == 32))
+                        if (code == 80 || code == 183) return false;
+                        if (OperatingSystem.IsWindows() && attempt < 4 && (code == 5 || code == 32 || code == 33))
                         {
                             System.Threading.Thread.Sleep(60);
                             continue;
                         }
+                        if (OperatingSystem.IsWindows()) throw;
                         return false;
                     }
                 }
