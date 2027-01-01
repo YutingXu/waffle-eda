@@ -149,7 +149,12 @@ globalThis.WaffleUndoStore = (() => {
     dropBefore(S, history.length ? history[0].pos : S.F?.length && S.liveFrom >= J.start() ? S.liveFrom : J.end(), copper);
   }
   function seal(S, history, future, read, held) {
-    const {J, branches} = S; if (read) J.addScope(read); if (held) J.sync(undefined, held); else compareAll(S);
+    const {J, branches} = S, synced = read === "synced";
+    if (read && !synced) J.addScope(read);
+    const canSkipCompare = synced && !J.uncompared() && !history.length && !future.length && !branches.length && !S.H?.length && !S.F?.length;
+    if (held) J.sync(undefined, held);
+    else if (canSkipCompare) { J.syncTold(); J.markCompared(); }
+    else compareAll(S);
     history.length = future.length = 0; const copper = copperHeld(S);
     while (branches.length) copper.drop(branchRecs(branches.shift()));
     dropBefore(S, J.end(), copper); keepMark(S, held); emit();
@@ -189,8 +194,28 @@ globalThis.WaffleUndoStore = (() => {
     S.liveAct.branch = true; S.motionSince = S.J.position(); append(S, path.back.map(S.J.invert).concat(path.forward)); S.motionEnd = S.J.position(); done(S, history);
     return {current: tip.current, selected: tip.selected, ids: tip.ids, fileSession: here.fileSession, imports: here.imports, projectEpoch: tip.projectEpoch, draft: tip.draft, act: S.liveAct};
   }
+  function jumpDocuments(S, history, future, n) {
+    const {J} = S; J.syncTold(); if (!J.node() || !n) return !J.node() ? null : new Set();
+    if (n < 0) {
+      const k = Math.min(-n, history?.length || 0); if (!k) return new Set();
+      for (let i = history.length - k; i < history.length; i++) if (history[i]?.project != null) return null;
+      const target = history[history.length - k], path = pathTo(S, target);
+      return path ? J.changedDocuments(path) : null;
+    }
+    const k = Math.min(n, future?.length || 0); if (!k) return new Set();
+    const back = S.liveFrom >= J.start() && S.liveFrom < J.end() ? J.records(S.liveFrom, J.end()).reverse() : [], forward = [];
+    for (let i = future.length - 1; i >= future.length - k; i--) {
+      const step = future[i]; if (!step || step.project != null || !Array.isArray(step.recs)) return null;
+      for (const r of step.recs) forward.push(r);
+    }
+    return J.changedDocuments({back, forward});
+  }
+  function adoptDocuments(S, tip) {
+    const {J} = S; J.syncTold(); if (!J.node() || !tip || !S.branches.some(b => b.trees.includes(tip))) return null;
+    const path = pathTo(S, tip); return path ? J.changedDocuments(path) : null;
+  }
   function rollback(S, st, hint) {
-    const {J} = S; if (J.node()) J.hinted(hint); J.sync(); S.motionSince = null;
+    const {J} = S; if (J.node()) J.hinted(hint); J.sync(); if (!hint) J.markCompared(); S.motionSince = null;
     if (st.project != null) { if (!J.node()) return JSON.parse(st.project);
       append(S, [{t: "r", before: J.node(), after: J.capture(JSON.parse(st.project), J.node())}], false);
       return J.node().ref; }
@@ -286,11 +311,15 @@ globalThis.WaffleUndoStore = (() => {
     return {bytes: history + shadow, history, budget: budget(), records: S.J.end() - S.J.start(), branches: S.branches.length, shadow, verified: S.verified, mismatch: S.mismatch, warm: S.warm}; };
 
   function createInstance() {
-    const S = state(), J = S.J = WaffleJournal.create({verify: strict, isDerived: k => WaffleCopper.isDerived(k), pours: () => G.WafflePCBPours, tables: () => G.WaffleTableData,
+    const S = state(), J = S.J = WaffleJournal.create({verify: strict,
+      isDerived: k => !!G.WaffleCopper?.isDerived(k),
+      authoredDrawing: d => G.WaffleCopper ? G.WaffleCopper.authoredDrawing(d) : d,
+      hasStaticArtwork: d => !!G.WaffleCopper?.hasStaticArtwork(d),
+      pours: () => G.WafflePCBPours, tables: () => G.WaffleTableData,
       wireStretch: i => G.Waffle?.wireStretchState?.(i), restoreWireStretch: (i, st) => G.Waffle?.restoreWireStretch?.(i, st),
       waiting: () => recordSoon(S), recording() { G.clearTimeout?.(S.timer); S.timer = 0; clearTouchIdle(S); },
       captured(first) { warmLater(S); if (first && S.H) lift(S, S.H, S.F || []); }, weigh: r => { S.logBytes += recsBytes(S, r); }, recorded: r => authored(S, r, 1)});
-    const api = {journal: J.api}, calls = {mark, checkpoint, jump, adopt, rollback, reject, seal, reconcile, changes, changeSummary, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, savedMark, savedChanges, savedView, outsideSince, preserveLine, motion, reset, stats, discard, fork: discard,
+    const api = {journal: J.api}, calls = {mark, checkpoint, jump, jumpDocuments, adopt, adoptDocuments, rollback, reject, seal, reconcile, changes, changeSummary, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, savedMark, savedChanges, savedView, outsideSince, preserveLine, motion, reset, stats, discard, fork: discard,
       action: (S, id) => { S.action = id ? {id: String(id), at: now()} : null; }, current: S => S.liveAct, branches: S => S.branches.slice(),
       copperBytes: (S, fresh) => (fresh ? copperCounted(S) : copperHeld(S).bytes), prime: S => prime(S, null),
       prepareMark(S) { S.framed = true; trimNow(S); if (J.node() && S.warm && !J.noted()) { settleHash(S); J.rootHash(); } }};

@@ -70,7 +70,7 @@ async function open(browser) {
   await page.evaluate(async ([defs, HELD]) => {
     const host = WaffleNavHost, status = document.querySelector("#status"), wait = ms => new Promise(done => setTimeout(done, ms));
     await WaffleLazy.need(["WafflePCBEdit", "WafflePCBDrawUI", "WaffleUndoStore", "WafflePastePlan", "WaffleRouter", "WafflePolygonPour", "WaffleRevisions", "WaffleRevisionsUI", "WaffleProposal", "WaffleCollabLock"]);
-    const lock = globalThis.WaffleCollabLock;
+    const baseCollab = globalThis.WaffleKernelHost.get("collab");
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     // Waits that follow the page's own pace: some rendered frames with the timers between them, and an action's end (or
     // the dialog it opened, or 2 s for a tool that stays).
@@ -112,7 +112,7 @@ async function open(browser) {
         doc.items = items.map(i => locked.includes(i.id) ? {...i, locked: true} : {...i});
         project.revision = {letter: "A", status: refuses === "released" ? "released" : "draft", date: "2026-12-20"};
         this.opened?.(); this.opened = null;
-        globalThis.WaffleCollabLock = refuses === "held" ? {...lock, guard: () => HELD} : lock;
+        globalThis.WaffleKernelHost.provide("collab", refuses === "held" ? {guardDocument: () => HELD, isDocumentBlocked: () => true, lockingActive: () => true} : baseCollab);
         if (refuses === "window") await this.showInWindow(project, doc.id);
         else { await host.openProject(project); await host.selectDocument(doc.id); }
         if (refuses === "opening" && !(this.opened = host.beginFolderAdoption({}))) throw Error("The folder did not start to open.");

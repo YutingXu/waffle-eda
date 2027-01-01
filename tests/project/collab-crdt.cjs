@@ -398,4 +398,389 @@ function replay(base, batches, check) {
   assert.ok(guest.trim(host.vv().pG) && guest.stats().log <= C.LIMITS.log >> 1 && guest.unsent(host.vv().pG).ops === 0);
   assert.ok(dropKv(twin) && twin.trim() && twin.since({pG: acked}, "pG") === null);
 }
+
+// ---- Track A regressions: UNSHARED local keys, derived pour exclusion, pre-seqNo LIMITS.value,
+// ownClock rejoin, merge() past LIMITS.gap & N4 FORMAT_KEYS, historyTouches, and universal WaffleCommit held rollback ----
+{
+  // activeVariant and other local-only keys in UNSHARED never replicate and survive patch().
+  const base = fixture();
+  const a = C.create({replica: "pA", project: clone(base)}), b = C.create({replica: "pB", snapshot: clone(a.snapshot())});
+  const pa = clone(a.project());
+  pa.activeVariant = "LowPower"; pa.variantApplied = true; pa.layerSpellings = {Top: "F.Cu"};
+  pa.ui = {panel: "rules"}; pa.view = {zoom: 3}; pa.history = {cursor: 1};
+  assert.equal(a.commit(pa), null, "UNSHARED local keys produce zero CRDT operations");
+  const editorProj = clone(pa);
+  const pb = clone(b.project()); pb.name = "Renamed by B";
+  const res = a.receive(b.commit(pb), {author: "pB"});
+  a.patch(editorProj, res.touched);
+  assert.equal(editorProj.name, "Renamed by B");
+  assert.equal(editorProj.activeVariant, "LowPower", "patch() preserves local activeVariant");
+  assert.equal(editorProj.variantApplied, true, "patch() preserves local variantApplied");
+  assert.deepEqual(editorProj.layerSpellings, {Top: "F.Cu"}, "patch() preserves local layerSpellings");
+  const filtBefore = a.stats().filtered;
+  const ignored = a.receive({from: "pB", ops: [{t: "meta", k: "activeVariant", v: "Evil", ts: {c: 99, r: "pB"}, n: (b.vv().pB || 0) + 1}]}, {author: "pB"});
+  assert.equal(ignored.applied, 0, "remote meta op targeting activeVariant is ignored (not applied)");
+  assert.ok(a.stats().filtered > filtBefore, "ignored UNSHARED meta op is counted as filtered");
+  assert.equal(a.project().activeVariant, undefined, "UNSHARED activeVariant never enters shared project");
+}
+{
+  // Derived PCB pour fields are excluded from CRDT replication and preserved on local patch().
+  const base = fixture();
+  base.documents[1].sourcePourSignature = "0123456789abcdef";
+  base.documents[1].pcbDrawing = {
+    annotations: {"components/data#1": []},
+    pours: [{id: "reg-1", polygon: "poly", layer: "Top", net: "GND", outline: [[0, 0], [5, 0], [5, 5]]}],
+    pourSignatures: {poly: "0123456789abcdef"},
+    pourBoardSignatures: {board: "fedcba9876543210"},
+    pourSignatureVersion: 2
+  };
+  const a = C.create({replica: "pA", project: clone(base)}), b = C.create({replica: "pB", snapshot: clone(a.snapshot())});
+  assert.equal(b.project().documents[1].sourcePourSignature, undefined, "sourcePourSignature is never seeded into snapshot");
+  assert.equal(b.project().documents[1].pcbDrawing?.pours, undefined, "pcbDrawing.pours is stripped from CRDT");
+  assert.equal(b.project().documents[1].pcbDrawing?.pourSignatures, undefined, "pcbDrawing.pourSignatures is stripped");
+  assert.deepEqual(b.project().documents[1].pcbDrawing?.annotations, {"components/data#1": []}, "authored pcbDrawing.annotations replicates");
+  const pa = clone(base);
+  pa.documents[1].sourcePourSignature = "fedcba9876543210";
+  pa.documents[1].pcbDrawing.pours.push({id: "reg-2", polygon: "poly", layer: "Top", net: "GND", outline: [[1, 1], [2, 1], [2, 2]]});
+  pa.documents[1].pcbDrawing.pourSignatures.poly = "fedcba9876543210";
+  assert.equal(a.commit(pa), null, "derived pour cache changes emit zero CRDT ops");
+  // Remote authored pcbDrawing update preserves local derived pour caches when patched into editor project.
+  const pb = clone(b.project());
+  pb.documents[1].pcbDrawing = {annotations: {"components/data#1": [], "components/data#2": []}};
+  const batchB = b.commit(pb);
+  assert.ok(batchB && batchB.ops.every(op => !op.v?.pours && !op.v?.pourSignatures), "published pcbDrawing op carries no derived pours");
+  const res = a.receive(batchB, {author: "pB"});
+  const localDoc = clone(pa);
+  a.patch(localDoc, res.touched);
+  assert.deepEqual(localDoc.documents[1].pcbDrawing.annotations, {"components/data#1": [], "components/data#2": []}, "authored annotations update");
+  assert.equal(localDoc.documents[1].sourcePourSignature, "fedcba9876543210", "local sourcePourSignature preserved across patch");
+  assert.equal(localDoc.documents[1].pcbDrawing.pours.length, 2, "local derived pours preserved across patch");
+  assert.equal(localDoc.documents[1].pcbDrawing.pourSignatures.poly, "fedcba9876543210", "local pourSignatures preserved");
+  assert.equal(localDoc.documents[1].pcbDrawing.pourSignatureVersion, 2, "local pourSignatureVersion preserved");
+
+  // Selective pour split (Spec §1.3):
+  // (a) Static imported copper artwork (!sourceFill && region.polygon == null) + sourcePourSignature replicates and validates.
+  const artData = "A".repeat(91) + "="; // 68 decoded bytes (>= 1*52, (68-4)%16 === 0); pure JS for Node + JSC
+  const artRegion = {layer: "Top", net: "GND", bounds: [0, 0, 10, 10], count: 1, data: artData};
+  const liveRegion = {polygon: "poly", layer: "Top", net: "GND", bounds: [1, 1, 5, 5], count: 1, data: artData};
+  const artBase = fixture();
+  artBase.documents[1].sourcePourSignature = "0123456789abcdef";
+  artBase.documents[1].pcbDrawing = {
+    annotations: {"components/data#1": []},
+    pours: [artRegion, liveRegion],
+    pourSignatures: {poly: "0123456789abcdef"}
+  };
+  const aArt = C.create({replica: "pA", project: clone(artBase)});
+  const bArt = C.create({replica: "pB", snapshot: clone(aArt.snapshot())});
+  assert.equal(bArt.project().documents[1].sourcePourSignature, "0123456789abcdef", "sourcePourSignature replicates with static artwork pours");
+  assert.deepEqual(bArt.project().documents[1].pcbDrawing.pours, [artRegion], "static artwork pours replicate while polygon-owned live pours are stripped");
+  assert.equal(bArt.project().documents[1].pcbDrawing.pourSignatures, undefined, "derived pourSignatures stripped even when static artwork exists");
+  Waffle.validate(clone(bArt.project()));
+  // Patching a remote static artwork annotation update merges incoming static artwork with local live derived pours.
+  const pbArt = clone(bArt.project());
+  pbArt.documents[1].pcbDrawing.annotations["components/data#2"] = [];
+  const artPatchBatch = bArt.commit(pbArt);
+  const artRes = aArt.receive(artPatchBatch, {author: "pB"});
+  const localMixed = clone(artBase);
+  aArt.patch(localMixed, artRes.touched);
+  assert.equal(localMixed.documents[1].pcbDrawing.pours.length, 2, "patch merges incoming static artwork with local live pour regions");
+  assert.equal(localMixed.documents[1].pcbDrawing.pours[0].polygon, undefined, "static artwork region preserved");
+  assert.equal(localMixed.documents[1].pcbDrawing.pours[1].polygon, "poly", "local live pour region preserved");
+  assert.equal(localMixed.documents[1].sourcePourSignature, "0123456789abcdef");
+
+  // (b) sourceFill: true without sourceHatchSignature strips BOTH pours AND sourceFill AND sourcePourSignature (no dangling sourceFill).
+  const sfBase = fixture();
+  sfBase.documents[1].sourcePourSignature = "abcdef0123456789";
+  sfBase.documents[1].pcbDrawing = {annotations: {}, sourceFill: true, pours: [artRegion]};
+  const aSf = C.create({replica: "pA", project: clone(sfBase)});
+  const bSf = C.create({replica: "pB", snapshot: clone(aSf.snapshot())});
+  assert.equal(bSf.project().documents[1].sourcePourSignature, undefined, "sourceFill pours do not replicate sourcePourSignature");
+  assert.equal(bSf.project().documents[1].pcbDrawing.pours, undefined, "sourceFill pours are stripped");
+  assert.equal(bSf.project().documents[1].pcbDrawing.sourceFill, undefined, "dangling sourceFill: true is stripped alongside derived pours");
+  Waffle.validate(clone(bSf.project()));
+  // Local patch preserves local sourceFill, pours, and sourcePourSignature.
+  const pbSf = clone(bSf.project()); pbSf.documents[1].pcbDrawing = {annotations: {"components/data#1": []}};
+  const sfRes = aSf.receive(bSf.commit(pbSf), {author: "pB"});
+  const localSf = clone(sfBase);
+  aSf.patch(localSf, sfRes.touched);
+  assert.equal(localSf.documents[1].pcbDrawing.sourceFill, true, "local sourceFill preserved on patch");
+  assert.equal(localSf.documents[1].pcbDrawing.pours.length, 1, "local sourceFill pours preserved on patch");
+  assert.equal(localSf.documents[1].sourcePourSignature, "abcdef0123456789", "local sourcePourSignature preserved on patch");
+
+  // (c) sourceFill: true WITH sourceHatchSignature preserves both for valid hatched pours.
+  const hatchBase = fixture();
+  hatchBase.documents[1].items.push(
+    {id: "poly-h", kind: "polygon", layer: "Top", net: "GND", points: [[0, 0], [10, 0], [10, 10]]},
+    {id: "trk-h", kind: "track", layer: "Top", net: "GND", width: 0.2, points: [[1, 1], [9, 1]], sourcePour: "poly-h"}
+  );
+  hatchBase.documents[1].pcbDrawing = {annotations: {}, sourceFill: true, sourceHatchSignature: "1122334455667788"};
+  const aHatch = C.create({replica: "pA", project: clone(hatchBase)});
+  const bHatch = C.create({replica: "pB", snapshot: clone(aHatch.snapshot())});
+  assert.equal(bHatch.project().documents[1].pcbDrawing.sourceFill, true, "sourceFill preserved when sourceHatchSignature is present");
+  assert.equal(bHatch.project().documents[1].pcbDrawing.sourceHatchSignature, "1122334455667788", "sourceHatchSignature preserved");
+  Waffle.validate(clone(bHatch.project()));
+}
+{
+  // Pre-seqNo LIMITS.value guard: an oversized local value throws BEFORE advancing seqNo/clock/log/state.
+  const base = fixture(), r = C.create({replica: "pL", project: clone(base)});
+  const p1 = clone(r.project()); p1.name = "First";
+  const b1 = r.commit(p1);
+  assert.equal(b1.ops[0].n, 1);
+  const vvBefore = clone(r.vv()), statsBefore = clone(r.stats()), canonBefore = C.canon(r.project());
+  const huge = clone(r.project()); huge.name = "x".repeat(C.LIMITS.value + 32);
+  assert.throws(() => r.commit(huge), /too large to share/, "oversized local value is rejected");
+  assert.deepEqual(r.vv(), vvBefore, "rejected oversized value does not advance vv/seqNo");
+  assert.equal(r.stats().clock, statsBefore.clock, "rejected oversized value does not advance clock");
+  assert.equal(r.stats().log, statsBefore.log, "rejected oversized value does not append to log");
+  assert.equal(C.canon(r.project()), canonBefore, "rejected oversized value leaves replica state untouched");
+  // UTF-8 multi-byte string: UTF-16 .length (400,000) < 1 MiB, but UTF-8 byte length (1,200,002) > 1 MiB.
+  const utf8Huge = clone(r.project()); utf8Huge.name = "中".repeat(400000);
+  assert.ok(utf8Huge.name.length < C.LIMITS.value, "UTF-16 code-unit length is below limit");
+  assert.throws(() => r.commit(utf8Huge), err => err.code === "value_limit" && /too large to share/.test(err.message), "multi-byte UTF-8 value exceeding 1 MiB is rejected");
+  assert.deepEqual(r.vv(), vvBefore, "rejected UTF-8 oversized value does not advance vv/seqNo");
+  assert.equal(r.stats().clock, statsBefore.clock, "rejected UTF-8 oversized value does not advance clock");
+  // Multi-field add op where each field is < 1 MiB individually, but combined serialized op exceeds MAX_BODY (8 MiB).
+  const multiFieldHuge = clone(r.project());
+  const bigItem = {id: "big-item", kind: "text", x: 0, y: 0, text: "ok"};
+  for (let i = 0; i < 9; i++) bigItem["extra" + i] = "a".repeat(950000);
+  multiFieldHuge.documents[0].items.push(bigItem);
+  assert.throws(() => r.commit(multiFieldHuge), err => err.code === "value_limit" && /too large to share/.test(err.message), "multi-field add op exceeding MAX_BODY is rejected before stamping");
+  assert.deepEqual(r.vv(), vvBefore, "rejected multi-field add op does not advance vv/seqNo");
+  assert.equal(r.stats().clock, statsBefore.clock, "rejected multi-field add op does not advance clock");
+  const p2 = clone(r.project()); p2.name = "Second";
+  const b2 = r.commit(p2);
+  assert.equal(b2.ops[0].n, 2, "next valid edit continues with contiguous seqNo (no poisoned gap)");
+}
+{
+  // ownClock rejoin: rejoined replica advances clock past ownClock so new writes strictly outrank prior writes.
+  const base = fixture(), host = C.create({replica: "pH", project: clone(base)}), me = C.create({replica: "pR", snapshot: clone(host.snapshot())});
+  const pm = clone(me.project()); pm.name = "Old write";
+  host.receive(clone(me.commit(pm)), {author: "pR"});
+  const prevSeq = me.vv().pR, prevClock = me.stats().clock;
+  const rejoined = C.create({replica: "pR", snapshot: clone(host.snapshot()), ownSeq: prevSeq, ownClock: prevClock + 50});
+  assert.ok(rejoined.stats().clock >= prevClock + 50, "ownClock raises the rejoined replica clock");
+  const next = clone(rejoined.project()); next.name = "Rejoined write";
+  const batch = rejoined.commit(next);
+  assert.ok(batch.ops[0].ts.c > prevClock + 50 && batch.ops[0].n === prevSeq + 1, "rejoined op strictly outranks prior clock and sequence");
+  host.receive(clone(batch), {author: "pR"});
+  assert.equal(host.project().name, "Rejoined write");
+}
+{
+  // merge() past LIMITS.gap & N4 FORMAT_KEYS owner protection on snapshot merge.
+  const base = fixture(), currentFmt = WaffleFormat2.FORMAT;
+  base.formatVersion = currentFmt;
+  const host = C.create({replica: "pH", project: clone(base), owner: "pH"});
+  const guest = C.create({replica: "pG", snapshot: clone(host.snapshot()), owner: "pH"});
+  // Host advances more than LIMITS.gap (4096) edits ahead of guest.
+  const target = C.LIMITS.gap + 20;
+  for (let i = 1; i <= target; i++) {
+    const p = clone(host.project());
+    p.documents[1].items.find(x => x.id === "v1").x = 1 + (i % 50);
+    host.commit(p, {recordUndo: false});
+  }
+  assert.ok(host.vv().pH > C.LIMITS.gap);
+  assert.ok(guest.merge(clone(host.snapshot())).applied > 0, "merge() catches up past LIMITS.gap");
+  assert.equal(guest.vv().pH, host.vv().pH);
+  assert.equal(C.canon(guest.project()), C.canon(host.project()));
+  // N4 FORMAT_KEYS on snapshot merge: non-owner formatVersion in a merged snapshot is filtered out.
+  const rogue = C.create({replica: "pM", snapshot: clone(host.snapshot())});
+  const pr = clone(rogue.project()); pr.formatVersion = "9.9"; pr.name = "Merged name";
+  rogue.commit(pr);
+  guest.merge(clone(rogue.snapshot()));
+  assert.equal(guest.project().name, "Merged name", "non-format edits in merged snapshot apply");
+  assert.equal(guest.project().formatVersion, currentFmt, "non-owner FORMAT_KEYS in merged snapshot are ignored (N4)");
+}
+{
+  // historyTouches() inspects pending undo/redo targets without mutating stacks.
+  const base = fixture(), r = C.create({replica: "pU", project: clone(base)});
+  const p = clone(r.project()); item(p, "v1").x = 19;
+  r.commit(p);
+  const p2 = clone(r.project()); item(p2, "v1").x = 25;
+  r.commit(p2);
+  const seenUndo = [];
+  r.historyTouches(false, (obj, k, v, prevV) => { seenUndo.push([obj?.id, k, v, prevV]); return false; });
+  assert.deepEqual(seenUndo, [["v1", "x", 25, 19]], "historyTouches(false) reports pending undo field and author's prior value");
+  assert.ok(r.canUndo() && !r.canRedo(), "historyTouches() does not pop undoStack");
+  r.undo();
+  const seenRedo = [];
+  r.historyTouches(true, (obj, k, v, prevV) => { seenRedo.push([obj?.id, k, v, prevV]); return false; });
+  assert.deepEqual(seenRedo, [["v1", "x", 25, 19]], "historyTouches(true) reports pending redo field and author's prior value");
+  assert.ok(r.canUndo() && r.canRedo(), "historyTouches() does not pop redoStack");
+}
+
+// ---- Additional CRDT regressions: merge() local extra, LIMITS.authors via extra, sequence key rejection,
+// pcbDrawing+sourcePourSignature atomic undo, and sourceHatchSignature ----
+{
+  // (a) CRDT merge() with pre-existing local `extra` entries whose clock/seq exceed incoming snap.clock.
+  const base = fixture();
+  const a = C.create({replica: "pA", project: clone(base)});
+  const b = C.create({replica: "pB", snapshot: clone(a.snapshot())});
+  // Receive an out-of-order op on `a` (n=25 without n=1..24) so `a` holds local extra "pX:25".
+  a.receive({from: "pX", ops: [{t: "meta", k: "name", v: "From X25", ts: {c: 30, r: "pX"}, n: 25}]});
+  assert.ok(a.snapshot().extra.includes("pX:25"), "local replica holds out-of-order extra entry");
+  // `b` makes a single edit with low clock (snap.clock = 1 < 25).
+  const pb = clone(b.project()); pb.documents[0].name = "Sheet B";
+  b.commit(pb);
+  const snapB = clone(b.snapshot());
+  assert.ok(snapB.clock < 25, "incoming snapshot clock is below local extra sequence");
+  const merged = a.merge(snapB);
+  assert.ok(merged.applied > 0, "merge() must not reject pre-existing local extra against snap.clock");
+  assert.ok(a.snapshot().extra.includes("pX:25"), "pre-existing local extra survives merge when not yet covered by snap.vv");
+  assert.equal(a.project().documents[0].name, "Sheet B");
+  // When an incoming snapshot bridges the gap (vv pX=24), local extra "pX:25" collapses into vv pX=25.
+  const c = C.create({replica: "pC", project: clone(base)});
+  for (let n = 1; n <= 24; n++) {
+    c.receive({from: "pX", ops: [{t: "meta", k: "name", v: "X" + n, ts: {c: n, r: "pX"}, n}]});
+  }
+  a.merge(clone(c.snapshot()));
+  assert.equal(a.vv().pX, 25, "local extra collapses into contiguous vv after merge bridges the gap");
+  assert.ok(!a.snapshot().extra.includes("pX:25"));
+  // Incoming snap.extra with n > snap.clock is still rejected.
+  const badSnap = clone(b.snapshot());
+  badSnap.extra.push("pEvil:" + (badSnap.clock + 10));
+  assert.throws(() => a.merge(badSnap), /snapshot sequence/, "incoming snap.extra above snap.clock is still rejected");
+}
+{
+  // (b) LIMITS.authors enforcement via `extra` in both receive() and snapshot/merge().
+  const base = fixture();
+  const r = C.create({replica: "p0", project: clone(base)});
+  // Fill exactly LIMITS.authors distinct authors via out-of-order ops (extra entries).
+  for (let i = 1; i <= C.LIMITS.authors; i++) {
+    r.receive({from: "a" + i, ops: [{t: "meta", k: "name", v: "N" + i, ts: {c: 2, r: "a" + i}, n: 2}]});
+  }
+  const before = C.canon(r.project());
+  assert.throws(
+    () => r.receive({from: "aOverflow", ops: [{t: "meta", k: "name", v: "Over", ts: {c: 2, r: "aOverflow"}, n: 2}]}),
+    /too many authors/,
+    "receive() enforces LIMITS.authors when new authors arrive via extra"
+  );
+  assert.equal(C.canon(r.project()), before, "rejected author overflow leaves state unchanged");
+  // Snapshot/merge author overflow combining vv + extra across distinct authors.
+  const s = C.create({replica: "pS", project: clone(base)});
+  for (let i = 1; i <= C.LIMITS.authors - 2; i++) {
+    s.receive({from: "v" + i, ops: [{t: "meta", k: "name", v: "V" + i, ts: {c: 1, r: "v" + i}, n: 1}]});
+  }
+  const snap = clone(s.snapshot());
+  snap.clock = Math.max(snap.clock, 10);
+  // Add 3 more distinct authors via snap.extra so combined vv + extra exceeds LIMITS.authors.
+  snap.extra.push("ex1:2", "ex2:2", "ex3:2");
+  assert.throws(() => C.create({replica: "pLoad", snapshot: snap}), /snapshot size/, "load() enforces LIMITS.authors across vv + extra");
+  const target = C.create({replica: "pT", project: clone(base)});
+  assert.throws(() => target.merge(snap), /snapshot size/, "merge() enforces LIMITS.authors across vv + extra");
+}
+{
+  // (c) Sequence key rejection for "id", "items", "$widget.prop.*", and "$widget.list.*" in ops and snapshots.
+  const base = fixture(), r = C.create({replica: "pSeq", project: clone(base)});
+  const before = C.canon(r.project());
+  const badKeys = ["id", "items", "$widget.prop.foo", "$widget.list.rows"];
+  let seq = 0;
+  for (const k of badKeys) {
+    const n = ++seq, c = n + 10;
+    const opsToReject = [
+      {t: "ins", o: "t0", k, e: c + ".m.0", v: [1, 2], ts: {c, r: "m"}, n},
+      {t: "del", o: "t0", k, e: "0.~.0", ts: {c, r: "m"}, n},
+      {t: "pset", o: "t0", k, e: "0.~.0", v: [1, 2], ts: {c, r: "m"}, n},
+      {t: "add", o: "new-" + n, p: "doc-pcb", tag: c + "@m", pos: "V", s: {[k]: [[0, 0]]}, ts: {c, r: "m"}, n},
+      {t: "undo", a: "ins", at: c - 1, on: false, o: "t0", k, e: (c - 1) + ".m.0", ts: {c, r: "m"}, n},
+      {t: "undo", a: "del", at: c - 1, on: false, o: "t0", k, e: "0.~.0", ts: {c, r: "m"}, n},
+      {t: "undo", a: "pset", at: c - 1, rank: null, on: false, o: "t0", k, e: "0.~.0", ts: {c, r: "m"}, n}
+    ];
+    for (const op of opsToReject) {
+      assert.throws(() => r.receive({from: "m", ops: [op]}), /op key/, "rejected sequence op key " + op.t + "/" + (op.a || "") + ":" + k);
+    }
+    const snap = clone(r.snapshot());
+    const row = snap.objs.find(([id]) => id === "t0");
+    row[5].push([k, {e: [], w: [], y: [], t: []}]);
+    assert.throws(() => C.create({replica: "pBadSnap", snapshot: snap}), /snapshot key/, "rejected snapshot sequence key: " + k);
+  }
+  assert.equal(C.canon(r.project()), before, "rejected sequence keys leave replica unchanged");
+}
+{
+  // (d) pcbDrawing + sourcePourSignature coupled atomic undo/redo (ART_SIG).
+  const artData = "A".repeat(91) + "=";
+  const artRegion = {layer: "Top", net: "GND", bounds: [0, 0, 10, 10], count: 1, data: artData};
+  const base = fixture();
+  base.documents[1].sourcePourSignature = "0123456789abcdef";
+  base.documents[1].pcbDrawing = {annotations: {"components/data#1": []}, pours: [artRegion]};
+  const a = C.create({replica: "pA", project: clone(base)});
+  const b = C.create({replica: "pB", snapshot: clone(a.snapshot())});
+  // Peer A clears the imported static copper artwork and removes sourcePourSignature.
+  const pa = clone(a.project());
+  pa.documents[1].pcbDrawing = {annotations: {"components/data#1": []}};
+  delete pa.documents[1].sourcePourSignature;
+  const clearBatch = a.commit(pa);
+  assert.ok(clearBatch && clearBatch.ops.every(op => op.k !== "sourcePourSignature"), "sourcePourSignature rides atomically inside pcbDrawing");
+  b.receive(clone(clearBatch), {author: "pA"});
+  assert.equal(b.project().documents[1].sourcePourSignature, undefined);
+  assert.equal(b.project().documents[1].pcbDrawing.pours, undefined);
+  A.validate(clone(b.project()));
+  // Undo restores BOTH pcbDrawing.pours AND sourcePourSignature atomically on both peers.
+  const undoBatch = a.undo();
+  b.receive(clone(undoBatch), {author: "pA"});
+  for (const r of [a, b]) {
+    const doc = r.project().documents[1];
+    assert.equal(doc.sourcePourSignature, "0123456789abcdef", "undo restores sourcePourSignature atomically with static artwork");
+    assert.deepEqual(doc.pcbDrawing.pours, [artRegion], "undo restores static artwork pours");
+    A.validate(clone(r.project()));
+  }
+  // Redo clears both again cleanly.
+  const redoBatch = a.redo();
+  b.receive(clone(redoBatch), {author: "pA"});
+  for (const r of [a, b]) {
+    const doc = r.project().documents[1];
+    assert.equal(doc.sourcePourSignature, undefined, "redo clears sourcePourSignature atomically");
+    assert.equal(doc.pcbDrawing.pours, undefined);
+    A.validate(clone(r.project()));
+  }
+}
+{
+  // (e) sourceHatchSignature: patch clears stale local sourcePourSignature and itemDependent re-validates when hatched track is removed.
+  const artData = "A".repeat(91) + "=";
+  const liveRegion = {polygon: "poly-h", layer: "Top", net: "GND", bounds: [1, 1, 5, 5], count: 1, data: artData};
+  const base = fixture();
+  base.documents[1].items.push(
+    {id: "poly-h", kind: "polygon", layer: "Top", net: "GND", points: [[0, 0], [10, 0], [10, 10]]},
+    {id: "trk-h", kind: "track", layer: "Top", net: "GND", width: 0.2, points: [[1, 1], [9, 1]], sourcePour: "poly-h"}
+  );
+  const a = C.create({replica: "pA", project: clone(base)});
+  const b = C.create({replica: "pB", snapshot: clone(a.snapshot())});
+  // Peer B sets hatched sourceFill with sourceHatchSignature; local editor project on A holds local live pours + sourcePourSignature.
+  const pb = clone(b.project());
+  pb.documents[1].pcbDrawing = {annotations: {}, sourceFill: true, sourceHatchSignature: "1122334455667788"};
+  const hatchBatch = b.commit(pb);
+  const res = a.receive(clone(hatchBatch), {author: "pB"});
+  const editorProj = clone(base);
+  editorProj.documents[1].sourcePourSignature = "fedcba9876543210";
+  editorProj.documents[1].pcbDrawing = {annotations: {}, pours: [liveRegion], pourSignatures: {"poly-h": "fedcba9876543210"}};
+  a.patch(editorProj, res.touched);
+  assert.equal(editorProj.documents[1].pcbDrawing.sourceHatchSignature, "1122334455667788", "patch adopts incoming sourceHatchSignature");
+  assert.equal(editorProj.documents[1].pcbDrawing.sourceFill, true, "patch adopts sourceFill with sourceHatchSignature");
+  assert.equal(editorProj.documents[1].sourcePourSignature, undefined, "patch removes stale local sourcePourSignature when hatched fill lands");
+  A.validate(clone(editorProj));
+  // Removing the hatched track while sourceHatchSignature remains triggers itemDependent document validation.
+  const pbNoTrack = clone(b.project());
+  pbNoTrack.documents[1].items = pbNoTrack.documents[1].items.filter(i => i.id !== "trk-h");
+  const remTrack = b.commit(pbNoTrack);
+  const remRes = a.receive(clone(remTrack), {author: "pB"});
+  assert.ok(remRes.applied > 0);
+  A.validate(clone(a.project()));
+}
+{
+  // historyTouches reports both current and destination documents when undoing a cross-doc move of a seeded item.
+  const base = fixture();
+  const doc1 = base.documents[0];
+  const doc2 = {...clone(doc1), id: "doc2", name: "Sheet 2", items: []};
+  base.documents.push(doc2);
+  const seedId = doc1.items[0].id;
+  const r = C.create({replica: "alice", project: clone(base)});
+  const moved = clone(r.project());
+  const d1 = moved.documents.find(d => d.id === doc1.id), d2 = moved.documents.find(d => d.id === "doc2");
+  d2.items.push(d1.items.splice(d1.items.findIndex(i => i.id === seedId), 1)[0]);
+  assert.ok(r.commit(moved), "cross-doc move of seeded item commits");
+  const seenDocs = new Set();
+  r.historyTouches(false, (_obj, _k, _v, _prev, docId) => { if (docId) seenDocs.add(docId); return false; });
+  assert.deepEqual([...seenDocs].sort(), [doc1.id, "doc2"].sort(), "historyTouches reports both destination and current docs on seeded move undo");
+  assert.ok(r.undo(), "undo moves seeded item back to doc1");
+  assert.ok(r.project().documents.find(d => d.id === doc1.id).items.some(i => i.id === seedId), "seeded item restored to doc1");
+}
 console.log("collab-crdt: ok");

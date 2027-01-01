@@ -253,8 +253,8 @@ const LIB = {altium: {}, vscode: {}, rts: {}, classic: {cw: ["Shift+Space", "r"]
         assert.ok(await on(), "the drag alone ended"); assert.deepEqual(await design(), before); await key("Escape"); assert.equal(await on(), false);
       }
       await start(); await page.mouse.click(...await at([5, 5]), {button: "right"}); await wait(300); assert.equal(await on(), false); assert.equal(await run(() => document.querySelectorAll(".nav-menu").length), 0, "no menu");
-      await run(() => { globalThis.lockWas = globalThis.WaffleCollabLock; globalThis.WaffleCollabLock = {guard: () => "Someone else edits this."}; WaffleSchChannels.startPicker(); });
-      try { assert.equal(await on(), false); assert.match(await status(), /Someone else/); } finally { await run(() => { globalThis.WaffleCollabLock = lockWas; }); }
+      await run(() => { globalThis.collabWas = globalThis.WaffleKernelHost.provide("collab", {guardDocument: () => "Someone else edits this.", isDocumentBlocked: () => true, lockingActive: () => true}); WaffleSchChannels.startPicker(); });
+      try { assert.equal(await on(), false); assert.match(await status(), /Someone else/); } finally { await run(() => { globalThis.WaffleKernelHost.provide("collab", collabWas); }); }
       await start(); await drag([5, 5], [30, 28]); assert.equal((await design())[2], 1, "a drag picks the region: " + await status()); assert.equal(await run(() => document.querySelectorAll(".sch-channels-card").length), 1); await key("Escape");
     });
     await check("the region picker of channels leaves Pan alone", async () => {

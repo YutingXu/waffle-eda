@@ -10,12 +10,28 @@ const P = require(path.join(__dirname, "../../scripts/perf-collab.cjs")), sleep 
     args: ["--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows"]});
   const results = {};
   try {
-    const s = await P.session(browser, base, "local", null); await s.host.evaluate(P.instrument); await s.guest.evaluate(P.instrument); await P.setupKinds(s.host);
-    await s.guest.evaluate(() => { const H = WaffleNavHost; H.selectDocument(H.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000).id); }); await sleep(3000);
+    const s = await P.session(browser, base, "local", null);
+    await s.host.evaluate(P.instrument); await s.guest.evaluate(P.instrument);
+    await P.setupKinds(s.host);
+    await s.guest.evaluate(() => { const H = WaffleNavHost; H.selectDocument(H.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000).id); });
+    await s.guest.evaluate(P.scopeMark);
+    const initScope = await s.guest.evaluate(P.scopeSince, {mark: {full: 0, scoped: 0, seq: 0, drcCalls: 0, drcItems: 0, drcWrapped: false}, expectDrc: true, timeout: 15000});   // the guest's first (whole-board) online check
+    assert.ok(initScope.drcCalls >= 1, "initial whole-board online DRC ran on the guest");
+    assert.equal(initScope.drcPending, 0, "initial online DRC settled before edit checks");
     for (const kind of ["move", "property", "add", "delete", "move"]) {
-      const mark = await s.guest.evaluate(P.scopeMark), r = await s.host.evaluate(P.runKind, {kind, i: 1, flush: true}); await P.guestSaw(s.guest, r.start); await sleep(800);
-      const scope = await s.guest.evaluate(P.scopeSince, mark); results[kind] = scope; assert.equal(scope.fullSyncs, 0, kind + ": scoped journal comparison");
-      assert.ok(scope.scopedSyncs >= 1 && typeof scope.journalIds === "number" && scope.journalIds >= 1 && scope.journalIds <= 2 && scope.drcWrapped && scope.drcItems <= P.BUDGETS.drcItems);
+      const mark = await s.guest.evaluate(P.scopeMark);
+      const r = await s.host.evaluate(P.runKind, {kind, i: 1, flush: true});
+      await P.guestSaw(s.guest, r.start);
+      const scope = await s.guest.evaluate(P.scopeSince, {mark, expectDrc: true, timeout: 10000});
+      results[kind] = scope;
+      assert.equal(scope.fullSyncs, 0, kind + ": the remote patch is recorded with a scoped journal comparison");
+      assert.ok(scope.scopedSyncs >= 1, kind + ": the remote patch reached the journal");
+      assert.equal(typeof scope.journalIds, "number", kind + ": the journal range is known");
+      assert.ok(scope.journalIds >= 1 && scope.journalIds <= 2, kind + ": the journal names the changed item (" + scope.journalIds + ")");
+      assert.ok(scope.drcWrapped, kind + ": online DRC wrapper installed on the guest");
+      assert.ok(scope.drcCalls >= 1, kind + ": online DRC ran on the guest (" + scope.drcCalls + " calls)");
+      assert.equal(scope.drcPending, 0, kind + ": online DRC settled before reading counters");
+      assert.ok(scope.drcItems <= P.BUDGETS.drcItems, kind + ": online DRC re-checked " + scope.drcItems + " items");
     }
     assert.deepEqual(s.errors, []); for (const p of s.pages) await p.evaluate(() => WaffleCollabLive.leave()).catch(() => {}); for (const c of s.contexts) await c.close();
     console.log("collab-remote-scope-browser: remote scope ok " + JSON.stringify(results)); let t;

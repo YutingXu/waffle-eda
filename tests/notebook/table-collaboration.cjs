@@ -51,7 +51,7 @@ function journal(replica, full) {
   cmp(peer({o: orig.id, k: "text", v: "Mixed"}, {k: "style", v: {italic: true}})); eq(orig.text, "Mixed"); const nb = op.o.slice(0, -T.cellId(r1, c1).length) + T.cellId(r1, c2);
   cmp(peer({o: nb, k: "columnId", v: c1})); eq(owner(editor), undefined); cmp(peer({k: "style", v: {bold: true}})); eq(owner(editor), undefined);
   cmp(peer({o: nb, k: "columnId", v: c2})); deq(T.get(table(editor), r1, c1).content.aux.values, vals);
-  deq([cmp(peer({v: {bold: "invalid"}})).scopes.map(s => s.items.length), right.hiddenCount(), owner(editor)], [[0], 1, undefined]);
+  deq([cmp(peer({v: {bold: "invalid"}})).scopes.map(s => s.items.map(i => i.id)), right.hiddenCount(), owner(editor)], [[[orig.id]], 1, undefined]);
 }
 { // Journal/full parity, warm cell fast path, peer edit, mixed edit, axis insert, clear, locked reject
   const base = upd(p, s => tableLit(s, r1, c1, "Before")), {left, right, agree, cross} = crdtPair(base), full = C.create({replica: "alice", project: base}), J = journal(left, full);

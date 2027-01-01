@@ -32,11 +32,13 @@ namespace Waffle.Windows
         readonly FileSystemWatcher watcher;
         readonly Timer timer;
         readonly string root, manifest;
-        readonly Action<long, string[], bool> notify;
+        readonly Action<long, string[], bool, bool> notify;
         readonly object gate = new object();
         readonly HashSet<string> paths = new HashSet<string>(StringComparer.Ordinal);
-        bool overflow, closed; long sequence;
+        bool overflow, lockChanged, closed; long sequence;
         internal FolderWatch(string root, string manifest, Action<long, string[], bool> notify)
+            : this(root, manifest, (seq, changed, lost, _) => notify(seq, changed, lost)) { }
+        internal FolderWatch(string root, string manifest, Action<long, string[], bool, bool> notify)
         {
             this.root = root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar; this.manifest = manifest; this.notify = notify;
             timer = new Timer(_ => Publish(), null, Timeout.Infinite, Timeout.Infinite);
@@ -46,6 +48,7 @@ namespace Waffle.Windows
             watcher.Error += (s, e) => Changed(null);
             try { watcher.EnableRaisingEvents = true; } catch { Dispose(); throw; }
         }
+        static bool IsCollabLock(string path, string manifest) => CollabLocks.IsLockFileName(path, manifest);
         void Changed(string full)
         {
             lock (gate)
@@ -60,7 +63,11 @@ namespace Waffle.Windows
                         !p.StartsWith(".waffle/imports/", StringComparison.Ordinal) && p != ".waffle/.gitignore")) return;
                     try
                     {
-                        if (FolderFormat.Authored(p, manifest))
+                        if (IsCollabLock(p, manifest))
+                        {
+                            lockChanged = true;
+                        }
+                        else if (FolderFormat.Authored(p, manifest))
                         {
                             if (paths.Count < 512) paths.Add(p); else overflow = true;
                         }
@@ -74,9 +81,17 @@ namespace Waffle.Windows
         }
         void Publish()
         {
-            string[] changed; bool lost; long seq;
-            lock (gate) { if (closed) return; changed = paths.OrderBy(s => s, StringComparer.Ordinal).ToArray(); lost = overflow; overflow = false; paths.Clear(); seq = ++sequence; }
-            notify(seq, changed, lost);
+            string[] changed; bool lost, locks; long seq;
+            lock (gate)
+            {
+                if (closed) return;
+                changed = paths.OrderBy(s => s, StringComparer.Ordinal).ToArray();
+                lost = overflow; locks = lockChanged;
+                overflow = false; lockChanged = false; paths.Clear();
+                if (changed.Length == 0 && !lost && !locks) return;
+                seq = ++sequence;
+            }
+            notify(seq, changed, lost, locks);
         }
         public void Dispose() { lock (gate) { closed = true; } watcher.Dispose(); timer.Dispose(); }
     }
@@ -174,10 +189,13 @@ namespace Waffle.Windows
             var grant = new FolderGrant { Project = project, ReadOnly = readOnly, ParentGrant = parentGrant };
             if (!readOnly)
             {
-                grant.Watch = new FolderWatch(project.Root, project.Manifest, (seq, paths, overflow) => ui.Main(() =>
+                grant.Watch = new FolderWatch(project.Root, project.Manifest, (seq, paths, overflow, lockChanged) => ui.Main(() =>
                 {
                     if (generation != pageGeneration || !folders.ContainsKey(project.Grant)) return;
-                    ui.Post(Json.Write(new Map { ["type"] = "folderChanged", ["grant"] = project.Grant, ["seq"] = ++grant.Sequence, ["paths"] = paths, ["overflow"] = overflow }));
+                    if (paths.Length == 0 && !overflow && lockChanged && locks.RecentOwnWrite()) return;
+                    var message = new Map { ["type"] = "folderChanged", ["grant"] = project.Grant, ["seq"] = ++grant.Sequence, ["paths"] = paths, ["overflow"] = overflow };
+                    if (lockChanged) message["locks"] = true;
+                    ui.Post(Json.Write(message));
                 }));
             }
             folders.Add(project.Grant, grant);

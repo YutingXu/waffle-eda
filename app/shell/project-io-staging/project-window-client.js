@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCommit && typeof require === "function") require("../../kernel/transactions/commit.js");
 
 // A detached native WebView is a project view. Only the adopted folder's
 // authoritative editor has the capability that can write project members.
@@ -275,6 +276,7 @@ globalThis.WaffleProjectWindowClient = (() => {
         const delegate = await native({operation:"describe"});
         if (delegate.writer) return;
         identity = delegate;
+        G.WaffleCommit.collab.leave(true);
         if (!isWatching) {
           isWatching = true;
           for (const type of ["selection", "highlight"]) host().on(type, () => publish(type));
@@ -469,6 +471,17 @@ globalThis.WaffleProjectWindowClient = (() => {
         if (original.length) P.inspect({...proposal, ops:original}, project, undefined, 0, replayed);
         return editor.authoredRevision();
       }
+      const C = G.WaffleCommit.collab;
+      if (data.ops.some(op => op.target === "item" || op.target === "document")) {
+        const docReason = C.documentClosed(data.document, {silent: true});
+        if (docReason) throw Error(docReason);
+      }
+      const ids = [...new Set(data.ops.flatMap(op => op.target === "item" || op.target === "library" || op.target === "document"
+        ? [op.id ?? op.value?.id] : []).filter(Boolean))];
+      if (ids.length) {
+        const held = C.objectsHeld(ids, {silent: true});
+        if (held) throw Error(held);
+      }
       const accepted = P.applyChecked(project, proposal, {designators:waited ? true : "elsewhere", validate:p => G.Waffle.validate(p, {normalize:false}),
         edit:(change, _, touched, scope) => editor.edit(waited ? change : G.Waffle.locks.declared("checked", change), typeof data.label === "string" ? data.label.slice(0,120) : "Edit in another window", touched, scope)});
       if (!accepted) throw Error(editor.lastInfo?.() || "The project writer declined this edit.");
@@ -621,8 +634,12 @@ globalThis.WaffleProjectWindowClient = (() => {
       if (CHANGES.has(kind) && assigned(packet.from)?.includes(data.document)) {
         const [before, revision] = await editor.afterWorkspaceGesture(() => {
           checkWriter(session);
+          if (kind !== "units") {
+            const docReason = G.WaffleCommit.collab.documentClosed(data.document, {silent: true});
+            if (docReason) throw Error(docReason);
+          }
           const before = editor.authoredRevision();
-          if (kind !== "units") editor.historyGo(kind === "undo" ? -1 : 1);
+          if (kind !== "units") editor.historyGo(kind === "undo" ? -1 : 1, null, data.document);
           else if (editor.units() !== data.units) editor.act("toggle-units");
           return [before, editor.authoredRevision()];
         });
@@ -635,7 +652,7 @@ globalThis.WaffleProjectWindowClient = (() => {
   }
 
   // In the main window: the documents that other windows hold.
-  const detachedTabs = () => new Set(enabled() && identity?.writer === true && host().folderProject() === ownerSession ?
+  const detachedTabs = () => new Set(enabled() && identity?.writer === true && host()?.folderProject?.() === ownerSession ?
     record?.current?.windows.filter(row => row.id !== identity.window).flatMap(row => row.tabs) : []);
 
   function visibleTabs(tabs) {

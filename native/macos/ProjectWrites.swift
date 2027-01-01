@@ -86,31 +86,46 @@ enum ProjectWrites {
         }
     }
 
-    /// Writes bytes beside `destination` in a fresh temporary file (the old file's mode, or
-    /// `mode`), flushes it to the drive (F_FULLFSYNC), renames it into place and flushes the
-    /// directory. rename(2) replaces a symlink rather than following it.
-    static func atomicWrite(_ bytes: Data, to destination: URL, mode: mode_t? = nil, collaborationLock: Bool = false) throws {
+    static func fsyncDir(_ folder: String) {
+        let dir = Darwin.open(folder, O_RDONLY | O_CLOEXEC)
+        if dir >= 0 { _ = fcntl(dir, F_FULLFSYNC) == 0 || fsync(dir) == 0; Darwin.close(dir) }
+    }
+
+    /// Creates and flushes a fresh temporary file beside `destination`.
+    static func stage(_ bytes: Data, beside destination: URL, mode: mode_t? = nil, collaborationLock: Bool = false) throws -> String {
         let folder = destination.deletingLastPathComponent().path
         let prefix = collaborationLock ? ".waffle.pending-" : "." + destination.lastPathComponent + "."
         let suffix = collaborationLock ? ".waffle-lock" : ""
         var template = Array((folder + "/" + prefix + "XXXXXX" + suffix).utf8CString)
         let fd = collaborationLock ? mkstemps(&template, Int32(suffix.utf8.count)) : mkstemp(&template)
         guard fd >= 0 else { throw failure("Could not create a temporary file.") }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         let temporary = String(cString: template)
-        var moved = false
-        defer { if !moved { unlink(temporary) } }
+        var ok = false
+        defer { if !ok { unlink(temporary) } }
         var info = stat()
-        if let mode = mode { fchmod(fd, mode) }
-        else if stat(destination.path, &info) == 0 { fchmod(fd, info.st_mode & 0o777) }
-        else { let mask = umask(0); umask(mask); fchmod(fd, 0o666 & ~mask) }
+        if let mode = mode { _ = fchmod(fd, mode) }
+        else if stat(destination.path, &info) == 0 { _ = fchmod(fd, info.st_mode & 0o777) }
+        else { let mask = umask(0); umask(mask); _ = fchmod(fd, 0o666 & ~mask) }
         let written = writeAll(bytes, to: fd)
-        let synced = fcntl(fd, F_FULLFSYNC) == 0 || fsync(fd) == 0
+        let synced = written && (fcntl(fd, F_FULLFSYNC) == 0 || fsync(fd) == 0)
         Darwin.close(fd)
         guard written, synced else { throw failure("Could not write the file.") }
+        ok = true
+        return temporary
+    }
+
+    /// Writes bytes beside `destination` in a fresh temporary file (the old file's mode, or
+    /// `mode`), flushes it to the drive (F_FULLFSYNC), renames it into place and flushes the
+    /// directory. rename(2) replaces a symlink rather than following it.
+    static func atomicWrite(_ bytes: Data, to destination: URL, mode: mode_t? = nil, collaborationLock: Bool = false) throws {
+        let folder = destination.deletingLastPathComponent().path
+        let temporary = try stage(bytes, beside: destination, mode: mode, collaborationLock: collaborationLock)
+        var moved = false
+        defer { if !moved { unlink(temporary) } }
         guard rename(temporary, destination.path) == 0 else { throw failure("Could not replace the file.") }
         moved = true
-        let dir = Darwin.open(folder, O_RDONLY | O_CLOEXEC)
-        if dir >= 0 { _ = fcntl(dir, F_FULLFSYNC) == 0 || fsync(dir) == 0; Darwin.close(dir) }
+        fsyncDir(folder)
     }
 }
 

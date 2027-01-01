@@ -12,6 +12,10 @@ globalThis.WaffleHeadlessKeeper = (() => {
       for (const [copy, o] of own) { if (Array.isArray(o)) o.length = 0; else for (const k of Object.keys(o)) delete o[k]; for (const k of Object.keys(copy)) o[k] = own.get(copy[k]) ?? copy[k]; }
     },
     lockedChanges: ({was}) => globalThis.Waffle.locks.changes(globalThis.Waffle.locks.held(was), project),
+    changedIds: ({was}) => {
+      const C = globalThis.WaffleCommit;
+      return C.collab.objectsBlocked(null) ? C.diffProjectIds(was, project, C.collab.lockedIds()) : [];
+    },
     documents: ({was}) => differ(was, project)
   });
   function notes(was, result) {

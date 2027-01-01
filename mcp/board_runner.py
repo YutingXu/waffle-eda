@@ -64,7 +64,8 @@ API_CALLS = {name + "-calls": "packages/" + path for name, path in {
 MODULES = ModuleTable({
     "kernel-host": (APP / "kernel/trace/kernel-host.js", (), False),
     "fixed-journal": (APP / "kernel/journal/fixed-journal.js", ("kernel-host",), False),  # first: headless.js puts its own in front of the kernel's caches
-    "journal": (APP / "kernel/journal/journal.js", ("kernel-host", "fixed-journal"), False),
+    "journal-diff": (APP / "kernel/journal/journal-diff.js", (), False),
+    "journal": (APP / "kernel/journal/journal.js", ("kernel-host", "fixed-journal", "journal-diff"), False),
     "headless": (HERE / "headless.js", ("kernel-host", "fixed-journal"), False),
     "diagnostic-failures": _app("shell/problems-diagnostics/diagnostics", "kernel-host"),
     "diagnostics": _app("shell/problems-diagnostics/performance-diagnostics", "kernel-host", "diagnostic-failures", "trace"),
@@ -92,7 +93,7 @@ MODULES = ModuleTable({
     "import-sidecars": _app("packages/translator-worker/import-sidecars", "source-file", "format-2-units"),
     "format-2-closure": _app("kernel/format2/format-2-closure", "format-2-model", "import-sidecars"),
     "folder-project-mcp": (HERE / "folder-project.js", ("headless", "table-format", "format-2-closure", "format-2-models"), False),
-    "collab-crdt": _app("packages/collab-ui/collab-crdt", "order-keys", "geometry", "layers", "revision-record"),
+    "collab-crdt": _app("packages/collab-ui/collab-crdt", "order-keys", "geometry", "layers", "copper", "revision-record"),
     "folder-save-mcp": (HERE / "folder-save.js", ("folder-project-mcp", "proposal", "order-keys", "format-2-models", "revision-store"), False),
     # Project templates (open_project create) with every module the built-in templates need; net ties before
     # parts, as the editor loads them, so the parts catalogue a new project starts from has its net tie.
@@ -113,7 +114,7 @@ MODULES = ModuleTable({
     # The one path for a change to a design, with what follows a change; the followers' code loads with a design that has
     # the content (headless.js FOLLOW_MODULES).
     "commit": _app("kernel/transactions/commit", "model", "revision-record", "proposal"),
-    "headless-keeper": _app("kernel/transactions/headless-keeper", "model"),  # how a host with no journal keeps its design
+    "headless-keeper": _app("kernel/transactions/headless-keeper", "kernel-host", "model"),  # how a host with no journal keeps its design
     "generic-definitions": _app("packages/library/generic-definitions", "commit", "layers"),  # hashing and digests generic-parts.js reads
     "sheet-followers": _app("packages/schematic-authoring/sheet-followers", "commit"),
     "board-followers": _app("packages/pcb-editing/board-followers", "commit"),
@@ -300,7 +301,8 @@ MODULES = ModuleTable({
     "table-formulas": _app("packages/tables/table-formulas", "table-data", "calculation-graph"),
     "table-query": _app("packages/tables/table-query", "table-data", "design-query"),
     "table-visual": _app("packages/tables/table-visual", "table-exchange", "table-formulas", "sheet-widgets"),
-    "review-comments": _app("packages/review/review-comments", "model"),
+    "mentions-parse": _app("shared/encoding-crypto/mentions-parse"),
+    "review-comments": _app("packages/review/review-comments", "model", "mentions-parse"),
     "sch-note-ink": _app("packages/notebook-authoring/sch-note-ink"),
     "sch-note-leader": _app("packages/notebook-authoring/sch-note-leader"),
     "sch-note-layer": _app("packages/notebook-authoring/sch-note-layer"),

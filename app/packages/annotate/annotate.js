@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleMentionsParse && typeof require === "function") require("../../shared/encoding-crypto/mentions-parse.js");
 // Annotate Schematics (Altium: Tools » Annotation » Annotate Schematics…).
 // plan() is pure: it proposes designators from a project and options without
 // touching the model. prepare() turns an accepted plan into a single mutation,
@@ -737,7 +738,9 @@ globalThis.WaffleAnnotate=(()=>{
       if(owners&&(!changed||[...owners].some(id=>!changed.has(id))))globalMap.set(k,null);
     }
     if(!globalMap.size&&!byDoc.size)return;
-    const rx=/(^|[^\w@])@([\p{L}\p{N}][\p{L}\p{N}._-]{0,39})/gu;
+    const MP=globalThis.WaffleMentionsParse;
+    const rx=MP ? MP.MENTION : /(^|[^\w@])@(?:"([^"\n\r]{1,80})"|([\p{L}\p{N}][\p{L}\p{N}._-]{0,39}))/gu;
+    const fmt=name=>MP ? MP.formatMention(name) : (/^[\p{L}\p{N}](?:[\p{L}\p{N}._-]{0,38}[\p{L}\p{N}])?$/u.test(name) ? "@"+name : '@"'+name+'"');
     const lookupRename=(docId,token)=>{
       const k=token.toLowerCase();
       if(docId){
@@ -749,12 +752,12 @@ globalThis.WaffleAnnotate=(()=>{
     };
     const rewrite=(text,docId)=>{
       if(typeof text!=="string"||!text.includes("@"))return text;
-      return text.replace(rx,(full,pre,raw)=>{
-        const token=raw.replace(/[._-]+$/,""),suffix=raw.slice(token.length);
+      return text.replace(rx,(full,pre,quoted,raw)=>{
+        const token=quoted!=null?quoted.trim():raw.replace(/[._-]+$/,""),suffix=quoted!=null?"":raw.slice(token.length);
         const direct=lookupRename(docId,token);
-        if(direct)return pre+"@"+direct+suffix;
+        if(direct)return pre+fmt(direct)+suffix;
         const dot=token.lastIndexOf(".");
-        if(dot>0){const head=token.slice(0,dot),rest=token.slice(dot),mapped=lookupRename(docId,head);if(mapped)return pre+"@"+mapped+rest+suffix;}
+        if(dot>0){const head=token.slice(0,dot),rest=token.slice(dot),mapped=lookupRename(docId,head);if(mapped)return pre+fmt(mapped+rest)+suffix;}
         return full;
       });
     };

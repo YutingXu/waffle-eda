@@ -6,6 +6,7 @@ globalThis.WaffleRichTextEditor = (() => {
   const options={paragraph:"Text",h1:"Heading 1",h2:"Heading 2",h3:"Heading 3",bullet:"Bulleted list",number:"Numbered list",check:"Checklist"};
   const {el, elWithAttributes, button} = WaffleNavCommon;
   const textMarks=["bold","italic","underline","strike","code"];
+  const CONFLICT_MSG="The note changed while you were editing it. What you typed was not saved.";
   let session=null;
   function paint(node,r) {
     if(r.bold) node.style.fontWeight="700";if(r.italic)node.style.fontStyle="italic";
@@ -132,7 +133,7 @@ globalThis.WaffleRichTextEditor = (() => {
     const range=selection(s);if(!range?.collapsed || range.endContainer.nodeType!==3)return null;
     const n=range.endContainer;return {n,pos:range.endOffset,before:n.textContent.slice(0,range.endOffset),range};
   }
-  function replaceSuffix(t,length,node,s) {const r=t.range.cloneRange();r.setStart(t.n,t.pos-length);insertNode(s,node,r);}
+  function replaceSuffix(t,length,node,s,after=0) {const r=t.range.cloneRange();r.setStart(t.n,t.pos-length);if(after)r.setEnd(t.n,t.pos+after);insertNode(s,node,r);}
   function insideMath(text) {
     let open=false;
     for(let i=0;i<text.length;i++) {
@@ -157,23 +158,24 @@ globalThis.WaffleRichTextEditor = (() => {
     s.list.hidden=true;s.root.removeAttribute("aria-activedescendant");
   }
   function suggestions(s) {
-    const t=currentTextRange(s);
+    const t=currentTextRange(s),M=globalThis.WaffleMentions;
     s.list.replaceChildren();s.rows=[];s.choice=0;hideSuggestions(s);
     if(!t || insideMath(t.before))return;
-    const field=/\{([^{}\n]*)$/.exec(t.before), at=!field && /(?:^|[^\w@])@([\p{L}\p{N}._-]*)$/u.exec(t.before);
+    const field=/\{([^{}\n]*)$/.exec(t.before), at=!field && M.matchTrigger(t.before);
     const dot=!field && !at && Fields.dotTrigger?.(t.before);
     if(!field && !at && !dot)return;
     const rows=field ? Fields.complete(s.project,s.doc,field[1],10)
       : dot ? Fields.completeForOwner(s.project,s.doc,dot.owner,dot.fieldPrefix,12)
-      : (globalThis.WaffleMentions?.complete(s.project,s.doc,at[1],{limit:10,host:s.host}) || []);
-    const replaceLen=field ? field[0].length : dot ? dot.length : at[1].length+1;
+      : M.complete(s.project,s.doc,at.query,{limit:10,host:s.host});
+    const replaceLen=field ? field[0].length : dot ? dot.length : at.length;
+    const quoted=!!at?.quoted;
     function pick(i){const row=rows[i];if(!row)return;s.root.focus({preventScroll:true});const source=currentTextRange(s) || t;
       let node;
       if(field || dot) node=atom({type:"field",expression:row.expression,binding:row.binding});
       else if(row.binding) node=atom({type:"field",expression:row.insert,binding:row.binding});
       else if((row.kind==="view"||row.kind==="slide")&&row.href) node=atom({type:"text",text:row.insert,href:row.href});
       else node=el("span",row.insert,"ui-mention");
-      replaceSuffix(source,replaceLen,node,s);hideSuggestions(s);}
+      replaceSuffix(source,replaceLen,node,s,quoted && source.n.textContent[source.pos]==='"'?1:0);hideSuggestions(s);}
     for(const [i,row] of rows.entries()) {
       const text=row.expression || row.label;
       const b=button(text,()=>pick(i),"ui-select-option",text,text);b.id="rn-field-"+i;b.setAttribute("role","option");b.tabIndex=-1;
@@ -188,10 +190,10 @@ globalThis.WaffleRichTextEditor = (() => {
       if(!range.collapsed && s.bar.hidden){s.bar.hidden=false;position(s,false);}}
   }
   function position(s,keep=true) {
-    if(session!==s)return;
+    if(session!==s || s.saving)return;
     if(!here(s)) {
-      const lost=s.held() && JSON.stringify(readBody(s))!==s.initial;
-      close(false);if(lost)s.host.info("The note changed in another window. What you typed was not saved.");
+      const lost=lostEdit(s);
+      close(false);if(lost)s.host.info(CONFLICT_MSG);
       return;
     }
     const canvas=s.host.canvas(),r=canvas.getBoundingClientRect(),view=s.host.view(),scale=view.camera().scale;
@@ -252,22 +254,32 @@ globalThis.WaffleRichTextEditor = (() => {
     family.onchange=system;fonts.onchange=()=>{family.hidden=fonts.value!=="system";if(!family.hidden){family.focus();s.host.info("Other computers and PDFs may substitute this system font.");return;}s.font=fonts.value==="asset"?assetFont:fonts.value;position(s);resume(s);};
     s.bar.append(align,fonts,family);
   }
-  // The note as it is now: the project can come back as new objects while it is edited. False once it is not on the
-  // sheet in front, or those objects have it changed.
+  // The note as it is now: the project can come back as new objects while it is edited, or a live peer can patch it in
+  // place. False once it is not on the sheet in front, or its stored body has changed since it opened.
   function here(s) {
     if(!s.held())return false;
     const doc=s.host.doc(),item=doc.items.find(i=>i.id===s.item.id);
-    if(!item || item!==s.item && JSON.stringify(item.richText)!==s.opened)return false;
+    if(!item || JSON.stringify(item.richText)!==s.opened)return false;
     s.project=s.host.project();s.doc=doc;s.item=item;return true;
   }
+  const lostEdit=s=>s.held() && JSON.stringify(readBody(s))!==s.initial;
   function close(save) {
     const s=session;if(!s)return true;
-    if(save && here(s)) {
-      const body=readBody(s);
-      if(!N.validate(body))return false;
-      if(JSON.stringify(body)!==s.initial && s.host.edit(()=>{s.item.richText=body;s.item.text=N.bodyText(body,null,null,{},true).text;const l=globalThis.WaffleRichText.layout(s.project,s.doc,s.item);s.item.h=Math.max(Math.abs(s.item.h),l.height);},"Edit engineering note",[s.item])===false)return false;
+    let lost=false;
+    if(save) {
+      if(here(s)) {
+        const body=readBody(s);
+        if(!N.validate(body))return false;
+        if(JSON.stringify(body)!==s.initial) {
+          s.saving=true;
+          try {
+            if(s.host.edit(()=>{s.item.richText=body;s.item.text=N.bodyText(body,null,null,{},true).text;const l=globalThis.WaffleRichText.layout(s.project,s.doc,s.item);s.item.h=Math.max(Math.abs(s.item.h),l.height);},"Edit engineering note",[s.item])===false)return false;
+          } finally { s.saving=false; }
+        }
+      } else if(lostEdit(s)) lost=true;
     }
     session=null;s.abort.abort();s.unsub?.();s.root.remove();s.tools.remove();s.list.remove();s.host.redraw();s.host.canvas()?.focus?.({preventScroll:true});
+    if(lost)s.host.info(CONFLICT_MSG);
   }
   async function open(host,item) {
     if(session?.item===item){session.root.focus();return true;}

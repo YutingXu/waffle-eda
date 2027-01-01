@@ -104,6 +104,10 @@ namespace Waffle.Windows
         /// Like AtomicWrite, but never replaces anything: false when something is already at the
         /// path (MoveFileEx without MOVEFILE_REPLACE_EXISTING; link(2) elsewhere).
         bool AtomicCreate(string path, byte[] bytes);
+        /// Write and flush a staged collaboration lock temporary beside path without publishing it yet.
+        string StageLock(string path, byte[] bytes);
+        /// Atomically move a staged collaboration lock temporary into place at path (cleaning it up on failure).
+        void CommitStaged(string temporary, string path);
     }
 
     static class Digest
