@@ -48,6 +48,8 @@ globalThis.WaffleLibraryHarvest = (() => {
     const models = WaffleBodyModels.of([item], board);
     if (models.length) fp.bodyModels = models;
     for (const row of [...fp.pads, ...fp.shapes, ...(fp.bodies3d || [])]) for (const field of PLACED) delete row[field];
+    // Altium closes a pad's paste with a negative expansion. In a library that is a mistake unless the pad says it is meant.
+    for (const p of fp.pads) if (p.pasteExpansion * 2 <= -Math.min(p.w, p.h)) p.noPaste = true;
     fp.bodies3d?.forEach((body, i) => { body.sourceRecord = "waffle/body/" + i; });
     return fp;
   }

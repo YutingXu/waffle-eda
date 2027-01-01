@@ -36,7 +36,9 @@ globalThis.WaffleLibraryHarvestUI = (() => {
   function review(host, d, {model, provenance: {pairing, notes: absent}}, signal) {
     // My library where the app has one; else nothing, until a folder is chosen.
     const K = WaffleUIKit, folders = F().writableFolders(), personal = !!globalThis.WaffleHost?.personalLibraryFolder, first = personal ? folders[0][0] : "";
-    const rows = model.library.map((def, i) => ({def, ...pairing.rows[i], problem: problem(pairing.rows[i])})).sort((a, b) => !!b.problem - !!a.problem);
+    // What a library would refuse is said here, not after Add.
+    const refusal = def => WaffleLibrary.validateDef(def, {footprintWarnings: false}).errors[0]?.replace(/\.$/, "");
+    const rows = model.library.map((def, i) => ({def, ...pairing.rows[i], refused: refusal(def)})).map(row => ({...row, problem: [problem(row), row.refused && "Cannot be added: " + row.refused].filter(Boolean).join(". ")})).sort((a, b) => !!b.problem - !!a.problem);
     let lib = null, states = null, table, turn = 0, failures = null;
     const select = K.select(personal ? folders : [["", "Choose a library…"], ...folders], {label: "Library", onChange: pick});
     const add = {label: "Add components", role: "primary", run: save};
@@ -47,7 +49,7 @@ globalThis.WaffleLibraryHarvestUI = (() => {
       select.disabled = false;
       for (const row of rows) {
         const state = stateOf(row)?.state;
-        row.disabled = !state || state === "same" || state === "unread";
+        row.disabled = !state || !!row.refused || state === "same" || state === "unread";
         if (!row.touched) row.checked = state === "new" && !row.problem && !stateOf(row).like;
       }
       table = F().componentTable(["Component", "Check", "Value", "Footprint", "Parts"], rows, row => {

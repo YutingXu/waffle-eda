@@ -136,6 +136,23 @@ module.exports = async function libraryHarvest(browser, shot = async () => {}) {
     await review.waitFor({state: "detached"});
     assert.deepEqual(await page.evaluate(() => [made, keptFiles.size]), [2, rows]);
 
+    // What a library would refuse says why, and cannot be ticked.
+    await page.evaluate(() => {
+      keptFiles.clear();
+      const L = globalThis.WaffleLibrary; globalThis.allowed = L;
+      globalThis.WaffleLibrary = {...L, validateDef: (def, o) => def.name === "PCA9306D" ? {ok: false, errors: ["Pads 1 and 2 overlap."], warnings: []} : L.validateDef(def, o)};
+    });
+    await page.evaluate(() => WaffleNavHost.act("library-harvest"));
+    await button(review, "Add " + (rows - 1) + " components").waitFor();
+    const faulty = review.locator("tbody tr", {hasText: "PCA9306D"});
+    assert.ok((await faulty.textContent()).includes("Cannot be added: Pads 1 and 2 overlap")); assert.ok(await faulty.locator("input").isDisabled());
+    await shot(page, "6-refused");
+    await page.evaluate(() => { globalThis.WaffleLibrary = allowed; });
+    await page.keyboard.press("Escape"); await review.waitFor({state: "detached"});
+    await page.evaluate(() => WaffleNavHost.act("library-harvest"));
+    await button(review, "Add " + rows + " components").click();
+    await review.waitFor({state: "detached"});
+
     // Two components of this project have one identity. The library has the second in the first's place, from another
     // project: the first goes beside it. A sheet that was not imported is named.
     const open = async (row = "tbody input:checked") => { await page.evaluate(() => WaffleNavHost.act("library-harvest")); await review.locator(row).first().waitFor(); };

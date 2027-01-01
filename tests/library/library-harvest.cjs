@@ -151,6 +151,11 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(more.library.map(d => [d.id, d.parameters.Voltage]), [[states[0].id, "16V"]]);
     assert.deepEqual(more.report.notes, ["Referenced file could not be opened: B.SchDoc", "RES (C3): Not the same as C1: parameters."]);
 
+    // Altium's way to leave a pad without paste is meant, so a library takes the component.
+    const bare = r0402(); bare.pads = bare.pads.map(p => ({...p, drill: 0, layer: "Top", pasteExpansion: -2}));
+    const dry = H.harvest(design([["TP1", "a", bare]], defs)).library[0];
+    assert.ok(dry.footprint.pads.every(p => p.noPaste)); assert.deepEqual(WaffleLibrary.validateDef(dry).errors, []);
+
     // A part on the bottom side is drawn from below, and is the same component.
     const lying = (layer, face, y) => ({name: "ODD", pads: [...pads(), {...pads()[0], number: "3", y, angle: y * 10, h: 3, tent: {[face]: true}}].map(p => ({...p, layer})), shapes: []});
     const over = lying("Top", "top", 4), under = lying("Bottom", "bottom", -4);
