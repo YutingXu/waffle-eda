@@ -292,7 +292,7 @@ globalThis.WaffleImport = (() => {
     const key = d => d.kind + ":" + (d.sourceName || d.id).toLowerCase();
     const have = into ? new Set(project.documents.map(key)) : null, again = have && docs.find(d => have.has(key(d)));
     if (again) throw Error((again.name || "This document") + " is already in the project.");
-    const own = docs.length && !into, after = own ? A.project(manifest?.name || files[0].name.replace(/\.[^.]+$/, ""), WaffleParts.catalogue) : A.clone(project);
+    const own = docs.length && !into, after = own ? A.project(manifest?.name || L.namingFile(docs, files).name.replace(/\.[^.]+$/, ""), WaffleParts.catalogue) : A.clone(project);
     if (own) after.documents = [];
     after.documents.push(...docs); after.library.push(...libs);
     if (manifest) for (const d of docs) d.sourceProject = manifest.name;

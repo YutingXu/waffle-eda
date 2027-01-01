@@ -330,7 +330,7 @@ MODULES = ModuleTable({
     "import-easyeda": _app("packages/import-export-eagle-easyeda/import-easyeda", "import-formats-base", "import-easyeda-log", "source-file"),
     "import-easyeda-pro": _app("packages/import-export-eagle-easyeda/import-easyeda-pro", "import-easyeda"),
     "orcad-records": _app("packages/import-export-orcad/orcad-records", "source-file"),
-    "import-orcad": _app("packages/import-export-orcad/import-orcad", "import-formats-base", "orcad-records", "sch-curves", "sch-objects"),
+    "import-orcad": _app("packages/import-export-orcad/import-orcad", "import-formats-base", "orcad-records", "sch-curves", "sch-objects", "hierarchy"),
     "export-eagle": _app("packages/import-export-eagle-easyeda/export-eagle", "model", "erc", "board-shape", "flex-transfer", "import-eagle", "source-file", "translator-provenance"),
     "export-easyeda-standard": _app("packages/import-export-eagle-easyeda/export-easyeda-standard"),
     "export-easyeda-pro": _app("packages/import-export-eagle-easyeda/export-easyeda-pro"),
