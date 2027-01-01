@@ -254,8 +254,9 @@ globalThis.WaffleBoardShapeSources = (() => {
         // The grid holds the edges of the cutout, one by one, and its islands: a loop is checked against those near it.
         let own = islands.get(around);
         if (!own) islands.set(around, own = {loops: new Set(), area: Math.abs(signedArea(around)), length: contourLength(around), grid: globalThis.WaffleSpatial.create(around.map(g => [g]), contourBounds)});
-        if ((own.area - l.area) / own.length < TWICE) { twice++; continue; }
-        const b = contourBounds(l.contour), near = own.grid.query([b[0] - 1e-6, b[1] - 1e-6, b[2] + 1e-6, b[3] + 1e-6]), by = near.filter(c => own.loops.has(c));
+        const b = contourBounds(l.contour), box = contourBounds(around);
+        if ((own.area - l.area) / own.length < TWICE && box.every((v, i) => Math.abs(v - b[i]) < 2 * TWICE)) { twice++; continue; }
+        const near = own.grid.query([b[0] - 1e-6, b[1] - 1e-6, b[2] + 1e-6, b[3] + 1e-6]), by = near.filter(c => own.loops.has(c));
         if (by.some(c => crossings(c, p)) || crossingProblem({contour: near.filter(c => !own.loops.has(c)).flat(), cutouts: [...by, l.contour]}, l.contour)) { left++; continue; }
         own.grid.insert(l.contour, near.length); own.loops.add(l.contour); used.push(l);
         continue;
@@ -453,12 +454,17 @@ globalThis.WaffleBoardShapeSources = (() => {
   // one where a tool has merged them, so each level line is split at the points on it.
   function cutApart(ring) {
     const key = (a, b) => [...a, ...b].map(v => Math.round(v * 1e5)).join(), open = [], at = new Map(), loops = [], levels = new Map();
-    for (const g of ring) { const p = ends(g)[0], y = Math.round(p[1] * 1e5); levels.has(y) ? levels.get(y).push(p) : levels.set(y, [p]); }
+    for (const g of ring) { const p = ends(g)[0], y = Math.round(p[1] * 1e5); levels.has(y) ? levels.get(y).push(p[0]) : levels.set(y, [p[0]]); }
+    for (const [y, xs] of levels) levels.set(y, xs.sort((p, q) => p - q).filter((x, i) => !i || x - xs[i - 1] > 1e-5));
     const pieces = g => {
-      const y = g.kind === "line" ? Math.round(g.a[1] * 1e5) : NaN, sign = Math.sign(g.b?.[0] - g.a?.[0]);
-      if (!sign || y !== Math.round(g.b[1] * 1e5)) return [g];
-      const on = levels.get(y).filter(p => (p[0] - g.a[0]) * sign > 1e-5 && (g.b[0] - p[0]) * sign > 1e-5).sort((p, q) => (p[0] - q[0]) * sign);
-      const P = [g.a, ...on.filter((p, i) => !i || Math.abs(p[0] - on[i - 1][0]) > 1e-5), g.b];
+      const y = g.kind === "line" ? Math.round(g.a[1] * 1e5) : NaN;
+      if (y !== Math.round(g.b?.[1] * 1e5)) return [g];
+      const xs = levels.get(y), x0 = Math.min(g.a[0], g.b[0]) + 1e-5, x1 = Math.max(g.a[0], g.b[0]) - 1e-5, on = [];
+      let lo = 0, hi = xs.length;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (xs[m] <= x0) lo = m + 1; else hi = m; }
+      for (; xs[lo] < x1; lo++) on.push([xs[lo], g.a[1]]);
+      if (g.a[0] > g.b[0]) on.reverse();
+      const P = [g.a, ...on, g.b];
       return P.slice(1).map((b, i) => line(P[i], b));
     };
     for (const g of ring.flatMap(pieces)) {

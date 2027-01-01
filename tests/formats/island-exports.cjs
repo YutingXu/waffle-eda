@@ -98,6 +98,11 @@ for (const [name, before] of [["IDF", board], ["IDX", board], ["IDF", old], ["ID
   const wide = d.outline.map(([x, y]) => [x === 60 ? 62 : x, y]);
   M.apply(p, d, {kind: "outline", before: {outline: d.outline, cutouts: alone}, after: {outline: wide, cutouts: alone}});
   assert.equal(islands(d), 1, "an older proposal leaves the island");
+  const two = made([board, rect(5, 5, 35, 35), rect(18, 18, 22, 22), rect(40, 5, 50, 15)]), less = files.IDF(two.p, two.d);
+  less.board.cutouts = alone; less.board.cutoutContours = undefined;
+  assert.match(outline(two.p, two.d, less).label, /\(1 cutout, 1 island removed\)/);
+  assert.match(outline(two.p, two.d, {...less, source: "step", board: {...less.board, cutouts: alone.map(c => c.map(([x, y]) => [x + 1, y]))}}).label, /1 island would go: islands are not read/);
+  assert.match(made([board, circle(2), [S.arc([20, 21], 2, 0, 180, true), S.arc([20, 21], 2, 180, 0, true)]]).warnings[0], /was ignored/);
   // A hole drawn twice is one hole. Many loops in a frame are read in one pass: 2000 took half a minute.
   const twice = made([board, circle(1.6), circle(1.59)]);
   assert.ok(islands(twice.d) === 0 && /drawn twice/.test(twice.warnings));

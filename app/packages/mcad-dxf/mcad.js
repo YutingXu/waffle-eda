@@ -698,8 +698,11 @@ globalThis.WaffleMCAD = (() => {
           if (k >= 0) { used.add(k); return own(k); }
           return {points: round(c), contour: copy(file.cutoutContours?.[i])};
         }) : b.cutouts.map((_, i) => own(i));
-        const islands = list => list.reduce((n, c) => n + (G.WaffleBoardShapeSources.cutApart(BS().polySegments(c, true))?.cutouts.length || 0), 0), lost = file.cutouts?.length >= b.cutouts.length ? islands(b.cutouts) - islands(file.cutouts) : 0;
-        add("outline", "board", file.ident, "Board " + parts + " changed" + (file.cutouts ? " (" + file.cutouts.length + " cutout" + (file.cutouts.length === 1 ? "" : "s") + (lost > 0 ? ", " + lost + " island" + (lost === 1 ? "" : "s") + " removed" : "") + ")" : ""),
+        // An island is gone where its place is now in a cutout, and the file has fewer of them.
+        const islands = list => list.flatMap(c => G.WaffleBoardShapeSources.cutApart(BS().polySegments(c, true))?.cutouts || []), had = file.cutouts ? islands(b.cutouts) : [];
+        const gone = had.filter(c => { const [x0, y0, x1, y1] = BS().contourBounds(c); return file.cutouts.some(f => BS().polyContains(f, [(x0 + x1) / 2, (y0 + y1) / 2])); });
+        const lost = had.length ? Math.min(gone.length, had.length - islands(file.cutouts).length) : 0, what = lost + " island" + (lost === 1 ? "" : "s");
+        add("outline", "board", file.ident, "Board " + parts + " changed" + (file.cutouts ? " (" + file.cutouts.length + " cutout" + (file.cutouts.length === 1 ? "" : "s") + (lost > 0 ? step ? ", and " + what + " would go: islands are not read from a STEP file" : ", " + what + " removed" : "") + ")" : ""),
           {outline: b.outline, cutouts: b.cutouts}, {outline: outer.points, cutouts: cuts.map(c => c.points), contour: outer.contour, cutoutContours: cuts.map(c => c.contour)});
       }
     }
