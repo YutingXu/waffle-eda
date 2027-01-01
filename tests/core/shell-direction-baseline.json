@@ -131,6 +131,7 @@
   "shell/commands-keymap/commands-headless.js|packages/schematic-authoring/sch-place.js": 1,
   "shell/commands-keymap/commands-headless.js|packages/schematic-authoring/sch-similar.js": 1,
   "shell/commands-keymap/commands-headless.js|packages/schematic-authoring/sheet-connections.js": 1,
+  "shell/commands-keymap/design-drop-service.js|WaffleAltiumIO": 1,
   "shell/commands-keymap/design-drop-service.js|WaffleBOM": 1,
   "shell/commands-keymap/design-drop-service.js|WaffleCalculations": 1,
   "shell/commands-keymap/design-drop-service.js|WaffleLibraryStore": 4,

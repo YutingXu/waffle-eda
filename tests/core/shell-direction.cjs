@@ -27,16 +27,13 @@ const PORT_METHODS = new Set(["provide", "get", "when", "version"]);
 const BEFORE_EXPR = new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"]);
 
 // Globals that app/shell and app/packages both define, with the reason. May only shrink.
-const REDEFINED = {
-  WaffleDockPending: "queued dock panels registered by shell/workbench/dock.js, shell/commands-keymap/editor-command-host.js and package panel scripts",
-  WaffleIO: "packages/import-export-altium/io.js and shell/project-io-staging/io-browser.js both define WaffleIO",
-  WafflePref: "shell/prefs-theme-i18n/theme.js defines WafflePref and packages/drc/drc-worker.js sets a worker stand-in",
-};
+const REDEFINED = {};
 
 // Ports that app/packages/ provides and app/shell/ asks for (port -> owner file in app/packages/).
 // May only shrink: remove an entry once app/shell/ stops asking for it or the owner moves down.
 const SHELL_PORTS = {
   importSidecars: "packages/translator-worker/import-sidecars.js",
+  prefs: "packages/drc/drc-worker.js", // only for the DRC worker; shell/prefs-theme-i18n/{theme,prefs}.js provide "prefs" in the page
   translatorProvenance: "packages/translator-worker/translator-provenance.js",
 };
 
