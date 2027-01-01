@@ -41,7 +41,9 @@ G.Worker = require("node:worker_threads").Worker;
 G.WaffleWorkerPool = {start: file => WaffleWorkerPool.script(file), script() {
   const w = thread(bootstrap, {workerData: app});
   const client = {postMessage(data) { sent.push(data.type === "cancel" ? data : structuredClone(data)); w.postMessage(data); if (data.type === "refill") { const then = asked; asked = null; then?.(); } }, terminate: () => w.terminate()};
-  w.on("message", data => { answers.push(data); client.onmessage?.({data}); });
+  // (The board takes the marks of a refill as they are, and Undo changes them in place.)
+  const kept = data => data.result?.unverified ? {...data, result: {...data.result, unverified: [...data.result.unverified]}} : data;
+  w.on("message", data => { answers.push(kept(data)); client.onmessage?.({data}); });
   w.on("error", e => client.onerror?.(e));
   return client;
 }};
@@ -257,7 +259,29 @@ async function session(name, project, steps) {
     assert.equal((await P.settle(board, defs, {project})).state, "current", what); assert.equal(P.live.speculativeStats().hits, hits + !switched, name + (switched ? ": not taken at " : ": taken at ") + what); whole(what);
     edits.move(); assert.equal((await P.settle(board, defs, {project})).state, "current", what); whole("an edit after " + what);
   };
-  const idle = async () => { P.live.schedule(); while (P.live.busy) await new Promise(setImmediate); };
+  const drawn = () => P.tiles.displayPours(board, defs, {project}).filter(x => x.polygon != null);
+  // Once something failed, copper marked unverified is never drawn; any other pour that has copper is, until its refill
+  // lands too.
+  const seen = what => {
+    if (!WaffleFollow.fault("refill", board) && !Object.keys(P.failures(board)).length) return;
+    const marked = WaffleCopper.unverified(board.pcbDrawing) ?? [], shown = new Set(drawn().map(x => x.polygon));
+    for (const {id} of live()) if (board.pcbDrawing.pours.some(x => x.polygon === id))
+      assert.equal(shown.has(id), !marked.includes(id), name + ", " + what + ": " + id + (shown.has(id) ? " is drawn and not verified" : " is verified and not drawn"));
+  };
+  const idle = async (what = "a refill") => { P.live.schedule(); do { seen(what); await new Promise(setImmediate); } while (P.live.busy || P.tiles.busy); seen(what + ", at rest"); };
+  // An object is dragged: the canvas keeps the pours, and those that are drawn follow it.
+  const dragged = async what => {
+    if (!drawn().length) return;
+    const item = one(["track", "via"]), was = structuredClone(item);
+    for (let k = 0; k < 400 && !P.tiles.state; k++) await new Promise(ok => setTimeout(ok, 5));
+    hand = {kind: "move", before: U.mark(project), items: [item], lastDelta: [1, 0]};
+    for (let k = 0; k < 3; k++) {
+      assert.ok(P.tiles.dragVisible(board), name + ", " + what + ": the canvas keeps the pours");
+      shift(item); P.tiles.schedule([item.id]); seen(what); while (P.tiles.busy) await new Promise(setImmediate); seen(what);
+    }
+    const to = structuredClone(item); for (const k of Object.keys(item)) delete item[k]; Object.assign(item, was);
+    hand = null; host.edit(() => Object.assign(item, to));
+  };
   // The refill of this edit fails as a whole: it gives no result, or (lost) its worker is gone.
   const broken = async (edit, lost = false) => {
     const {client} = P._internal.keptState().live, {refill} = client;
@@ -265,7 +289,6 @@ async function session(name, project, steps) {
     try { await edit(); await idle(); } finally { client.refill = refill; }
   };
   // What is drawn, and what outputs take, is the copper of a full repour of the board as it is, or it is left out.
-  const drawn = () => P.tiles.displayPours(board, defs, {project}).filter(x => x.polygon != null);
   const honest = what => {
     const {full, result} = repoured(), none = new Set([...result.failed.map(f => f.id), ...result.blocked]), shown = drawn(), text = list => JSON.stringify(list);
     const of = (list, id) => list.filter(x => x.polygon === id);
@@ -287,7 +310,7 @@ async function session(name, project, steps) {
     const twin = board.items.filter(i => i.kind === "part")[2], {ref} = twin, seen = {}, pick = list => list[Math.floor(r() * list.length)];
     const some = () => pick([edits.move, edits.several, edits.net, edits.add, edits.undo])();
     const ways = {
-      edit: some, broken: () => broken(edits.several), lost: () => broken(edits.several, true),
+      edit: some, drag: () => dragged("a drag between faults"), broken: () => broken(edits.several), lost: () => broken(edits.several, true),
       "rule off": () => host.edit(() => { twin.ref = "U1"; }), "rule on": () => host.edit(() => { twin.ref = ref; }),
       // (the core fails once, and the run goes on)
       "one fails": () => {
@@ -303,7 +326,7 @@ async function session(name, project, steps) {
         for (const x of drawn()) assert.ok(!hidden.has(x.polygon) || done.has(x.polygon), name + ": " + x.polygon + " was hidden, was not filled and is drawn after " + id + " alone was");
       }
     };
-    for (let k = 0; k < rounds; k++) { const way = pick(Object.keys(ways)); await ways[way](); await idle(); const state = way + ": " + honest("fault round " + k + ", " + way); seen[state] = (seen[state] || 0) + 1; }
+    for (let k = 0; k < rounds; k++) { const way = pick(Object.keys(ways)); await ways[way](); await idle(way); const state = way + ": " + honest("fault round " + k + ", " + way); seen[state] = (seen[state] || 0) + 1; }
     host.edit(() => { twin.ref = ref; }); await idle();
     assert.equal((await P.settle(board, defs, {project})).state, "current"); honest("the faults are over"); whole("the faults are over");
     return seen;
@@ -320,7 +343,8 @@ async function session(name, project, steps) {
     assert.ok(failed.length > 1, name + ": the worker tried the pours"); assert.ok(failed.every(f => /^a design rule could not be applied \(Near U1.*Choose a unique object/.test(f.reason)), JSON.stringify(failed));
     // (a pour that now waits for a stopped one keeps the failure of its own last try)
     assert.deepEqual(Object.entries(P.failures(board)).filter(([, f]) => f.reason !== "a real fault").map(([id]) => id).sort(), live().map(p => p.id).filter(id => failed.some(f => f.id === id)).sort());
-    for (let k = 0; k < 4 + round; k++) { [edits.move, edits.several, edits.net][k % 3](); await refused(); }
+    for (let k = 0; k < 4 + round; k++) { [edits.move, edits.several, edits.net][k % 3](); await idle("an edit beside stopped pours"); await refused(); }
+    if (name === "edge") { assert.ok(drawn().some(x => x.polygon === "inner"), "the rule does not reach this pour"); await dragged("a drag beside stopped pours"); await idle(); }
     host.edit(() => { twin.ref = ref; });
     assert.equal((await P.settle(board, defs, {project})).state, "current"); assert.deepEqual(P.failures(board), {});
     assert.notEqual(JSON.stringify(board.pcbDrawing.pours), before); whole("asked again, round " + round);
