@@ -1108,11 +1108,12 @@ globalThis.WafflePanel = (() => {
     if (rules) flat.rules = rules;  // the flattened panel is a board outside the project: it carries its rules
     if (pours.length) {
       flat.pcbDrawing = {annotations:{},pours};
-      flat.sourcePourSignature = globalThis.WafflePCBPours.signature(flat, projectedDefs);
+      flat.sourcePourSignature = globalThis.WafflePCBPours.signature(flat, projectedDefs, project);
     }
     if (artwork) flat.panelCopper = copperError ? {error:copperError} : joinedCopper(G.instances.map(i => copperOf.get(i.board)), pours.length);
+    A().bindProjectOwner?.(flat, project, {derived: true});
     const result={doc:flat,layout:G,defs:projectedDefs};
-    projections.set(flat,{doc:flat,defs:projectedDefs,root:doc,records,instances,mirrored:projectedDefs!==defs});
+    projections.set(flat,{doc:flat,defs:projectedDefs,root:doc,project,records,instances,mirrored:projectedDefs!==defs});
     return result;
   }
   function projectedItem(projection, owner) {
@@ -1147,34 +1148,137 @@ globalThis.WafflePanel = (() => {
     return true;
   }
   // The editor keeps its projected item identities across a local source edit.
+  // Keyed per project (WeakMap<project, WeakMap<doc, entry>>) so host and foreign projects never collide.
   const views = new WeakMap();
+  const viewsFor = project => {
+    let byDoc = views.get(project);
+    if (!byDoc) views.set(project, byDoc = new WeakMap());
+    return byDoc;
+  };
+  const q4 = v => typeof v === "number" ? Math.round(v * 1e4) | 0 : 0;
+  const intBuf = new Int32Array(512);
+  let intN = 0;
+  const flushInt = (fnv, h) => { if (!intN) return h; const n = intN; intN = 0; return fnv(intBuf.subarray(0, n), h); };
+  const pushInt = (fnv, h, v) => { if (intN === intBuf.length) h = flushInt(fnv, h); intBuf[intN++] = v | 0; return h; };
+  const pushStr = (fnv, h, s) => typeof s === "string" ? fnv(s, flushInt(fnv, h)) : h;
+  function hashPoly(fnv, h, pts) {
+    if (!Array.isArray(pts) || !pts.length) return h;
+    h = pushInt(fnv, h, pts.length);
+    for (let m = 0; m < pts.length; m++) { const q = pts[m]; h = pushInt(fnv, pushInt(fnv, h, q4(q[0])), q4(q[1])); }
+    return flushInt(fnv, h);
+  }
+  function hashVal(fnv, h, v, depth = 0) {
+    if (v == null) return pushInt(fnv, h, 1);
+    const t = typeof v;
+    if (t === "number") return pushInt(fnv, h, q4(v));
+    if (t === "string") return fnv(v, flushInt(fnv, h));
+    if (t === "boolean") return pushInt(fnv, h, v ? 3 : 2);
+    if (t !== "object" || depth > 5) return h;
+    if (Array.isArray(v)) {
+      h = pushInt(fnv, h, v.length);
+      for (let m = 0; m < v.length; m++) h = hashVal(fnv, h, v[m], depth + 1);
+      return h;
+    }
+    for (const key in v) if (Object.hasOwn(v, key)) h = hashVal(fnv, fnv(key, flushInt(fnv, h)), v[key], depth + 1);
+    return h;
+  }
+  function itemsDigest(items) {
+    const fnv = globalThis.WaffleGeometry.fnv1a, PB = globalThis.WafflePackedBoard;
+    intN = 0;
+    let h = fnv([items.length | 0]);
+    for (let k = 0; k < items.length; k++) {
+      const i = items[k];
+      if (PB?.is?.(i)) {
+        h = pushInt(fnv, pushInt(fnv, pushInt(fnv, h, PB.boardId(i)), PB.revision(i)), PB.slot(i));
+        continue;
+      }
+      const pts = Array.isArray(i.points) ? i.points : null;
+      const flags = (i.mirror ? 1 : 0) | (i.plated === false ? 2 : i.plated ? 4 : 0) | (i.dnp ? 8 : 0) |
+        (i.shelved ? 16 : 0) | (i.cutout ? 32 : 0) | (i.fill ? 64 : 0) | (i.closed ? 128 : 0) | (i.holeOnly ? 256 : 0);
+      h = pushInt(fnv, h, flags);
+      if (typeof i.x === "number") h = pushInt(fnv, h, q4(i.x));
+      if (typeof i.y === "number") h = pushInt(fnv, h, q4(i.y));
+      if (typeof i.angle === "number") h = pushInt(fnv, h, q4(i.angle));
+      if (typeof i.width === "number") h = pushInt(fnv, h, q4(i.width));
+      if (typeof i.diameter === "number") h = pushInt(fnv, h, q4(i.diameter));
+      if (typeof i.drill === "number") h = pushInt(fnv, h, q4(i.drill));
+      if (typeof i.w === "number") h = pushInt(fnv, h, q4(i.w));
+      if (typeof i.h === "number") h = pushInt(fnv, h, q4(i.h));
+      if (typeof i.r === "number") h = pushInt(fnv, h, q4(i.r));
+      if (typeof i.size === "number") h = pushInt(fnv, h, q4(i.size));
+      if (typeof i.slotLength === "number") h = pushInt(fnv, h, q4(i.slotLength));
+      if (typeof i.slotAngle === "number") h = pushInt(fnv, h, q4(i.slotAngle));
+      if (pts) h = hashPoly(fnv, h, pts);
+      h = pushStr(fnv, h, i.id); h = pushStr(fnv, h, i.kind); h = pushStr(fnv, h, i.layer);
+      h = pushStr(fnv, h, i.fromLayer); h = pushStr(fnv, h, i.toLayer); h = pushStr(fnv, h, i.net);
+      h = pushStr(fnv, h, i.shape); h = pushStr(fnv, h, i.text); h = pushStr(fnv, h, i.ref);
+      h = pushStr(fnv, h, i.value); h = pushStr(fnv, h, i.def); h = pushStr(fnv, h, i.footprintName);
+      if (i.arc) h = hashVal(fnv, h, i.arc);
+      if (i.parameters) h = hashVal(fnv, h, i.parameters);
+      if (i.boardLabels) h = hashVal(fnv, h, i.boardLabels);
+      if (i.designator) h = hashVal(fnv, h, i.designator);
+      if (i.pinNets) h = hashVal(fnv, h, i.pinNets);
+      if (i.padStack) h = hashVal(fnv, h, i.padStack);
+      if (i.poly) h = hashVal(fnv, h, i.poly);
+      if (i.regionShape) h = hashVal(fnv, h, i.regionShape);
+    }
+    return flushInt(fnv, h);
+  }
+  function foreignStamp(project, doc, boards, snapshot, active) {
+    const fnv = globalThis.WaffleGeometry.fnv1a;
+    const out = [project.library, project.library?.length ?? -1, project.documents, project.documents?.length ?? -1,
+      project.parameters, project.rules, project.activeVariant, doc.name, JSON.stringify(doc.panel)];
+    if (!boards.length) {
+      for (const d of project.documents || []) if (d.kind === "pcb") out.push(d);
+      return out;
+    }
+    const J = globalThis.WaffleJournal;
+    for (const board of boards) {
+      if (!project.documents?.includes(board)) return null;
+      const v = J?.documentVersions?.(board, project, true) ?? (active?.documents?.includes?.(board) ? J?.documentVersions?.(board, active, true) : null);
+      const itemTag = v ? `${v.floor}:${v.items}:${v.pours}:${v.outer}:${v.library}:${v.parameters}:${v.project}`
+        : (snapshot || Object.isFrozen(board.items)) ? "frozen" : itemsDigest(board.items);
+      out.push(board, board.name, board.rules, board.outline, board.outline?.length ?? -1,
+        hashPoly(fnv, 0, board.outline), board.boardShape, board.stackup, board.pcbDrawing, board.pcbDrawing?.pours,
+        board.pcbDrawing?.pours?.length ?? -1, board.sourcePourSignature, board.items, board.items.length, itemTag);
+    }
+    return out;
+  }
+  const sameStamp = (a, b, snapshot) => a && b && a.length === b.length && a.every((v, k) => Object.is(v, b[k]) || snapshot && b[k] === "frozen");
   function bindGeometry(doc,geometry) {
-    const projected=views.get(doc);
-    if(projected && !projected.geometry && geometry?.revision.rootId===doc.id && projected.rev===globalThis.WaffleNavHost?.revision?.()){
+    const host=globalThis.WaffleNavHost, active=host?.project?.(), projected=active && views.get(active)?.get(doc);
+    if(projected && !projected.geometry && projected.project===active && geometry?.revision.rootId===doc.id && projected.rev===host?.revision?.()){
       projected.geometry=geometry;projected.revision=geometry.revision;projected.provider=globalThis.WaffleResolvedGeometry;
     }
   }
-  function view(doc, defs, project) {
-    const host=globalThis.WaffleNavHost;
-    project ||= host?.project?.();
+  function view(doc, defs, project, opts) {
+    const host=globalThis.WaffleNavHost, active=host?.project?.();
+    if(project===undefined)project=A().projectOf?.(doc) || globalThis.WaffleSignals?.projectOf?.(doc) || (active?.documents?.includes?.(doc) ? active : null);
     if(!project)return null;
-    const rev=host?.revision?.(), prior=views.get(doc), provider=globalThis.WaffleResolvedGeometry;
+    const isHost=active===project, rev=isHost ? host?.revision?.() : undefined, snapshot=!isHost && !!opts?.snapshot;
+    const byDoc=viewsFor(project), prior=byDoc.get(doc), provider=globalThis.WaffleResolvedGeometry;
+    const sameLib=prior?.library===project.library && prior.libraryLength===(project.library?.length ?? -1);
     const same=prior?.project===project && prior.parameters===doc.panel;
-    defs ||= same ? prior.sourceDefs : defsOf(project);
-    const unchanged=same && prior.sourceDefs===defs && Number.isFinite(rev) && prior.rev===rev;
+    defs ||= same && sameLib ? prior.sourceDefs : defsOf(project);
+    const stamp=!isHost && same && prior.sourceDefs===defs && prior.stamp ? foreignStamp(project, doc, prior.boards, snapshot, active) : null;
+    const unchanged=same && prior.sourceDefs===defs && (isHost ? prior.isHost && Number.isFinite(rev) && prior.rev===rev : !!stamp && sameStamp(prior.stamp, stamp, snapshot));
     if(unchanged && prior.provider===provider)return prior.doc;
     try{
-      const geometry=host?.project?.()===project ? host.boardGeometry?.(doc) : null, revision=geometry?.revision;
-      const from=same?prior.revision:null;
+      const geometry=isHost ? host.boardGeometry?.(doc) : null, revision=geometry?.revision;
+      const from=same && isHost && prior.isHost ? prior.revision : null;
       const delta=from && revision!==from ? geometry?.changes(from) : null;
-      const reuse=unchanged || same && (from && from===revision || delta && updateProjection(prior,delta,defs));
+      const reuse=unchanged || same && isHost && prior.isHost && (from && from === revision || delta && updateProjection(prior,delta,defs));
       const next=reuse?prior:projectionOf(flatten(project,doc,defs,{canvas:true}).doc);
       if(reuse && !next.mirrored)next.defs=defs;
-      Object.assign(next,{rev,project,parameters:doc.panel,sourceDefs:defs,provider,geometry,revision,deltaFrom:from,delta});
-      views.set(doc,next);
+      const boards=reuse ? prior.boards : [...new Set([...(next.instances?.values() || [])].map(i => i.board))];
+      const nextStamp=isHost ? null : (stamp && reuse ? stamp : foreignStamp(project, doc, boards, snapshot, active));
+      Object.assign(next,{rev,isHost,project,library:project.library,libraryLength:project.library?.length ?? -1,parameters:doc.panel,sourceDefs:defs,provider,geometry,revision,deltaFrom:from,delta,boards,stamp:nextStamp});
+      byDoc.set(doc,next);
       return next.doc;
     }catch(e){
-      return {id:doc.id+":view",kind:"pcb",name:doc.name,grid:1,items:[],outline:[],notes:[String(e.message)]};
+      const fallback={id:doc.id+":view",kind:"pcb",name:doc.name,grid:1,items:[],outline:[],notes:[String(e.message)]};
+      A().bindProjectOwner?.(fallback, project, {derived: true});
+      return fallback;
     }
   }
   // STEP (or glTF) of the whole panel through step-export.js.

@@ -833,7 +833,7 @@ globalThis.WaffleSchObjects = (() => {
         if (size * scale >= 2.4) {
           ctx.save(); ctx.beginPath(); ctx.rect(b[0], b[1], w, h); ctx.clip();
           ctx.font = size + "px " + FONT; ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.fillStyle = INK.text;
-          const bodyText = SCH()?.displayText ? SCH().displayText(i.text, o.doc) : i.text;
+          const bodyText = SCH()?.displayText ? SCH().displayText(i.text, o.doc, o.project, undefined, undefined, o.projectParameters) : i.text;
           wrap(ctx, bodyText, w - 2 * pad).forEach((line, n) => ctx.fillText(line, b[0] + pad, b[1] + pad + n * size * 1.2));
           ctx.restore();
         }
@@ -991,7 +991,7 @@ globalThis.WaffleSchObjects = (() => {
     if (!part.paramShow) return [];
     return Object.keys(part.paramShow).filter(k => part.paramShow[k] === true && String(part.parameters?.[k] ?? part.schPaint?.parameters?.[k]?.text ?? "").length);
   }
-  function drawParams(ctx, part, pos, scale, selected, doc, def) {
+  function drawParams(ctx, part, pos, scale, selected, doc, def, project, projectParameters) {
     const keys = shownParams(part);
     if (!keys.length) return;
     const base = part.valueAt ? A.world(part.valueAt, part) : pos?.value || [part.x, part.y];
@@ -999,7 +999,7 @@ globalThis.WaffleSchObjects = (() => {
     let stacked = 0;
     for (const k of keys) {
       const paint = part.schPaint?.parameters?.[k], rawVal = String(part.parameters?.[k] ?? paint?.text ?? "");
-      const value = SCH()?.displayText ? SCH().displayText(rawVal, doc, null, part, def) : rawVal;
+      const value = SCH()?.displayText ? SCH().displayText(rawVal, doc, project, part, def, projectParameters) : rawVal;
       if (paint && SCH()?.glyph) {
         const at = A.world(paint.at, part);
         SCH().glyph(ctx, paint.caption ? paint.caption + ": " + value : value, ...at, {...paint, angle:paint.angle + (part.angle || 0)}, scale, selected ? INK.select : null);

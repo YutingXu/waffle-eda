@@ -794,7 +794,7 @@ globalThis.WafflePalette = (() => {
       subtitle,
       badge,
       badgeTone:"accent",
-      scene:hasScene ? {doc, defs, item, def, target, netBox, viewQuery} : null,
+      scene:hasScene ? {project, doc, defs, item, def, target, netBox, viewQuery} : null,
       rows,
       actions
     };

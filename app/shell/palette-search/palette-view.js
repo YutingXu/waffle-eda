@@ -251,7 +251,7 @@ globalThis.WafflePaletteView = (() => {
   function* scenePainter(canvas, scene) {
     const art = globalThis.WaffleCanvas?.schematicArtwork;
     if (!art || !scene?.doc || !canvas.isConnected) return;
-    const {doc, defs, item, target, netBox, viewQuery} = scene;
+    const {doc, defs, item, target, netBox, viewQuery, project} = scene;
     const rect = canvas.getBoundingClientRect();
     const w = Math.round(rect.width), h = Math.round(rect.height);
     if (!w || !h) return;
@@ -263,13 +263,13 @@ globalThis.WafflePaletteView = (() => {
     if (target?.type === "doc") {
       focusBox = globalThis.Waffle?.docBounds?.(doc, defs) || null;
     } else if (item) {
-      focusBox = art.box(item, doc, defs) || C.itemBox(doc, defs, item);
+      focusBox = art.box(item, doc, defs, project) || C.itemBox(doc, defs, item);
     } else if (target?.type === "net" && target.net) {
       focusBox = netBox || globalThis.WaffleCrossProbe?.netObjects?.(doc, defs, target.net)?.box || null;
       if (!focusBox) {
         for (const it of doc.items || []) {
           if (it.net === target.net || (it.kind === "netlabel" && it.text === target.net)) {
-            focusBox = C.union(focusBox, art.box(it, doc, defs));
+            focusBox = C.union(focusBox, art.box(it, doc, defs, project));
           }
         }
       }
@@ -304,7 +304,7 @@ globalThis.WafflePaletteView = (() => {
     if (!visible) {
       visible = [];
       for (const it of doc.items || []) {
-        const b = art.box(it, doc, defs);
+        const b = art.box(it, doc, defs, project);
         if (b && C.overlaps(b, crop)) visible.push(it);
         if (now() >= until) {yield; until = now() + PREVIEW_SLICE_MS;}
       }
@@ -315,6 +315,7 @@ globalThis.WafflePaletteView = (() => {
       layers[idx].push(it);
     }
     const opts = {
+      ...(project !== undefined ? {project} : null),
       selected: item?.id || null,
       highlight: target?.type === "net" ? target.net : null,
       wireHops: doc.kind === "schematic" && doc.hopOvers && globalThis.WaffleSchObjects?.hops ?

@@ -26,7 +26,7 @@
   "shell/canvas-host/canvas.js|WafflePCBAppearance": 1,
   "shell/canvas-host/canvas.js|WafflePCBDraw": 9,
   "shell/canvas-host/canvas.js|WafflePCBText": 4,
-  "shell/canvas-host/canvas.js|WafflePanel": 10,
+  "shell/canvas-host/canvas.js|WafflePanel": 9,
   "shell/canvas-host/canvas.js|WafflePolygonPour": 9,
   "shell/canvas-host/canvas.js|WafflePourAnim": 1,
   "shell/canvas-host/canvas.js|WaffleRigidFlex": 2,
