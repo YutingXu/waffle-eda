@@ -236,7 +236,7 @@ Stored values from a newer build retain their original data when this build cann
 | Key map | `atrium-keys` 1 | Unversioned files read as 1. `bindings` holds each changed command's whole key list in the chosen set, as Waffle 0.8.7 and earlier read it. `changes` holds the keys added and removed, which apply in every set, and counts while its copy of the list still equals `bindings`. Opening a file never writes it. A newer version's file is refused on import and left unchanged in the store. |
 | Theme | `atrium-theme` 1 | files without the key read as 1; newer refused |
 | Workspace layouts | `v: 1` in each layout | unversioned layouts normalised to 1 |
-| Library folder index | 4 | Version 1 remains readable offline. Versions 1 to 3 are rescanned into version 4, which keeps each definition’s lifecycle state. Rescanning a folder rebuilds its search metadata and commits the new index atomically. A newer index stays intact. |
+| Library folder index | 6 | Version 1 remains readable offline. Versions 1 to 5 are rescanned into version 6, which keeps each definition’s lifecycle state and the names and unused symbols of EAGLE libraries. Rescanning a folder rebuilds its search metadata and commits the new index atomically. A newer index stays intact. |
 | Clipboard history | `atrium-clip-history` 1 | the storage key carries the version, so versions never overwrite each other |
 | Extension manifest | `apiVersion` 1 | an unsupported apiVersion is refused by name; an installed extension this build can't load stays in the index (`atrium.extensions.v1`) unchanged |
 | MCP proposals | `atrium-ai` | Accepted for a native project only with its saved folder base. |
