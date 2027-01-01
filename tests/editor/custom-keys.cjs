@@ -321,7 +321,8 @@ for (const set of SETS) {
   const changed = new Set([...ON_PURPOSE[set], ...Object.keys(PASSED_ON[set] ?? {}), ...set === "kicad" ? ["prefix"] : []]);
   edits(old, set, id => O.addBinding(id, X)); O.setBindings("measure", [...O.bindingsFor("measure"), ...ids.flatMap((id, i) => i % 9 ? [] : O.bindingsFor(id).slice(0, 1))]);
   const keys = [...new Set(ids.flatMap(id => O.bindingsFor(id).map(b => b.key)))], runs = (K, state) => STATES.map(s => keys.map(k => K.resolve(k, state(s))));
-  const before = runs(O, s => s), unlike = (a, b) => a.map((list, s) => list.flatMap((id, k) => id === b[s][k] || [id, b[s][k]].some(x => changed.has(x)) ? [] : [keys[k], id, b[s][k]]));
+  const before = runs(O, s => s), smaller = (k, now, was) => { const wide = id => Math.max(...N.table().byCommand.get(id)?.filter(r => r.source === "user" && N.normalize(r.key) === N.normalize(k)).map(r => { const on = N.contexts().filter(s => r.test(s, s.canvas)); return on.some(s => s.kind === "schematic") && on.some(s => s.kind === "pcb") ? 2 : on.length && on.every(s => s.view3d) ? 0 : 1; }) ?? [], -1); return wide(now) >= 0 && wide(now) < wide(was); }, // (the smaller place wins since 0.9)
+    unlike = (a, b) => a.map((list, s) => list.flatMap((id, k) => id === b[s][k] || smaller(keys[k], b[s][k], id) || [id, b[s][k]].some(x => changed.has(x)) ? [] : [keys[k], id, b[s][k]]));
   const none = STATES.map(() => []); now.read(old.text()); same(unlike(before, runs(N, CARRY)), none, "keys shared in 0.8.7's " + set);
   N.setPreset(set === "kicad" ? "rts" : "kicad"); now.read(now.text()); N.setPreset(set); now.read(now.text()); same(unlike(before, runs(N, CARRY)), none, "keys shared in 0.8.7's " + set + ", after another set");
 }

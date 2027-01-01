@@ -13,7 +13,7 @@ How to read the tables:
 - With `Mod`, a key of the digit row is its digit on every keyboard, also where the digit needs `Shift` (French). Only the key that types `-` there zooms out.
 - Waffle 0.8.7 and earlier saved a recorded `Shift` and digit as the character, such as `!`. That shortcut runs instead of the preset's `Shift+1`, and Keyboard Shortcuts cannot list the clash. To see it, remove that key in Keyboard Shortcuts and add it again.
 - **Context** says where a binding applies (for example only on boards, or only while routing).
-- Your bindings override preset bindings in the same context. A live sequence prefix still takes precedence over a single key. Keyboard Shortcuts flags both clashes and keys hidden by a sequence.
+- Your bindings override preset bindings in the same context. Where you give two commands the same key, the one with the smaller place wins there: a key for boards beats the same key for everywhere. A live sequence prefix still takes precedence over a single key. Keyboard Shortcuts flags both clashes and keys hidden by a sequence.
 - Shortcuts contributed by bundled extensions apply while those extensions are enabled.
 - Commands without a key are still reachable from the menus and Quick search (`Mod+Shift+P`, or F1 except in KiCad-like).
 

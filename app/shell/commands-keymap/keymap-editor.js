@@ -16,12 +16,12 @@ globalThis.WaffleKeymapEditor = (() => {
 
   // ---------------------------------------------------------------- where a shortcut works
   // The places a user can choose, each with the condition that the key map stores for it. A later one lies within an earlier one.
-  const PLACES=[{id:"all",label:"Everywhere",when:"",says:"everywhere",tip:"Works in every editor."},
-    {id:"schematic",label:"Schematics",when:"schematic",says:"on schematics",tip:"Works on schematics."},
-    {id:"pcb",label:"Boards",when:"pcb",says:"on boards",tip:"Works on boards, also in the 3D view."},
-    {id:"view3d",label:"3D view",when:"pcb && view3d",says:"in the 3D view",tip:"Works while the board is shown in 3D."}];
+  const SAYS=globalThis.WaffleKeymap.SAYS,PLACES=[{id:"all",label:"Everywhere",when:"",says:SAYS.all,tip:"Works in every editor."},
+    {id:"schematic",label:"Schematics",when:"schematic",says:SAYS.schematic,tip:"Works on schematics."},
+    {id:"pcb",label:"Boards",when:"pcb",says:SAYS.pcb,tip:"Works on boards, also in the 3D view."},
+    {id:"view3d",label:"3D view",when:"pcb && view3d",says:SAYS.view3d,tip:"Works while the board is shown in 3D."}];
   // What is left for a shortcut that works on neither of them. It is read, and never offered.
-  const ELSEWHERE={id:"other",label:"Drawings and panels",when:"!pcb && !schematic",says:"in drawings and panels",tip:"Works in drawings and panels."};
+  const ELSEWHERE={id:"other",label:"Drawings and panels",when:"!pcb && !schematic",says:SAYS.other,tip:"Works in drawings and panels."};
   // The lists that run their own commands (keymap.js `focus`).
   const LISTS={library:"Library list",views:"Saved views",slides:"Slides strip"};
   // Splits a shortcut's condition into its place and the rest, the finer rule, as a list of clauses.
@@ -77,11 +77,11 @@ globalThis.WaffleKeymapEditor = (() => {
     const doc=globalThis.document,K=globalThis.WaffleUIKit,el=(tag,text,cls)=>WaffleNavCommon.elementIn(doc, tag, text, cls);
     const button=(text,fn,cls,label)=>{const n=el("button",text,cls);n.type="button";n.onclick=fn;if(label){n.title=label;n.setAttribute("aria-label",label);}return n;};
     const presetPick=K.select(api.presets().map(p=>[p.id,p.title]),{value:I.presetName(),label:"Key map preset"});
-    presetPick.onchange=()=>{api.setPreset(presetPick.value);status("Preset: "+I.presetTitle(presetPick.value)+". Your own bindings still apply on top.");};
+    presetPick.onchange=()=>{order.clear();api.setPreset(presetPick.value);status("Preset: "+I.presetTitle(presetPick.value)+". Your own bindings still apply on top.");};
     const restore={label:"Restore defaults…",role:"utility",run:async()=>{
       if(!I.userCount())return false;
       if(!await WaffleShell.confirm("Your own key bindings are removed, and the preset's keys apply again.",{title:"Restore defaults for keyboard shortcuts?",scope:"app",confirmLabel:"Restore defaults",danger:true}))return false;
-      api.resetAll();status("All bindings reset to the preset.");return false;
+      order.clear();api.resetAll();status("All bindings reset to the preset.");return false;
     }};
 
     const searchWrap=K.search({placeholder:"Search by command, key or place",label:"Search shortcuts"}),search=searchWrap.input;
@@ -190,11 +190,19 @@ globalThis.WaffleKeymapEditor = (() => {
       }
     }
     // Another filter: what was kept in view goes.
-    const show=()=>{touched.clear();K.keepFocus(pane,draw);};
+    const shared=new Set();
+    // In a category and in a command the widest place comes first and the lists last. What is changed here keeps its row until
+    // the filter changes: `order` has the seat of each command, and of each shortcut that got a key or a place.
+    const order=new Map(),rank=x=>{const n=PLACES.indexOf(x.place);return n<0?PLACES.length:n;},seat=r=>order.get(identity(r.command,r.key,r.row.when||""))??rank(at(r));
+    const afresh=()=>{touched.clear();order.clear();},show=()=>{afresh();K.keepFocus(pane,draw);};
     function draw(){
       stopEditing();clearTimeout(pending);presetPick.value=I.presetName();
       const q=search.value.trim().toLowerCase(),kind=kindOf(),place=scope.value,problems=issues(),t=api.table();
       const spokenQuery=q.replace(/\bctrl\b/g,"control").replace(/\bcmd\b/g,"command");
+      // The keys that the user set and that more than one shortcut has.
+      const times=new Map();shared.clear();
+      for(const r of t.all)for(const q of r.seqs){const k=q.join(),n=times.get(k)||{n:0};times.set(k,{n:n.n+1,own:n.own||r.source==="user"});}
+      for(const [k,x] of times)if(x.n>1&&x.own)shared.add(k);
       const conflictTotal=new Set([...problems.values()].flat()).size;
       let keyQ="";
       if(q)try{keyQ=api.normalize(q).toLowerCase();}catch{}
@@ -208,6 +216,7 @@ globalThis.WaffleKeymapEditor = (() => {
         // (A command that stays in view without a shortcut here shows those it has elsewhere.)
         if(!recs.length&&touched.has(cmd.id))recs=all;
         else if(place!=="all"&&!recs.length&&(all.length||!where.acts(cmd,place)))continue;
+        recs=[...recs].sort((a,b)=>seat(a)-seat(b));
         const flagged=recs.map(r=>problems.get(cmd.id+"\u0000"+r.key+"\u0000"+r.when)||null);
         const hasConflict=flagged.some(Boolean);
         const titleText=api.nameOf(cmd,kind,true);
@@ -250,6 +259,9 @@ globalThis.WaffleKeymapEditor = (() => {
       if(activeCat!=="__all__"&&activeCat!=="__conflicts__"&&!catCounts.has(activeCat))activeCat="__all__";
       buildRail(poolCount,conflictTotal||conflictEntries,catCounts);
 
+      const stand=e=>{if(!order.has(e.cmd.id))order.set(e.cmd.id,e.recs.length?seat(e.recs[0]):rank(where.of(e.cmd,"")));return order.get(e.cmd.id);};
+      const groups=[...new Set(matching.map(e=>e.cmd.category))],group=e=>groups.indexOf(e.cmd.category);
+      matching.sort((a,b)=>group(a)-group(b)||stand(a)-stand(b));
       body.replaceChildren();
       const showGroups=activeCat==="__all__"||activeCat==="__conflicts__";
       let category="";
@@ -300,17 +312,19 @@ globalThis.WaffleKeymapEditor = (() => {
         keys.append(WaffleShortcut.render(rec.key,{variant:"inline"}));
         keys.setAttribute("aria-label","Change "+spoken+" for "+title+(words?", "+words:""));
         keys.title=spoken+"\nClick to record a new key.";
-        keys.onclick=()=>record(tr,cmd,{key:rec.key,row},keys);
+        keys.onclick=()=>record(tr,cmd,{key:rec.key,row,seat:seat(rec)},keys);
         chip.append(keys,button("×",()=>{
           // The last row goes: the keyboard moves up to the one before it.
           if(n&&n===shown.length-1)tr.previousElementSibling.querySelector(".ui-chip-remove").focus();
           touched.add(cmd.id);status(api.removeBinding(cmd.id,row)?"Removed "+spoken+" from "+title+".":GONE);},"ui-chip-remove","Remove "+spoken+" for "+title));
-        if(flagged[n]){const why=api.checkKey(rec.key,rec.when,cmd.id).problems.join(" ");chip.dataset.invalid="true";keys.title=why+"\n"+keys.title;keys.setAttribute("aria-description",why);tr.dataset.state="conflict";}
+        const check=flagged[n]||rec.seqs.some(q=>shared.has(q.join()))?api.checkKey(rec.key,rec.when,cmd.id):null,why=check&&[...flagged[n]?check.problems:[],...check.notes].join(" ");
+        if(why){keys.title=why+"\n"+keys.title;keys.setAttribute("aria-description",why);}
+        if(flagged[n]){chip.dataset.invalid="true";tr.dataset.state="conflict";}
         keyCell.append(chip);
         whereCell.append(placeControl(title,spoken,here,place=>{
           if(place===here.place&&!here.custom)return;
           const when=where.when(cmd,here.rule,place,api.normalize(row.key));
-          if(change(cmd,rec.key,when,title+": "+api.display(rec.key)+" now works "+place.says+".",()=>api.setWhen(cmd.id,row,when)))focusRow(cmd,rec.key,when);
+          if(change(cmd,rec.key,when,title+": "+api.display(rec.key)+" now works "+place.says+".",()=>api.setWhen(cmd.id,row,when),seat(rec)))focusRow(cmd,rec.key,when);
         }));
         return tr;
       });
@@ -333,12 +347,12 @@ globalThis.WaffleKeymapEditor = (() => {
     }
     // Gives a command a key or a place, and says so with what is wrong with the key. The row stays in view. False when it
     // was not done.
-    function change(cmd,key,when,text,run){
-      touched.add(cmd.id).add(identity(cmd,key,when));
+    function change(cmd,key,when,text,run,at){
+      touched.add(cmd.id).add(identity(cmd,key,when));order.set(identity(cmd,key,when),at);
       try{
         if(run()===false){status(GONE);return false;}
-        const {problems}=api.checkKey(key,when,cmd.id);
-        status((problems.length?"⚠ ":"")+[text,...problems].join(" "));return true;
+        const {problems,notes}=api.checkKey(key,when,cmd.id);
+        status((problems.length?"⚠ ":"")+[text,...problems,...notes].join(" "));return true;
       }catch(e){status(e.message);return false;}
     }
     // Records a key for a shortcut (`rec`) in its row, or a new one: under the command's last shortcut, or in the row of a
@@ -374,7 +388,7 @@ globalThis.WaffleKeymapEditor = (() => {
         const key=chords.join(" "),press=presses.join(" ");
         const when=rec&&here===start||!here.place?here.when:where.when(cmd,here.rule,here.place,key),words=api.describeWhen(api.contextOf(cmd.when,when));
         const done=change(cmd,key,when,title+": "+api.display(key)+joined(words)+".",
-          ()=>rec?api.replaceBinding(cmd.id,rec.row,key,when,press):api.addBinding(cmd.id,key,when,press));
+          ()=>rec?api.replaceBinding(cmd.id,rec.row,key,when,press):api.addBinding(cmd.id,key,when,press),rec?rec.seat:PLACES.length);
         if(!rec&&done&&mine)focusRow(cmd,key,when);
       };
       // The place can be chosen meanwhile. Once its menu is closed the key and the place are saved as one change, or without a
@@ -437,7 +451,7 @@ globalThis.WaffleKeymapEditor = (() => {
     // (Not under a shortcut being recorded, an open menu of places or a press: after them.)
     const refresh=()=>grid.querySelector("[aria-expanded=true]")?later():K.redraw(pane,draw,()=>["keys"]);
     const later=()=>{clearTimeout(pending);pending=setTimeout(refresh,60);};
-    search.oninput=()=>{stopEditing();touched.clear();later();};scope.onchange=show;
+    search.oninput=()=>{stopEditing();afresh();later();};scope.onchange=show;
     // A change of the keys shows at once. A run of commands that register while the app loads draws once.
     let revision=api.revision;
     off=api.onChange(()=>{const same=api.revision===revision;revision=api.revision;if(same)later();else refresh();});

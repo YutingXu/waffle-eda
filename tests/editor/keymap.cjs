@@ -509,7 +509,20 @@ KM.setPreset("altium");
 KM.setBindings("toggle-units",[{key:"Mod+Z"}]);
 let c=KM.conflicts();assert.equal(c.length,1);assert.equal(c[0].type,"conflict");assert.match(c[0].message,/Undo/);
 assert.equal(KM.resolve("Mod+Z",sch),"toggle-units","a user binding wins its conflict");
-KM.setBindings("toggle-units",[{key:"Mod+Z",when:"pcb"}]);assert.equal(KM.conflicts().length,1);assert.equal(KM.resolve("Mod+Z",sch),"undo");
+KM.setBindings("toggle-units",[{key:"Mod+Z",when:"pcb"}]);assert.deepEqual(KM.conflicts(),[]);assert.equal(KM.resolve("Mod+Z",sch),"undo");assert.equal(KM.resolve("Mod+Z",pcb),"toggle-units");KM.resetAll();
+// Of two keys that the user set the one with the smaller place wins there, whichever command and order; the same place, or
+// Waffle's own key in the smaller one, is a conflict.
+{
+  const at=["","schematic","pcb","pcb && view3d","!pcb && !schematic"],ids=["save","undo"],wide=when=>!when?2:when==="pcb && view3d"?0:1;
+  for(const a of at)for(const b of at)for(const turn of [false,true]){
+    const own=[["save",a],["undo",b]];for(const [id,when] of turn?[...own].reverse():own)KM.addBinding(id,"F11",when);
+    for(const s of KM.contexts()){const on=own.filter(([,when])=>KM.statesOf(when)[KM.contexts().indexOf(s)]).sort((x,y)=>wide(x[1])-wide(y[1])),got=KM.resolve("F11",s);
+      assert.ok(on.length?on.some(x=>x[0]===got&&wide(x[1])===wide(on[0][1])):!ids.includes(got),JSON.stringify([a,b,s.kind,got]));}
+    const meet=KM.statesOf(a).some((v,i)=>v&&KM.statesOf(b)[i]),clash=meet&&wide(a)===wide(b),check=KM.checkKey("F11",a,"save");
+    assert.equal(KM.conflicts().length,+clash,a+" / "+b);assert.equal(check.problems.length,+clash);assert.equal(check.notes.length,+(meet&&!clash));KM.resetAll();
+  }
+  KM.addBinding("toggle-units","P W","");assert.ok(KM.conflicts().length);assert.equal(KM.resolve("P W",sch),"toggle-units");KM.resetAll();
+}
 KM.setBindings("toggle-units",[{key:"P"}]);c=KM.conflicts();assert.equal(c.length,26+16/*pcb-draw P sequences*/);assert.ok(c.every(x=>x.type==="shadow"));
 assert.equal(KM.resolve("P",sch),"prefix","the sequence prefix hides the single key");
 KM.setBindings("toggle-units",[{key:"D"}]);assert.equal(KM.resolve("D",sch),"prefix","D U (Update PCB Document) makes D a prefix in schematics too");

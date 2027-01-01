@@ -740,6 +740,8 @@ globalThis.WaffleKeymap = (() => {
         else if(!child.bindings.includes(rec))child.bindings.push(rec);
       }
     }
+    // Of two keys that the user set, the one with the smaller place is found first.
+    (function place(n){if(n.bindings[1]?.source==="user")n.bindings.sort((a,b)=>rank(a)-rank(b)||(rank(a)?0:width(a)-width(b)));n.kids.forEach(place);})(root);
     return {root:root.children,rootNode:root,all,byCommand,byAction,errors,bindingRevision};
   }
   function table(){
@@ -844,13 +846,23 @@ globalThis.WaffleKeymap = (() => {
     for(let i=0;i<x.length;i++)if(x[i]){out[ctx[i].kind]=true;if(ctx[i].view3d)out.view3d=true;}
     return out;
   }
+  // How wide the place of a key is: the 3D view lies within boards, and every other place lies within Everywhere.
+  function width(rec){
+    const {pcb,schematic}=kinds(rec);
+    return pcb&&schematic?2:pcb&&bits(rec).every((v,i)=>!v||contexts()[i].view3d)?0:1;
+  }
+  const SAYS={all:"everywhere",schematic:"on schematics",pcb:"on boards",view3d:"in the 3D view",other:"in drawings and panels"};
+  const placeOf=rec=>{const {pcb,schematic}=kinds(rec);return !width(rec)?"view3d":schematic?"schematic":pcb?"pcb":"other";}; // (of one that is not everywhere)
   const brief=rec=>({command:rec.id,title:rec.command.title,key:rec.key,when:rec.when,source:rec.source});
   // Same keys with overlapping contexts are conflicts; a sequence prefix that hides a
   // shorter binding is a shadow warning. A focused list's keys meet only that list's keys.
   const apart=(a,b)=>a.command.focus!==b.command.focus;
   // Pan and Rotate on one key both work (firstPass): that is no conflict.
   const tapped=(a,b)=>a.id==="pan-hold"&&TURNS.test(b.id);
-  const clash=(a,b)=>a.id!==b.id&&!apart(a,b)&&!tapped(a,b)&&!tapped(b,a)&&(a.source==="user"||b.source==="user"||a.command.priority===b.command.priority)&&overlap(a,b);
+  const meets=(a,b)=>a.id!==b.id&&!apart(a,b)&&!tapped(a,b)&&!tapped(b,a)&&(a.source==="user"||b.source==="user"||a.command.priority===b.command.priority)&&overlap(a,b);
+  // A key that the user set for a smaller place wins there, and the wider one works in the rest of its place: no conflict.
+  const inside=(a,b)=>a.source==="user"&&width(a)<width(b);
+  const clash=(a,b)=>meets(a,b)&&!inside(a,b)&&!inside(b,a);
   const hides=(a,b)=>!b.lead&&!apart(a,b)&&overlap(a,b); // sequence `a` starts with the key of `b`
   function conflicts(){
     const t=table(),out=[],seen=new Set();
@@ -870,23 +882,29 @@ globalThis.WaffleKeymap = (() => {
     walk(t.rootNode);return out;
   }
   // The one check of a key that the user, a macro or an extension gives command `id`, before or after it has it. `key` is
-  // "" for one that cannot be used, `clashes` the commands whose keys it meets, and `problems` says all of it in words.
+  // "" for one that cannot be used, `clashes` the commands whose keys it meets, and `problems` says all of it in words. `notes`
+  // says where the key runs something else without a conflict, because one of the two has the smaller place.
   function checkKey(text,when="",id=""){
     const {key,problem}=readKey(text,when),problems=problem?[problem]:[];
-    if(!key)return {key,clashes:[],problems};
+    if(!key)return {key,clashes:[],problems,notes:[]};
     const t=table(),mine=t.byCommand.get(id)?.find(r=>r.key===key&&r.when===when)||record(commands.get(id)||{id,focus:"",priority:false},{key,when,source:"user"},0,-1);
-    const same=[],longer=[],shorter=[];
+    const same=[],longer=[],shorter=[],within=[],around=[];
     for(const r of t.all)if(r!==mine&&mine.seqs.some(p=>r.seqs.some(q=>starts(p,q)))){
       const more=r.seqs[0].length-mine.seqs[0].length;
+      if(!more&&meets(mine,r)&&!clash(mine,r))(width(r)<width(mine)?within:around).push(r);
       if(more?more>0?hides(r,mine):hides(mine,r):clash(mine,r))(more?more>0?longer:shorter:same).push(r);
     }
     const title=r=>r.command.title.replace(/…$/,""),row=r=>display(r.key,true)+" ("+title(r)+")";
-    const name=display(key,true),at=taken(mine),titles=[...new Set(same.map(title))],more=titles.length-1;
+    const name=display(key,true),at=taken(mine);
+    const named=list=>{const titles=[...new Set(list.map(title))],more=titles.length-1;return titles[0]+(more?" and "+more+" other command"+(more>1?"s":""):"");};
     if(at>=0)problems.push((mac?"macOS":"The Linux desktop")+" keeps "+displayParts(key,true)[at]+" for itself.");
-    if(titles.length)problems.push(name+" also runs "+titles[0]+(more?" and "+more+" other command"+(more>1?"s":""):"")+".");
+    if(same.length)problems.push(name+" also runs "+named(same)+".");
     if(longer.length)problems.push(name+" is hidden by "+(longer.length>1?longer.length+" sequences, such as ":"the sequence ")+row(longer[0])+".");
     if(shorter.length)problems.push(name+" hides "+row(shorter[0])+(shorter.length>1?" and "+(shorter.length-1)+" more":"")+".");
-    return {key,clashes:[...same,...longer,...shorter].map(brief),problems};
+    const notes=[...new Set(within.map(placeOf))].map(p=>SAYS[p][0].toUpperCase()+SAYS[p].slice(1)+", "+name+" runs "+named(within.filter(r=>placeOf(r)===p))+" first.");
+    const next=around.filter(r=>width(r)===Math.min(...around.map(width)));
+    if(next.length)notes.push((width(next[0])>1?"Elsewhere":"Outside the 3D view")+", "+name+" runs "+named(next)+".");
+    return {key,clashes:[...same,...longer,...shorter].map(brief),problems,notes};
   }
 
   // ---------------------------------------------------------------- queries
@@ -1136,7 +1154,7 @@ globalThis.WaffleKeymap = (() => {
       if(user.size&&!await WaffleShell.confirm("Your custom shortcuts and the key preset are replaced with the ones in this file.",{title:"Import key bindings?",scope:"app",confirmLabel:"Import",danger:true}))return null;
       return api.importJSON(map);
     },
-    conflicts,kinds,hintKey,phrase,parts,menuHintKey,applyMenuHints,resolve,pansToo,focusBinding,
+    SAYS,conflicts,kinds,hintKey,phrase,parts,menuHintKey,applyMenuHints,resolve,pansToo,focusBinding,
     onChange(fn){listeners.add(fn);return ()=>listeners.delete(fn);},
     // Goes up when the keys change, not when a command comes or goes.
     get revision(){return bindingRevision;},
