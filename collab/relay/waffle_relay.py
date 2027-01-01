@@ -928,6 +928,7 @@ class Relay:
                 return
         self.connections += 1
         peer = None
+        graceful = False
         try:
             sock = writer.get_extra_info("socket")
             if sock is not None:
@@ -944,6 +945,7 @@ class Relay:
                 if err:
                     self.respond(writer, err)
                     await self._drain(writer)
+                    graceful = True
                     return
             addr = tracked_addr
             key = headers.get("sec-websocket-key", "")
@@ -953,6 +955,7 @@ class Relay:
                     or headers.get("sec-websocket-version", "13") != "13"):
                 self.http(writer, path)
                 await self._drain(writer)
+                graceful = True
                 return
             accept = base64.b64encode(hashlib.sha1(key.encode("ascii", "replace") + GUID).digest()).decode("ascii")
             writer.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
@@ -979,7 +982,7 @@ class Relay:
             else:
                 try:
                     transport = writer.transport
-                    if transport is not None and transport.get_write_buffer_size() > 0:
+                    if not graceful and transport is not None and transport.get_write_buffer_size() > 0:
                         transport.abort()
                     else:
                         writer.close()

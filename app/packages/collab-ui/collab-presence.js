@@ -2439,11 +2439,11 @@ globalThis.WaffleCollabPresence = (() => {
     // Other ways to connect (the host): a pairing code per guest. Laid out as before: captions over their fields, the
     // code's buttons after them.
     function otherWays(K, session) {
-      const create = button("Create pairing code", null, session.hub ? "primary" : "secondary");
+      const create = button("Create pairing code", null, {variant: session.hub ? "primary" : "secondary"});
       const code = el("textarea"), copy = copyButton("Copy code", () => code.value);
       code.readOnly = true; code.rows = 3; code.spellcheck = false;
       const codeRow = K.propRow("Pairing code", code, {stacked: true, help: "Send it privately, like the link: it holds the session key. It works once, for one guest."});
-      const reply = el("textarea"), connect = button("Connect", null, "primary");
+      const reply = el("textarea"), connect = button("Connect", null, {variant: "primary"});
       reply.rows = 3; reply.spellcheck = false; reply.autocomplete = "off"; reply.placeholder = "atrium-reply.…";
       const replyRow = K.propRow("Their reply", reply, {stacked: true, help: "Paste the reply code the guest sends back, then Connect."});
       const state = el("p", "");

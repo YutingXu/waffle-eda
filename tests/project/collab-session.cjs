@@ -667,7 +667,7 @@ require("../support/async-suite.cjs")(async () => {
       vis.checked = true;
       const startBtn = [...dlg.querySelectorAll("button")].find(b => b.textContent === "Start session");
       assert.ok(startBtn);
-      await startBtn.onclick();
+      startBtn.click();
       await tick();
       assert.equal(lanStartCalls.length, 0, "lanStart is not called when allowlist has nonCidrAllow");
       assert.ok(dlg.open, "dialog remains open with nonCidrAllow error");
