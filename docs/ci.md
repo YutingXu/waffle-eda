@@ -232,6 +232,8 @@ drops it.
 
 The other checks with a baseline are in `tests/core/`; each file's header states its rules. They are `guarded-edits.cjs`,
 `code-size.cjs`, `layer-direction.cjs` (shared and kernel code may not gain uses of the shell or a package),
+`shell-direction.cjs` (shell code may not gain uses of a package, dual-layer globals in shell and packages are locked,
+and `WaffleKernelHost` ports must have providers and list any package-provided port asked by shell),
 `kernel-levels.cjs` (calls inside `app/kernel/` may not gain uses of a higher kernel level) and
 `headless-code.cjs` (a script that MCP or a worker loads may not gain uses of page code).
 

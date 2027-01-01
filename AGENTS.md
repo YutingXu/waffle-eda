@@ -104,7 +104,7 @@ Before you hand over, merge current `main` into the branch and run on the result
 ```sh
 python3 scripts/prepare-assets.py             # first, in a new checkout
 sh scripts/typecheck.sh
-node tests/support/ratchet.cjs --since-main tests/core/{module-closure,silent-fallbacks,guarded-edits,code-size,layer-direction,kernel-levels,headless-code}.cjs
+node tests/support/ratchet.cjs --since-main tests/core/{module-closure,silent-fallbacks,guarded-edits,code-size,layer-direction,shell-direction,kernel-levels,headless-code}.cjs
 python3 -B tests/maintenance/single-owner.py
 ```
 
