@@ -95,7 +95,7 @@ def design_files():
 
 def build():
     table = json.loads((APP / "translators.json").read_text(encoding="utf-8"))
-    roots = {"source-copy", "altium-io", "library-harvest", "import-formats", "frame-conversion", "notebook-output", "notebook", "calculations", "math", "sheet-widgets", "table-visual", "design-jobs", "revision-store", "part-models", "gerber-components"}
+    roots = {"source-copy", "altium-io", "library-harvest", "library-sources", "import-formats", "frame-conversion", "notebook-output", "notebook", "calculations", "math", "sheet-widgets", "table-visual", "design-jobs", "revision-store", "part-models", "gerber-components"}
     for row in table:
         for direction in ("import", "export"):
             if row[direction]:

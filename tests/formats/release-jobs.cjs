@@ -143,6 +143,8 @@ require("../support/async-suite.cjs")(async () => {
   { // The frozen copy: the edit that the page makes of it leaves the project that freezing on the page leaves.
     const S = WaffleRevisionStore, date = "2026-12-25", opts = {date, time: Date.UTC(2026, 11, 25), checks: [{id: "drc", status: "pass", summary: "OK"}], outputs: "Outputs/", release: "r1", notes: "First"};
     p.datasheets = [{id: A.id(), sha256: "ab".repeat(32), byteLength: 2048, title: "Sensor", version: "2", sourceURL: "https://example.com/sensor.pdf", pageCount: 12}];
+    // A table on a sheet: the format packs it with files of its own, which the worker had not.
+    p.documents.find(d => d.kind === "schematic").items.push({id: A.id(), kind: "textframe", x: 0, y: 0, width: 40, height: 20, text: "", widget: {version: 1, type: "table", state: WaffleTableData.create(2, 2)}});
     const one = JSON.parse(JSON.stringify({...p, revision: {id: A.id(), letter: "A", status: "draft", date}}));
     const files = q => { const {manifestPath, files, payloads} = WaffleFormat2Model.revisionFiles({...q, revision: undefined}); return {manifestPath, files, payloads}; };
     const s = session(p), freeze = async (q, more) => (await s.run("release.freeze", {options: {...opts, ...more}, revision: q.revision, chunks: q.revisionStore && Object.keys(q.revisionStore)}).done).value;
