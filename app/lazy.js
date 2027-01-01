@@ -625,10 +625,11 @@ globalThis.WaffleLazy = (() => {
   register("WaffleGerberDiff", {scripts: ["packages/fab-outputs/gerber-diff.js"], css: ["packages/history-diff-merge/diff-view.css", "packages/fab-outputs/gerber-view.css"], deps: ["WaffleGerberJobs", "WaffleDocViews", "WaffleCamera", "WaffleCanvasInput", "WaffleFabOutputs", "WaffleUIKit", "WaffleCanvasGPU"]}, ["gerber-diff"]);
   register("WaffleSchSimilar", {scripts: ["packages/schematic-authoring/sch-similar.js"], deps: ["WaffleFindSimilarDialog"]});
   register("WaffleCollabLock", {scripts: ["packages/collab-ui/collab-lock.js"]});
-  register("WaffleCollabPresence", {scripts: ["packages/collab-ui/collab-presence.js"], css: ["packages/collab-ui/collab.css"], deps: ["WaffleCollabLock", "WafflePCBTextRich", "WaffleUIKit"]},
+  register("WaffleCollabAccessPolicy", {scripts: ["packages/collab-ui/collab-access-policy.js"]});
+  register("WaffleCollabPresence", {scripts: ["packages/collab-ui/collab-presence.js"], css: ["packages/collab-ui/collab.css"], deps: ["WaffleCollabLock", "WaffleCollabAccessPolicy", "WafflePCBTextRich", "WaffleUIKit"]},
     ["collab-status", "collab-live", "collab-ask", "collab-release"]);
   register("WaffleCollabCRDT", {scripts: ["packages/collab-ui/collab-crdt.js"], deps: ["WaffleOrderKeys"]});
-  register("WaffleCollabTransport", {scripts: ["packages/collab-ui/collab-transport.js"], deps:["WaffleBase64"]});
+  register("WaffleCollabTransport", {scripts: ["packages/collab-ui/collab-transport.js"], deps: ["WaffleBase64", "WaffleCollabAccessPolicy"]});
   // Clipboard history (clip-history.js): Window › Panels › Clipboard and the Mod+Alt+V picker. selection-clipboard.js
   // records successful copies on demand. The visual panels mount only when opened.
   register("WaffleClipboardMedia",{scripts:["packages/editor-tools/clipboard-media.js"]});
