@@ -104,10 +104,28 @@ globalThis.WafflePCBPours = (() => {
   }
   function numberDigits(x, out = DIGITS) {
     const size = Math.abs(x); if (!(size < 1e9) || size < 1e-6 && x !== 0) return 0;
-    let dec = 0, m = Math.round(size); while (m / TENS[dec] !== size) { if (++dec > 15) return 0; m = Math.round(size * TENS[dec]); if (m >= 1e15) return 0; }
+    let dec = 0, m = Math.round(size);
+    if (m !== size) {
+      const m6 = Math.round(size * 1e6);
+      if (m6 < 1e15 && m6 / 1e6 === size) { m = m6; dec = 6; while (dec > 0 && m % 10 === 0) { m /= 10; dec--; } }
+      else while (m / TENS[dec] !== size) { if (++dec > 15) return 0; m = Math.round(size * TENS[dec]); if (m >= 1e15) return 0; }
+    }
     let at = out.length; out[--at] = 44;
     for (let k = 0; m > 0 || k <= dec; k++) { if (k === dec && k) out[--at] = 46; const next = Math.floor(m / 10); out[--at] = 48 + m - next * 10; m = next; }
     if (x < 0) out[--at] = 45; return out.length - at;
+  }
+  function sortKeys(ks) {
+    const n = ks.length;
+    if (n <= 1) return;
+    if (n <= 16) {
+      for (let i = 1; i < n; i++) {
+        const cur = ks[i];
+        if (ks[i - 1] <= cur) continue;
+        let j = i - 1;
+        while (j >= 0 && ks[j] > cur) { ks[j + 1] = ks[j]; j--; }
+        ks[j + 1] = cur;
+      }
+    } else ks.sort();
   }
   function measuredCopper(rules, types = COPPER_RULES) {
     if (!Array.isArray(rules?.list)) return false;
@@ -130,6 +148,19 @@ globalThis.WafflePCBPours = (() => {
     const numberText = new Map(), digest = (a, b) => (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0"), FNV_PRIME = 16777619;
     function mixStr(words, s) { let a = words[0], b = words[1]; for (let i = 0, m = s.length; i < m; i++) { const c = s.charCodeAt(i);
         a = Math.imul(a ^ c, FNV_PRIME); b = Math.imul(b, 33) ^ c; } words[0] = a; words[1] = b; }
+    function mixTaggedStr(words, s) {
+      let a = Math.imul(words[0] ^ 115, FNV_PRIME), b = Math.imul(words[1], 33) ^ 115;
+      const m = s.length;
+      if (m < 10) { const c = 48 + m; a = Math.imul(a ^ c, FNV_PRIME); b = Math.imul(b, 33) ^ c; }
+      else {
+        let n = m, at = DIGITS.length;
+        while (n > 0) { const q = (n / 10) | 0; DIGITS[--at] = 48 + n - q * 10; n = q; }
+        for (let i = at; i < DIGITS.length; i++) { const c = DIGITS[i]; a = Math.imul(a ^ c, FNV_PRIME); b = Math.imul(b, 33) ^ c; }
+      }
+      a = Math.imul(a ^ 58, FNV_PRIME); b = Math.imul(b, 33) ^ 58;
+      for (let i = 0; i < m; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, FNV_PRIME); b = Math.imul(b, 33) ^ c; }
+      words[0] = a; words[1] = b;
+    }
     function mixBuf(words, buf, at) { let a = words[0], b = words[1]; for (let i = at, m = buf.length; i < m; i++) { const c = buf[i];
         a = Math.imul(a ^ c, FNV_PRIME); b = Math.imul(b, 33) ^ c; } words[0] = a; words[1] = b; }
     function mixChar(c) { H[0] = Math.imul(H[0] ^ c, FNV_PRIME); H[1] = Math.imul(H[1], 33) ^ c;
@@ -141,12 +172,34 @@ globalThis.WafflePCBPours = (() => {
       if (typeof v === "number") { const q = projectNumber ? projectNumber(v) : v; if (!sink && digits(q)) return;
         let tok = numberText.get(v); if (tok === undefined) numberText.set(v, tok = String(q) + ",");
         text(tok); }
-      else if (typeof v === "string") { text("s" + v.length + ":"); text(v); }
-      else if (Array.isArray(v)) { if (!sink) mixChar(91); else sink.push("["); for (let k = 0; k < v.length; k++) value(v[k]); if (!sink) mixChar(93); else sink.push("]"); }
+      else if (typeof v === "string") {
+        if (sink) { sink.push("s" + v.length + ":"); sink.push(v); }
+        else { mixTaggedStr(H, v); if (published) mixTaggedStr(published, v); }
+      }
+      else if (Array.isArray(v)) {
+        if (!sink) mixChar(91); else sink.push("[");
+        for (let k = 0, len = v.length; k < len; k++) {
+          const el = v[k];
+          if (!sink && !published && Array.isArray(el) && el.length === 2 && typeof el[0] === "number" && typeof el[1] === "number") {
+            mixChar(91);
+            const q0 = projectNumber ? projectNumber(el[0]) : el[0]; if (!digits(q0)) value(el[0]);
+            const q1 = projectNumber ? projectNumber(el[1]) : el[1]; if (!digits(q1)) value(el[1]);
+            mixChar(93);
+          } else value(el);
+        }
+        if (!sink) mixChar(93); else sink.push("]");
+      }
       else if (v !== null && typeof v === "object") {
         if (!sink) mixChar(123); else sink.push("{");
-        const keys = Object.keys(v); if (keys.length > 1) keys.sort();
-        for (let k = 0; k < keys.length; k++) if (keys[k] !== "sourceDrillTool") { value(keys[k]); value(v[keys[k]]); }
+        const keys = Object.keys(v); sortKeys(keys);
+        for (let k = 0; k < keys.length; k++) {
+          const key = keys[k];
+          if (key !== "sourceDrillTool") {
+            if (sink) { sink.push("s" + key.length + ":"); sink.push(key); }
+            else { mixTaggedStr(H, key); if (published) mixTaggedStr(published, key); }
+            value(v[key]);
+          }
+        }
         if (!sink) mixChar(125); else sink.push("}");
       } else text(String(v) + ",");
     }
@@ -169,9 +222,10 @@ globalThis.WafflePCBPours = (() => {
       else if (verify) return null; else text("unverified");
       published = before;
     }
-    const flat = [], itemText = i => {
+    const flat = [], isPackedFn = G.WafflePackedBoard.is, readPtsFn = G.WafflePackedBoard.readPoints, itemText = i => {
+      const packed = isPackedFn(i);
       for (const f of geometryFields) {
-        const m = f === "points" ? G.WafflePackedBoard.readPoints(i, flat) : -1;
+        const m = f === "points" && packed ? readPtsFn(i, flat) : -1;
         if (m >= 0) { text(f); text("["); for (let k = 0; k < 2 * m; k += 2) { text("["); value(flat[k]); value(flat[k + 1]); text("]"); } text("]"); }
         else if (i[f] !== undefined) { text(f); value(i[f]); }
       }

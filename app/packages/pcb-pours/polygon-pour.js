@@ -7509,7 +7509,28 @@ globalThis.WafflePolygonPour=(()=>{
           a=Math.imul(a^0x5d5d5d5d,0x9e3779b1);b=Math.imul(b+0x5d5d5d5d|0,0x85ebca6b);h0=a^a>>>15;h1=b<<13|b>>>19;
         }
       }
-      else if(v!==null&&t==="object"){mix(0x7b7b7b7b);const ks=Object.keys(v);if(ks.length>1)ks.sort();for(let i=0;i<ks.length;i++){const k=ks[i];if(k!=="sourceDrillTool"){value(k);value(v[k]);}}mix(0x7d7d7d7d);}
+      else if(v!==null&&t==="object"){
+        mix(0x7b7b7b7b);
+        const ks=Object.keys(v),kn=ks.length;
+        if(kn>1){
+          if(kn<=16){for(let i=1;i<kn;i++){const cur=ks[i];if(ks[i-1]<=cur)continue;let j=i-1;while(j>=0&&ks[j]>cur){ks[j+1]=ks[j];j--;}ks[j+1]=cur;}}
+          else ks.sort();
+        }
+        for(let i=0;i<kn;i++){
+          const k=ks[i];
+          if(k!=="sourceDrillTool"){
+            if(old)value(k);
+            else{
+              const len=k.length,tag=0x73000000|len;
+              let a=Math.imul(h0^tag,0x9e3779b1),b=Math.imul(h1+tag|0,0x85ebca6b);a^=a>>>15;b=b<<13|b>>>19;
+              for(let j=0;j<len;j++){const c=k.charCodeAt(j);a=Math.imul(a^c,0x9e3779b1);a^=a>>>15;b=Math.imul(b+c|0,0x85ebca6b);b=b<<13|b>>>19;}
+              h0=a;h1=b;
+            }
+            value(v[k]);
+          }
+        }
+        mix(0x7d7d7d7d);
+      }
       else mix(v===true?1:v===false?2:v===null?3:4);
     }
     // value() of a list of points given flat.

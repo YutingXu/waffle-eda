@@ -947,7 +947,7 @@ globalThis.WaffleRules = (() => {
       // (Scopes that read nothing, All, answer at once: a key would cost more than it saves.)
       if(m===undefined){
         const plans=byType[type].flatMap(r=>[r.scopePlan,r.scope2Plan]).filter(Boolean);
-        answers.set(type,m=plans.some(p=>p.dependencies.length)&&plans.every(p=>p.dependencies.every(keyRead))?{first:new Map(),either:new Map(),pair:new Map()}:null);
+        answers.set(type,m=plans.some(p=>p.dependencies.length)&&plans.every(p=>p.dependencies.every(keyRead))?{first:new Map(),either:new Map(),pair:new Map(),subj:new Map(),unmeasured:!byType[type].some(r=>r.measured)}:null);
         if(m&&!byPin)byPin=plans.some(p=>p.dependencies.some(k=>k==="field:pin"||k==="field:pin.number"));
       }
       return m&&m[question];
@@ -958,23 +958,71 @@ globalThis.WaffleRules = (() => {
     // fields: o.net, else item.net; the net row's name; a label's text; the layer, else item.layer)
     // and the relations above (o.net, o.pair, o.component, o.span) read different fields, so each is
     // held as it is, never one in place of another. Subjects with one key are one subject to them all.
+    const named=(v,field)=>v&&typeof v==="object"?"\u0003"+v[field]:v;
     function subjectKey(o){
       const item=o.item||o,k=o.kind||item.kind,span=Array.isArray(o.span)?o.span:null;
       if(!span&&(k==="pad"||k==="via"))return null;
-      const named=(v,field)=>v&&typeof v==="object"?"\u0003"+v[field]:v;
-      // JSON keeps "" apart from an absent field (null and undefined are one: every reader takes both as absent).
-      return JSON.stringify([queryContext?queryContext.kindOf(o):k,k,o.name,item.name,item.text,named(o.net,"name"),item.net,o.pair,o.layer,item.layer,span?.[0],span?.[1],
-        named(o.component,"ref"),(o.part||item).ref,o.designator,item.designator,o.xSignal,o.package,byPin?o.pin??o.number??item.number:null]);
+      const k0=queryContext?queryContext.kindOf(o):k;
+      const n2=o.name,n3=item.name,n4=item.text,onet=o.net,n5=onet&&typeof onet==="object"?"\u0003"+onet.name:onet;
+      const n6=item.net,n7=o.pair,n8=o.layer,n9=item.layer,n10=span?span[0]:undefined,n11=span?span[1]:undefined;
+      const oc=o.component,n12=oc&&typeof oc==="object"?"\u0003"+oc.ref:oc,n13=(o.part||item).ref;
+      const n14=o.designator,n15=item.designator,n16=o.xSignal,n17=o.package,n18=byPin?o.pin??o.number??item.number:null;
+      let mask=0,s=k0+"\u0001"+k;
+      if(n2!=null){if(typeof n2!=="string"||n2.indexOf("\u0001")>=0||n2.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=1;s+="\u0001"+n2;}
+      if(n3!=null){if(typeof n3!=="string"||n3.indexOf("\u0001")>=0||n3.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=2;s+="\u0001"+n3;}
+      if(n4!=null){if(typeof n4!=="string"||n4.indexOf("\u0001")>=0||n4.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=4;s+="\u0001"+n4;}
+      if(n5!=null){if(typeof n5!=="string"||n5.indexOf("\u0001")>=0||n5.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=8;s+="\u0001"+n5;}
+      if(n6!=null){if(typeof n6!=="string"||n6.indexOf("\u0001")>=0||n6.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=16;s+="\u0001"+n6;}
+      if(n7!=null){if(typeof n7!=="string"||n7.indexOf("\u0001")>=0||n7.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=32;s+="\u0001"+n7;}
+      if(n8!=null){if(typeof n8!=="string"||n8.indexOf("\u0001")>=0||n8.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=64;s+="\u0001"+n8;}
+      if(n9!=null){if(typeof n9!=="string"||n9.indexOf("\u0001")>=0||n9.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=128;s+="\u0001"+n9;}
+      if(n10!=null){if(typeof n10!=="number")return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=256;s+="\u0001"+n10;}
+      if(n11!=null){if(typeof n11!=="number")return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=512;s+="\u0001"+n11;}
+      if(n12!=null){if(typeof n12!=="string"||n12.indexOf("\u0001")>=0||n12.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=1024;s+="\u0001"+n12;}
+      if(n13!=null){if(typeof n13!=="string"||n13.indexOf("\u0001")>=0||n13.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=2048;s+="\u0001"+n13;}
+      if(n14!=null){if(typeof n14!=="string"||n14.indexOf("\u0001")>=0||n14.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=4096;s+="\u0001"+n14;}
+      if(n15!=null){if(typeof n15!=="string"||n15.indexOf("\u0001")>=0||n15.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=8192;s+="\u0001"+n15;}
+      if(n16!=null){if(typeof n16!=="string"||n16.indexOf("\u0001")>=0||n16.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=16384;s+="\u0001"+n16;}
+      if(n17!=null){if(typeof n17!=="string"||n17.indexOf("\u0001")>=0||n17.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=32768;s+="\u0001"+n17;}
+      if(n18!=null){if(typeof n18!=="string"||n18.indexOf("\u0001")>=0||n18.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=65536;s+="\u0001"+n18;}
+      return mask+"\u0001"+s;
     }
     const pairKey=(a,b)=>{const x=subjectKey(a),y=x==null?null:subjectKey(b);return y==null?null:x<y?x+"\u0002"+y:y+"\u0002"+x;};
-    function remember(type,question,key,ask){
-      const m=key!=null&&keyed(type,question);
-      if(!m)return ask();
+    function rememberMap(m,key,ask){
+      if(!m||key==null)return ask();
       let r=m.get(key);
       if(r===undefined)m.set(key,r=ask());
       return r;
     }
-    function first(type,o){return remember(type,"first",keyed(type,"first")&&subjectKey(o),()=>{for(const r of byType[type])if(extra(r,o)&&r.m1(o))return r;return null;});}
+    function matchCachedPair(type,a,b,pairMap,subj){
+      const xa=subjectKey(a),xb=xa==null?null:subjectKey(b);
+      if(xb==null)return byType[type].find(r=>pairMatches(r,a,b))??null;
+      const list=byType[type],n=list.length;
+      let ea=subj.get(xa);if(!ea)subj.set(xa,ea={id:subj.size,c:new Uint8Array(n<<1)});
+      let eb=subj.get(xb);if(!eb)subj.set(xb,eb={id:subj.size,c:new Uint8Array(n<<1)});
+      const pk=ea.id<eb.id?ea.id*67108864+eb.id:eb.id*67108864+ea.id;
+      const hit=pairMap.get(pk);
+      if(hit!==undefined)return hit;
+      const ca=ea.c,cb=eb.c;
+      let found=null;
+      for(let i=0;i<n;i++){
+        const r=list[i],i1=i<<1,i2=i1+1;
+        if(r.m2.byNet){
+          let v=cb[i2];if(!v)cb[i2]=v=r.m2(b)?2:1;
+          if(v===2){let u=ca[i1];if(!u)ca[i1]=u=r.m1(a)?2:1;if(u===2){found=r;break;}}
+          v=ca[i2];if(!v)ca[i2]=v=r.m2(a)?2:1;
+          if(v===2){let u=cb[i1];if(!u)cb[i1]=u=r.m1(b)?2:1;if(u===2){found=r;break;}}
+        }else{
+          let u=ca[i1];if(!u)ca[i1]=u=r.m1(a)?2:1;
+          if(u===2){let v=cb[i2];if(!v)cb[i2]=v=r.m2(b)?2:1;if(v===2){found=r;break;}}
+          u=cb[i1];if(!u)cb[i1]=u=r.m1(b)?2:1;
+          if(u===2){let v=ca[i2];if(!v)ca[i2]=v=r.m2(a)?2:1;if(v===2){found=r;break;}}
+        }
+      }
+      pairMap.set(pk,found);
+      return found;
+    }
+    function first(type,o){const m=keyed(type,"first");return rememberMap(m,m&&subjectKey(o),()=>{for(const r of byType[type])if(extra(r,o)&&r.m1(o))return r;return null;});}
     // Preferences, land limits and hole limits each take the first matching
     // rule that supplies them. Keep the limit's own rule for DRC attribution.
     function viaStyle(o){
@@ -990,7 +1038,7 @@ globalThis.WaffleRules = (() => {
       return {first,land,hole,diameter,drill};
     }
     // Both scopes of a rule are tried both ways round, so a pair's answer is that of its two keys in either order.
-    function either(type,a,b){return remember(type,"either",keyed(type,"either")&&pairKey(a,b),()=>eitherRule(type,a,b));}
+    function either(type,a,b){const m=keyed(type,"either");return rememberMap(m,m&&pairKey(a,b),()=>eitherRule(type,a,b));}
     function eitherRule(type,a,b){
       for(const r of byType[type]){
         if(!r.measured){if(r.m1(a)||r.m1(b))return r;continue;}
@@ -1025,8 +1073,12 @@ globalThis.WaffleRules = (() => {
     function pair(type,a,b){
       const k=kindsRead(type),one=a,two=b;
       if(type==="clearance"){a=clearanceSubject(a);b=clearanceSubject(b);}
-      let r=k&&!k.kinds.has(queryContext.kindOf(a))&&!k.kinds.has(queryContext.kindOf(b))?k.rule:
-        remember(type,"pair",keyed(type,"pair")&&pairKey(a,b),()=>byType[type].find(r=>pairMatches(r,a,b))??null);
+      let r;
+      if(k&&!k.kinds.has(queryContext.kindOf(a))&&!k.kinds.has(queryContext.kindOf(b)))r=k.rule;
+      else{
+        const m=keyed(type,"pair"),all=answers.get(type);
+        r=all?.unmeasured?matchCachedPair(type,a,b,m,all.subj):rememberMap(m,m&&pairKey(a,b),()=>byType[type].find(r=>pairMatches(r,a,b))??null);
+      }
       if(type==="clearance"&&r&&above().size)r=leastAbove(r,a,b);
       return r&&footprintPads(r,one,two)?null:r;
     }

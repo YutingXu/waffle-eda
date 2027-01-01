@@ -47,6 +47,8 @@ globalThis.WaffleFormat2 = (() => {
   const textRepairs = () => repairs, textRepairNote = n => n + (n === 1 ? " character was" : " characters were") + " half of a Unicode pair and saved as \ufffd.";
   const hasSurrogate = v => /[\ud800-\udfff]/.test(v);
   const repaired = v => hasSurrogate(v) && /[\ud800-\udfff]/u.test(v) ? v.replace(/[\ud800-\udfff]/gu, () => { repairs++; return "\ufffd"; }) : v;
+  const repairText = (v, counter) => hasSurrogate(v) && /[\ud800-\udfff]/u.test(v) ? v.replace(/[\ud800-\udfff]/gu, () => { counter.n++; return "\ufffd"; }) : v;
+  const commitTextRepairs = n => { repairs += n; };
   function writtenEntries(val) {
     const ks = Object.keys(val);
     let surrogate = false;
@@ -546,7 +548,7 @@ globalThis.WaffleFormat2 = (() => {
     for (const e of entries) { u32(e.name.length); put(e.name); put(e.digest); }
     return sha256(framed);
   }
-  return Object.freeze({FORMAT, textRepairs, textRepairNote, tableFeature, withTable, tableReference, documentSuffix, headerKinds,
+  return Object.freeze({FORMAT, textRepairs, textRepairNote, repairText, commitTextRepairs, hasSurrogate, recordIdentity, tableFeature, withTable, tableReference, documentSuffix, headerKinds,
     isOptionalManifestKind: k => own(manifestAdditions, k), FormatError, compare, canonical, written, portablePath, memberPath, pathKey,
     sha256, checkDigest, readVersion, checkMemberVersion, unsupportedMessage, decodeText: decode, parse, create, release, applyDelta,
     edit: (file, delta) => applyDelta(file, delta).file, lines, rowTokens, serialize: f => serializeRows(f, false), serializePhysical: f => serializeRows(f, true),

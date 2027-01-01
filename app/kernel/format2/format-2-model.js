@@ -438,7 +438,33 @@ globalThis.WaffleFormat2Model = (() => {
     if (data.pcbDrawing) { delete data.pcbDrawing.pourSignatureVersion; delete data.pcbDrawing.pourSignatures; delete data.pcbDrawing.pourBoardSignatures; }
     return data;
   }
-  const valueFile = (header, records) => ({header: F.written(header), isOpaque: () => false, *records() { for (const r of records()) yield F.written(r); }});
+  const DOC_SETTINGS_SKIP = new Set([...SOURCE_DOCUMENT, ...LOCAL, "id", "kind", "name", "items", "order"]);
+  const SCH_SETTINGS_SKIP = new Set([...DOC_SETTINGS_SKIP, "sheet"]);
+  const SPECIAL_ITEM_KINDS = new Set(["image", "imageMarkup", "inkStroke", "textframe"]);
+  function refreshQuantizedShapeSig(before, after, beforePts, afterPts) {
+    if (!object(before) || !object(after)) return after;
+    const hasSig = typeof before.sig === "string" && typeof after.sig === "string" && Array.isArray(beforePts) && Array.isArray(afterPts) && afterPts !== beforePts;
+    const hasCutouts = object(before.cutoutRegions) && object(after.cutoutRegions) && Array.isArray(before.cutouts) && Array.isArray(after.cutouts) && after.cutouts !== before.cutouts;
+    if (!hasSig && !hasCutouts) return after;
+    const S = boardShape(); if (!S) return after;
+    let out = after;
+    if (hasSig && before.sig === S.signature(beforePts)) {
+      const next = S.signature(afterPts); if (next !== out.sig) out = out === before ? {...out, sig: next} : (out.sig = next, out);
+    }
+    if (hasCutouts) {
+      let regions = out.cutoutRegions;
+      for (const [k, r] of Object.entries(before.cutoutRegions)) {
+        const ra = regions[k], cb = before.cutouts[k], ca = after.cutouts[k];
+        if (!object(r) || !object(ra) || typeof r.sig !== "string" || !Array.isArray(cb) || !Array.isArray(ca) || ca === cb) continue;
+        if (r.sig === S.signature(S.flattenContour(cb))) {
+          const next = S.signature(S.flattenContour(ca));
+          if (next !== ra.sig) { if (regions === before.cutoutRegions) regions = {...regions}; regions[k] = ra === r ? {...ra, sig: next} : (ra.sig = next, ra); }
+        }
+      }
+      if (regions !== out.cutoutRegions) out = out === before ? {...out, cutoutRegions: regions} : (out.cutoutRegions = regions, out);
+    }
+    return out;
+  }
   function createDocument(doc, options = {}) {
     if (!Object.hasOwn(F.documentSuffix, doc.kind) || typeof doc.id !== "string" || !doc.id || !Array.isArray(doc.items)) fail("Invalid editor document.");
     const {state, blobs} = options, order = initialOrder(doc.items.length), recordId = options.allocate ?? idPool([doc.id, ...doc.items.map(i => i.id).filter(Boolean)], "owner/" + doc.id);
@@ -455,7 +481,7 @@ globalThis.WaffleFormat2Model = (() => {
         else { const row = itemRecord(item, doc.id, rank, state, undefined, blobs); if (row.kind === "polygon" && unverified.has(row.id)) delete row.copperBasis; yield row; }
       }
     }
-    return state?.valuesOnly && !doc.items.some(tableItem) ? valueFile(header, records) : F.create(header, records(), readOptions(doc.kind, doc.id));
+    return F.create(header, records(), readOptions(doc.kind, doc.id));
   }
   function document(file, options = {}, display) {
     const {id, kind} = file.header; if (!Object.hasOwn(F.documentSuffix, kind)) fail("Expected a document member.");
@@ -701,7 +727,7 @@ globalThis.WaffleFormat2Model = (() => {
     }
     return [{kind: "librarySettings", id: allocate(prior?.("librarySettings", undefined, {}, 0)), value: encoded}, ...leaves];
   }
-  const createLibrary = (def, opts) => { const h = typed("library", def.id, {name: def.name}); return opts?.state?.valuesOnly ? valueFile(h, () => libraryRows(def, opts)) : F.create(h, libraryRows(def, opts), readOptions("library", def.id)); };
+  const createLibrary = (def, opts) => F.create(typed("library", def.id, {name: def.name}), libraryRows(def, opts), readOptions("library", def.id));
   function libraryEdits(base, def, opts) {
     if (def.id !== base.header.id) fail("The edit belongs to a different library member.");
     const before = libraryRows(library(base), {previous: base}), after = libraryRows(def, {...opts, previous: base});
@@ -1060,16 +1086,15 @@ globalThis.WaffleFormat2Model = (() => {
     for (const [i, doc] of project.documents.entries()) {
       const suffix = F.documentSuffix[doc.kind]; if (!suffix || typeof suffix !== "string") fail("Unknown document kind.");
       const path = pathFor("", doc.name, suffix), name = pathStem(path, suffix); if (seededIds) seededIds.owner = doc.id;
-      const file = createDocument(doc, {state, blobs: project.blobs, allocate}), polygons = state.valuesOnly && new Map();
+      const file = createDocument(doc, {state, blobs: project.blobs, allocate});
       references.push({kind: "document", id: doc.id, docKind: doc.kind, name, path, order: docOrder[i], ...(file.header.requires?.includes(F.tableFeature) ? {requires: [F.tableFeature]} : {})});
-      files.push(state.valuesOnly ? {path, header: file.header, polygons, value: document(file, {name, nativeAssets: true, onItem: r => { if (r.kind === "polygon") polygons.set(r.id, r); }})} : {path, file});
+      files.push({path, file});
     }
     for (const [i, def] of project.library.entries()) {
-      if (state.valuesOnly && i % 100 === 0) globalThis.gc?.();
       const path = pathFor("libraries/", def.name, ".wlib"); if (seededIds) seededIds.owner = def.id;
       const file = createLibrary(def, {state, blobs: project.blobs, allocate});
       references.push({kind: "library", id: def.id, path, order: libOrder[i]});
-      files.push(state.valuesOnly ? {path, header: file.header, value: library(file)} : {path, file});
+      files.push({path, file});
     }
     const blocks = project.layoutBlocks || [], blockOrder = initialOrder(blocks.length);
     for (const [i, v] of blocks.entries()) { if (seededIds) seededIds.owner = v.id; const blockId = allocate(v.id), path = pathFor("libraries/", v.name, ".wblock");
@@ -1117,31 +1142,26 @@ globalThis.WaffleFormat2Model = (() => {
   function certifyCopper(current, result) {
     if (![...current.values()].some(ids => ids.length) && !current.stamps?.size && !current.artwork?.size) return;
     const engine = [...current.values()].some(ids => ids.length) ? copperEngine() : null;
-    const {project: native, members} = manifest(result.manifest), names = new Map(members.map(m => [m.id, m.name])), files = new Map(), read = (m, id) => m.value ?? document(m.file, {name: names.get(id)});
-    for (const m of result.files) { const h = m.header ?? m.file.header; if (h.kind === "library") native.library.push(m.value ?? library(m.file)); if (h.kind === "schematic") native.documents.push(read(m, h.id)); else if (F.documentSuffix[h.kind]) files.set(h.id, m); }
+    const {project: native, members} = manifest(result.manifest), names = new Map(members.map(m => [m.id, m.name])), files = new Map(), read = (m, id) => document(m.file, {name: names.get(id)});
+    for (const m of result.files) { const h = m.file.header; if (h.kind === "library") native.library.push(library(m.file)); if (h.kind === "schematic") native.documents.push(read(m, h.id)); else if (F.documentSuffix[h.kind]) files.set(h.id, m); }
     const nativeDefs = new Map(native.library.map(d => [d.id, d])), boards = new Map();
     for (const id of new Set([...current.keys(), ...(current.stamps || []), ...(current.artwork || [])])) { const b = read(files.get(id), id); native.documents.push(b); boards.set(id, b); }
     if (engine && [...boards.values()].some(b => engine.showsFields(b, nativeDefs))) for (const [id, m] of files) if (!boards.has(id)) native.documents.push(read(m, id));
     for (const [docId, ids] of current) {
       const member = files.get(docId), board = boards.get(docId), checkCustom = !!current.verifyCustom?.has(docId); if (!ids.length && !checkCustom) continue;
       const bases = computeBoardBases(board, nativeDefs, native, ids, checkCustom, engine); if (!bases) continue;
-      const put = []; for (const [id, basis] of bases) { const row = member.value ? member.polygons.get(id) : member.file.get(id); if (row?.kind === "polygon") put.push({...row, copperBasis: basis}); }
-      if (member.value) { const cert = new Map(put.map(r => [r.id, itemProjection(F.written(r), {})])); board.items = board.items.map(x => cert.get(x.id) ?? x); }
-      else if (put.length) member.file = F.edit(member.file, {put});
+      const put = []; for (const [id, basis] of bases) { const row = member.file.get(id); if (row?.kind === "polygon") put.push({...row, copperBasis: basis}); }
+      if (put.length) member.file = F.edit(member.file, {put});
     }
     for (const docId of new Set([...(current.stamps || []), ...(current.artwork || [])])) {
-      const member = files.get(docId), board = boards.get(docId), settings = member.value ?? [...member.file.records()].find(r => r.kind === "documentSettings");
+      const member = files.get(docId), board = boards.get(docId), settings = [...member.file.records()].find(r => r.kind === "documentSettings");
       const stamp = current.stamps.has(docId) && boardStamp().signature(board, nativeDefs, native) || board.sourcePourSignature;
       const artwork = current.artwork.has(docId) && boardStamp().artworkSignature(board, nativeDefs, native) || board.pcbDrawing?.importedPourSignature;
       if (!settings || stamp === board.sourcePourSignature && artwork === board.pcbDrawing?.importedPourSignature) continue;
       const put = v => { v.sourcePourSignature = stamp; if (artwork) v.pcbDrawing.importedPourSignature = artwork; return v; };
-      put(board); if (!member.value) member.file = F.edit(member.file, {put: [{...settings, value: V.encode(put(V.decode(settings.value)))}]});
+      put(board); member.file = F.edit(member.file, {put: [{...settings, value: V.encode(put(V.decode(settings.value)))}]});
     }
   }
-  function readBack(result) { const {project, members} = manifest(result.manifest), names = new Map(members.map(m => [m.id, m.name]));
-    for (const {header, value} of result.files.slice(1)) if (header?.kind === "library") project.library.push(value);
-    else if (value) project.documents.push(Object.assign(value, {name: names.get(header.id)}));
-    return project; }
   const isComposite = v => v !== null && typeof v === "object";
   function asRead(live, read) {
     const lc = isComposite(live), rc = isComposite(read);
@@ -1160,25 +1180,277 @@ globalThis.WaffleFormat2Model = (() => {
   function stripPourSignatures(doc) { if (!doc.pcbDrawing?.pourSignatures && !doc.pcbDrawing?.pourBoardSignatures) return doc;
     const {pourSignatures, pourBoardSignatures, pourSignatureVersion, ...drawing} = doc.pcbDrawing;
     void pourSignatures; void pourBoardSignatures; void pourSignatureVersion; return {...doc, pcbDrawing: drawing}; }
-  function quantize(project, grid, adopted) {
-    assignMissingIds(project);
-    const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: true, valuesOnly: true, exact: U.exactWriter(grid)};
-    const read = readBack(writeProject(project, {adopted}, state)), docs = new Map(read.documents.map(d => [d.id, d])), libs = new Map(read.library.map(d => [d.id, d]));
-    project.documents = project.documents.map(doc => {
-      const back = docs.get(doc.id), live = doc.items, backItems = back.items; let itemsMap = null; back.items = doc.items = null;
+  const cowSet = (cur, orig, k, v) => cur === orig ? {...orig, [k]: v} : (cur[k] = v, cur);
+  function quantizeAttribution(src, repair, nested = false) {
+    if (!object(src)) return src;
+    let out = src;
+    for (const k of ["credit", "licence", "licenceText"]) if (typeof src[k] === "string") { const r = repair(src[k]); if (r !== src[k]) out = cowSet(out, src, k, r); }
+    for (const k of ["sourceUrl", "licenceUrl"]) if (typeof src[k] === "string" && ATTRIBUTION_URL.test(src[k])) { const r = repair(src[k]); if (r !== src[k]) out = cowSet(out, src, k, r); }
+    if (nested && object(src.attribution)) { const r = quantizeAttribution(src.attribution, repair, false); if (r !== src.attribution) out = cowSet(out, src, "attribution", r); }
+    return out;
+  }
+  function quantizeModelLink(v, opts) {
+    if (!object(v)) return v;
+    if (v.model) modelRef(v.model);
+    let q = V.quantize(v, "", [], undefined, opts.modelLink);
+    if (typeof v.file === "string") { const f = opts.repair(modelFile(v.file)); if (f !== q.file) q = cowSet(q, v, "file", f); }
+    return q;
+  }
+  function quantizeMemberList(list, keys, kind, terminalIdentity, owner, allocate, state, opts) {
+    const dupes = new Map(); let out = list;
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i]; let id;
+      if (terminalIdentity) id = allocate((!item.nativeIdOwner || item.nativeIdOwner === owner) && typeof item.nativeId === "string" && item.nativeId ? item.nativeId : undefined);
+      if (kind === "modelAlias" && item.model) modelRef(item.model);
+      const authored = typeof item.id === "string" && item.id ? item.id : null, exact = !authored ? [] : null;
+      const report = authored ? residual(state, owner, authored, kind) : (path, quantity, unit, native, number, physical) => exact.push({path, quantity, unit, native, number, physical});
+      let q = V.quantize(item, "", [], report, kind === "modelAlias" ? opts.modelLink : terminalIdentity ? opts.terminal : opts.coerce);
+      if (kind === "modelAlias" && typeof item.file === "string") { const f = opts.repair(modelFile(item.file)); if (f !== q.file) q = cowSet(q, item, "file", f); }
+      if (exact?.length) {
+        const src = kind === "modelAlias" ? fields(item, MODEL_OMIT) : terminalIdentity ? fields(item, terminalProjection) : item;
+        if (kind === "modelAlias" && typeof src.file === "string") src.file = modelFile(src.file);
+        let geom = V.encode(clone(src));
+        if (kind === "copperRegion" && item.source === "altium" && item.polygon != null) { const {links, ...rest} = geom; void links; geom = rest; }
+        geom = Layers.withLayers(geom, k => k === "Mechanical" ? Layers.name(k) : k);
+        const digest = exactAddress(geom, exact), occ = dupes.get(digest) ?? 0; dupes.set(digest, occ + 1);
+        const emit = residual(state, owner, owner, kind), at = U.pointer([...keys, digest, occ]);
+        for (const {path, quantity, unit, native, number, physical} of exact) emit(at + U.pointer(path), quantity, unit, native, number, physical);
+      }
+      if (item.regionShape && (q.points !== item.points || q.regionShape?.cutouts !== item.regionShape?.cutouts)) {
+        const rs = refreshQuantizedShapeSig(item.regionShape, q.regionShape, item.points, q.points); if (rs !== q.regionShape) q = cowSet(q, item, "regionShape", rs);
+      }
+      if (terminalIdentity && (q.nativeId !== id || q.nativeIdOwner !== owner)) { q = cowSet(q, item, "nativeId", id); q.nativeIdOwner = owner; }
+      if (out === list && q !== item) out = list.slice(0, i);
+      if (out !== list) out[i] = q;
+    }
+    return out;
+  }
+  function restoreSubLists(qObj, srcObj, results) {
+    for (const {keys, qList, origList} of results) {
+      if (keys.length === 1) { if (qObj[keys[0]] !== qList) qObj = cowSet(qObj, srcObj, keys[0], qList); }
+      else {
+        const k0 = keys[0], field = keys[1], curP = qObj[k0];
+        if (curP === srcObj[k0] && qList === origList) continue;
+        const nextP = cowSet(curP, srcObj[k0], field, qList);
+        if (nextP !== qObj[k0]) qObj = cowSet(qObj, srcObj, k0, nextP);
+      }
+    }
+    return qObj;
+  }
+  function quantizeDocument(doc, name, allocate, state, blobs, opts) {
+    if (!Object.hasOwn(F.documentSuffix, doc.kind) || typeof doc.id !== "string" || !doc.id || !Array.isArray(doc.items)) fail("Invalid editor document.");
+    if (doc.rules != null) fail("Board rules belong to the project rule book. Re-import this design.");
+    F.recordIdentity({kind: doc.kind, id: doc.id});
+    if (doc.items.some(tableItem)) {
+      const file = createDocument(doc, {state, blobs, allocate}), back = document(file, {name, nativeAssets: true}), live = doc.items.slice(), backItems = back.items;
+      let itemsMap = null; back.items = null;
       for (let i = 0; i < live.length; i++) {
         const item = live[i]; let backItem = !itemsMap && backItems[i]?.id === item.id ? backItems[i] : undefined;
         if (backItem === undefined) { if (!itemsMap) { itemsMap = new Map(); for (let j = i; j < backItems.length; j++) if (backItems[j]) itemsMap.set(backItems[j].id, backItems[j]); } backItem = itemsMap.get(item.id); itemsMap.delete(item.id); }
         else backItems[i] = null;
         live[i] = asRead(item, backItem);
       }
-      const q = asRead(doc, back); q.items = live;
-      if (back.pcbDrawing?.sourceFill === true && q.pcbDrawing) { q.pcbDrawing.sourceFill = true; if (Array.isArray(q.pcbDrawing.pours)) for (const r of q.pcbDrawing.pours) if (Array.isArray(r.links) && r.links.length) r.links = []; }
-      return stripPourSignatures(q);
-    });
-    project.library = project.library.map(d => asRead(d, libs.get(d.id)));
-    for (const k of Object.keys(read)) if (k !== "documents" && k !== "library" && Object.hasOwn(project, k)) project[k] = asRead(project[k], read[k]);
-    return state.exact.text();
+      const q = asRead({...doc, items: null}, back); q.items = live;
+      return {doc: stripPourSignatures(q), hasTable: true, unverified: new Set(G.WaffleCopper.unverified(doc.pcbDrawing))};
+    }
+    const board = doc.kind === "pcb", srcDoc = doc.layerSpellings ? Layers.settingsAsWritten(doc) : doc, subResults = [], shallow = {};
+    for (const {keys, kind} of subdocuments) {
+      const parent = parentAt(srcDoc, keys), field = keys.at(-1);
+      if (!Array.isArray(parent?.[field]) || !parent[field].length) continue;
+      subResults.push({keys, qList: quantizeMemberList(parent[field], keys, kind, false, doc.id, allocate, state, opts), origList: parent[field]});
+      if (keys.length === 1) shallow[field] = []; else shallow[keys[0]] = {...(shallow[keys[0]] || srcDoc[keys[0]]), [field]: []};
+    }
+    if (srcDoc.pcbDrawing && (srcDoc.pcbDrawing.pourSignatures !== undefined || srcDoc.pcbDrawing.pourBoardSignatures !== undefined || srcDoc.pcbDrawing.pourSignatureVersion !== undefined)) {
+      const d = {...(shallow.pcbDrawing || srcDoc.pcbDrawing)}; delete d.pourSignatureVersion; delete d.pourSignatures; delete d.pourBoardSignatures; shallow.pcbDrawing = d;
+    }
+    const settingsSrc = Object.keys(shallow).length ? {...srcDoc, ...shallow} : srcDoc;
+    let qDoc = V.quantize(settingsSrc, "", [], residual(state, doc.id, doc.id, "documentSettings"), doc.kind === "schematic" ? opts.schSettings : opts.docSettings);
+    if (qDoc === settingsSrc && settingsSrc !== srcDoc) qDoc = srcDoc;
+    else if (qDoc !== srcDoc) for (const k of Object.keys(shallow)) if (qDoc[k] === shallow[k]) qDoc[k] = srcDoc[k];
+    if (srcDoc.boardShape && (qDoc.outline !== srcDoc.outline || qDoc.boardShape?.cutouts !== srcDoc.boardShape?.cutouts)) {
+      const bs = refreshQuantizedShapeSig(srcDoc.boardShape, qDoc.boardShape, srcDoc.outline, qDoc.outline); if (bs !== qDoc.boardShape) qDoc = cowSet(qDoc, srcDoc, "boardShape", bs);
+    }
+    if (doc.kind === "schematic" && object(srcDoc.sheet)) {
+      const sSrc = srcDoc.sheet.infinite === false ? fields(srcDoc.sheet, wordSet("infinite")) : srcDoc.sheet;
+      const qSheet = Object.keys(sSrc).length ? V.quantize(sSrc, "", [], undefined, opts.coerce) : sSrc;
+      const finalSheet = qSheet === sSrc ? srcDoc.sheet : (srcDoc.sheet.infinite === false ? {...qSheet, infinite: false} : qSheet);
+      if (finalSheet !== qDoc.sheet) qDoc = cowSet(qDoc, srcDoc, "sheet", finalSheet);
+    }
+    qDoc = stripPourSignatures(restoreSubLists(qDoc, srcDoc, subResults));
+    if (qDoc.name !== name) qDoc = cowSet(qDoc, srcDoc, "name", name);
+    const unverified = new Set(G.WaffleCopper.unverified(doc.pcbDrawing)), spellings = {}, liveItems = doc.items; let qItems = liveItems;
+    for (let i = 0; i < liveItems.length; i++) {
+      const orig = liveItems[i];
+      if (!orig || typeof orig.id !== "string" || !orig.id || !ITEM_KINDS.has(orig.kind)) fail("Invalid editor item identity.");
+      if (F.hasSurrogate(orig.id) && /[\ud800-\udfff]/u.test(orig.id)) fail("Every native record needs a kind and an ID.");
+      const item = doc.layerSpellings ? Layers.itemAsWritten(doc, orig) : orig;
+      let q;
+      if (SPECIAL_ITEM_KINDS.has(item.kind) || (item.kind === "part" && hasModelPayload(item.model3d)) || (item.kind === "polygon" && unverified.has(item.id))) {
+        const row = itemRecord(item, doc.id, undefined, state, undefined, blobs); if (row.kind === "polygon" && unverified.has(row.id)) delete row.copperBasis;
+        const proj = itemProjection(F.written(row), {nativeAssets: true}); q = asRead(orig, board ? Layers.read(proj, orig.id, spellings) : proj);
+      } else {
+        const hasPoint = Number.isFinite(item.x) && Number.isFinite(item.y), onResidual = residual(state, doc.id, item.id, item.kind);
+        q = V.quantize(item, "", [], onResidual, hasPoint ? opts.placed : opts.item);
+        if (item.regionShape && (q.points !== item.points || q.regionShape?.cutouts !== item.regionShape?.cutouts)) {
+          const rs = refreshQuantizedShapeSig(item.regionShape, q.regionShape, item.points, q.points); if (rs !== q.regionShape) q = cowSet(q, item, "regionShape", rs);
+        }
+        if (hasPoint) {
+          const qx = V.quantizePointLength(item.x, 0, onResidual), qy = V.quantizePointLength(item.y, 1, onResidual);
+          if (!Object.is(qx, q.x) || !Object.is(qy, q.y)) { q = cowSet(q, item, "x", qx); q.y = qy; }
+        }
+        if (board) q = Layers.read(q, orig.id, spellings);
+      }
+      if (qItems === liveItems && q !== orig) qItems = liveItems.slice(0, i);
+      if (qItems !== liveItems) qItems[i] = q;
+    }
+    if (board) {
+      const hadSpellings = Object.hasOwn(doc, "layerSpellings");
+      if (qDoc === doc && (doc.layerSpellings || Object.keys(spellings).length)) qDoc = {...qDoc};
+      if (qDoc !== doc) delete qDoc.layerSpellings;
+      Layers.readSettings(qDoc);
+      if (hadSpellings) Layers.keep(qDoc, spellings); else if (qDoc !== doc && Object.hasOwn(qDoc, "layerSpellings")) delete qDoc.layerSpellings;
+    }
+    if (qItems !== qDoc.items) qDoc = cowSet(qDoc, srcDoc, "items", qItems);
+    return {doc: qDoc, hasTable: false, unverified};
+  }
+  function quantizeFootprints(list, opts) {
+    let fps = list;
+    for (let i = 0; i < list.length; i++) {
+      const fp = list[i];
+      if (!object(fp)) { const qfp = V.quantize(fp, "", [], undefined, opts.coerce); if (fps === list && !Object.is(qfp, fp)) fps = list.slice(0, i); if (fps !== list) fps[i] = qfp; continue; }
+      const fpShallow = {}; if (fp.model3d) fpShallow.model3d = undefined; if (Array.isArray(fp.bodyModels)) fpShallow.bodyModels = undefined;
+      const fpSrc = Object.keys(fpShallow).length ? {...fp, ...fpShallow} : fp;
+      let qfp = V.quantize(fpSrc, "footprints", [], undefined, opts.coerce);
+      if (qfp === fpSrc && fpSrc !== fp) qfp = fp; else if (qfp !== fp) for (const k of Object.keys(fpShallow)) if (qfp[k] === fpShallow[k]) qfp[k] = fp[k];
+      if (fp.model3d) { const m = quantizeModelLink(fp.model3d, opts); if (m !== qfp.model3d) qfp = cowSet(qfp, fp, "model3d", m); }
+      if (Array.isArray(fp.bodyModels)) {
+        let bms = fp.bodyModels;
+        for (let j = 0; j < fp.bodyModels.length; j++) { const bm = quantizeModelLink(fp.bodyModels[j], opts); if (bms === fp.bodyModels && bm !== fp.bodyModels[j]) bms = fp.bodyModels.slice(0, j); if (bms !== fp.bodyModels) bms[j] = bm; }
+        if (bms !== qfp.bodyModels) qfp = cowSet(qfp, fp, "bodyModels", bms);
+      }
+      if (Array.isArray(fp.shapes) && Array.isArray(qfp.shapes)) {
+        let shapes = qfp.shapes;
+        for (let j = 0; j < fp.shapes.length; j++) {
+          const bs = fp.shapes[j], as = shapes[j];
+          if (bs?.regionShape && (as.points !== bs.points || as.regionShape?.cutouts !== bs.regionShape?.cutouts)) {
+            const rs = refreshQuantizedShapeSig(bs.regionShape, as.regionShape, bs.points, as.points);
+            if (rs !== as.regionShape) { if (shapes === fp.shapes) shapes = fp.shapes.slice(); shapes[j] = cowSet(as, bs, "regionShape", rs); }
+          }
+        }
+        if (shapes !== qfp.shapes) qfp = cowSet(qfp, fp, "shapes", shapes);
+      }
+      if (fps === list && qfp !== fp) fps = list.slice(0, i);
+      if (fps !== list) fps[i] = qfp;
+    }
+    return fps;
+  }
+  function quantizeLibrary(def, allocate, state, blobs, opts) {
+    const id = def.id; if (typeof id !== "string" || !id) fail("The component definition needs an ID.");
+    F.recordIdentity({kind: "library", id});
+    const srcDef = def.layerSpellings ? Layers.definitionAsWritten(def) : def, memResults = [], shallow = {};
+    for (const {keys, kind, terminalIdentity} of libraryMembers) {
+      const parent = parentAt(srcDef, keys), field = keys.at(-1);
+      if (!Array.isArray(parent?.[field]) || !parent[field].length) continue;
+      memResults.push({keys, qList: quantizeMemberList(parent[field], keys, kind, terminalIdentity, id, allocate, state, opts), origList: parent[field]});
+      shallow[keys[0]] = {...(shallow[keys[0]] || srcDef[keys[0]]), [field]: []};
+    }
+    if (srcDef.model3d) shallow.model3d = undefined;
+    if (srcDef.footprint?.model3d) shallow.footprint = {...(shallow.footprint || srcDef.footprint), model3d: undefined};
+    if (Array.isArray(srcDef.footprints)) shallow.footprints = undefined;
+    const settingsSrc = Object.keys(shallow).length ? {...srcDef, ...shallow} : srcDef;
+    let qDef = V.quantize(settingsSrc, "", [], undefined, opts.libSettings);
+    if (qDef === settingsSrc && settingsSrc !== srcDef) qDef = srcDef;
+    else if (qDef !== srcDef) for (const k of Object.keys(shallow)) if (qDef[k] === shallow[k]) qDef[k] = srcDef[k];
+    const qName = typeof def.name === "string" ? opts.repair(def.name) : def.name;
+    if (qName !== qDef.name) qDef = cowSet(qDef, srcDef, "name", qName);
+    if (object(def.source)) { const s = quantizeAttribution(def.source, opts.repair, true); if (s !== qDef.source) qDef = cowSet(qDef, srcDef, "source", s); }
+    if (object(def.attribution)) { const a = quantizeAttribution(def.attribution, opts.repair, false); if (a !== qDef.attribution) qDef = cowSet(qDef, srcDef, "attribution", a); }
+    if (srcDef.model3d) { const m = quantizeModelLink(srcDef.model3d, opts); if (m !== qDef.model3d) qDef = cowSet(qDef, srcDef, "model3d", m); }
+    if (srcDef.footprint?.model3d) { const m = quantizeModelLink(srcDef.footprint.model3d, opts); if (m !== qDef.footprint.model3d) qDef = cowSet(qDef, srcDef, "footprint", cowSet(qDef.footprint, srcDef.footprint, "model3d", m)); }
+    if (Array.isArray(srcDef.footprints)) { const fps = quantizeFootprints(srcDef.footprints, opts); if (fps !== qDef.footprints) qDef = cowSet(qDef, srcDef, "footprints", fps); }
+    qDef = restoreSubLists(qDef, srcDef, memResults);
+    const hadSpellings = Object.hasOwn(def, "layerSpellings");
+    if (qDef !== def) delete qDef.layerSpellings;
+    const readDef = Layers.readDefinition(qDef === def ? {...qDef, ...(qDef.footprint ? {footprint: {...qDef.footprint}} : {})} : qDef);
+    if (!hadSpellings) delete readDef.layerSpellings;
+    if (qDef === def && !hadSpellings && !readDef.layerSpellings && readDef.footprint?.pads === def.footprint?.pads && readDef.footprint?.shapes === def.footprint?.shapes && readDef.footprint?.bodies3d === def.footprint?.bodies3d && readDef.footprints === def.footprints) return def;
+    return readDef;
+  }
+  function quantizeCertify(current, native, qDocs, qLibs, origDocs, unverifiedByDoc) {
+    if (![...current.values()].some(ids => ids.length) && !current.stamps?.size && !current.artwork?.size) return;
+    const engine = [...current.values()].some(ids => ids.length) ? copperEngine() : null, docIdx = new Map(qDocs.map((d, i) => [d.id, i]));
+    const viewOf = idx => { const d = qDocs[idx], unv = unverifiedByDoc[idx]; return unv?.size ? {...d, items: d.items.map(x => x.kind === "polygon" && unv.has(x.id) && x.copperBasis !== undefined ? fields(x, wordSet("copperBasis")) : x)} : d; };
+    native.library = qLibs;
+    for (let i = 0; i < qDocs.length; i++) if (qDocs[i].kind === "schematic") native.documents.push(qDocs[i]);
+    const nativeDefs = new Map(qLibs.map(d => [d.id, d])), boards = new Map();
+    for (const id of new Set([...current.keys(), ...(current.stamps || []), ...(current.artwork || [])])) { const b = viewOf(docIdx.get(id)); native.documents.push(b); boards.set(id, b); }
+    if (engine && [...boards.values()].some(b => engine.showsFields(b, nativeDefs))) for (let i = 0; i < qDocs.length; i++) if (qDocs[i].kind !== "schematic" && !boards.has(qDocs[i].id)) native.documents.push(viewOf(i));
+    for (const [docId, ids] of current) {
+      const idx = docIdx.get(docId), board = boards.get(docId), checkCustom = !!current.verifyCustom?.has(docId); if (!ids.length && !checkCustom) continue;
+      const bases = computeBoardBases(board, nativeDefs, native, ids, checkCustom, engine);
+      if (!bases) {
+        if (board.pcbDrawing?.sourceFill === true && qDocs[idx].pcbDrawing) {
+          const dr = {...qDocs[idx].pcbDrawing, sourceFill: true};
+          if (Array.isArray(dr.pours)) dr.pours = dr.pours.map(r => Array.isArray(r.links) && r.links.length ? {...r, links: []} : r);
+          qDocs[idx] = cowSet(qDocs[idx], origDocs[idx], "pcbDrawing", dr);
+        }
+        continue;
+      }
+      if (!bases.size) continue;
+      const items = qDocs[idx].items === origDocs[idx].items ? qDocs[idx].items.slice() : qDocs[idx].items;
+      for (let j = 0; j < items.length; j++) { const x = items[j], basis = x.kind === "polygon" ? bases.get(x.id) : undefined; if (basis) items[j] = cowSet(x, origDocs[idx].items[j], "copperBasis", basis); }
+      qDocs[idx] = cowSet(qDocs[idx], origDocs[idx], "items", items); boards.set(docId, {...board, items});
+    }
+    for (const docId of new Set([...(current.stamps || []), ...(current.artwork || [])])) {
+      const idx = docIdx.get(docId), board = boards.get(docId), orig = origDocs[idx];
+      const stamp = current.stamps.has(docId) && boardStamp().signature(board, nativeDefs, native) || board.sourcePourSignature;
+      const artwork = current.artwork.has(docId) && boardStamp().artworkSignature(board, nativeDefs, native) || board.pcbDrawing?.importedPourSignature;
+      if (stamp === board.sourcePourSignature && artwork === board.pcbDrawing?.importedPourSignature) continue;
+      let d = qDocs[idx];
+      if (Object.hasOwn(orig, "sourcePourSignature") && d.sourcePourSignature !== stamp) d = cowSet(d, orig, "sourcePourSignature", stamp);
+      if (artwork && d.pcbDrawing && Object.hasOwn(orig.pcbDrawing || {}, "importedPourSignature") && d.pcbDrawing.importedPourSignature !== artwork) d = cowSet(d, orig, "pcbDrawing", cowSet(d.pcbDrawing, orig.pcbDrawing, "importedPourSignature", artwork));
+      qDocs[idx] = d;
+    }
+  }
+  function quantize(project, grid, adopted) {
+    assignMissingIds(project);
+    const repairsBefore = F.textRepairs(), counter = {n: 0}, repair = v => F.repairText(v, counter);
+    const opts = {repair, item: {repair, coerce: false, skip: itemEnvelope}, placed: {repair, coerce: false, skip: placedEnvelope}, coerce: {repair, coerce: true, skip: null},
+      terminal: {repair, coerce: true, skip: terminalProjection}, modelLink: {repair, coerce: true, skip: MODEL_OMIT},
+      docSettings: {repair, coerce: true, skip: DOC_SETTINGS_SKIP}, schSettings: {repair, coerce: true, skip: SCH_SETTINGS_SKIP}, libSettings: {repair, coerce: true, skip: DIRECT_LIB_OMIT}};
+    try {
+      const currentCopper = currentCertifiedPours(project, undefined, adopted); assignRuleIds(project);
+      const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: true, valuesOnly: true, exact: U.exactWriter(grid)};
+      const allocate = idPool(claimProjectIds(project)), id = allocate(project.id);
+      if (project.revisions?.length && id !== project.id) fail("Cannot save revision history without its original project ID. Restore the original project from a backup.");
+      const manifestPath = namePart(project.name, "Project") + ".waffle", pathFor = pathPool([manifestPath]);
+      const references = [], docOrder = initialOrder(project.documents.length), libOrder = initialOrder(project.library.length);
+      const origDocs = project.documents, qDocs = new Array(origDocs.length), unverifiedByDoc = new Array(origDocs.length);
+      for (let i = 0; i < origDocs.length; i++) {
+        const doc = origDocs[i], suffix = F.documentSuffix[doc.kind]; if (!suffix || typeof suffix !== "string") fail("Unknown document kind.");
+        const path = pathFor("", doc.name, suffix), name = pathStem(path, suffix), res = quantizeDocument(doc, name, allocate, state, project.blobs, opts);
+        qDocs[i] = res.doc; unverifiedByDoc[i] = res.unverified;
+        references.push({kind: "document", id: doc.id, docKind: doc.kind, name, path, order: docOrder[i], ...(res.hasTable ? {requires: [F.tableFeature]} : {})});
+      }
+      const origLibs = project.library, qLibs = new Array(origLibs.length);
+      for (let i = 0; i < origLibs.length; i++) {
+        const def = origLibs[i], path = pathFor("libraries/", def.name, ".wlib");
+        qLibs[i] = quantizeLibrary(def, allocate, state, project.blobs, opts); references.push({kind: "library", id: def.id, path, order: libOrder[i]});
+      }
+      const blocks = project.layoutBlocks || [], blockOrder = initialOrder(blocks.length);
+      for (let i = 0; i < blocks.length; i++) {
+        const v = blocks[i], blockId = allocate(v.id), path = pathFor("libraries/", v.name, ".wblock");
+        references.push({kind: "layoutBlock", id: blockId, path, order: blockOrder[i]}); createBlock(v, blockId, {state, blobs: project.blobs});
+      }
+      stageHeld(state, project.revisionAssets);
+      let revisionPacks; if (project.revisions?.length) { const plan = revisionsModule().packPlan(project, []); revisionPacks = revisionPacksOf(plan, stageRevisionPacks(state, plan.chunks)); }
+      const root = createManifest(project, {id, references, state, revisionPacks}); F.manifestMembers(root);
+      const read = manifest(root).project;
+      quantizeCertify(currentCopper, {...read, documents: [], library: []}, qDocs, qLibs, origDocs, unverifiedByDoc);
+      F.commitTextRepairs(counter.n); project.documents = qDocs; project.library = qLibs;
+      for (const k of Object.keys(read)) if (k !== "documents" && k !== "library" && Object.hasOwn(project, k)) project[k] = asRead(project[k], read[k]);
+      return state.exact.text();
+    } catch (e) { F.commitTextRepairs(repairsBefore - F.textRepairs()); throw e; }
   }
   const writeProject = (project, options, state) => { const c = currentCertifiedPours(project, options.negation, options.adopted); assignRuleIds(project); return buildFiles(project, options, state, c); };
   function fromEditor(input, options = {}) {

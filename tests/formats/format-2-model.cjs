@@ -246,6 +246,85 @@ async function checkQuantizeAndPhaseA() {
     (await C.verify(optMan, optRead(badM), {proveModels: true, accelerateDigests: true, readBatch: optBatch(badM)})).members.find(m => m.path === optPath)?.unavailable,
     (await C.verify(confMan, optRead(baseOpt))).members.find(m => m.path === optPath)?.unavailable], ["missing", "damaged", undefined]);
 }
+function checkQuantizeParity() {
+  const U = WaffleFormat2Units, P = WafflePolygonPour, R = WafflePCBPours, S = WaffleBoardShape, rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
+  const tickGrid = {numerator: 127, denominator: 50};
+  const buildRich = () => {
+    const defId = "01900000-0000-7000-8000-000000000001", boardId = "01900000-0000-7000-8000-000000000002";
+    const schId = "01900000-0000-7000-8000-000000000003", tblSchId = "01900000-0000-7000-8000-000000000004";
+    const polyId = "01900000-0000-7000-8000-000000000010", partId = "01900000-0000-7000-8000-000000000011";
+    const def = {id: defId, name: "Part\ud800A", source: {credit: "Auth\ud800or", path: "/keep-local"},
+      symbol: {pins: [{number: "1", x: -2.5400004, y: -0, nativeId: "01900000-0000-7000-8000-000000000021", nativeIdOwner: defId}],
+        shapes: [{kind: "line", points: [[0.1234567, 0], [1, 1]], width: 0.15}]},
+      footprint: {name: "FP", model3d: {file: "C:\\dir\\box.step", offset: [0.00000254, -0, 0], rotation: [-90, 0, 0]},
+        pads: [{number: "1", x: -0.75, y: 0, w: 0.8000004, h: 0.9, shape: "rect", layer: "Top", nativeId: "01900000-0000-7000-8000-000000000022", nativeIdOwner: defId},
+          {number: "2", x: 0.75, y: 0, w: 0.8, h: 0.9, shape: "rect", layer: "Top", nativeId: "01900000-0000-7000-8000-000000000023", nativeIdOwner: defId}],
+        shapes: [{kind: "path", layer: "Silk", width: 0.1200003, points: [[0.0000635, 0], [1, 1]]}],
+        bodyModels: [{id: "bm-1", file: "/local/body.step"}]},
+      footprints: [{name: "AltFP", model3d: {file: "/tmp/alt.step", offset: [0, 0, 0], rotation: [0, 0, 0]},
+        pads: [], shapes: [{kind: "path", layer: "Silk", width: 0.1, points: [[0, 0], [1, 0]]}]}]};
+    const proj = Waffle.project("QuantizeParity", [def]);
+    proj.id = "01900000-0000-7000-8000-000000000099";
+    const [sch, board] = proj.documents; sch.id = schId; board.id = boardId;
+    sch.sheet = {size: "A4", infinite: false};
+    sch.items = [
+      {id: "01900000-0000-7000-8000-000000000031", kind: "wire", points: [[0.0000635, -0], [5.08, 0]]},
+      {id: "01900000-0000-7000-8000-000000000032", kind: "textframe", x: 1.0000004, y: 2, w: 10, h: 4, text: "\\frac12", math: true, size: 1.1000004},
+      {id: "01900000-0000-7000-8000-000000000033", kind: "textframe", x: 0, y: 0, w: 12, h: 5, text: "Group\ud800", role: "frame"},
+      {id: "01900000-0000-7000-8000-000000000034", kind: "inkStroke", points: [[0.5000004, -0.25, 128], [1.5, 0.75, 220]], width: 0.2},
+      {id: "01900000-0000-7000-8000-000000000035", kind: "offsheet", io: "unspecified", text: "SIG", x: 2, y: 3},
+    ];
+    const tblSch = {...Waffle.sheet("schematic", "WithTable"), id: tblSchId,
+      items: [{id: "01900000-0000-7000-8000-000000000036", kind: "textframe", x: 0, y: 0, w: 20, h: 10, widget: {type: "table", state: WaffleTableData.create(2, 2)}}]};
+    proj.documents.push(tblSch);
+    board.outline = rect(0, 0, 30.00000254, 20);
+    board.stackup = {layers: [{key: "Top", type: "Signal", thickness: 0.035}], bends: [{angle: -180}, {angle: 180}]};
+    const contour = S.fromPolygon([[2, 2], [8.00000254, 2], [8, 8], [2, 8]]).contour, pts = S.flattenContour(contour);
+    board.items = [
+      {id: partId, kind: "part", def: defId, ref: "R1", x: 15.00000254, y: 10, angle: -90, layer: "Top", pinNets: {1: "VCC", 2: "GND"}, kicadSourceId: "keep-src"},
+      {id: "01900000-0000-7000-8000-000000000012", kind: "track", layer: "Top", net: "VCC", width: 0.2000004, points: [[1.00000254, -0], [5, 5]],
+        arc: {kind: "arc", c: [3, 2.5], r: 2.5, start: 33.10000000012, end: 90.3, ccw: true}, "x-meta": "note\udc00"},
+      {id: "01900000-0000-7000-8000-000000000013", kind: "graphic", layer: "Top", net: "GND", fill: true, closed: true, width: 0, points: pts,
+        regionShape: {version: 1, contour, cutouts: [], sig: S.signature(pts)}},
+      P.make(rect(1, 1, 29, 19), {id: polyId, net: "GND", layer: "Top"}),
+    ];
+    proj.rules = WaffleRules.create();
+    proj.rules.list.forEach((r, idx) => { r.id = "01900000-0000-7000-8000-0000000001" + String(idx).padStart(2, "0"); });
+    proj.rules.list.push({id: "01900000-0000-7000-8000-000000000051", type: "clearance", name: "R1Pin1", comment: "", enabled: true, priority: 1, gap: 0.5,
+      scope: {languageVersion: 1, source: 'pad where pin.number = "1" and component.designator = "R1"'}, scope2: WaffleDesignQueryRecord.selector("all")});
+    const defs = new Map(proj.library.map(d => [d.id, d]));
+    P.apply(board, defs, {project: proj, reuse: false});
+    R.storeSignature(board, defs, proj);
+    const adopted = new Map([[boardId, {ids: [polyId], stamp: true, verifyCustom: false}]]);
+    return {proj, adopted, boardId, polyId};
+  };
+  for (const grid of [undefined, tickGrid]) {
+    const a = buildRich(), b = {proj: clone(a.proj), adopted: new Map(a.adopted), boardId: a.boardId, polyId: a.polyId};
+    const repA0 = F.textRepairs(), exactQ = M.quantize(a.proj, grid, a.adopted), repQ = F.textRepairs() - repA0;
+    const exactW = U.exactWriter(grid), repB0 = F.textRepairs();
+    const saved = M.fromEditor(b.proj, {exact: exactW, adopted: b.adopted});
+    const repF = F.textRepairs() - repB0, exactF = exactW.text();
+    const files = new Map(saved.files.map(f => [f.path, F.serialize(f.file)]));
+    const reopened = M.projectOfFiles(files, saved.manifestPath);
+    const qBoard = a.proj.documents.find(d => d.id === a.boardId), fBoard = reopened.documents.find(d => d.id === b.boardId);
+    const qPoly = qBoard.items.find(i => i.id === a.polyId), fPoly = fBoard.items.find(i => i.id === b.polyId);
+    deq([exactQ, repQ, qBoard.sourcePourSignature, qPoly.copperBasis, qBoard.stackup.bends, qBoard.pcbDrawing.pourSignatures,
+      qBoard.items[0].kicadSourceId, qBoard.items[0].angle, qBoard.items[1]["x-meta"], a.proj.library[0].source.credit, a.proj.library[0].source.path,
+      a.proj.library[0].footprint.model3d.file, a.proj.library[0].footprints[0].model3d.file, M.fromEditor(a.proj).residuals],
+    [exactF, repF, fBoard.sourcePourSignature, fPoly.copperBasis, fBoard.stackup.bends, undefined,
+      "keep-src", 270, "note\ufffd", "Auth\ufffdor", "/keep-local", "box.step", "alt.step", []]);
+    const qDefs = new Map(a.proj.library.map(d => [d.id, d]));
+    deq([P.inspectCopper(qBoard, qDefs, {project: a.proj}).state, R.matchesSignature(qBoard, qDefs, a.proj)], ["current", true]);
+  }
+  // Atomic rollback: surrogate earlier in object must not leak textRepairs when later field throws.
+  const badProj = Waffle.project("RollbackOrder");
+  const badDoc = badProj.documents.find(d => d.kind === "pcb");
+  const badItem = {id: "01900000-0000-7000-8000-000000000077", kind: "track", layer: "Top", net: "A\ud800B", width: 0.2500004, points: [[1.1111116, -0], [2, 0]], zBad: 1n};
+  badDoc.items = [badItem];
+  const repBefore = F.textRepairs();
+  assert.throws(() => M.quantize(badProj));
+  deq([badItem.net, badItem.width, Object.is(badItem.points[0][1], -0), F.textRepairs()], ["A\ud800B", 0.2500004, true, repBefore]);
+}
 require("../support/async-suite.cjs")(async () => {
   await savedNamesAndValues(); nativeSchematicFields();
   const unkeyed = {format: "atrium", version: 1, name: "Unkeyed", library: [], documents: [{kind: "schematic", name: "Sheet", grid: 1.2700004, outline: [], notes: [],
@@ -380,5 +459,5 @@ require("../support/async-suite.cjs")(async () => {
   await assert.rejects(C.verify(root.manifest, read, {verifyModel: () => utf8("wrong model")}), /failed verification/);
   const impIdx = {kind: "importIndex", id: "imports", path: ".waffle/imports/" + "a".repeat(64) + "/bindings-imports.json"};
   eq(fileText(M.detachImports(F.edit(root.manifest, {put: [impIdx]}), ["imports"])), fileText(root.manifest));
-  await checkQuantizeAndPhaseA(); console.log("format-2-model: owner, asset, release and closure checks passed");
+  await checkQuantizeAndPhaseA(); checkQuantizeParity(); console.log("format-2-model: owner, asset, release and closure checks passed");
 });
