@@ -9,7 +9,7 @@
 | [High-speed design](high-speed.md) | Signals and tags, xSignals, time-domain matching, topology, return paths, crosstalk screening, 2D field solver and length tuning |
 | [Autorouter and fanout](autorouter.md) | BGA/HDI fanout and full-board autorouting (Engine v1 and Engine v2 proposals) |
 | [Release codenames](releases.md) | Release names, highlights and compatibility |
-| [Butter release notes](release-notes.md) | What’s new in Waffle EDA 0.8.0 and installing it on macOS, Windows and Linux |
+| [Coconut release notes](release-notes.md) | What’s new in Waffle EDA 0.9.0 and installing it on macOS, Windows and Linux |
 | [Preview notes](preview-notes.md) | Installing Waffle EDA 0.7.0 Apricot Preview, keeping a complete 2.0 folder, Experimental features and measured limits |
 | [Windows](windows.md) | Installing and building on Windows, its keys, and what the Windows host does and does not do |
 | [Footprint wizard](footprint-wizard.md) | The IPC-7351B footprint wizard: 50 package families, density levels, presets, batch generation, sources and limits |
