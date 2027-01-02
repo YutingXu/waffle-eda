@@ -2372,6 +2372,7 @@ void main(){
   function trimPourAlternates(st, limit) {
     while (st.stats.pourCacheBytes > limit) {
       const oldest = st.pourAlternates.keys().next().value;
+      if (oldest === undefined) { st.stats.pourCacheBytes = 0; break; }
       freePourFan(st, takePourAlternate(st, oldest).fan);
     }
   }
@@ -2675,6 +2676,7 @@ void main(){
             listenOpts,
             clearOldState(s) {
               s.scene = null; s.parked?.clear(); s.pours?.clear(); s.pourAlternates?.clear(); s.pourList = null;
+              s.stats.pourBytes = 0; s.stats.pourCacheBytes = 0;
               s.prog = null; s.empty = null; s.grid = null; s.rects = null; s.glyphs = null;
               s.union = null; s.area = null; s.camFbos = null; s.ui = null; s.uiKey = null;
               s.tint = {key: "", byNet: null, tex: null, map: null};

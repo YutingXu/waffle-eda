@@ -2026,16 +2026,21 @@ console.log("Retained board damage skips equal copper and exactly removes or res
   assert.equal(GPU.status(I1).renderer, "2d");
   GPU.release(I1);
 
-  // 2) Failed restoreCanvas (createCanvas returns null): stats/status/diagnosticState/release must not throw.
+  // 2) Failed restoreCanvas (createCanvas returns null): stats/status/diagnosticState/release must not throw,
+  //    even when the board had active pourBytes / pourCacheBytes prior to loss.
   const c2 = makeMockCanvas(400, 300, {glLog, ctxLog, docRef, parentNode: parent});
   const I2 = makeI(c2);
   assert.equal(GPU.render(I2, board, new Map(), {reuseBase: true, noReuse: true}, false), true);
+  GPU.stats(I2).pourBytes = 4096;
+  GPU.stats(I2).pourCacheBytes = 2048;
   GPU.loseContext(I2);
   glLog.contexts.at(-1).getExtension("WEBGL_lose_context").restoreContext();
   glLog.refuseContext = true;
   assert.equal(GPU.render(I2, board, new Map(), {reuseBase: true, noReuse: true}, false), false);
   assert.equal(GPU.diagnosticState(I2).state, "disabled");
   assert.equal(GPU.stats(I2).backingBytes, 0);
+  assert.equal(GPU.stats(I2).pourBytes, 0);
+  assert.equal(GPU.stats(I2).pourCacheBytes, 0);
   assert.equal(GPU.status(I2).renderer, "2d");
   GPU.release(I2);
   console.log("PCB GPU MAX_LOSSES and failed restoreCanvas survive stats/status/diagnosticState/release cleanly");
