@@ -176,6 +176,61 @@ for (const [format,originalName,selectedName] of [["kicad","demo.kicad_pcb","out
   assert.equal(renamed.documents[0].sourceName,selectedName);
   assert.deepEqual(renamed.documents[0].items.map(i=>i.kind),old.documents[0].items.map(i=>i.kind));
 }
+{ // OrCAD explicit format dispatch on renamed files, plus 1-record-per-track accounting (no multi-item inflation).
+  // Fixture: BeeSafe (https://github.com/itsBelinda/ENG5220-2020-Team13, MIT; see tests/fixtures/orcad/beesafe/NOTICE and LICENSE.txt).
+  for (const m of ["orcad-records", "import-orcad"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const beesafe = read(path.join(fixture, "orcad", "beesafe"), "BEESAFE.DSN");
+  const renamed = WaffleImportFormats.readSet([{...beesafe, name: "renamed.bin"}], {formatFor: () => "orcad"})[0];
+  assert.ok(renamed.documents.length >= 2, "explicit formatFor:'orcad' imports renamed files");
+  const savedOrcad = globalThis.WaffleOrcadImport;
+  try {
+    delete globalThis.WaffleOrcadImport;
+    assert.throws(() => WaffleImportFormats.readSet([{...beesafe, name: "renamed.bin"}], {formatFor: () => "orcad"}),
+      /OrCAD import is not available in this build/);
+  } finally { globalThis.WaffleOrcadImport = savedOrcad; }
+
+  const imported = T.import([beesafe]);
+  for (const k of imported.report.kinds) {
+    assert.equal(k.kept + k.approximated + k.dropped + (k.notApplicable || 0), k.referenceCount,
+      "OrCAD report row counts 1 source record per tracked record: " + k.kind);
+  }
+  assert.equal(row(imported.report, "Title block").kept, 2, "BEESAFE has 2 title blocks, not 42 sub-items");
+  assert.equal(row(imported.report, "Wire").kept, 211, "BEESAFE counts source wires, not sub-items");
+
+  // Multi-item track() scrub accounting: 0 invalid -> kept (1), partial invalid -> approximated (1), all invalid -> dropped (1).
+  const fakeBytes = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+  globalThis.WaffleOrcadImport = {
+    read(name, _bytes, {fidelity}) {
+      const doc = Waffle.sheet("schematic", "S1");
+      const okA = {id: Waffle.id(), kind: "wire", points: [[0, 0], [10, 0]]};
+      const okB = {id: Waffle.id(), kind: "junction", x: 10, y: 0};
+      const okC = {id: Waffle.id(), kind: "wire", points: [[0, 5], [10, 5]]};
+      const bad1 = {id: Waffle.id(), kind: "junction", x: NaN, y: 5};
+      const bad2 = {id: Waffle.id(), kind: "wire", points: [[NaN, 0], [1, 0]]};
+      const bad3 = {id: Waffle.id(), kind: "junction", x: Infinity, y: 0};
+      const bad4 = {id: Waffle.id(), kind: "junction", x: NaN, y: 1};
+      const bad5 = {id: Waffle.id(), kind: "junction", x: Infinity, y: 2};
+      doc.items.push(okA, okB, okC, bad1, bad2, bad3, bad4, bad5);
+      fidelity.track("Wire", "kept", {file: name, object: "S1/Wire 1"}, [okA, okB]);
+      fidelity.track("Wire", "kept", {file: name, object: "S1/Wire 2"}, [okC, bad1]);
+      fidelity.track("Wire", "kept", {file: name, object: "S1/Wire 3"}, [bad2, bad3]);
+      fidelity.track("Wire", "kept", {file: name, object: "S1/Wire 4"}, [null, bad4]);
+      fidelity.track("Wire", "dropped", {file: name, object: "S1/Wire 5"}, [bad5], "Unsupported wire.");
+      fidelity.track("Wire", "dropped", {file: name, object: "S1/Wire 6"}, [null, undefined], "Empty wire.");
+      return {documents: [doc], library: [], notes: []};
+    }
+  };
+  try {
+    const scrubReport = T.import([{name: "multi.dsn", bytes: fakeBytes}]).report;
+    const w = row(scrubReport, "Wire");
+    assert.deepEqual([w.kept, w.approximated, w.dropped, w.referenceCount], [1, 1, 4, 6],
+      "multi-item track counts 1 kept, 1 approximated (partial scrub), 4 dropped (total scrub / non-object / pre-dropped)");
+    assert.match(w.references.find(r => r.status === "approximated").reason, /invalid coordinates or sizes/i);
+    assert.equal(w.references.find(r => r.source.object === "S1/Wire 4").status, "dropped", "non-object entries do not mask total rejection");
+    assert.match(w.references.find(r => r.source.object === "S1/Wire 5").reason, /Unsupported wire\./, "total rejection preserves dropped reason");
+    assert.equal(w.references.find(r => r.source.object === "S1/Wire 6").reason, "Empty wire.", "empty filtered object list preserves dropped reason");
+  } finally { globalThis.WaffleOrcadImport = savedOrcad; }
+}
 const libraryRule="RULEKIND=Width|NAME=Library constraint|ENABLED=TRUE|SCOPE1EXPRESSION=InPadClass('Source only')|MINLIMIT=10mil";
 const libraryFile=encoded("Rule.PcbLib","|RECORD=Library\r\n|RECORD=Component|PATTERN=Part|HEIGHT=1mm\r\n|RECORD=Rule|"+libraryRule+"\r\n");
 const importedLibrary=T.import([{...libraryFile,path:"libs/Rule.PcbLib"}]);

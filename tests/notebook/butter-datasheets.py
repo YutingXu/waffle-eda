@@ -83,7 +83,7 @@ def verify_portable(project, digest, original):
 const fs = require("node:fs/promises"), path = require("node:path"), assert = require("node:assert/strict");
 for (const name of ["kernel/model/model","kernel/format2/source-file","shared/parsers/sexpr","packages/history-diff-merge/revisions",
   "kernel/format2/format-2-codec","kernel/format2/format-2-units","kernel/format2/format-2-values","kernel/format2/format-2-model",
-  "kernel/format2/format-2-closure","packages/translator-worker/import-sidecars","shared/encoding-crypto/zip","shell/project-io-staging/project-archive"]) {
+  "kernel/format2/format-2-closure","kernel/format2/import-sidecars","shared/encoding-crypto/zip","shell/project-io-staging/project-archive"]) {
   require("./app/"+name+".js");
 }
 (async () => {

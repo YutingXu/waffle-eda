@@ -76,16 +76,17 @@ const run=async()=>{
   globalThis.WaffleRecent={list:()=>[]};
   globalThis.WaffleAutosave={recent:()=>[{slot:"q1",name:"From store",path:"/q/a.wsch",modified:"2026-10-20T14:20:00Z",branch:"refs/heads/release",thumbnail:png},
     {slot:"q2",file:"/q/board.PCBDoc ",thumbnail:"https://example.test/board.png",time:"9"}],refreshRecent:async()=>{},openRecent:s=>opened.push("slot:"+s)};
-  nativeFiles=[{path:"/p/design.PrjPcb",openedAt:1234}, {path:"/p/board.wpcb"}];
+  nativeFiles=[{path:"/p/design.PrjPcb",openedAt:1234}, {path:"/p/board.wpcb"}, {path:"/p/capture.DSN",openedAt:1500}];
   const pending=WaffleStartPage.recent();assert.strictEqual(WaffleStartPage.recent(),pending,"overlapping views share one read of each provider");
   r=await pending;
   assert.equal(lookups,2);
-  assert.deepEqual(r.map(x=>x.name),["From store","design","board.PCBDoc ","board"]);
+  assert.deepEqual(r.map(x=>x.name),["From store","capture","design","board.PCBDoc ","board"]);
   assert.equal(r[0].kind,"schematic");assert.equal(r[0].badge,"release");assert.equal(r[0].badgeKind,"branch");
   assert.equal(r[0].timeKind,"modified");if(globalThis.atob)assert.equal(r[0].thumbnail,png);
-  assert.equal(r[1].badge,"Altium");assert.equal(r[1].badgeKind,"format");
-  assert.equal(r[2].path,"/q/board.PCBDoc ");assert.equal(r[2].when,null);assert.equal(r[2].thumbnail,null);
-  assert.equal(r[3].kind,"pcb");assert.equal(r[3].when,null);
+  assert.equal(r[1].kind,"schematic");assert.equal(r[1].badge,"OrCAD");assert.equal(r[1].badgeKind,"format");
+  assert.equal(r[2].badge,"Altium");assert.equal(r[2].badgeKind,"format");
+  assert.equal(r[3].path,"/q/board.PCBDoc ");assert.equal(r[3].when,null);assert.equal(r[3].thumbnail,null);
+  assert.equal(r[4].kind,"pcb");assert.equal(r[4].when,null);
   await r[0].open();assert.equal(opened.at(-1),"slot:q1");
   nativeFiles=[];
   r=await WaffleStartPage.recent();assert.deepEqual(r.map(x=>x.name),["From store","board.PCBDoc "],"refreshed removals cannot leave stale rows");

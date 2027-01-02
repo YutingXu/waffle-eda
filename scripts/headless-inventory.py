@@ -44,7 +44,7 @@ LABELS_PY = ROOT / "mcp" / "action_labels.py"
 NON_EDITOR_DIRS = {"fab-presets", "locales", "node_modules", "notebook-fonts", "pdfjs", "presets", "vendor"}
 EXTENSION_ASSETS = {("extensions", "bundled.js"), ("extensions", "manifests.js"), ("extensions", "packages")}
 NON_EDITOR_SCRIPTS = {
-    "command-catalog.js", "commands-headless.js", "legacy-command-contract.js", "engine-core.js", "engine-mvp.js", "engine-simd128.js",
+    "butter-catalog.js", "commands-headless.js", "legacy-command-contract.js", "engine-core.js", "engine-mvp.js", "engine-simd128.js",
     "extension-template.js", "getting-started-guide.js", "search-data.js", "translator-table.js",
     "translator-worker-modules.js", "worker-source.js",
 }

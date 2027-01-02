@@ -3,8 +3,8 @@
 // Help → About Waffle / Licences and notices. The texts are embedded so the dialog
 // works from file:// pages and native webviews without reading files.
 globalThis.WaffleAbout = (() => {
-  const VERSION = "0.8.10";
-  const CODENAME = "Butter";
+  const VERSION = "0.9.0";
+  const CODENAME = "Coconut";
   const MIT = `MIT License
 
 Copyright (c) 2026 Yuting Xu
@@ -27,9 +27,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.`;
   const DISCLAIMER = [
-    "Waffle is an independent project. It is not affiliated with, endorsed by, sponsored by or approved by Altium LLC or any of its affiliates.",
-    "ALTIUM®, ALTIUM DESIGNER® and other Altium marks are trademarks or registered trademarks of Altium LLC and/or its affiliates in the United States and other countries. KiCad, Gerber, Excellon, IPC and all other names are the property of their respective owners. They are used only to describe file compatibility and familiar workflows.",
-    "Waffle contains no Altium software, documentation, component libraries or logos. Libraries you import from other tools remain subject to their own licence terms.",
+    "Waffle is an independent project. It is not affiliated with, endorsed by, sponsored by or approved by Altium LLC, Cadence Design Systems, Inc., or any other vendor.",
+    "ALTIUM®, ALTIUM DESIGNER® and other Altium marks are trademarks or registered trademarks of Altium LLC and/or its affiliates in the United States and other countries. Cadence®, OrCAD® and Allegro® are registered trademarks of Cadence Design Systems, Inc. KiCad, Gerber, Excellon, IPC and all other names are the property of their respective owners. They are used only to describe file compatibility and familiar workflows.",
+    "Waffle contains no Altium or Cadence software, documentation, component libraries or logos. Libraries you import from other tools remain subject to their own licence terms.",
     "Waffle is provided “as is”, without warranty of any kind. Verify every design and manufacturing output (Gerber, drill, BOM, pick-and-place, DRC) before production."
   ];
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
@@ -62,13 +62,21 @@ SOFTWARE.`;
       row.append(el("td", name), el("td", version || "—"), cell);
       return row;
     }, {wrapClass:"about-third-party", tableClass:"ui-table"});
+    const notices = WaffleThirdParty.filter(r => r[4]).map(([name, , , file, notice]) =>
+      name + "\n" + notice + "\n" + file).join("\n\n");
+    const noticeBlock = K.codeBlock(notices, {wrap: true});
+    noticeBlock.classList.add("about-licence-text");
+    noticeBlock.setAttribute("aria-label", "Third-party copyright and attribution notices");
+    noticeBlock.tabIndex = 0;
     const text = K.codeBlock(MIT, {wrap: true});
     text.classList.add("about-licence-text");
     text.setAttribute("aria-label", "Waffle MIT License");
     text.tabIndex = 0;
     return WaffleShell.dialog({scope:"app", title:"Licences and notices", frame:"banded", body:[
       K.section("Trademarks and disclaimer", {}, ...DISCLAIMER.map(line => el("p", line))),
-      K.section("Third-party software", {}, table), K.section("Waffle licence", {}, text)]});
+      K.section("Third-party software", {}, table),
+      K.section("Copyright and attribution notices", {}, noticeBlock),
+      K.section("Waffle licence", {}, text)]});
   }
   return { about, licenses, VERSION, CODENAME };
 })();

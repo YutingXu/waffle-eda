@@ -21,7 +21,7 @@ Presets: [Altium-style (default)](#altium-style-default), [Waffle Classic](#waff
 
 *Waffle Classic* keeps the defaults from before the Altium chord pass (R rotates, + and − zoom, Ctrl+D opens layer controls, no E, A, C or U prefixes). *KiCad-like* builds on Waffle Classic with the keys of KiCad 10 for the commands that Waffle has; on boards D still starts the Altium sequences, and G drags. *Allegro-like* builds on the default; *Modern (Mac)* has its own table (see [keymap-modern-mac.md](keymap-modern-mac.md)). Choose a preset in Preferences › Keyboard › Key preset or under Learn on the start page.
 
-The *Altium-style*, *KiCad-like* and *VS Code-like* presets are named after the tools whose key habits they approximate. Waffle is not affiliated with or endorsed by Altium LLC, the KiCad project, Cadence Design Systems, Apple, Figma or Microsoft; see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+The *Altium-style*, *KiCad-like*, *VS Code-like* and *Allegro-like* presets are named after the tools whose key habits they approximate (Altium®, KiCad, VS Code® and Cadence® Allegro®). Waffle is not affiliated with or endorsed by Altium LLC, the KiCad project, Cadence Design Systems, Inc., Apple, Figma or Microsoft; see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
 ## Search
 

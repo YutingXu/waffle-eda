@@ -1,6 +1,10 @@
 {
  "comment": "A number joined to a fixed plural (\"1 pins\"), counted per script. May only shrink, and may not grow since origin/main (tests/support/ratchet.cjs): use WaffleI18n.plural(n, \"pin\") or a _one and _other pair of messages, then lower the counts (node tests/maintenance/counted-nouns.cjs --update).",
+ "moved": {
+  "app/kernel/format2/import-sidecars.js": "app/packages/translator-worker/import-sidecars.js"
+ },
  "counts": {
+  "app/kernel/format2/import-sidecars.js": 3,
   "app/packages/ai-assistant/ai.js": 3,
   "app/packages/drawings/drawing-ui.js": 2,
   "app/packages/drc/constraints-view.js": 2,
@@ -39,7 +43,6 @@
   "app/packages/slides-views/views-panel.js": 2,
   "app/packages/thermal/thermal-view.js": 2,
   "app/packages/thermal/thermal.js": 1,
-  "app/packages/translator-worker/import-sidecars.js": 3,
   "app/shell/commands-keymap/keymap-editor.js": 1,
   "app/shell/extension-host/extension-registry.js": 1,
   "app/shell/extension-host/extensions.js": 1,

@@ -100,4 +100,48 @@ if (flag >= 0) {
   }
   assert.ok(count);
 }
+// PR-A F1: CFB v3 32-bit sizes, empty mini-stream / zero DIFAT start, and directory nesting depth cap
+{
+  // v3 ignores nonzero upper 32 bits of stream size; v4 still rejects them.
+  const v3High = Buffer.from(source);
+  const v3Size = 2 ** v3High.readUInt16LE(30), v3Dir = (v3High.readUInt32LE(48) + 1) * v3Size;
+  let patched = false;
+  for (let i = 1; i < v3Size / 128; i++) {
+    const off = v3Dir + i * 128;
+    if (v3High[off + 66] === 2 && v3High.readUInt32LE(off + 120) > 0) { v3High.writeUInt32LE(0x12345678, off + 124); patched = true; break; }
+  }
+  assert.ok(patched, "found a v3 stream entry to patch high 32-bit size");
+  assert.deepEqual(open(v3High).read("FileHeader"), open(source).read("FileHeader"), "v3 ignores upper 32 bits of stream size");
+  const v4High = Buffer.from(v4);
+  v4High.writeUInt32LE(1, v4at(1) + 128 + 124);
+  assert.throws(() => open(v4High), /unsupported stream length/i, "v4 enforces full 64-bit stream size");
+
+  // Empty mini-stream with first=0, miniFatCount=0 with first=0, and difCount=0 with difStart=0.
+  const {b: zeroPtr, at: zAt} = buildV4(3, [0xfffffffd, END, END], "FileHeader", 4096, false);
+  zeroPtr.fill(9, zAt(2));
+  zeroPtr.writeUInt32LE(0, 60); zeroPtr.writeUInt32LE(0, 64); // miniFatStart=0, miniFatCount=0
+  zeroPtr.writeUInt32LE(0, 68); zeroPtr.writeUInt32LE(0, 72); // difStart=0, difCount=0
+  zeroPtr.writeUInt32LE(0, zAt(1) + 116); zeroPtr.writeUInt32LE(0, zAt(1) + 120); // root first=0, size=0
+  assert.deepEqual(open(zeroPtr).read("FileHeader"), new Uint8Array(4096).fill(9), "accepts 0 start sector when mini-stream / DIFAT is empty");
+
+  // Directory nesting deeper than 64 storages is rejected cleanly.
+  const depth = 66, dirSectors = Math.ceil((depth + 2) / 32), totalSectors = 1 + dirSectors;
+  const fat = [0xfffffffd];
+  for (let i = 0; i < dirSectors; i++) fat.push(i + 1 < dirSectors ? i + 2 : END);
+  const size = 4096, deep = Buffer.alloc((1 + totalSectors) * size), at = id => (id + 1) * size;
+  Buffer.from("d0cf11e0a1b11ae1", "hex").copy(deep);
+  for (const [off, v] of [[24, 0x3e], [26, 4], [28, 0xfffe], [30, 12], [32, 6]]) deep.writeUInt16LE(v, off);
+  for (const [off, v] of [[40, dirSectors], [44, 1], [48, 1], [56, 4096], [60, END], [68, END]]) deep.writeUInt32LE(v, off);
+  deep.fill(255, 76, 512); deep.writeUInt32LE(0, 76);
+  fat.forEach((n, i) => deep.writeUInt32LE(n, at(0) + 4 * i));
+  const putDir = (id, name, type, child) => {
+    const off = at(1 + Math.floor(id / 32)) + (id % 32) * 128, str = Buffer.from(name + "\0", "utf16le");
+    str.copy(deep, off); deep.writeUInt16LE(str.length, off + 64); deep[off + 66] = type; deep[off + 67] = 1;
+    for (const [j, n] of [[68, FREE], [72, FREE], [76, child], [116, END], [120, 0]]) deep.writeUInt32LE(n, off + j);
+  };
+  putDir(0, "Root Entry", 5, 1);
+  for (let i = 1; i <= depth; i++) putDir(i, "D" + i, 1, i + 1);
+  putDir(depth + 1, "Leaf", 2, FREE);
+  assert.throws(() => open(deep), /directory nesting too deep/i, "rejects directory nesting deeper than cap");
+}
 console.log("PASS source-file");

@@ -8,7 +8,7 @@ load([
   "model", "kernel/runtime/project-session", "parts", "prefs", "sch-appearance", "sch-objects", "sch-harness", "sch-fields",
   "wire-edit", "sch-author", "edit-selection", "hierarchy", "erc", "eco", "variants", "bom",
   "nav-common", "pcb-appearance", "pcb-edit", "pcb-list", "spatial", "canvas",
-  "sch-place", "paste-special", "sch-import", "auto-wire", "parameter-manager", "sch-templates"
+  "sch-place", "paste-special", "sch-import", "auto-wire", "parameter-manager", "sch-templates", "undo-store"
 ], {cfb: true});
 
 const A = Waffle, S = WaffleSchObjects, WE = WaffleWireEdit, SA = WaffleSchAppearance;
@@ -350,6 +350,21 @@ const makeProject = (name = "Sec6", lib = [R_DEF, C_DEF, U_DEF]) => {
 
   const masked = S.maskedIds(sch, defs);
   assert.ok(masked.has(rMask.id) && masked.has(wMask.id) && masked.has(nlMask.id) && !masked.has(rLive.id));
+  {
+    // Only what would compile is left out: a note, a text and a drawn line in the mask are not.
+    const clean = A.project("Opened", [R_DEF]), d = clean.documents.find(x => x.kind === "schematic"), cdefs = defsOf(clean), held = globalThis.WaffleNavHost;
+    const m = S.make("compilemask", [0, 0], {w: 30, h: 20, text: "A caption much longer than its mask"});
+    d.items.push(nl(10, 10, "IN"), {id: "t", kind: "label", x: 5, y: 5, text: "note"}, S.make("frame", [4, 4], {w: 5, h: 5, text: "n"}), {id: "g", kind: "graphic", points: [[3, 3], [6, 3]]}, m);
+    const ids = () => S.maskedIds(d, cdefs);
+    try {
+      globalThis.WaffleNavHost = {project: () => clean}; WaffleUndoStore.reset(clean);
+      assert.deepEqual([...ids()], [d.items[0].id]);
+      assert.equal(ids(), ids(), "a file just opened is searched once");
+      m.x = 40; assert.equal(ids().size, 0, "a dragged mask lets go before the edit is recorded");
+      m.x = 0; assert.equal(ids().size, 1);
+      assert.ok(S.box(m)[2] === 30 && S.maskCaptionAt(m).bounds[2] > 40, "a long caption is painted past the mask, not part of its box");
+    } finally { globalThis.WaffleNavHost = held; WaffleUndoStore.reset(); }
+  }
   assert.ok(!A.connectivity(sch, defs).nets.some(n => n.name === "MASKED_NET"));
   assert.ok(!WaffleHierarchy.compile(project, {defs}).nets.some(n => n.name === "MASKED_NET"));
   assert.ok(!WaffleERC.run(project, {defs}).messages.some(m => m.objectId === rMask.id || (m.text || "").includes("R2")), "ERC skips masked R2");

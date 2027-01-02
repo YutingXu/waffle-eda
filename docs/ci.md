@@ -39,7 +39,7 @@ On macOS with Xcode, Python 3.9 or later and the pinned Rust toolchain, run `scr
 
 The command checks the packages before moving the complete set to `dist/preview-<version>`. The macOS ZIP must hold exactly the disk image's signed app. Pass a path to use a different new or empty folder. `SHA256SUMS` covers the downloadable packages, the manifest and the accompanying release notes. The macOS package uses ad hoc signing unless `WAFFLE_SIGN_IDENTITY` selects the stable identity (below). This command runs locally.
 
-The package version comes from `app/VERSION`. When updating it, update the browser and native metadata mirrors and run `python3 scripts/release-version.py --check`. About and the disk image’s Read Me First show the full release name. For Butter Official, `--name` returns `Butter`, `--flavour` selects Butter artwork and `--notes` selects the formal release notes.
+The package version comes from `app/VERSION`. When updating it, update the browser and native metadata mirrors and run `python3 scripts/release-version.py --check`. About and the disk image’s Read Me First show the full release name. For Coconut, `--name` returns `Coconut`, `--flavour` selects Coconut artwork and `--notes` selects the formal release notes.
 
 ## Stable macOS signing identity
 
