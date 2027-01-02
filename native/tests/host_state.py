@@ -55,11 +55,28 @@ def altium_fixture(work, outside):
 def translator_fixture(path):
     path.write_text(json.dumps([
         {"id": "legacy", "import": True, "extensions": [".waffle", ".atrium"]},
-        {"id": "altium", "import": True, "extensions": [".prjpcb", ".schdoc", ".pcbdoc", ".schlib", ".pcblib"],
-         "libraryExtensions": [".schlib", ".pcblib"]},
-        {"id": "kicad", "import": True, "extensions": [".kicad_sch", ".kicad_sym"], "libraryExtensions": [".kicad_sym"]},
+        {"id": "altium", "import": True, "extensions": [".prjpcb", ".schdoc", ".pcbdoc", ".schlib", ".pcblib", ".intlib"],
+         "libraryExtensions": [".schlib", ".pcblib", ".intlib"],
+         "folderLibraries": {
+             ".schlib": {"kind": "schlib", "maxBytes": 67108864},
+             ".pcblib": {"kind": "pcblib", "maxBytes": 67108864},
+             ".intlib": {"kind": "intlib", "maxBytes": 134217728},
+         }},
+        {"id": "kicad", "import": True, "extensions": [".kicad_sch", ".kicad_sym", ".kicad_mod"],
+         "libraryExtensions": [".kicad_sym", ".kicad_mod"],
+         "folderLibraries": {
+             ".kicad_sym": {"kind": "kicad-sym", "maxBytes": 67108864},
+             ".kicad_mod": {"kind": "kicad-mod", "maxBytes": 8388608},
+         }},
+        {"id": "eagle", "import": True, "extensions": [".sch", ".brd", ".lbr"],
+         "libraryExtensions": [".lbr"],
+         "folderLibraries": {".lbr": {"kind": "lbr", "maxBytes": 67108864}}},
         {"id": "orcad", "import": True, "extensions": [".dsn", ".olb", ".lst"],
-         "libraryExtensions": [".olb"], "companionExtensions": [".lst"]},
+         "libraryExtensions": [".olb"], "companionExtensions": [".lst"],
+         "folderLibraries": {".olb": {"kind": "olb", "maxBytes": 67108864}}},
+        {"id": "waffle-library", "import": True, "extensions": [".atrlib"],
+         "libraryExtensions": [".atrlib"],
+         "folderLibraries": {".atrlib": {"kind": "atrlib", "maxBytes": 67108864}}},
         {"id": "gerber", "import": False, "export": True, "extensions": [".gbr"]},
     ]))
 
@@ -373,6 +390,17 @@ def linux_tests(tmp):
     allowed = work / "Part.kicad_sym"
     allowed.write_text("symbol")
     (work / "Parts.OLB").write_bytes(b"orcad")
+    (work / "Parts.IntLib").write_bytes(b"intlib")
+    (work / "Legacy.lbr").write_bytes(b"eagle")
+    pretty = work / "Footprints.pretty"
+    pretty.mkdir()
+    (pretty / "Small.kicad_mod").write_bytes(b"land")
+    (pretty / "Big.kicad_mod").write_bytes(b"x" * ((8 << 20) + 1))
+    assert app.TRANSLATORS.folder_library_caps[".intlib"] == 128 << 20
+    assert app.TRANSLATORS.folder_library_caps[".lbr"] == 64 << 20
+    assert app.TRANSLATORS.folder_library_caps[".olb"] == 64 << 20
+    assert app.TRANSLATORS.folder_library_caps[".kicad_mod"] == 8 << 20
+    assert app.TRANSLATORS.max_folder_library_cap == 128 << 20
     (outside / "Secret.kicad_sym").write_text("outside")
     target = work / "models"
     target.mkdir()
@@ -382,8 +410,16 @@ def linux_tests(tmp):
     f = app.LibraryFolders(support)
     expect_error(lambda: f.list("unchecked"), "Choose this library folder again")
     listed = {row["path"] for row in f.list(read_grant)["entries"]}
-    assert "Part.kicad_sym" in listed and "Parts.OLB" in listed
-    assert f.read(read_grant, ["Part.kicad_sym", "Parts.OLB"]) == [{"data": "c3ltYm9s"}, {"data": "b3JjYWQ="}]
+    assert {"Part.kicad_sym", "Parts.OLB", "Parts.IntLib", "Legacy.lbr", "Footprints.pretty/Small.kicad_mod"} <= listed
+    assert f.read(read_grant, ["Part.kicad_sym", "Parts.OLB", "Parts.IntLib", "Legacy.lbr"]) == [
+        {"data": "c3ltYm9s"}, {"data": "b3JjYWQ="}, {"data": "aW50bGli"}, {"data": "ZWFnbGU="}]
+    assert "too large" in f.read(read_grant, ["Footprints.pretty/Big.kicad_mod"])[0]["error"]
+    big_intlib = work / "Big.IntLib"
+    big_intlib.write_bytes(b"\0" * ((64 << 20) + 1))
+    try:
+        assert len(base64.b64decode(f.read(read_grant, ["Big.IntLib"])[0]["data"])) == (64 << 20) + 1
+    finally:
+        big_intlib.unlink()
     for path in ("../outside/Secret.kicad_sym", "linked/Secret.kicad_sym", "models/Test.step"):
         assert "error" in f.read(read_grant, [path])[0], path
     expect_error(lambda: f.write(read_grant, "components/part.json", "{}"), "Choose a library folder to save to")
@@ -582,17 +618,32 @@ catch { expect(error.localizedDescription.contains("symbolic link"), "readRegula
 let allowed = work.appendingPathComponent("Part.kicad_sym")
 try! Data("symbol".utf8).write(to: allowed)
 try! Data("orcad".utf8).write(to: work.appendingPathComponent("Parts.OLB"))
+try! Data("intlib".utf8).write(to: work.appendingPathComponent("Parts.IntLib"))
+try! Data("eagle".utf8).write(to: work.appendingPathComponent("Legacy.lbr"))
+let prettyFolder = work.appendingPathComponent("Footprints.pretty")
+try! fm.createDirectory(at: prettyFolder, withIntermediateDirectories: false)
+try! Data("land".utf8).write(to: prettyFolder.appendingPathComponent("Small.kicad_mod"))
+try! Data(count: 8 << 20 + 1).write(to: prettyFolder.appendingPathComponent("Big.kicad_mod"))
+expect(translators.folderLibraryCaps["intlib"] == 128 << 20 && translators.folderLibraryCaps["lbr"] == 64 << 20 &&
+       translators.folderLibraryCaps["olb"] == 64 << 20 && translators.folderLibraryCaps["kicad_mod"] == 8 << 20 &&
+       translators.maxFolderLibraryCap == 128 << 20, "translator folderLibraryCaps parsed")
 try! Data("outside".utf8).write(to: outside.appendingPathComponent("Secret.kicad_sym"))
 let modelFolder = work.appendingPathComponent("models")
 try! fm.createDirectory(at: modelFolder, withIntermediateDirectories: false)
 try! Data("ISO-10303-21;".utf8).write(to: modelFolder.appendingPathComponent("Test.step"))
 let readGrant = try! LibraryFolders.remember(work, purpose: "read")["grant"]!
-fails("ungranted folder", "Choose this library folder again") { _ = try LibraryFolders.list("unchecked") }
-let entries = try! LibraryFolders.list(readGrant)["entries"] as! [[String: Any]]
-expect(entries.contains { $0["path"] as? String == "Part.kicad_sym" } && entries.contains { $0["path"] as? String == "Parts.OLB" }, "granted folder lists relative names")
-expect((try! LibraryFolders.read(readGrant, ["Part.kicad_sym", "Parts.OLB"])).map { $0["data"] } == ["c3ltYm9s", "b3JjYWQ="], "granted library bytes")
+fails("ungranted folder", "Choose this library folder again") { _ = try LibraryFolders.list("unchecked", translators: translators) }
+let entries = try! LibraryFolders.list(readGrant, translators: translators)["entries"] as! [[String: Any]]
+let listedPaths = Set(entries.compactMap { $0["path"] as? String })
+expect(Set(["Part.kicad_sym", "Parts.OLB", "Parts.IntLib", "Legacy.lbr", "Footprints.pretty/Small.kicad_mod"]).isSubset(of: listedPaths), "granted folder lists relative names")
+expect((try! LibraryFolders.read(readGrant, ["Part.kicad_sym", "Parts.OLB", "Parts.IntLib", "Legacy.lbr"], translators: translators)).map { $0["data"] } == ["c3ltYm9s", "b3JjYWQ=", "aW50bGli", "ZWFnbGU="], "granted library bytes")
+expect((try! LibraryFolders.read(readGrant, ["Footprints.pretty/Big.kicad_mod"], translators: translators))[0]["error"]?.contains("too large") == true, "kicad_mod over 8 MB")
+let bigIntLib = work.appendingPathComponent("Big.IntLib")
+try! Data(count: 64 << 20 + 1).write(to: bigIntLib)
+expect(Data(base64Encoded: (try! LibraryFolders.read(readGrant, ["Big.IntLib"], translators: translators))[0]["data"] ?? "")?.count == 64 << 20 + 1, "IntLib over 64 MB within 128 MB cap")
+try! fm.removeItem(at: bigIntLib)
 for bad in ["../outside/Secret.kicad_sym", "linked/Secret.kicad_sym", "models/Test.step"] {
-    expect((try! LibraryFolders.read(readGrant, [bad])).first?["error"] != nil, "blocked library path " + bad)
+    expect((try! LibraryFolders.read(readGrant, [bad], translators: translators)).first?["error"] != nil, "blocked library path " + bad)
 }
 fails("read-only grant", "Choose a library folder to save to") { try LibraryFolders.write(readGrant, "components/part.json", "{}") }
 let grant = try! LibraryFolders.remember(work, purpose: "write")["grant"]!
@@ -604,16 +655,16 @@ try! fm.createSymbolicLink(atPath: componentLink.path, withDestinationPath: vict
 try! LibraryFolders.write(grant, "components/link.json", "{}")
 expect((try! String(contentsOf: victimSymbol, encoding: .utf8)) == "outside", "symlink target unchanged")
 let modelsGrant = try! LibraryFolders.remember(modelFolder, purpose: "models")["grant"]!
-expect((try! LibraryFolders.read(modelsGrant, ["Test.step"])).first?["data"] != nil, "STEP from chosen model folder")
+expect((try! LibraryFolders.read(modelsGrant, ["Test.step"], translators: translators)).first?["data"] != nil, "STEP from chosen model folder")
 LibraryFolders.forget(readGrant)
-fails("removed grant", "Choose this library folder again") { _ = try LibraryFolders.list(readGrant) }
+fails("removed grant", "Choose this library folder again") { _ = try LibraryFolders.list(readGrant, translators: translators) }
 // A component may be 16 MB; library.json stays at 4 MB.
 let large = "{\"d\":\"" + String(repeating: "x", count: 16 << 20 - 8) + "\"}"
 try! LibraryFolders.write(grant, "components/large.json", large)
-expect(Data(base64Encoded: (try! LibraryFolders.read(grant, ["components/large.json"]))[0]["data"] ?? "")?.count == 16 << 20, "component of 16 MB")
+expect(Data(base64Encoded: (try! LibraryFolders.read(grant, ["components/large.json"], translators: translators))[0]["data"] ?? "")?.count == 16 << 20, "component of 16 MB")
 fails("component over 16 MB", "inside the components folder") { try LibraryFolders.write(grant, "components/large.json", large + " ") }
 try! Data(count: 4 << 20 + 1).write(to: work.appendingPathComponent("library.json"))
-expect((try! LibraryFolders.read(grant, ["library.json"]))[0]["error"]?.contains("too large") == true, "library.json over 4 MB")
+expect((try! LibraryFolders.read(grant, ["library.json"], translators: translators))[0]["error"]?.contains("too large") == true, "library.json over 4 MB")
 // The personal library in the user's Documents folder.
 let documents = HostFiles.documentsDirectory, personal = documents.appendingPathComponent("Waffle/Libraries/My library")
 expect(try! LibraryFolders.personal(create: false) == nil && !fm.fileExists(atPath: documents.path), "asking for the personal library creates nothing")
@@ -626,9 +677,9 @@ for url in [documents, personal.deletingLastPathComponent(), personal] {
 }
 expect(try! LibraryFolders.personal(create: false) == mine, "the personal library keeps its grant")
 try! LibraryFolders.write(mine["grant"], "components/part.json", "{}")
-expect(((try! LibraryFolders.list(mine["grant"]))["entries"] as! [[String: Any]]).map { $0["path"] as? String } == ["components/part.json"], "the personal grant saves and lists")
+expect(((try! LibraryFolders.list(mine["grant"], translators: translators))["entries"] as! [[String: Any]]).map { $0["path"] as? String } == ["components/part.json"], "the personal grant saves and lists")
 LibraryFolders.forget(mine["grant"])
-fails("removed personal grant", "Choose this library folder again") { _ = try LibraryFolders.list(mine["grant"]) }
+fails("removed personal grant", "Choose this library folder again") { _ = try LibraryFolders.list(mine["grant"], translators: translators) }
 let libraries = personal.deletingLastPathComponent()
 try! fm.removeItem(at: libraries)
 try! Data("in the way".utf8).write(to: libraries)

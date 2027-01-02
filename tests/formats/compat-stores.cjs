@@ -52,7 +52,7 @@ const fix = n => readFixture("compat/stores", n), same = (a, b, m) => deq(clone(
   eq(WaffleAPI.VERSION, 1); eq(X.validateManifest(m, {"main.js": ""}), m);
   assert.throws(() => X.validateManifest({...m, apiVersion: 2}, {"main.js": ""}), /apiVersion 2 is not supported \(this editor provides 1\)/);
 }
-load("model", "parts", "library-store", "library-panel", "board-shape", "sexpr", "import-formats", "import-kicad", "library-import-kicad", "catalogue", "library-sources");
+load("model", "parts", "library-store", "library-panel", "board-shape", "sexpr", "import-formats", "import-kicad", "library-import-kicad", "catalogue", "translator-table", "translator-registry", "library-sources");
 require("../support/async-suite.cjs")(async () => {
   const S = WaffleLibrarySources, old = JSON.parse(fix("library-folder-index-v1.json")), [file] = Object.keys(old.files), folder = {id: "legacy-library", name: "Test library"};
   const offline = await S.refresh(folder, null, {index: old}), provider = S.providers.memory(new Map([[file, {data: readFixture("kicad", file), mtime: old.files[file].mtime}]]));

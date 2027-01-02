@@ -152,7 +152,7 @@ namespace Waffle.Windows
             Recent = recent ?? new RecentProjects(fs, supportFolder);
             Located = located ?? new LocatedProjects(fs, supportFolder);
             libraryReads = new LibraryReads(fs, supportFolder);
-            libraryFolders = new LibraryFolders(fs, supportFolder, documentsFolder);
+            libraryFolders = new LibraryFolders(fs, supportFolder, documentsFolder, translators);
             locks = new CollabLocks(fs, supportFolder);
             external = new ExternalTools(supportFolder, fs);
             agentTools = new AgentTools(supportFolder, fs, ev => ui.Main(() =>

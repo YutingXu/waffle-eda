@@ -1,6 +1,6 @@
 "use strict";
 // Drop receiver, bounded PDF bytes, one-shot consent, stale-target/cancellation, and editor drop handlers.
-const assert = require("node:assert/strict"), {loadApp, encode, withGlobals} = require("../support/project-test.cjs"); loadApp("drop-receiver");
+const assert = require("node:assert/strict"), {loadApp, encode, withGlobals} = require("../support/project-test.cjs"); loadApp("translator-table", "translator-registry", "drop-receiver");
 const D = WaffleDrop, content = encode("%PDF-1.7\nexample"); const source = (bytes = content) => ({files: [{name: "About PCB.pdf", mime: "application/pdf", size: bytes.length, bytes}]});
 const sheet = {kind: "sheet", id: "selected-sheet", point: [12, -2]}, code = expected => err => err?.code === expected;
 async function main() {

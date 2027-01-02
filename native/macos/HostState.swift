@@ -130,6 +130,8 @@ enum AICredentials {
 /// The application's bundled translator registry authorizes design selections.
 struct TranslatorFiles {
     private(set) var types = Set<String>(), libraries = Set<String>(), companions = Set<String>()
+    private(set) var folderLibraryCaps: [String: Int] = [:]
+    private(set) var maxFolderLibraryCap = 0
 
     init(_ url: URL?) {
         guard let url = url, let bytes = try? Data(contentsOf: url),
@@ -139,8 +141,19 @@ struct TranslatorFiles {
         for row in rows where row["import"] as? Bool == true && row["id"] as? String != "legacy" {
             let extensions = Set((row["extensions"] as? [String] ?? []).compactMap(Self.extensionType))
             types.formUnion(extensions.subtracting(["atrium"]))
-            libraries.formUnion(extensions.intersection((row["libraryExtensions"] as? [String] ?? []).compactMap(Self.extensionType)))
+            let rowLibraries = extensions.intersection((row["libraryExtensions"] as? [String] ?? []).compactMap(Self.extensionType))
+            libraries.formUnion(rowLibraries)
             companions.formUnion(extensions.intersection((row["companionExtensions"] as? [String] ?? []).compactMap(Self.extensionType)))
+            if let folderLibs = row["folderLibraries"] as? [String: Any] {
+                for (rawExt, rawSpec) in folderLibs {
+                    guard let ext = Self.extensionType(rawExt), rowLibraries.contains(ext),
+                          let spec = rawSpec as? [String: Any],
+                          let rawMax = spec["maxBytes"], !(rawMax is Bool),
+                          let cap = rawMax as? Int, cap > 0, cap <= 256 << 20 else { continue }
+                    folderLibraryCaps[ext] = cap
+                    if cap > maxFolderLibraryCap { maxFolderLibraryCap = cap }
+                }
+            }
         }
     }
 
@@ -568,12 +581,11 @@ enum LibraryFolders {
         guard parts.count <= 24, parts.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") }) else { return nil }
         return parts
     }
-    private static func cap(_ p: [String], purpose: String) -> Int? {
+    private static func cap(_ p: [String], purpose: String, translators: TranslatorFiles? = nil) -> Int? {
         let name = p.last?.lowercased() ?? ""
         if purpose == "models" { return name.hasSuffix(".step") || name.hasSuffix(".stp") ? 32 << 20 : nil }
         let ext = (name as NSString).pathExtension
-        if ["atrlib", "schlib", "pcblib", "kicad_sym", "olb"].contains(ext) { return 64 << 20 }
-        if ext == "kicad_mod" { return 8 << 20 }
+        if let limit = translators?.folderLibraryCaps[ext] { return limit }
         if ["license", "licence", "license.md", "licence.md", "license.txt", "licence.txt"].contains(name) { return 64 << 10 }
         if ["sym-lib-table", "fp-lib-table"].contains(name) || p.count == 1 && name == "library.json" { return 4 << 20 }
         if ext == "json" && p.count > 1 && p[p.count - 2] == "components" { return 16 << 20 }
@@ -582,7 +594,7 @@ enum LibraryFolders {
     private static func skip(_ name: String) -> Bool {
         name.hasPrefix(".") || name == "node_modules" || name == "__pycache__" || name.hasSuffix(".3dshapes")
     }
-    static func list(_ grant: Any?) throws -> [String: Any] {
+    static func list(_ grant: Any?, translators: TranslatorFiles) throws -> [String: Any] {
         try access(grant) { fd, root, purpose in
             guard purpose != "models" else { throw HostFiles.failure("This is a 3D model folder.") }
             var entries = [[String: Any]]()
@@ -606,7 +618,7 @@ enum LibraryFolders {
                             defer { close(child) }
                             try walk(child, path)
                         }
-                    } else if kind == S_IFREG && cap(path, purpose: purpose) != nil {
+                    } else if kind == S_IFREG && cap(path, purpose: purpose, translators: translators) != nil {
                         guard entries.count < 200000 else { throw HostFiles.failure("The folder contains too many library files.") }
                         let ms = Double(info.st_mtimespec.tv_sec) * 1000 + Double(info.st_mtimespec.tv_nsec) / 1e6
                         entries.append(["path": path.joined(separator: "/"), "size": info.st_size, "mtime": ms])
@@ -626,13 +638,13 @@ enum LibraryFolders {
         guard fd >= 0 else { throw HostFiles.failure("The library file's folder could not be opened.") }
         return fd
     }
-    static func read(_ grant: Any?, _ value: Any?) throws -> [[String: String]] {
+    static func read(_ grant: Any?, _ value: Any?, translators: TranslatorFiles) throws -> [[String: String]] {
         guard let paths = value as? [String], paths.count <= 64 else { throw HostFiles.failure("Invalid library file request.") }
         return try access(grant) { root, _, purpose in
-            var remaining = 64 << 20
+            var remaining = max(64 << 20, translators.maxFolderLibraryCap)
             return paths.map { path in
                 do {
-                    guard let p = parts(path), let limit = cap(p, purpose: purpose) else { throw HostFiles.failure("Invalid library file path.") }
+                    guard let p = parts(path), let limit = cap(p, purpose: purpose, translators: translators) else { throw HostFiles.failure("Invalid library file path.") }
                     let dir = try parent(root, p); defer { close(dir) }
                     let fd = openat(dir, p[p.count - 1], O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW)
                     guard fd >= 0 else { throw HostFiles.failure("The library file could not be opened.") }

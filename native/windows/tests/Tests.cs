@@ -63,9 +63,11 @@ namespace Waffle.Windows.Tests
         static string group = "";
         static readonly TranslatorFiles testTranslators = TranslatorFiles.Parse(@"[
             {""id"":""legacy"",""import"":true,""extensions"":["".waffle"","".atrium""]},
-            {""id"":""altium"",""import"":true,""extensions"":["".prjpcb"","".schdoc"","".pcbdoc"","".schlib"","".pcblib""],""libraryExtensions"":["".schlib"","".pcblib""]},
-            {""id"":""kicad"",""import"":true,""extensions"":["".kicad_pro"","".kicad_sch"","".kicad_pcb"","".kicad_sym"","".kicad_mod""],""libraryExtensions"":["".kicad_sym"","".kicad_mod""]},
-            {""id"":""orcad"",""import"":true,""extensions"":["".dsn"","".olb"","".lst""],""libraryExtensions"":["".olb""],""companionExtensions"":["".lst""]},
+            {""id"":""altium"",""import"":true,""extensions"":["".prjpcb"","".schdoc"","".pcbdoc"","".schlib"","".pcblib"","".intlib""],""libraryExtensions"":["".schlib"","".pcblib"","".intlib""],""folderLibraries"":{"".schlib"":{""kind"":""schlib"",""maxBytes"":67108864},"".pcblib"":{""kind"":""pcblib"",""maxBytes"":67108864},"".intlib"":{""kind"":""intlib"",""maxBytes"":134217728}}},
+            {""id"":""kicad"",""import"":true,""extensions"":["".kicad_pro"","".kicad_sch"","".kicad_pcb"","".kicad_sym"","".kicad_mod""],""libraryExtensions"":["".kicad_sym"","".kicad_mod""],""folderLibraries"":{"".kicad_sym"":{""kind"":""kicad-sym"",""maxBytes"":67108864},"".kicad_mod"":{""kind"":""kicad-mod"",""maxBytes"":8388608}}},
+            {""id"":""eagle"",""import"":true,""extensions"":["".sch"","".brd"","".lbr""],""libraryExtensions"":["".lbr""],""folderLibraries"":{"".lbr"":{""kind"":""lbr"",""maxBytes"":67108864}}},
+            {""id"":""orcad"",""import"":true,""extensions"":["".dsn"","".olb"","".lst""],""libraryExtensions"":["".olb""],""companionExtensions"":["".lst""],""folderLibraries"":{"".olb"":{""kind"":""olb"",""maxBytes"":67108864}}},
+            {""id"":""waffle-library"",""import"":true,""extensions"":["".atrlib""],""libraryExtensions"":["".atrlib""],""folderLibraries"":{"".atrlib"":{""kind"":""atrlib"",""maxBytes"":67108864}}},
             {""id"":""gerber"",""import"":false,""export"":true,""extensions"":["".gbr""]}
         ]");
 
@@ -484,8 +486,20 @@ namespace Waffle.Windows.Tests
             Dictionary<string, object> ReadOne(string grant, string path) =>
                 (Dictionary<string, object>)((List<object>)Result("libraryFolderRead", "grant", grant, "paths", new List<object> { path })).Single();
 
+            Check(testTranslators.IsFolderLibrary(".intlib") && testTranslators.IsFolderLibrary("intlib") && testTranslators.FolderLibraryCap(".intlib") == 128L << 20, "IntLib folder library cap is 128 MB");
+            Check(testTranslators.IsFolderLibrary(".lbr") && testTranslators.FolderLibraryCap("lbr") == 64L << 20 && testTranslators.IsFolderLibrary(".olb") && testTranslators.FolderLibraryCap(".olb") == 64L << 20, "Eagle and OrCAD folder library caps are 64 MB");
+            Check(testTranslators.FolderLibraryCap(".kicad_mod") == 8L << 20 && testTranslators.MaxFolderLibraryCap == 128L << 20 && !testTranslators.IsFolderLibrary(".gbr"), "kicad_mod cap is 8 MB and max cap is 128 MB");
+            host.Receive(Policy.PageUri, Msg("action", "butterDropEnabled", "enabled", true));
+            Check(host.TypedDropMime(Path.Combine(work, "Parts.IntLib")) == "application/octet-stream" &&
+                  host.TypedDropMime(Path.Combine(work, "Legacy.lbr")) == "application/octet-stream" &&
+                  host.TypedDropMime(Path.Combine(work, "Parts.OLB")) == "application/octet-stream" &&
+                  host.TypedDropMime(Path.Combine(work, "Part.wlib")) == "application/octet-stream" &&
+                  host.TypedDropMime(Path.Combine(work, "notes.txt")) == null, "typed drop MIME uses translator folderLibraries plus .wlib");
+
             File.WriteAllText(Path.Combine(work, "Part.kicad_sym"), "symbol");
             File.WriteAllText(Path.Combine(work, "Parts.OLB"), "orcad");
+            File.WriteAllText(Path.Combine(work, "Parts.IntLib"), "intlib");
+            File.WriteAllText(Path.Combine(work, "Legacy.lbr"), "eagle");
             File.WriteAllText(Path.Combine(work, "notes.txt"), "not a library file");
             File.WriteAllText(Path.Combine(work, "library.json"), "{}");
             File.WriteAllText(Path.Combine(outside, "Secret.kicad_sym"), "outside");
@@ -506,11 +520,15 @@ namespace Waffle.Windows.Tests
             Check(Error("libraryFolderList", "grant", "unchecked").Contains("Choose this library folder again"), "an unknown grant is refused");
             var listing = (Dictionary<string, object>)Result("libraryFolderList", "grant", read);
             var rows = ((List<object>)listing["entries"]).Cast<Dictionary<string, object>>().ToDictionary(r => (string)r["path"]);
-            Check((string)listing["root"] == fs.Canonical(work) && rows.Keys.OrderBy(k => k, StringComparer.Ordinal).SequenceEqual(new[] { "Part.kicad_sym", "Parts.OLB", "Power.pretty/SOT23.kicad_mod", "library.json" }),
+            Check((string)listing["root"] == fs.Canonical(work) && rows.Keys.OrderBy(k => k, StringComparer.Ordinal).SequenceEqual(new[] { "Legacy.lbr", "Part.kicad_sym", "Parts.IntLib", "Parts.OLB", "Power.pretty/SOT23.kicad_mod", "library.json" }),
                 "only library files inside the folder are listed: " + string.Join(", ", rows.Keys));
             Check((double)rows["Part.kicad_sym"]["size"] == 6 && Math.Abs((double)rows["Part.kicad_sym"]["mtime"] -
                 (File.GetLastWriteTimeUtc(Path.Combine(work, "Part.kicad_sym")) - DateTime.UnixEpoch).TotalMilliseconds) < 1, "a listed file has its size and time in milliseconds");
-            Check((string)ReadOne(read, "Part.kicad_sym")["data"] == "c3ltYm9s" && (string)ReadOne(read, "Parts.OLB")["data"] == "b3JjYWQ=" && (string)ReadOne(read, "Power.pretty/SOT23.kicad_mod")["data"] == "bGFuZA==", "listed files are read");
+            Check((string)ReadOne(read, "Part.kicad_sym")["data"] == "c3ltYm9s" && (string)ReadOne(read, "Parts.OLB")["data"] == "b3JjYWQ=" &&
+                  (string)ReadOne(read, "Parts.IntLib")["data"] == "aW50bGli" && (string)ReadOne(read, "Legacy.lbr")["data"] == "ZWFnbGU=" &&
+                  (string)ReadOne(read, "Power.pretty/SOT23.kicad_mod")["data"] == "bGFuZA==", "listed files are read");
+            using (var bigMod = File.Create(Path.Combine(work, "Power.pretty", "TooBig.kicad_mod"))) bigMod.SetLength((8 << 20) + 1);
+            Check(ReadOne(read, "Power.pretty/TooBig.kicad_mod").ContainsKey("error"), "kicad_mod stays at 8 MB");
             foreach (var bad in new[] { "../folders-outside/Secret.kicad_sym", "/Part.kicad_sym", "Power.pretty\\SOT23.kicad_mod", ".git/Hidden.kicad_sym", "notes.txt", "models/Part.3dshapes/Test.step",
                                         "C:/Part.kicad_sym", "Part.kicad_sym:x.kicad_sym", "NUL.kicad_sym", "Power.pretty./SOT23.kicad_mod", "Part.kicad_sym ", "Power.pretty//SOT23.kicad_mod", "" })
                 Check((string)ReadOne(read, bad).GetValueOrDefault("error") == "Invalid library file path.", "refused path " + bad);

@@ -300,14 +300,16 @@ globalThis.WaffleLibraryImportDbLib = (() => {
     if (f.parsed) return f.parsed;
     if (Array.isArray(f.library)) return (f.parsed = {library: f.library, sourceKind: f.sourceKind});
     const bytes = f.bytes instanceof Uint8Array ? f.bytes : new Uint8Array(f.bytes || 0);
-    const name = String(f.name || "");
-    if (/\.(?:schlib|pcblib|intlib)$/i.test(name) && globalThis.WaffleAltiumIO?.read) {
-      const r = WaffleAltiumIO.read(name, bytes, {sha256: f.sha256});
-      return (f.parsed = {library: r.library || [], sourceKind: /\.intlib$/i.test(name) ? "altium-intlib" : /\.pcblib$/i.test(name) ? "altium-pcblib" : "altium-schlib"});
-    }
-    if (/\.(?:lbr|kicad_sym|kicad_mod)$/i.test(name) && globalThis.WaffleImportFormats?.read) {
-      const r = WaffleImportFormats.read(name, bytes);
-      return (f.parsed = {library: r.library || [], sourceKind: /\.lbr$/i.test(name) ? "eagle-lbr" : undefined});
+    const name = String(f.name || ""), fl = WaffleTranslatorRegistry.folderLibrary(name);
+    if (fl?.group === "design") {
+      if (fl.translator === "altium" && globalThis.WaffleAltiumIO?.read) {
+        const r = WaffleAltiumIO.read(name, bytes, {sha256: f.sha256});
+        return (f.parsed = {library: r.library || [], sourceKind: "altium-" + fl.kind});
+      }
+      if (fl.translator !== "altium" && globalThis.WaffleImportFormats?.read) {
+        const r = WaffleImportFormats.read(name, bytes);
+        return (f.parsed = {library: r.library || [], sourceKind: fl.kind === "lbr" ? "eagle-lbr" : fl.kind === "olb" ? "orcad-olb" : undefined});
+      }
     }
     return (f.parsed = {library: []});
   }
@@ -724,7 +726,7 @@ globalThis.WaffleLibraryImportDbLib = (() => {
             sheetSelect.disabled = xlsx.sheets.length <= 1;
             tableBadge.textContent = `${file.name} (${state.rows.length} ${state.rows.length === 1 ? "row" : "rows"})`;
             state.mapping = autoMapping(state.config, state.headers);
-          } else if (/\.(?:schlib|pcblib|intlib|lbr|kicad_sym|kicad_mod)$/.test(lower)) {
+          } else if (WaffleTranslatorRegistry.folderLibrary(file.name)?.group === "design") {
             const sha = globalThis.WaffleSourceFile?.sha256 ? WaffleSourceFile.sha256(bytes) : null;
             const entry = {name: file.name, path: file.webkitRelativePath || file.name, bytes, sha256: sha};
             parseSourceFile(entry);
@@ -746,7 +748,7 @@ globalThis.WaffleLibraryImportDbLib = (() => {
       k.propRow("Manifest", inline(k.button("Choose .DbLib…", {size: "sm", run: () => pickFilesInput(".dblib,.svndblib", ingestFiles, reportError)}), dbBadge)),
       k.propRow("Table", inline(k.button("Choose CSV / XLSX…", {size: "sm", run: () => pickFilesInput(".csv,.tsv,.txt,.xlsx", ingestFiles, reportError)}), tableBadge)),
       k.propRow("Excel sheet", sheetSelect),
-      k.propRow("Libraries", inline(k.button("Add .SchLib / .PcbLib…", {size: "sm", run: () => pickFilesInput(".schlib,.pcblib,.intlib,.lbr,.kicad_sym,.kicad_mod", ingestFiles, reportError)}), libBadge))
+      k.propRow("Libraries", inline(k.button("Add .SchLib / .PcbLib…", {size: "sm", run: () => pickFilesInput(WaffleTranslatorRegistry.foreignLibraryAccept(), ingestFiles, reportError)}), libBadge))
     );
 
     const prevSec = k.section("Components");

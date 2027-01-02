@@ -75,4 +75,56 @@ assert.throws(()=>WaffleTranslators.export("odb",{}),/A project snapshot is requ
 assert.throws(()=>WaffleTranslators.export("odb",{},{odbEnabled:false}),/ODB\+\+ output is disabled/);
 assert.throws(()=>WaffleTranslators.import([{name:"empty.odb",bytes:new Uint8Array()}]),
   {message:R.get("odb").label + " has no import translator."});
+
+// Folder libraries schema, read-only helpers, immutability and membership invariants.
+{
+  const fl = R.folderLibraries();
+  assert.ok(Object.isFrozen(fl), "folderLibraries() array is frozen");
+  const expectedExts = [".schlib", ".pcblib", ".intlib", ".kicad_sym", ".kicad_mod", ".lbr", ".olb", ".atrlib"];
+  assert.deepEqual(fl.map(e => e.ext), expectedExts, "folderLibraries() matches canonical schema order");
+  for (const entry of fl) {
+    assert.ok(Object.isFrozen(entry), entry.ext + " entry is frozen");
+    assert.equal(typeof entry.kind, "string");
+    assert.ok(entry.kind.length > 0, entry.ext + " has non-empty kind");
+    assert.ok(Number.isInteger(entry.maxBytes) && entry.maxBytes > 0 && entry.maxBytes <= R.limits.fileBytes,
+      entry.ext + " has positive integer maxBytes <= 256 MiB");
+    const row = R.get(entry.translator);
+    assert.ok(row && row.import, entry.ext + " belongs to an importable translator");
+    assert.ok(row.libraryExtensions.includes(entry.ext), entry.ext + " is in row.libraryExtensions");
+    assert.ok(row.extensions.includes(entry.ext), entry.ext + " is in row.extensions");
+    assert.ok(Object.isFrozen(row.folderLibraries), row.id + ".folderLibraries is frozen");
+    assert.ok(Object.isFrozen(row.folderLibraries[entry.ext]), row.id + ".folderLibraries[" + entry.ext + "] is frozen");
+    assert.equal(R.folderLibrary("dir/PART" + entry.ext.toUpperCase()), entry, "folderLibrary matches case-insensitively");
+  }
+  assert.equal(R.folderLibrary("parts.dblib"), null, "altium-dblib is not a folder library");
+  assert.equal(R.folderLibrary("parts.xlsx"), null, ".xlsx is not a folder library");
+  assert.equal(R.folderLibrary("sheet.schdoc"), null, "schematic document is not a folder library");
+  assert.equal(R.folderLibrary(""), null, "empty name returns null");
+  const foreign = R.foreignLibraryExtensions();
+  assert.ok(Object.isFrozen(foreign), "foreignLibraryExtensions() is frozen");
+  assert.deepEqual(foreign, [".schlib", ".pcblib", ".intlib", ".kicad_sym", ".kicad_mod", ".lbr", ".olb"],
+    "foreignLibraryExtensions() includes only design-group folder libraries (excludes .atrlib and altium-dblib)");
+  assert.ok(!foreign.includes(".atrlib") && !foreign.includes(".dblib"));
+  const foreignAccept = R.foreignLibraryAccept().split(",");
+  for (const spelling of [".schlib", ".SchLib", ".PcbLib", ".IntLib", ".kicad_sym", ".kicad_mod", ".lbr", ".LBR", ".olb", ".OLB"])
+    assert.ok(foreignAccept.includes(spelling), "foreignLibraryAccept includes " + spelling + " for case-sensitive Linux pickers");
+  assert.ok(!foreignAccept.includes(".atrlib") && !foreignAccept.includes(".dblib"));
+
+  // Negative validation: translator-registry.js rejects invalid folderLibraries entries.
+  const regSrc = fs.readFileSync(path.join(app, "shell/project-io-staging/translator-registry.js"), "utf8");
+  const loadBad = badTable => {
+    const prevTable = globalThis.WaffleTranslatorTable, prevReg = globalThis.WaffleTranslatorRegistry;
+    try { globalThis.WaffleTranslatorTable = badTable; new Function(regSrc)(); }
+    finally { globalThis.WaffleTranslatorTable = prevTable; globalThis.WaffleTranslatorRegistry = prevReg; }
+  };
+  const baseRow = {id: "t", label: "T", import: true, export: false, extensions: [".foo"], libraryExtensions: [".foo"], modules: {import: ["x"]}};
+  assert.throws(() => loadBad([{...baseRow, folderLibraries: {".bar": {kind: "bar", maxBytes: 1024}}}]), /libraryExtensions and extensions/);
+  assert.throws(() => loadBad([{...baseRow, libraryExtensions: [], folderLibraries: {".foo": {kind: "foo", maxBytes: 1024}}}]), /libraryExtensions and extensions/);
+  assert.throws(() => loadBad([{...baseRow, folderLibraries: {".foo": {kind: "", maxBytes: 1024}}}]), /Invalid folderLibraries entry/);
+  assert.throws(() => loadBad([{...baseRow, folderLibraries: {".foo": {kind: "foo", maxBytes: 0}}}]), /Invalid folderLibraries entry/);
+  assert.throws(() => loadBad([{...baseRow, folderLibraries: {".foo": {kind: "foo", maxBytes: 1.5}}}]), /Invalid folderLibraries entry/);
+  assert.throws(() => loadBad([{...baseRow, folderLibraries: {".foo": {kind: "foo", maxBytes: R.limits.fileBytes + 1}}}]), /Invalid folderLibraries entry/);
+  assert.throws(() => loadBad([{...baseRow, folderLibraries: {".foo": {kind: "foo", maxBytes: 1024, accept: [".bar"]}}}]), /Invalid folderLibraries entry/);
+  assert.throws(() => loadBad([{...baseRow, folderLibraries: {".foo": {kind: "foo", maxBytes: 1024, accept: ".FOO"}}}]), /Invalid folderLibraries entry/);
+}
 console.log("PASS shared translator discovery, content signatures, filters and unsupported directions");

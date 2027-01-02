@@ -8,7 +8,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 
 for (const m of [
   "model", "connectivity", "parts", "component-families", "library-store", "library-panel",
-  "footprint-wizard", "starter-library", "catalogue", "sexpr", "import-formats", "import-kicad", "library-sources",
+  "footprint-wizard", "starter-library", "catalogue", "sexpr", "import-formats", "import-kicad", "translator-table", "translator-registry", "library-sources",
   "library-import-altium", "library-import-kicad", "library-import-dblib", "import-eagle",
   "sch-curves", "orcad-records", "import-orcad",
   "symbol-wizard", "sch-objects", "sch-author", "query-fields", "proposal", "commit", "headless-keeper", "atrium-api", "wire-edit", "auto-wire", "edit-selection", "sch-place", "pcb-edit", "erc", "stackup", "viastack", "polygon-pour",

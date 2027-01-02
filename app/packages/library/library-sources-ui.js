@@ -271,20 +271,20 @@ globalThis.WaffleLibrarySourcesUI = (() => {
   const pickFiles = accept => ui().pickFiles({accept});
   // Files [{name, path?, bytes}] -> {library, report} with KiCad and Altium pairs each inside their own files.
   async function pairFiles(files, project) {
-    const groups = {kicad: [], altium: [], eagle: [], orcad: []};
+    const groups = new Map();
     for (const f of files) {
-      const name = String(f.name);
-      if (/\.kicad_(sym|mod)$/i.test(name)) groups.kicad.push(f);
-      else if (/\.(schlib|pcblib|intlib)$/i.test(name)) groups.altium.push(f);
-      else if (/\.lbr$/i.test(name)) groups.eagle.push(f);
-      else if (/\.olb$/i.test(name)) groups.orcad.push(f);
+      const entry = WaffleTranslatorRegistry.folderLibrary(f.name);
+      if (!entry || entry.group !== "design") continue;
+      let bucket = groups.get(entry.translator);
+      if (!bucket) groups.set(entry.translator, bucket = []);
+      bucket.push(f);
     }
     const client = globalThis.WaffleTranslatorClient || await WaffleLazy.need("WaffleTranslatorClient");
     const projection = globalThis.WaffleTranslatorProvenance || await WaffleLazy.need("WaffleTranslatorProvenance");
     const existing = projection.toLegacy({documents:[],library:project.library.map(d => ({id:d.id,...(d.source ? {source:d.source} : {})}))},
       globalThis.WaffleImportReports?.provenance()).library;
     const out = {library:[],translations:[],componentFamilies:[],report:{components:0,paired:0,symbolOnly:0,footprintOnly:0,mismatches:[],unmatched:[],ambiguous:[],notes:[]}};
-    for (const [translator,group] of Object.entries(groups)) {
+    for (const [translator,group] of groups) {
       if (!group.length) continue;
       // Full desktop paths are used only to look up installation-held licence notices.
       // The decoder receives the selected bytes and portable relative names.
@@ -296,7 +296,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
         const credits = new Map();
         for (const [i,f] of group.entries()) {
           const path = String(f.path || f.name).replace(/\\/g,"/"), dir = path.slice(0,path.lastIndexOf("/"));
-          const kind = /\.kicad_sym$/i.test(f.name) ? "symbols" : "footprints";
+          const kind = WaffleTranslatorRegistry.folderLibrary(f.name)?.kind === "kicad-sym" ? "symbols" : "footprints";
           const credit = S().installationCredit(dir,f.name,kind);
           if (credit) credits.set(result.provenance.files[i].sha256,credit);
         }
@@ -317,7 +317,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
   const components = project => project.library.map(d => d.id);
   async function importFiles(ctx, o = {}) {
     const owner = ctx.currentProject ? ctx.currentProject() : ctx.project, current = WaffleLibraryPanelUI.holdProject(ctx, components);
-    const picked = o.files || await pickFiles(".kicad_sym,.kicad_mod,.SchLib,.schlib,.PcbLib,.pcblib,.IntLib,.intlib,.lbr,.LBR,.olb,.OLB");
+    const picked = o.files || await pickFiles(WaffleTranslatorRegistry.foreignLibraryAccept());
     if (!picked?.length) return null;
     const files = [], client = globalThis.WaffleTranslatorClient || await WaffleLazy.need("WaffleTranslatorClient");
     for (const f of picked) files.push({...await client.open(f), path: f.webkitRelativePath || f.path || f.name});
