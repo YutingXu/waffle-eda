@@ -34,8 +34,6 @@ globalThis.WaffleCanvasGPU = (() => {
   // name breaks one thing on purpose, so the pixel test can show it catches that kind of regression.
   const fault = n => G.__waffleGpuFault === n;
   let force = null, failed = false, failReason = "", mode = "journal", nextScene = 0;
-  // Preparation without an idle interval: how long to wait for one, and how recent a gesture frame defers it.
-  const START_WAIT_MS = 6000, START_GESTURE_MS = 300;
   const views = new Map(), preparing = new Map(), camSurfaces = new Set(), glCamCaches = new WeakMap();
   const docKey = doc => String(G.WafflePanel?.projectionOf?.(doc)?.root?.id || doc?.id || "");
   const gpuRanker = () => G.WaffleAdaptive?.sharedRanker?.("canvas-gpu-parked") || null;
@@ -604,7 +602,7 @@ void main(){
     }
     return bytes + uploadStates(gl, b);
   }
-  function free(gl, b) { if (b.gl) { gl.deleteBuffer(b.gl); gl.deleteBuffer(b.gst); gl.deleteVertexArray(b.vao); b.gl = null; b.glCap = 0; } }
+  function free(gl, b) { if (b.gl) { if (gl) { gl.deleteBuffer(b.gl); gl.deleteBuffer(b.gst); gl.deleteVertexArray(b.vao); } b.gl = null; b.glCap = 0; } }
 
   // ------------------------------------------------------------------ caption glyphs
   // Pad captions use the system monospace font, whose outlines Canvas does not expose. Each glyph is painted
@@ -1820,7 +1818,7 @@ void main(){
   function freeScene(st, S) {
     if (!S) return;
     for (const b of bufs(S)) free(st.gl, b);
-    if (S.outline) { const o = S.outline; st.gl.deleteVertexArray(o.vao); st.gl.deleteBuffer(o.vb); st.gl.deleteBuffer(o.ib); S.outline = null; }
+    if (S.outline) { const o = S.outline; if (st.gl) { st.gl.deleteVertexArray(o.vao); st.gl.deleteBuffer(o.vb); st.gl.deleteBuffer(o.ib); } S.outline = null; }
   }
   function build(st, c, active, transient, geometry = transient ? null : committedGeometry(c), varSig = "") {
     const t = now();
@@ -2355,7 +2353,7 @@ void main(){
       indexType: ix.BYTES_PER_ELEMENT === 2 ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT, bytes: v.byteLength + ix.byteLength};
   }
   const freeFan = (gl, f) => {
-    if (!f) return;
+    if (!f || !gl) return;
     gl.deleteVertexArray(f.vao); gl.deleteBuffer(f.vb); gl.deleteBuffer(f.ib);
     if (f.evao) gl.deleteVertexArray(f.evao);
   };
@@ -2660,7 +2658,11 @@ void main(){
   // A WebGL2 canvas of its own under the view's 2D canvas, or null.
   const glCanvas = (doc, powerPreference, strict, alpha = false) =>
     Core.createCanvas(doc, powerPreference, strict, {alpha, stencil: true, className: "atrium-gpu-board"});
-  const listenOpts = {views, maxLosses: MAX_LOSSES, onLost: (I, st) => hide(I, st), onDisable: (I, st) => { freeViewport(st); freeBoard(st); }, repaint};
+  const listenOpts = {views, maxLosses: MAX_LOSSES, onLost: (I, st) => hide(I, st), onDisable: (I, st) => {
+    freeViewport(st); freeBoard(st);
+    if (st.gl) { for (const p of Object.values(st.prog || {})) st.gl.deleteProgram(p.p); if (st.empty) st.gl.deleteVertexArray(st.empty); }
+    st.prog = null; st.empty = null;
+  }, repaint};
   const listen = (I, st) => Core.listen(I, st, listenOpts);
   function state(I, choice) {
     let st = views.get(I);
@@ -2671,7 +2673,13 @@ void main(){
           Core.restoreCanvas(I, st, {
             canvasOpts: {alpha: false, stencil: true, className: "atrium-gpu-board"},
             listenOpts,
-            clearOldState(s) { s.scene = null; s.parked?.clear(); s.pours?.clear(); s.pourAlternates?.clear(); s.prog = null; s.empty = null; dropExact(s); },
+            clearOldState(s) {
+              s.scene = null; s.parked?.clear(); s.pours?.clear(); s.pourAlternates?.clear(); s.pourList = null;
+              s.prog = null; s.empty = null; s.grid = null; s.rects = null; s.glyphs = null;
+              s.union = null; s.area = null; s.camFbos = null; s.ui = null; s.uiKey = null;
+              s.tint = {key: "", byNet: null, tex: null, map: null};
+              dropExact(s);
+            },
             init
           });
           st.stats.restored++;
@@ -2722,30 +2730,31 @@ void main(){
   const capBytes = () => (G.__waffleGpuCapMB || CAP_MB) * 1048576;
   // The default backing alone takes at least RGBA. Driver copies, multisampling,
   // and stencil backing may take more than this application estimate.
-  const backingBytes = st => st.canvas.width * st.canvas.height * 4;
+  const backingBytes = st => st.canvas ? st.canvas.width * st.canvas.height * 4 : 0;
   const bufferBytes = b => b.glCap * (b.stride + 1) * 4;
   function bytesOf(st) {
     let n = st.stats.pourBytes + (st.grid?.bytes || 0) + (st.rects?.bytes || 0) + (st.tint?.bytes || 0) + (st.glyphs?.bytes || 0) +
       (st.union ? st.union.w * st.union.h * 4 : 0) + (st.area ? st.area.w * st.area.h * 4 : 0);
     for (const b of Object.values(st.ui || {})) n += bufferBytes(b);
-    for (const S of [st.scene, ...st.parked.values()]) if (S) {
+    for (const S of [st.scene, ...(st.parked?.values() || [])]) if (S) {
       for (const b of bufs(S)) n += bufferBytes(b);
       n += S.outline?.bytes || 0;
     }
-    n += (st.camFbos?.bytes || 0) + (glCamCaches.get(st.gl)?.bytes || 0);
+    n += (st.camFbos?.bytes || 0) + (st.gl ? glCamCaches.get(st.gl)?.bytes || 0 : 0);
     return n;
   }
   // The view-sized textures drawn to off screen: the union of translucent segments and the pours' area sum.
   function freeTarget(st, key) {
     if (!st[key]) return;
-    st.gl.deleteTexture(st[key].tex); st.gl.deleteFramebuffer(st[key].fb);
+    if (st.gl) { st.gl.deleteTexture(st[key].tex); st.gl.deleteFramebuffer(st[key].fb); }
     st[key] = null;
   }
   function freeUnion(st) { freeTarget(st, "union"); freeTarget(st, "area"); }
   function freeViewport(st) {
     cancelSettle(st); freeWide(st);
     freeUnion(st);
-    freeCamFbos(st.gl, st.camFbos); st.camFbos = null;
+    if (st.gl) freeCamFbos(st.gl, st.camFbos);
+    st.camFbos = null;
     for (const key of ["overlayCopy", "overlayWorld", "wideCanvas"]) releaseCanvas(st,key);
     releaseRevealCopy(st);
     dropExact(st); st.wideNowOff = false;
@@ -2761,11 +2770,11 @@ void main(){
     freeFan(gl,st.rects); st.rects = null;
     for (const b of Object.values(st.ui || {})) free(gl,b);
     st.uiKey = null;
-    if (st.grid) { gl.deleteVertexArray(st.grid.vao); gl.deleteBuffer(st.grid.buffer); st.grid = null; }
-    if (st.tint?.tex) gl.deleteTexture(st.tint.tex);
+    if (st.grid) { if (gl) { gl.deleteVertexArray(st.grid.vao); gl.deleteBuffer(st.grid.buffer); } st.grid = null; }
+    if (st.tint?.tex && gl) gl.deleteTexture(st.tint.tex);
     st.tint = {key: "", byNet: null, tex: null, map: null};
-    if (st.glyphs) { gl.deleteTexture(st.glyphs.tex); st.glyphs = null; }
-    freeCamCache(gl);
+    if (st.glyphs) { if (gl) gl.deleteTexture(st.glyphs.tex); st.glyphs = null; }
+    if (gl) freeCamCache(gl);
   }
   const memoryLimit = (n, cap) => Core.memoryLimit(n, cap, "this board");
   function rejectMemory(I, st, doc, reason, kind = "cap") {
@@ -4312,12 +4321,12 @@ void main(){
     }
     let instances = 0, dead = 0, bytes = 0, layers = 0;
     if (st.scene) { layers = st.scene.layers.size; for (const b of bufs(st.scene)) { instances += b.n; dead += b.dead; bytes += (b.f?.byteLength || 0) + b.st.byteLength; } }
-    return {...st.stats, acc: avg, exactAt: st.exact ? [st.exact.cx, st.exact.cy, st.exact.scale] : null, slicing: !!st.settleJob || !!st.widePrep, wideAt: st.wide ? st.wide.scale : null, instances, dead, instanceBytes: bytes, gpuBytes: bytesOf(st), backingBytes: backingBytes(st), layers, mode, parked: st.parked.size, lost: st.lost,
-      renderer: (() => { try { const x = st.gl.getExtension("WEBGL_debug_renderer_info"); return x ? st.gl.getParameter(x.UNMASKED_RENDERER_WEBGL) : st.gl.getParameter(st.gl.RENDERER); } catch { return ""; } })()};
+    return {...st.stats, acc: avg, exactAt: st.exact ? [st.exact.cx, st.exact.cy, st.exact.scale] : null, slicing: !!st.settleJob || !!st.widePrep, wideAt: st.wide ? st.wide.scale : null, instances, dead, instanceBytes: bytes, gpuBytes: bytesOf(st), backingBytes: backingBytes(st), layers, mode, parked: st.parked?.size ?? 0, lost: st.lost,
+      renderer: st.gl ? (() => { try { const x = st.gl.getExtension("WEBGL_debug_renderer_info"); return x ? st.gl.getParameter(x.UNMASKED_RENDERER_WEBGL) : st.gl.getParameter(st.gl.RENDERER); } catch { return ""; } })() : ""};
   }
   function diagnosticRenderState(st) {
-    return !visible() ? "paused" : failed ? "error" : st?.lost || st?.restoring ? "context-lost" :
-      st?.over ? "memory-limit" : st?.off ? "disabled" : st?.shown ? "gpu" : "2d";
+    return !visible() ? "paused" : failed ? "error" : st?.off ? "disabled" :
+      st?.lost || st?.restoring ? "context-lost" : st?.over ? "memory-limit" : st?.shown ? "gpu" : "2d";
   }
   // Timing probes can read counters between draws without querying the driver.
   function resourceCounters(I) {
@@ -4340,9 +4349,9 @@ void main(){
   function diagnosticState(I) {
     const st = views.get(I);
     const state = diagnosticRenderState(st);
-    return {state, contexts: views.size, warmupPending: preparing.size !== 0,
+    return {state, contexts: Core.activeContextCount(), warmupPending: preparing.size !== 0,
       losses: st?.losses ?? 0, activeBytes: st ? bytesOf(st) + backingBytes(st) : 0,
-      parkedScenes: st?.parked.size ?? 0, work: st ? resourceCounters(I) : null};
+      parkedScenes: st?.parked?.size ?? 0, work: st ? resourceCounters(I) : null};
   }
   // Forces the GPU to finish (benchmarks only: a readback stalls the pipeline).
   const finish = I => Core.finish(I, views);
@@ -4421,6 +4430,7 @@ void main(){
     cache.frameTick = 0;
   }
   function freeCamCache(gl) {
+    if (!gl) return;
     const cache = glCamCaches.get(gl);
     if (!cache) return;
     for (const entry of [...cache.entries]) freeCamEntry(gl, cache, entry);
@@ -4505,7 +4515,7 @@ void main(){
     if (f.tex) gl.deleteTexture(f.tex);
   }
   function freeCamFbos(gl, store) {
-    if (!store) return;
+    if (!store || !gl) return;
     for (const f of store.map.values()) freeOneCamFbo(gl, f);
     store.map.clear();
     if (store.blankTex) { gl.deleteTexture(store.blankTex); store.blankTex = null; }

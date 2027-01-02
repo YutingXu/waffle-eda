@@ -1968,3 +1968,75 @@ require("../support/async-suite.cjs")(frameCounterBurst);
   }
 }
 console.log("Retained board damage skips equal copper and exactly removes or restores archived linear and curved rings");
+
+// Regression: PCB GPU stats(), status(), diagnosticState(), and release() must not crash with null-deref
+// after exceeding MAX_LOSSES or after a failed restoreCanvas (when st.canvas and st.gl are released to null).
+{
+  const {makeMockCanvas} = require("../support/mock-webgl2.cjs");
+  const glLog = {contexts: [], refuseContext: false};
+  const ctxLog = {clears: [], fillRects: [], strokeRects: [], texts: [], drawImages: []};
+  const children = [];
+  const parent = {
+    children,
+    insertBefore(node) { children.push(node); node.parentNode = parent; node.isConnected = true; },
+    querySelectorAll(sel) { return sel.includes("atrium-gpu-board") ? children.filter(c => String(c.className).includes("atrium-gpu-board")) : []; }
+  };
+  const docRef = {current: null};
+  const docObj = {
+    visibilityState: "visible",
+    createElement() { return makeMockCanvas(400, 300, {glLog, ctxLog, docRef}); }
+  };
+  docRef.current = docObj;
+  const mainCanvas = makeMockCanvas(400, 300, {glLog, ctxLog, docRef, parentNode: parent});
+  const ctx = {
+    Waffle, WaffleLayers, WafflePCBAppearance, WaffleCopper, WaffleCanvasFast: {invalidate() {}},
+    WafflePower: {visible: () => true, onChange() {}, efficient: () => false},
+    WaffleCanvas: {resizeBacking(c, w, h) { c.width = w; c.height = h; }, registerRenderer() {}},
+    WaffleCanvasGPUPref: {decision: () => ({mode: "gpu", use: true, powerPreference: "high-performance", reason: "", device: ""})},
+    WaffleNavHost: {redraw() {}},
+    WebGL2RenderingContext: function () {},
+    document: docObj, performance: {now: () => 100}, console: {error() {}, warn() {}},
+    setTimeout: () => 1, clearTimeout() {}, requestAnimationFrame: () => 1, cancelAnimationFrame() {}
+  };
+  const box = vm.createContext(ctx);
+  vm.runInContext(gpuCode, box);
+  const GPU = box.WaffleCanvasGPU;
+  const board = {id: "loss-pcb", kind: "pcb", outline: [[0, 0], [20, 0], [20, 20], [0, 20]], items: []};
+  const cache = {doc: board, rev: 1, all: [], byId: new Map(), boxes: new Map(), project: {documents: [board], library: []}};
+  const makeI = canvas => ({
+    canvas, ctx: canvas.getContext("2d"), cache,
+    cam: () => [10, 10, 4, false, 400, 300, 1],
+    sync: () => cache, query: () => [], paintTop() {}, paintOrder: () => ["Top"],
+    pourFrame: () => ({pours: []}), artworkViewport: () => [0, 0, 20, 20], worldToScreen: ([x, y]) => [x, y],
+    repaint() {}, surfacesLost() {}, boardTransform() {}, layerRank: () => 0, drawAirwires() {}
+  });
+  const I1 = makeI(mainCanvas);
+  assert.equal(GPU.render(I1, board, new Map(), {reuseBase: true, noReuse: true}, false), true);
+  // 1) Exceed MAX_LOSSES (4): 5th loss permanently disables view and releases canvas & gl to null.
+  for (let k = 0; k < 5; k++) {
+    GPU.loseContext(I1);
+    if (k < 4) {
+      glLog.contexts.at(-1).getExtension("WEBGL_lose_context").restoreContext();
+      GPU.render(I1, board, new Map(), {reuseBase: true, noReuse: true}, false);
+    }
+  }
+  assert.equal(GPU.diagnosticState(I1).state, "disabled");
+  assert.equal(GPU.diagnosticState(I1).contexts, 0);
+  assert.equal(GPU.stats(I1).backingBytes, 0);
+  assert.equal(GPU.status(I1).renderer, "2d");
+  GPU.release(I1);
+
+  // 2) Failed restoreCanvas (createCanvas returns null): stats/status/diagnosticState/release must not throw.
+  const c2 = makeMockCanvas(400, 300, {glLog, ctxLog, docRef, parentNode: parent});
+  const I2 = makeI(c2);
+  assert.equal(GPU.render(I2, board, new Map(), {reuseBase: true, noReuse: true}, false), true);
+  GPU.loseContext(I2);
+  glLog.contexts.at(-1).getExtension("WEBGL_lose_context").restoreContext();
+  glLog.refuseContext = true;
+  assert.equal(GPU.render(I2, board, new Map(), {reuseBase: true, noReuse: true}, false), false);
+  assert.equal(GPU.diagnosticState(I2).state, "disabled");
+  assert.equal(GPU.stats(I2).backingBytes, 0);
+  assert.equal(GPU.status(I2).renderer, "2d");
+  GPU.release(I2);
+  console.log("PCB GPU MAX_LOSSES and failed restoreCanvas survive stats/status/diagnosticState/release cleanly");
+}

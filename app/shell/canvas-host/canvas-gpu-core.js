@@ -213,7 +213,11 @@ globalThis.WaffleCanvasGPUCore = (() => {
     const left = I.placedLeft ?? c.offsetLeft, top = I.placedTop ?? c.offsetTop;
     const key = g.width + "x" + g.height + "/" + W + "x" + H + "/" + width + "x" + height + "/" + left + "," + top;
     if (st.place !== key) {
-      if (onViewSizeChange && st.place.split("/")[1] !== W + "x" + H) onViewSizeChange(st);
+      if (st.place.split("/")[1] !== W + "x" + H) {
+        st.baseReused = false;
+        st.redrawBase = null;
+        onViewSizeChange?.(st);
+      }
       st.place = key;
       const kx = width / W, ky = height / H, right = (g.width - W) * kx, above = (g.height - H) * ky;
       g.style.left = left + "px";
@@ -249,7 +253,7 @@ globalThis.WaffleCanvasGPUCore = (() => {
     detachListeners(st);
     const c = st.canvas;
     const onLostEv = e => {
-      if (views.get(I) !== st || st.canvas !== c) return;
+      if (views.get(I) !== st || st.canvas !== c || st.off) return;
       e.preventDefault();
       st.lost = true;
       st.losses++;
@@ -275,9 +279,13 @@ globalThis.WaffleCanvasGPUCore = (() => {
   }
   function restoreCanvas(I, st, {canvasOpts, listenOpts, clearOldState, init}) {
     const old = st.canvas, oldGl = st.gl;
-    const docEl = old?.ownerDocument || I.canvas?.ownerDocument || G.document;
+    const docEl = I.canvas?.ownerDocument || old?.ownerDocument || G.document;
     const made = docEl ? createCanvas(docEl, st.powerPreference, st.strict, canvasOpts) : null;
-    if (!made) throw Error("no WebGL2 context");
+    if (!made) {
+      clearOldState?.(st);
+      releaseCanvasAndGl(st);
+      throw Error("no WebGL2 context");
+    }
     // Old context is already lost: clear JS-side references without calling gl.delete* on the new context.
     clearOldState?.(st);
     detachListeners(st);
@@ -336,14 +344,16 @@ globalThis.WaffleCanvasGPUCore = (() => {
     const over = st.over;
     if (!over) return true;
     const same = sameMemoryView(over, c.doc, cap, w, h);
-    if (same && !forceRetry) {
+    if (same) {
       if (transient || over.kind === "viewport") return false;
-      const shrank = over.items - (c.all?.length || 0) >= Math.max(1, over.items / 8) ||
-        (c.rev === over.to && over.shrink >= 32);
-      if (time < over.retryAt) {
-        if (!shrank || over.triedShrink) return false;
-        over.triedShrink = true;
-      } else if (over.kind === "cap" && over.rev === c.rev && !shrank) return false;
+      if (!forceRetry) {
+        const shrank = over.items - (c.all?.length || 0) >= Math.max(1, over.items / 8) ||
+          (c.rev === over.to && over.shrink >= 32);
+        if (time < over.retryAt) {
+          if (!shrank || over.triedShrink) return false;
+          over.triedShrink = true;
+        } else if (over.kind === "cap" && over.rev === c.rev && !shrank) return false;
+      }
     }
     st.memoryRetry = same ? over : null;
     st.over = null;

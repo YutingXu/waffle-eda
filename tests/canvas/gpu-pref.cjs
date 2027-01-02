@@ -189,10 +189,10 @@ for (const failure of [{lost:true},{queryError:true}]) {
   delete globalThis.WaffleCanvas;
   delete globalThis.WaffleNavHost;
 }
-// Load failure records 2D reason in describe() and allows retry on preference change.
+// Load failure records 2D reason in describe(), does NOT spin in a redraw retry loop, and allows retry after preference change.
 {
   const {P} = page();
-  let failLoad = true, calls = 0;
+  let failLoad = true, calls = 0, redraws = 0;
   globalThis.WaffleLazy = {
     forAction: (a, k) => a === "gpu-renderer" ? [k === "schematic" ? "WaffleCanvasGPUSchematic" : "WaffleCanvasGPU"] : null,
     need: () => {
@@ -200,13 +200,19 @@ for (const failure of [{lost:true},{queryError:true}]) {
       return {then(ok) { return {catch(err) { if (failLoad) err(Error("offline")); else ok(); }}; }};
     }
   };
-  globalThis.WaffleNavHost = {doc: () => ({kind: "schematic"}), redraw() {}};
+  globalThis.WaffleNavHost = {doc: () => ({kind: "schematic"}), redraw() {
+    redraws++;
+    if (redraws < 10) P.requestSchematic(() => true);
+  }};
   P.requestSchematic(() => true);
+  assert.equal(calls, 1, "failed lazy load does not re-trigger an infinite load loop on redraw");
   assert.match(P.describe(), /^2D:.*offline/, "failed lazy load surfaces reason instead of claiming GPU");
+  P.requestSchematic(() => true);
+  assert.equal(calls, 1, "repeated requestSchematic while failed does not retry before preference change");
   failLoad = false;
   globalThis.WafflePrefs.set("display.renderer", "gpu");
   P.requestSchematic(() => true);
-  assert.equal(calls, 2, "load failure resets requested flag so retry succeeds");
+  assert.equal(calls, 2, "preference change clears failure latch and allows retry");
   delete globalThis.WaffleNavHost;
 }
 // With a full WafflePower API, the Energy section registers alongside Display and renders cleanly.

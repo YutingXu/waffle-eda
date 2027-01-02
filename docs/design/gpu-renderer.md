@@ -1,10 +1,9 @@
-# GPU board renderer
+# GPU board and schematic renderers
 
-Status: **the default board renderer where WebGL2 is hardware-accelerated** (Automatic, since 2026-11-19). The
-renderer is `app/shell/canvas-host/canvas-gpu.js`; the choice is Preferences › Display › Renderer (`display.renderer`: Automatic
-(GPU when hardware-accelerated) / GPU / 2D), decided by `app/shell/canvas-host/canvas-gpu-pref.js`. The 2D renderer in `canvas.js`
+Status: **the default renderer where WebGL2 is hardware-accelerated** (Automatic, since 2026-11-19). Board views are drawn by `app/shell/canvas-host/canvas-gpu.js` and schematic views by `app/packages/schematic-authoring/sch-gpu-canvas.js` + `sch-gpu-emit.js`, sharing WebGL2 underlay and lifecycle utilities in `app/shell/canvas-host/canvas-gpu-core.js`. The choice is Preferences › Display and energy › Board and schematic views › Renderer (`display.renderer`: Automatic
+(GPU when hardware-accelerated) / GPU (WebGL2) / 2D), decided by `app/shell/canvas-host/canvas-gpu-pref.js`. The 2D renderer in `canvas.js`
 stays the fallback and draws print, PDF, exports, diff views, previews and thumbnails. Headless and MCP never load
-either GPU file: without a page there is no probe, and boards stay 2D.
+the GPU files: without a page there is no probe, and views stay 2D.
 
 Automatic uses hardware-backed WebGL2. Preferences can also select either renderer explicitly. The release calibration exercised ten fault injections. The 2026-11-20 Chromium rerun caught all ten. The native live-pour comparison also caught an intentionally unclipped tile. The six-board comparison exercised ranked layer overlaps, retained editing and selection, live repour patches, native high-DPI output and the visibility lifecycle. See the measurements below and §5.
 

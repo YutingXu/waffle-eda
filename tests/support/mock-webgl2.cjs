@@ -143,6 +143,7 @@ function makeMock2DCtx(log = {}, canvas = null) {
     roundRect() { log.rect++; },
     fill() {},
     stroke() { log.stroke++; },
+    arcTo() {},
     setLineDash() {},
     clearRect(x, y, w, h) { log.clearRect++; log.clears.push([x, y, w, h]); },
     fillRect(x, y, w, h) { log.fillRects.push([x, y, w, h, this.fillStyle]); },
@@ -176,6 +177,7 @@ function makeMockCanvas(w, h, {glLog, ctxLog, docRef, isConnected = true, parent
     toDataURL() { return "data:image/png;base64,MOCK"; },
     getContext(kind) {
       if (kind === "webgl2") {
+        if (curGl) return curGl;
         if (glLog?.refuseContext) return null;
         curGl = makeMockGL(glLog || {});
         curGl._canvas = el;

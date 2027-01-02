@@ -1,6 +1,7 @@
 "use strict";
-// WaffleCanvasGPUPref: which renderer draws the board views (canvas-gpu.js; docs/design/gpu-renderer.md).
-// Loaded by a PCB view or Preferences › Display › Renderer (key display.renderer, stored by WafflePrefs):
+// WaffleCanvasGPUPref: which renderer draws the board and schematic views (canvas-gpu.js, sch-gpu-canvas.js,
+// canvas-gpu-core.js; docs/design/gpu-renderer.md).
+// Loaded by a PCB/schematic view or Preferences › Display and energy › Renderer (key display.renderer):
 //   "auto"  Automatic: the GPU (WebGL2) where it is hardware-accelerated, else 2D
 //   "gpu"   the GPU wherever WebGL2 exists, a software rasterizer included
 //   "2d"    the 2D canvas renderer
@@ -78,10 +79,10 @@ globalThis.WaffleCanvasGPUPref = (() => {
     return G.WaffleCanvasGPU ? [G.WaffleCanvasGPU] : [];
   };
   // Requested by an onscreen editor pane (board or schematic). Paint its first 2D frame before probing for a GPU.
-  function requestKind(kind, needed) {
+  function requestKind(needed, kind) {
     const m = mode(), L = G.WaffleLazy;
     const name = L?.forAction?.("gpu-renderer", kind)?.[0] || (kind === "pcb" ? "WaffleCanvasGPU" : null);
-    if (!L || !name || G[name] || rendererFor(kind) || pending.has(kind) || requested.has(kind) || !visible() || m === "2d" || (cached?.mode === m && !cached.use) || !needed()) return;
+    if (!L || !name || G[name] || rendererFor(kind) || pending.has(kind) || requested.has(kind) || loadFailures.has(kind) || !visible() || m === "2d" || (cached?.mode === m && !cached.use) || !needed()) return;
     const start = () => {
       pending.delete(kind);
       if (!visible() || !needed() || !decision(true).use) return;
@@ -90,7 +91,6 @@ globalThis.WaffleCanvasGPUPref = (() => {
       L.need(name).then(() => {
         if (visible() && needed()) redraw();
       }).catch(e => {
-        requested.delete(kind);
         loadFailures.set(kind, "the GPU renderer could not be loaded" + (e?.message ? ": " + e.message : ""));
         if (visible() && needed()) redraw();
         /* silent: optional-cache */
@@ -102,8 +102,8 @@ globalThis.WaffleCanvasGPUPref = (() => {
       pending.set(kind, () => idle.cancel(id));
     } else start();
   }
-  const request = needsBoard => requestKind("pcb", needsBoard);
-  const requestSchematic = needsSchematic => requestKind("schematic", needsSchematic);
+  const request = needsBoard => requestKind(needsBoard, "pcb");
+  const requestSchematic = needsSchematic => requestKind(needsSchematic, "schematic");
   // One line for Preferences and About: "GPU (WebGL2, Apple M2)" or "2D: <reason>".
   function describe() {
     const m = mode();

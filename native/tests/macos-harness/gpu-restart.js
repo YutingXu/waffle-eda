@@ -107,11 +107,14 @@ async function testGPUProcessRecovery({renderer}) {
   const originalRender = view.render;
   let lastRender, draws = 0, drawnBy, recovery;
   const frames = new Map();
-  globalThis.WaffleCanvasGPU = {...GPU, render(...args) {
+  const wrappedGPU = {...GPU, render(...args) {
     const painted = GPU.render(...args);
     if (args[0] === internals) drawnBy = painted ? "gpu" : "2d";
     return painted;
   }};
+  WaffleCanvas.unregisterRenderer(GPU);
+  WaffleCanvas.registerRenderer(wrappedGPU);
+  globalThis.WaffleCanvasGPU = wrappedGPU;
   view.render = function (...args) {
     lastRender = args;
     drawnBy = null;
@@ -228,6 +231,8 @@ async function testGPUProcessRecovery({renderer}) {
       runs, afterInput:afterInput.shot, verifiedDetents, final:await state()};
   } finally {
     view.render = originalRender;
+    WaffleCanvas.unregisterRenderer(wrappedGPU);
+    WaffleCanvas.registerRenderer(GPU);
     globalThis.WaffleCanvasGPU = GPU;
     stamp.remove();
   }

@@ -12,21 +12,26 @@ globalThis.WaffleCanvasGPUSchematic = (() => {
   const PIN_FADE_HIGH = 3.8 / 2.032, PIN_FADE_LOW = 2.4 / 2.032;
   const EMPTY_SET = new Set();
 
-  let force = null, failed = false, failReason = "", themeEpoch = 0, nextDocUid = 0, nextSetUid = 0;
-  const views = new Map(), preparing = new Map(), docUids = new WeakMap(), setTokens = new WeakMap();
+  let force = null, failed = false, failReason = "", themeEpoch = 0, nextDocUid = 0;
+  const views = new Map(), preparing = new Map(), docUids = new WeakMap();
   const docUid = d => { if (!d || typeof d !== "object") return 0; let id = docUids.get(d); if (!id) docUids.set(d, id = ++nextDocUid); return id; };
-  const setToken = s => {
+  const elemKey = v => (v && typeof v === "object") ? ("@" + (v.id ?? docUid(v))) : String(v);
+  function setToken(s) {
     if (!s?.size) return "";
-    let t = setTokens.get(s);
-    if (!t || t.size !== s.size) {
-      let sample = "";
-      let k = 0;
-      for (const v of s) { sample += (k ? "," : "") + (typeof v === "object" ? (v?.id || docUid(v)) : v); if (++k >= 4) break; }
-      t = {id: ++nextSetUid, size: s.size, sample};
-      setTokens.set(s, t);
+    if (s.size <= 32) {
+      const a = [];
+      for (const v of s) a.push(elemKey(v));
+      a.sort();
+      return s.size + ":" + a.join(",");
     }
-    return t.id + ":" + t.size + ":" + t.sample;
-  };
+    let sum1 = 0, xor1 = 0, sum2 = 0, xor2 = 0;
+    for (const v of s) {
+      const [h1, h2] = WaffleGeometry.fnvDjb2(elemKey(v));
+      sum1 = (sum1 + h1) >>> 0; xor1 = (xor1 ^ h1) >>> 0;
+      sum2 = (sum2 + h2) >>> 0; xor2 = (xor2 ^ h2) >>> 0;
+    }
+    return s.size + ":" + sum1.toString(36) + "," + xor1.toString(36) + "," + sum2.toString(36) + "," + xor2.toString(36);
+  }
   const visible = () => Core.visible();
   const decision = (probe = false) => WaffleCanvasGPUPref.decision(probe);
   const wanted = (choice = decision()) => !failed && (force ?? choice?.use === true);
@@ -43,7 +48,7 @@ globalThis.WaffleCanvasGPUSchematic = (() => {
   G.addEventListener?.("atrium-theme", () => { themeEpoch++; });
 
   // ------------------------------------------------------------------ lean WebGL2 shaders
-  // State byte in i_st: -1 hidden/dead, 0 normal, 1 selected/hot, 2 compile-masked (0.3 alpha).
+  // State byte in i_st: -1 hidden/dead, bit 0 (1) selected/hot, bit 1 (2) compile-masked (0.3 alpha).
   const CLIP = "uniform vec4 u_cam;uniform vec2 u_res;\n" +
     "vec4 clip(vec2 w){vec2 d=(w-u_cam.xy)*u_cam.z+u_res*.5;return vec4(d.x/u_res.x*2.-1.,1.-d.y/u_res.y*2.,0.,1.);}\n";
   const SRC = {
@@ -80,7 +85,7 @@ void main(){
 void main(){
   float px=1./u_cam.z,c=clamp(.5-(length(vec2(v_uv.x-clamp(v_uv.x,0.,v_len),v_uv.y))-v_hw)/px,0.,1.);
   float a=c*v_rgba.a*(v_st>1.5?.3:1.);if(a<=0.)discard;
-  vec3 rgb=(v_st>.5&&v_st<1.5)?u_sel:v_rgba.rgb;
+  vec3 rgb=mod(v_st,2.)>.5?u_sel:v_rgba.rgb;
   o=vec4(rgb*a,a);
 }`],
     tri: [Core.HEAD + CLIP + `layout(location=0)in vec2 a_p;layout(location=1)in vec4 a_rgba;layout(location=2)in float a_st;
@@ -105,10 +110,10 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
       cache: c, doc: c.doc, rev: c.rev, lookSig, wireColorsSig, stateKey: "",
       levels: [0, 1, 2, 3, 4, 5].map(() => ({tri: Emit.makeBuf("tri"), seg: Emit.makeBuf("seg")})),
       backdropSeg: Emit.makeBuf("seg"), backdropTri: Emit.makeBuf("tri"), wireBandSeg: Emit.makeBuf("seg"),
-      recs: new Map(), bandRecs: new Map(), textState: new Map(),
-      hotIds: new Set(), hiddenIds: new Set(), maskedSet: null,
+      recs: new Map(), bandRecs: new Map(), textState: new Map(), itemMeta: new Map(),
+      hotIds: new Set(), hiddenIds: new Set(), maskedSet: null, compileMasks: new Set(),
       reactiveCards: new Set(), calloutTargets: new Map(), gestureMembers: new Map(), gestureBoxes: new Map(),
-      cardCount: 0, calloutCount: 0, hasMarkup: false, tbCorner: null,
+      cardCount: 0, calloutCount: 0, hasMarkup: false, prevHidden: false, tbCorner: null,
       pending: null, pinRev: 0, labelRev: 0, chromeRev: 0, clustersRev: -1, clusters: null
     };
   }
@@ -120,56 +125,64 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
   function freeScene(gl, S) {
     if (!S) return;
     for (const b of sceneBufs(S)) Core.freeSimpleBuffer(gl, b);
-    S.recs.clear(); S.bandRecs.clear(); S.textState.clear();
-    S.hotIds.clear(); S.hiddenIds.clear(); S.reactiveCards.clear();
+    S.recs.clear(); S.bandRecs.clear(); S.textState.clear(); S.itemMeta.clear();
+    S.hotIds.clear(); S.hiddenIds.clear(); S.compileMasks.clear(); S.reactiveCards.clear();
     S.calloutTargets.clear(); S.gestureMembers.clear(); S.gestureBoxes.clear();
     S.pending = null; S.clusters = null;
   }
-  function indexItemMeta(S, item, boxes) {
-    if (Emit.isCardItem(item)) S.cardCount++;
-    if (Emit.isReactiveCard(item)) S.reactiveCards.add(item.id);
-    const mk = G.WaffleMarkup, mKind = mk?.kind?.(item);
+  function indexItemMeta(S, item) {
+    if (!item || item.id == null) return;
+    if (S.itemMeta.has(item.id)) unindexItemMeta(S, item.id);
+    const isCard = Emit.isCardItem(item), isReactive = Emit.isReactiveCard(item);
+    const mk = G.WaffleMarkup, mKind = mk?.kind?.(item) || null;
+    const isCallout = mKind === "callout";
+    const calloutTarget = isCallout ? (item.callout?.anchor?.itemId || null) : null;
+    const gestureId = mKind === "inkStroke" ? (item.ink?.gesture || null) : null;
+    const isCompileMask = item.kind === "compilemask";
+    const hasText = Emit.hasText(item);
+    if (isCard) S.cardCount++;
+    if (isReactive) S.reactiveCards.add(item.id);
     if (mKind) S.hasMarkup = true;
-    if (mKind === "callout") {
+    if (isCallout) {
       S.calloutCount++;
-      const tid = item.callout?.anchor?.itemId;
-      if (tid) {
-        let set = S.calloutTargets.get(tid);
-        if (!set) S.calloutTargets.set(tid, set = new Set());
+      if (calloutTarget) {
+        let set = S.calloutTargets.get(calloutTarget);
+        if (!set) S.calloutTargets.set(calloutTarget, set = new Set());
         set.add(item.id);
       }
     }
-    const gId = mKind === "inkStroke" ? item.ink?.gesture : null;
-    if (gId) {
-      let mem = S.gestureMembers.get(gId);
-      if (!mem) S.gestureMembers.set(gId, mem = new Set());
+    if (gestureId) {
+      let mem = S.gestureMembers.get(gestureId);
+      if (!mem) S.gestureMembers.set(gestureId, mem = new Set());
       mem.add(item);
-      S.gestureBoxes.delete(gId);
+      S.gestureBoxes.delete(gestureId);
     }
-    void boxes;
+    if (isCompileMask) S.compileMasks.add(item);
+    S.itemMeta.set(item.id, {isCard, isReactive, isCallout, calloutTarget, gestureId, isCompileMask, hasText, kind: item.kind, mKind, item});
   }
-  function unindexItemMeta(S, item) {
-    if (!item) return;
-    if (Emit.isCardItem(item)) S.cardCount = Math.max(0, S.cardCount - 1);
-    S.reactiveCards.delete(item.id);
-    const mk = G.WaffleMarkup, mKind = mk?.kind?.(item);
-    if (mKind === "callout") {
+  function unindexItemMeta(S, id) {
+    const meta = S.itemMeta.get(id);
+    if (!meta) return null;
+    S.itemMeta.delete(id);
+    if (meta.isCard) S.cardCount = Math.max(0, S.cardCount - 1);
+    if (meta.isReactive) S.reactiveCards.delete(id);
+    if (meta.isCallout) {
       S.calloutCount = Math.max(0, S.calloutCount - 1);
-      const tid = item.callout?.anchor?.itemId;
-      if (tid) {
-        const set = S.calloutTargets.get(tid);
-        if (set) { set.delete(item.id); if (!set.size) S.calloutTargets.delete(tid); }
+      if (meta.calloutTarget) {
+        const set = S.calloutTargets.get(meta.calloutTarget);
+        if (set) { set.delete(id); if (!set.size) S.calloutTargets.delete(meta.calloutTarget); }
       }
     }
-    const gId = mKind === "inkStroke" ? item.ink?.gesture : null;
-    if (gId) {
-      const mem = S.gestureMembers.get(gId);
+    if (meta.gestureId) {
+      const mem = S.gestureMembers.get(meta.gestureId);
       if (mem) {
-        for (const it of mem) if (it.id === item.id) mem.delete(it);
-        if (!mem.size) S.gestureMembers.delete(gId);
-        S.gestureBoxes.delete(gId);
+        mem.delete(meta.item);
+        if (!mem.size) S.gestureMembers.delete(meta.gestureId);
+        S.gestureBoxes.delete(meta.gestureId);
       }
     }
+    if (meta.isCompileMask) S.compileMasks.delete(meta.item);
+    return meta;
   }
   function gestureBox(S, gId) {
     let b = S.gestureBoxes.get(gId);
@@ -213,31 +226,34 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
       sch.singleNegation() ? 1 : 0, sch.convertSpecialStrings() ? 1 : 0,
       doc.hopOvers ? 1 : 0, opts.hideRegionGuides ? 1 : 0, opts.notesDeferred ? 1 : 0,
       lv ? ((lv.visible !== false ? 1 : 0) + ":" + [...(lv.hiddenKinds || [])].sort().join(",") + ":" + [...(lv.minimized || [])].sort().join(",")) : "",
+      doc.notesLayer ? (doc.notesLayer.visible !== false ? 1 : 0) : 1,
       H.variantSig?.(c.project) || "",
       opts.compiledView ? (opts.compiledView.instanceId || "") + ":" + (opts.compiledView.rev ?? "") : "",
       WaffleNavHost.units() || "",
       paramSig(opts.titleBlockParameters), paramSig(c.project?.parameters),
       mapSig(opts.liveCrossRefs),
       G.WaffleMarkup ? 1 : 0, G.WaffleSchCurves ? 1 : 0, G.WaffleRichText ? 1 : 0,
-      G.WaffleMath ? 1 : 0, G.WaffleCalculationDisplay ? 1 : 0, G.WaffleWidgetCatalogue ? 1 : 0,
+      G.WaffleMath ? 1 : 0, G.WaffleCalculationDisplay ? 1 : 0, G.WaffleCalculationSheet ? 1 : 0,
+      G.WaffleWidgetCatalogue ? 1 : 0, G.WaffleNotebookImages ? 1 : 0, G.WaffleSchHarness ? 1 : 0,
       G.document?.fonts?.status || "", Math.floor(Date.now() / 86400000)
     ].join("|");
   }
-  function compileMaskSig(doc) {
+  function compileMaskSig(S) {
+    if (!S.compileMasks.size) return "";
     let s = "";
-    for (const it of doc.items || []) {
-      if (it.kind === "compilemask") s += it.id + ":" + (it.enabled !== false ? 1 : 0) + ":" + it.x + "," + it.y + "," + it.w + "," + it.h + ";";
+    for (const it of S.compileMasks) {
+      s += it.id + ":" + (it.enabled !== false ? 1 : 0) + ":" + it.x + "," + it.y + "," + it.w + "," + it.h + ";";
     }
     return s;
   }
-  function buildScene(st, c, defs, H, opts) {
-    const doc = c.doc, wcSig = mapSig(opts.wireColors), lSig = lookSignature(doc, c, H, opts);
-    const S = createScene(c, lSig, wcSig);
+  function buildScene(st, c, defs, H, opts, lSig, wcSig) {
+    const doc = c.doc;
+    const S = createScene(c, lSig ?? lookSignature(doc, c, H, opts), wcSig ?? mapSig(opts.wireColors));
     const proj = c.project, hops = doc.hopOvers ? WaffleSchObjects.hops(doc) : null;
     const t0 = now();
     Emit.emitBackdropVectors(S, doc);
     for (const item of c.all) {
-      indexItemMeta(S, item, c.boxes);
+      indexItemMeta(S, item);
       if (Emit.isVectorItem(item)) Emit.emitItemVectors(S, item, doc, defs, H, proj, hops, opts);
     }
     for (const b of sceneBufs(S)) Emit.trimBuf(b);
@@ -277,16 +293,18 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
   function updateScene(st, c, defs, H, opts, moving) {
     const lSig = lookSignature(c.doc, c, H, opts), wcSig = mapSig(opts.wireColors);
     let S = st.scene;
-    if (S && S.doc !== c.doc) {
-      // Unpark target doc BEFORE parking S and enforcing MAX_PARKED so target is never evicted.
+    if (!S || S.doc !== c.doc) {
+      // Unpark target doc BEFORE parking S and enforcing MAX_PARKED so target is never evicted or duplicated.
       const next = st.parked.get(c.doc) || null;
       if (next) st.parked.delete(c.doc);
-      st.parked.set(S.doc, S);
-      while (st.parked.size > MAX_PARKED) {
-        const oldest = st.parked.keys().next().value;
-        freeScene(st.gl, st.parked.get(oldest));
-        st.parked.delete(oldest);
-        invalidateDocTextures(st, oldest);
+      if (S) {
+        st.parked.set(S.doc, S);
+        while (st.parked.size > MAX_PARKED) {
+          const oldest = st.parked.keys().next().value;
+          freeScene(st.gl, st.parked.get(oldest));
+          st.parked.delete(oldest);
+          invalidateDocTextures(st, oldest);
+        }
       }
       st.scene = S = next;
       st.lastBaseKey = "";
@@ -297,14 +315,14 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
       freeScene(st.gl, S);
       invalidateDocTextures(st, c.doc);
       invalidateVpLayers(st);
-      st.scene = S = buildScene(st, c, defs, H, opts);
+      st.scene = S = buildScene(st, c, defs, H, opts, lSig, wcSig);
       return S;
     }
     if (S.wireColorsSig !== wcSig && S.rev === c.rev) rebuildWireBands(st, S, c, H, opts, wcSig);
     if (S.rev === c.rev) {
       if (!moving && sceneNeedsCompaction(S, false)) {
         freeScene(st.gl, S);
-        st.scene = S = buildScene(st, c, defs, H, opts);
+        st.scene = S = buildScene(st, c, defs, H, opts, lSig, wcSig);
       }
       return S;
     }
@@ -315,7 +333,7 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
       freeScene(st.gl, S);
       invalidateDocTextures(st, c.doc);
       invalidateVpLayers(st);
-      st.scene = S = buildScene(st, c, defs, H, opts);
+      st.scene = S = buildScene(st, c, defs, H, opts, lSig, wcSig);
       return S;
     }
     const t0 = now(), proj = c.project, mk = G.WaffleMarkup;
@@ -323,31 +341,33 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
     for (const [id, prior] of P.removed) {
       killItemSlots(S, id);
       S.textState.delete(id);
-      if (prior) unindexItemMeta(S, prior);
+      const prevMeta = unindexItemMeta(S, id);
       dropCardTexture(st, c.doc, id);
       if (prior?.kind === "imageMarkup" && prior.imageId) dropCardTexture(st, c.doc, prior.imageId);
-      if (prior?.ink?.gesture) dropCardTexture(st, c.doc, "g:" + prior.ink.gesture);
-      if (prior?.kind === "part" || prior?.calculation) partOrCalcChanged = true;
-      if (prior?.kind === "part" || prior?.kind === "compilemask") pinDirty = labelDirty = true;
-      else if (prior && Emit.hasText(prior)) labelDirty = true;
+      if (prevMeta?.gestureId) dropCardTexture(st, c.doc, "g:" + prevMeta.gestureId);
+      else if (prior?.ink?.gesture) dropCardTexture(st, c.doc, "g:" + prior.ink.gesture);
+      if (prior?.kind === "part" || prior?.calculation || prevMeta?.kind === "part") partOrCalcChanged = true;
+      if (prior?.kind === "part" || prior?.kind === "compilemask" || prevMeta?.kind === "part" || prevMeta?.isCompileMask) pinDirty = labelDirty = true;
+      else if (prevMeta?.hasText || (prior && Emit.hasText(prior))) labelDirty = true;
       const callouts = S.calloutTargets.get(id);
       if (callouts) { chromeDirty = true; for (const cid of callouts) dropCardTexture(st, c.doc, cid); }
-      if (prior && mk?.kind?.(prior) === "callout") chromeDirty = true;
+      if (prevMeta?.isCallout || (prior && mk?.kind?.(prior) === "callout")) chromeDirty = true;
     }
     for (const [id, item] of P.changed) {
       killItemSlots(S, id);
-      unindexItemMeta(S, item);
-      indexItemMeta(S, item, c.boxes);
+      const prevMeta = unindexItemMeta(S, id);
+      indexItemMeta(S, item);
       if (Emit.isVectorItem(item)) Emit.emitItemVectors(S, item, c.doc, defs, H, proj, null, opts);
       dropCardTexture(st, c.doc, id);
       if (item.kind === "imageMarkup" && item.imageId) dropCardTexture(st, c.doc, item.imageId);
+      if (prevMeta?.gestureId) dropCardTexture(st, c.doc, "g:" + prevMeta.gestureId);
       if (item.ink?.gesture) dropCardTexture(st, c.doc, "g:" + item.ink.gesture);
-      if (item.kind === "part" || item.calculation) partOrCalcChanged = true;
-      if (item.kind === "part" || item.kind === "compilemask") pinDirty = labelDirty = true;
-      else if (Emit.hasText(item)) labelDirty = true;
+      if (item.kind === "part" || item.calculation || prevMeta?.kind === "part") partOrCalcChanged = true;
+      if (item.kind === "part" || item.kind === "compilemask" || prevMeta?.kind === "part" || prevMeta?.isCompileMask) pinDirty = labelDirty = true;
+      else if (prevMeta?.hasText || Emit.hasText(item)) labelDirty = true;
       const callouts = S.calloutTargets.get(id);
       if (callouts) { chromeDirty = true; for (const cid of callouts) dropCardTexture(st, c.doc, cid); }
-      if (mk?.kind?.(item) === "callout") chromeDirty = true;
+      if (prevMeta?.isCallout || mk?.kind?.(item) === "callout") chromeDirty = true;
     }
     if (WaffleSchAppearance.isInfinite(c.doc) && c.bounds) {
       const tb = WaffleSchAppearance.sheetOf(c.doc).titleBlock;
@@ -390,7 +410,7 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
     const id = item.id;
     const list = S.recs.get(id);
     if (list) {
-      const val = !vis ? -1 : hot ? 1 : faint ? 2 : 0;
+      const val = !vis ? -1 : (hot ? 1 : 0) | (faint ? 2 : 0);
       for (const [b, first, count] of list) Emit.markBufState(b, first, count, val);
     }
     const bList = S.bandRecs.get(id);
@@ -410,15 +430,16 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
     }
   }
   function updateStates(st, S, doc, defs, H, opts) {
-    const maskSig = compileMaskSig(doc);
+    const maskSig = compileMaskSig(S);
     const key = selectionKey(doc, opts, maskSig);
     if (S.stateKey === key) return;
     const masked = maskSig ? H.maskedIds(doc, defs) : null;
     const prevKey = S.stateKey;
     S.stateKey = key;
     S.maskedSet = masked;
-    const fullScan = !prevKey || !!opts.highlight || !!opts.hidden?.size || S.hiddenIds.size > 0 || !!maskSig || !!S.prevMaskSig;
+    const fullScan = !prevKey || !!opts.highlight || !!opts.hidden?.size || !!S.prevHidden || !!maskSig || !!S.prevMaskSig;
     S.prevMaskSig = maskSig;
+    S.prevHidden = !!opts.hidden?.size;
     if (fullScan) {
       S.hotIds.clear(); S.hiddenIds.clear();
       for (const item of S.cache.all) {
@@ -433,6 +454,7 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
     }
     // O(|changed|) differential update when only selection/editing/hide changed.
     const touched = new Set(S.hotIds);
+    for (const id of S.hiddenIds) touched.add(id);
     const nextHot = new Set();
     if (opts.selected != null) { nextHot.add(opts.selected); touched.add(opts.selected); }
     if (opts.selectedIds?.size) for (const id of opts.selectedIds) { nextHot.add(id); touched.add(id); }
@@ -458,20 +480,19 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
   }
   function touchTex(st, entry) {
     entry.lastFrame = st.frameNum;
-    st.texLru.delete(entry.lruKey);
-    st.texLru.set(entry.lruKey, entry);
+    st.cardTex.delete(entry.key);
+    st.cardTex.set(entry.key, entry);
   }
   function deleteTexEntry(st, entry) {
     if (!entry) return;
     if (entry.tex && st.gl) st.gl.deleteTexture(entry.tex);
     entry.tex = null;
     st.texBytes = Math.max(0, st.texBytes - (entry.bytes || 0));
-    st.texLru.delete(entry.lruKey);
     st.cardTex.delete(entry.key);
   }
   function enforceTexCap(st, limit = texCapBytes()) {
     if (st.texBytes <= limit) return;
-    for (const entry of st.texLru.values()) {
+    for (const entry of st.cardTex.values()) {
       if (st.texBytes <= limit) break;
       if (entry.lastFrame === st.frameNum) break;
       deleteTexEntry(st, entry);
@@ -480,7 +501,7 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
   }
   function invalidateDocTextures(st, doc) {
     const uid = docUid(doc);
-    for (const entry of [...st.texLru.values()]) if (entry.docUid === uid) deleteTexEntry(st, entry);
+    for (const entry of st.cardTex.values()) if (entry.docUid === uid) deleteTexEntry(st, entry);
   }
   function dropCardTexture(st, doc, id) {
     const p = docUid(doc) + "|c|" + id + "|";
@@ -500,7 +521,7 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
     st.vp.label.key = ""; st.vp.label.contentKey = "";
   }
   function clearCardAndVpTextures(st) {
-    for (const entry of [...(st.texLru?.values() || [])]) deleteTexEntry(st, entry);
+    if (st.cardTex) for (const entry of st.cardTex.values()) deleteTexEntry(st, entry);
     if (st.vp) { freeVpLayer(st, "chrome"); freeVpLayer(st, "pin"); freeVpLayer(st, "label"); }
   }
   function getScratch(st, key, w, h, docEl) {
@@ -570,8 +591,8 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
     const uid = docUid(doc), key = uid + "|c|" + id + "|" + (hot ? 1 : 0);
     const old = st.cardTex.get(key);
     if (old) deleteTexEntry(st, old);
-    const entry = {key, lruKey: key, docUid: uid, id, tex, w, h, bytes, tier, dpr, box: [x0, y0, x1, y1], lastFrame: st.frameNum};
-    st.cardTex.set(key, entry); st.texLru.set(entry.lruKey, entry); st.texBytes += bytes;
+    const entry = {key, docUid: uid, id, tex, w, h, bytes, tier, dpr, box: [x0, y0, x1, y1], lastFrame: st.frameNum};
+    st.cardTex.set(key, entry); st.texBytes += bytes;
     enforceTexCap(st);
     return entry;
   }
@@ -762,7 +783,7 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
     gl.activeTexture(gl.TEXTURE0);
     st.layouts = LAYOUT(gl);
     st.empty = gl.createVertexArray();
-    st.scene = null; st.parked = new Map(); st.cardTex = new Map(); st.texLru = new Map();
+    st.scene = null; st.parked = new Map(); st.cardTex = new Map();
     st.vp = {
       chrome: {tex: null, w: 0, h: 0, bytes: 0, key: "", contentKey: "", box: null},
       pin: {tex: null, w: 0, h: 0, bytes: 0, key: "", contentKey: "", box: null},
@@ -818,7 +839,7 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
         try {
           Core.restoreCanvas(I, st, {
             canvasOpts, listenOpts,
-            clearOldState(s) { s.scene = null; s.parked?.clear(); s.cardTex?.clear(); s.texLru?.clear(); s.texBytes = 0; s.vp = null; s.prog = null; s.empty = null; shrinkScratches(s); },
+            clearOldState(s) { s.scene = null; s.parked?.clear(); s.cardTex?.clear(); s.texBytes = 0; s.vp = null; s.prog = null; s.empty = null; shrinkScratches(s); },
             init: initGl
           });
           st.stats.restored++;
@@ -897,17 +918,28 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
     const camX = cam[0] + (W - cam[4] * dpr) / (2 * k), camY = cam[1] + (Ht - cam[5] * dpr) / (2 * k);
     const viewport = H.artworkViewport(), targetTier = pickTier(k), SCH = WaffleSchAppearance;
     const activeTier = gesture ? (st.gestureTier || (st.gestureTier = st.lastTier || targetTier)) : (st.gestureTier = 0, st.lastTier = targetTier);
-    const selRgb = Core.rgba(SCH.select), S = st.scene, uid = docUid(doc);
-    const chromeKey = uid + "|c|" + S.chromeRev + "|" + S.lookSig;
+    const selRgb = Core.rgba(SCH.select), S = st.scene, uid = docUid(doc), inf = SCH.isInfinite(doc);
+    const noteOpacity = S.hasMarkup && G.WaffleMarkup ? G.WaffleMarkup.policy(doc, opts).opacity : 1;
+    const chromeKey = uid + "|c|" + S.chromeRev + "|" + S.lookSig + "|" + (S.calloutCount > 0 ? noteOpacity + "|" + setToken(opts.hide) : "");
     const pinKey = uid + "|p|" + S.pinRev + "|" + S.lookSig;
     const labelKey = uid + "|l|" + S.labelRev + "|" + S.lookSig;
+    const pinAlpha = inf && !opts.pixelParity ? clamp01((scale - PIN_FADE_LOW) / (PIN_FADE_HIGH - PIN_FADE_LOW)) : 1;
+    const camTail = "|" + camX + "," + camY + "," + scale + "," + dpr + "|" + W + "x" + Ht;
+    const needPin = pinAlpha > 0.005 && !((gesture && st.vp.pin.contentKey === pinKey && st.vp.pin.box) || (gesture && !st.vp.pin.tex) || st.vp.pin.key === pinKey + camTail);
+    const needLabel = !((gesture && st.vp.label.contentKey === labelKey && st.vp.label.box) || st.vp.label.key === labelKey + camTail);
+    const needCards = S.cardCount > 0;
     const cardLevels = [[], [], [], [], [], []], parts = [], textItems = [];
     let cardCountVis = 0;
-    const visibleItems = I.query(doc, defs, viewport, i => (Emit.isCardItem(i) || Emit.hasText(i)) && H.visible(i, opts.hidden) && !opts.hide?.has(i), false, opts.project);
-    for (const item of visibleItems) {
-      if (Emit.isCardItem(item)) { cardLevels[H.drawingOrder(item)].push(item); cardCountVis++; }
-      if (item.kind === "part") parts.push(item);
-      if (Emit.hasText(item)) textItems.push(item);
+    if (needCards || needPin || needLabel) {
+      const pred = needPin || needLabel
+        ? i => ((needCards && Emit.isCardItem(i)) || Emit.hasText(i)) && H.visible(i, opts.hidden) && !opts.hide?.has(i)
+        : i => Emit.isCardItem(i) && H.visible(i, opts.hidden) && !opts.hide?.has(i);
+      const visibleItems = I.query(doc, defs, viewport, pred, false, opts.project);
+      for (const item of visibleItems) {
+        if (needCards && Emit.isCardItem(item)) { cardLevels[H.drawingOrder(item)].push(item); cardCountVis++; }
+        if (needPin && item.kind === "part") parts.push(item);
+        if (needLabel && Emit.hasText(item)) textItems.push(item);
+      }
     }
     const budget = gesture ? null : {t0: now(), built: 0, more: false};
     const noteIndexes = new Map();
@@ -921,7 +953,7 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
     drawGridPass(st, doc, opts);
     uploadBytes += drawVecBuf(st, S.backdropTri, selRgb);
     uploadBytes += drawVecBuf(st, S.backdropSeg, selRgb);
-    const inf = SCH.isInfinite(doc), p = doc.schDrawing || doc.schRestored?.sheet, sheet = inf || !p ? SCH.sheetOf(doc) : null;
+    const p = doc.schDrawing || doc.schRestored?.sheet, sheet = inf || !p ? SCH.sheetOf(doc) : null;
     const proj = H.ownerProject(doc, opts.project);
     const tbBounds = sheet && sheet.titleBlock && sheet.titleBlock !== "none" ? SCH.titleBlockBounds(doc, defs, proj, inf ? H.drawingBounds(doc, defs, proj) : undefined) : null;
     const hasChrome = (!!tbBounds && boxesOverlap(tbBounds, viewport)) ||
@@ -939,7 +971,6 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
       if (lv === 1) uploadBytes += drawVecBuf(st, S.wireBandSeg, selRgb);
       uploadBytes += drawVecBuf(st, S.levels[lv].seg, selRgb);
       if (lv === 3) {
-        const pinAlpha = inf && !opts.pixelParity ? clamp01((scale - PIN_FADE_LOW) / (PIN_FADE_HIGH - PIN_FADE_LOW)) : 1;
         drawViewportLayer(I, st, "pin", pinKey, camX, camY, scale, dpr, W, Ht, gesture, pinAlpha, true, () => parts.length > 0, (ctx, s) => {
           for (const it of parts) {
             if (opts.editing === it.id) continue;
@@ -974,7 +1005,8 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
     st.redrawBase = settled ? () => drawSchematicFrame(I, st, doc, defs, opts, false, H, cam, true) : null;
   }
   function makeBaseKey(doc, S, opts, cam, w, h) {
-    return docUid(doc) + "|" + S.rev + "|" + S.stateKey + "|" + S.lookSig + "|" + S.wireColorsSig + "|" +
+    const noteOpacity = S.hasMarkup && G.WaffleMarkup ? G.WaffleMarkup.policy(doc, opts).opacity : 1;
+    return docUid(doc) + "|" + S.rev + "|" + S.stateKey + "|" + S.lookSig + "|" + S.wireColorsSig + "|" + noteOpacity + "|" +
       (opts.grid !== false ? 1 : 0) + (opts.pixelParity ? 1 : 0) + (opts.noOverviewHeaders ? 1 : 0) + "|" + cam.join(",") + "|" + w + "x" + h;
   }
   function rejectCap(I, st, doc, reason, kind = "cap") {
@@ -1023,12 +1055,11 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
     try {
       const t0 = now(), cam = I.cam(), [, , , , width, height] = cam, w = I.canvas.width, h = I.canvas.height;
       if (!width || !height || w <= 0 || h <= 0) { hide(I, st); return false; }
-      const c = I.sync(doc, defs, opts.project), cap = capBytes();
-      const camMoved = st.over && (st.over.cx !== cam[0] || st.over.cy !== cam[1] || st.over.scale !== cam[2]);
+      const c = I.sync(doc, defs, opts.project), cap = capBytes(), moving = gesture === true;
+      const camMoved = st.over?.kind === "cap" && st.over.cx !== undefined && !moving && (st.over.cx !== cam[0] || st.over.cy !== cam[1] || st.over.scale !== cam[2]);
       if (!Core.retryMemory(st, c, cap, w, h, t0, !!opts.transientGeometry, !!camMoved)) return false;
       if (w > st.maxW || h > st.maxH) return rejectCap(I, st, doc, "the viewport exceeds the WebGL backing limit", "viewport");
       if (w * h * 4 > cap) return rejectCap(I, st, doc, Core.memoryLimit(w * h * 4, cap, "this sheet"), "viewport");
-      const moving = gesture === true;
       if (!Core.place(I, st, width, height, moving, s => { s.lastBaseKey = ""; })) {
         return rejectCap(I, st, doc, "the GPU could not allocate the viewport backing", "driver");
       }
@@ -1082,6 +1113,7 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
     if (!S || S.cache !== c) return;
     if (!S.pending) S.pending = {from: delta.from, to: delta.from, ok: true, changed: new Map(), removed: new Map()};
     const P = S.pending;
+    if (!P.ok) { P.to = delta.to; return; }
     if ((!delta.known && !delta.itemsKnown) || (delta.from != null && P.to != null && delta.from !== P.to)) { P.ok = false; P.to = delta.to; return; }
     P.to = delta.to;
     for (const r of delta.removed || []) {
@@ -1128,8 +1160,8 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
     if (!st) return null;
     const vpBytes = st.vp ? (st.vp.chrome.bytes || 0) + (st.vp.pin.bytes || 0) + (st.vp.label.bytes || 0) : 0;
     const out = {
-      ...st.stats, texBytes: st.texBytes, vpBytes, texCount: st.texLru.size, gpuBytes: bytesOf(st),
-      backingBytes: st.canvas ? st.canvas.width * st.canvas.height * 4 : 0, parked: st.parked.size, lost: st.lost
+      ...st.stats, texBytes: st.texBytes, vpBytes, texCount: st.cardTex?.size ?? 0, gpuBytes: bytesOf(st),
+      backingBytes: st.canvas ? st.canvas.width * st.canvas.height * 4 : 0, parked: st.parked?.size ?? 0, lost: st.lost
     };
     if (resetCounters) { st.stats.frames = 0; st.stats.gestureFrames = 0; st.stats.texUploads = 0; st.stats.texEvictions = 0; }
     return out;

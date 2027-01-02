@@ -11,7 +11,7 @@ globalThis.WaffleSchGPUEmit = (() => {
 
   const OVERVIEW_HIGH = 1.65, OVERVIEW_LOW = 1.15;
   const STRIDE = {seg: 10, tri: 6};
-  const CARD_KINDS = new Set(["image", "sheetsymbol", "harnessconnector", "signalharness", "directive", "imageMarkup"]);
+  const CARD_KINDS = new Set(["image", "sheetsymbol", "harnessconnector", "signalharness", "directive"]);
   const TEXT_KINDS = new Set(["part", "label", "netlabel", "power", "port", "offsheet"]);
   const VECTOR_KINDS = new Set(["wire", "bus", "busentry", "graphic", "part", "junction", "noerc", "power", "port", "offsheet"]);
   const REACTIVE_DOT = /\b[A-Za-z_]\w*\.[A-Za-z_]\w*/;
@@ -206,60 +206,70 @@ globalThis.WaffleSchGPUEmit = (() => {
     return pts;
   }
   function shapePoints(s) {
+    if (s.arc) {
+      const pa = Waffle.pathArc(s);
+      if (pa) {
+        const sw = Waffle.arcSweep(pa), steps = Math.max(12, Math.min(64, Math.ceil(Math.abs(sw) / 8)));
+        const pts = [];
+        for (let k = 0; k <= steps; k++) pts.push(Waffle.arcPoint(pa, pa.start + sw * (k / steps)));
+        return pts;
+      }
+    }
     const curves = G.WaffleSchCurves;
-    if (s.bezier && curves) return curves.bezierPoints(s);
+    if (s.bezier && curves) {
+      const cp = curves.bezier(s);
+      if (cp) return curves.bezierPoints(cp, 16);
+    }
     if (s.ellipse && curves) {
-      const g = curves.ellipse(s), full = Math.abs(g.end - g.start) >= 359.999;
-      const steps = Math.max(24, Math.min(96, Math.ceil(Math.abs(g.end - g.start) / 6)));
-      const pts = [];
-      for (let k = 0; k <= (full ? steps - 1 : steps); k++) pts.push(curves.ellipsePoint(g, g.start + (g.end - g.start) * (k / steps)));
-      return pts;
+      const e = curves.ellipse(s);
+      if (e) {
+        const full = Math.abs(e.sweep) >= 359.999;
+        const steps = Math.max(24, Math.min(96, Math.ceil(Math.abs(e.sweep) / 6)));
+        const pts = [];
+        for (let k = 0; k <= (full ? steps - 1 : steps); k++) pts.push(curves.ellipsePoint(e, e.sweep * (k / steps)));
+        return pts;
+      }
     }
     if (s.arc && curves) {
-      const g = curves.arc(s), sweep = g.end - g.start;
-      const steps = Math.max(12, Math.min(64, Math.ceil(Math.abs(sweep) / 8)));
-      const pts = [];
-      for (let k = 0; k <= steps; k++) {
-        const a = rad(g.start + sweep * (k / steps));
-        pts.push([g.x + g.r * Math.cos(a), g.y + g.r * Math.sin(a)]);
+      const g = curves.arc(s);
+      if (g) {
+        const sweep = g.end - g.start, steps = Math.max(12, Math.min(64, Math.ceil(Math.abs(sweep) / 8)));
+        const pts = [];
+        for (let k = 0; k <= steps; k++) {
+          const a = rad(g.start + sweep * (k / steps));
+          pts.push([g.x + g.r * Math.cos(a), g.y + g.r * Math.sin(a)]);
+        }
+        return pts;
       }
-      return pts;
-    }
-    if (s.arc && !s.fill && Waffle.pathArc(s)) {
-      const c = Waffle.pathArc(s), sw = c.sweep || 0, steps = Math.max(12, Math.min(64, Math.ceil(Math.abs(sw) / 8)));
-      const pts = [];
-      for (let k = 0; k <= steps; k++) pts.push(Waffle.arcPoint(c, c.start + sw * (k / steps)));
-      return pts;
     }
     return s.points;
   }
 
   // ------------------------------------------------------------------ single-owner vector emitters
   function collectHopSegments(wire, doc, H, hops) {
+    if (!H.hopPath) return null;
     const out = [];
-    for (let k = 1; k < wire.points.length; k++) {
-      const a = wire.points[k - 1], b = wire.points[k], list = hops.get(wire.id + ":" + (k - 1));
-      if (!list?.length) { out.push([a, b]); continue; }
-      const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
-      if (len <= 1e-6) continue;
-      const ux = dx / len, uy = dy / len, nx = -uy, ny = ux;
-      let cur = 0;
-      for (const h of list) {
-        const r = h.r || 0.7, t0 = Math.max(cur, h.t - r), t1 = Math.min(len, h.t + r);
-        if (t0 > cur + 1e-4) out.push([[a[0] + ux * cur, a[1] + uy * cur], [a[0] + ux * t0, a[1] + uy * t0]]);
-        const sign = h.side < 0 ? -1 : 1, steps = 10;
-        let prev = [a[0] + ux * t0, a[1] + uy * t0];
-        for (let m = 1; m <= steps; m++) {
-          const ang = Math.PI * (m / steps), along = h.t - Math.cos(ang) * r, bump = Math.sin(ang) * r * sign;
-          const pt = [a[0] + ux * along + nx * bump, a[1] + uy * along + ny * bump];
-          out.push([prev, pt]);
-          prev = pt;
+    let cur = null;
+    const col = {
+      beginPath() { cur = null; },
+      moveTo(x, y) { cur = [x, y]; },
+      lineTo(x, y) {
+        const pt = [x, y];
+        if (cur && (cur[0] !== x || cur[1] !== y)) out.push([cur, pt]);
+        cur = pt;
+      },
+      arc(cx, cy, r, a0, a1, ccw) {
+        let sw = a1 - a0;
+        if (ccw) { if (sw > 0) sw -= Math.PI * 2; } else { if (sw < 0) sw += Math.PI * 2; }
+        const steps = Math.max(8, Math.ceil(Math.abs(sw) / (Math.PI / 10)));
+        for (let k = 0; k <= steps; k++) {
+          const a = a0 + sw * (k / steps), pt = [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
+          if (cur && (cur[0] !== pt[0] || cur[1] !== pt[1])) out.push([cur, pt]);
+          cur = pt;
         }
-        cur = t1;
       }
-      if (cur < len - 1e-4) out.push([[a[0] + ux * cur, a[1] + uy * cur], b]);
-    }
-    return out;
+    };
+    return H.hopPath(col, wire, doc, hops) ? out : null;
   }
   function emitPartVectors(scene, raw, doc, defs, H, proj, hideRegionGuides) {
     const SCH = WaffleSchAppearance, rgba = WaffleCanvasGPUCore.rgba;
@@ -267,13 +277,13 @@ globalThis.WaffleSchGPUEmit = (() => {
     const g = H.partGeom(def, "schematic", i);
     if (!g?.shapes?.length) return;
     const L = scene.levels[3], id = raw.id;
-    const xform = ([x, y]) => Waffle.world([i.mirror ? -x : x, y], i);
+    const xform = p => Waffle.world(p, i);
     for (const s of g.shapes) {
       if (s.kind === "text" || s.schPaint?.pinNameFallback) continue;
       if (hideRegionGuides && s.cutout) continue;
       const p = s.schPaint, w = p?.width || s.width || 0.254;
       const lineCol = rgba(p?.ink || SCH.shapeInk(s));
-      const fillCol = (p?.fill || s.fill) ? rgba(p?.fill || (typeof s.fill === "string" ? s.fill : "#ffffb0")) : null;
+      const fillCol = s.fill ? rgba(p?.fill || (typeof s.fill === "string" ? s.fill : "#ffffb0")) : null;
       if (s.kind === "circle") {
         const ctr = xform([s.x, s.y]);
         if (fillCol) emitCircleFill(scene.recs, id, L.tri, ctr[0], ctr[1], s.r, s.r, fillCol);
@@ -282,7 +292,7 @@ globalThis.WaffleSchGPUEmit = (() => {
         const pts = shapePoints(s);
         if (!pts?.length) continue;
         const wpts = pts.map(xform);
-        const closed = !!(s.closed || (s.ellipse && Math.abs((G.WaffleSchCurves?.ellipse(s)?.end || 0) - (G.WaffleSchCurves?.ellipse(s)?.start || 0)) >= 359.999));
+        const closed = !!(s.closed || (s.ellipse && Math.abs(G.WaffleSchCurves?.ellipse(s)?.sweep || 0) >= 359.999));
         if (fillCol && wpts.length >= 3) emitPolyFill(scene.recs, id, L.tri, wpts, fillCol);
         emitPolyline(scene.recs, id, L.seg, wpts, closed, w, 1, lineCol);
       }
@@ -317,17 +327,10 @@ globalThis.WaffleSchGPUEmit = (() => {
       return;
     }
     if (i.kind === "textframe" && obj.isFrame(i)) {
-      const dark = isDarkPaper(SCH.paper);
-      const r = Math.min(2.0, i.w / 6, i.h / 6), pts = sampleRoundedRect(i.x, i.y, i.w, i.h, r);
-      emitPolyFill(scene.recs, id, L.tri, pts, rgba(dark ? "rgba(148,163,184,0.08)" : "rgba(71,85,105,0.045)"));
-      emitPolyline(scene.recs, id, L.seg, pts, true, 0.26, 1.25, rgba(dark ? "#7a8da0" : "#7c8fa3"));
+      const st = obj.frameStyle(), r = Math.min(2.0, i.w / 6, i.h / 6), pts = sampleRoundedRect(i.x, i.y, i.w, i.h, r);
+      emitPolyFill(scene.recs, id, L.tri, pts, rgba(st.fill));
+      emitPolyline(scene.recs, id, L.seg, pts, true, 0.26, 1.25, rgba(st.stroke));
     }
-  }
-  function isDarkPaper(paperHex) {
-    const pm = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(paperHex || "#fffcf8").trim());
-    if (!pm) return false;
-    const h = pm[1].length === 3 ? pm[1].replace(/./g, c => c + c) : pm[1];
-    return 0.213 * parseInt(h.slice(0, 2), 16) + 0.715 * parseInt(h.slice(2, 4), 16) + 0.072 * parseInt(h.slice(4, 6), 16) < 120;
   }
   function emitWireBand(scene, raw, doc, H, hops, wireColors) {
     const band = wireColors?.get?.(raw.id);
@@ -360,8 +363,9 @@ globalThis.WaffleSchGPUEmit = (() => {
       emitPolyline(scene.recs, id, scene.levels[4].seg, [[i.x, i.y], obj.busEntryEnd(i)], false, 0.254, 0.8, rgba(obj.INK.wire));
     } else if (i.kind === "graphic") {
       const L = scene.levels[H.drawingOrder(i)], pts = shapePoints(i);
+      const closed = !!(i.closed || (i.ellipse && Math.abs(G.WaffleSchCurves?.ellipse(i)?.sweep || 0) >= 359.999));
       if (i.fill && pts?.length >= 3) emitPolyFill(scene.recs, id, L.tri, pts, rgba(i.schPaint?.fill || "#ffffb0"));
-      emitPolyline(scene.recs, id, L.seg, pts, !!i.closed, H.schematicStrokeWidth(i), 1, rgba(i.schPaint?.ink || SCH.body));
+      emitPolyline(scene.recs, id, L.seg, pts, closed, H.schematicStrokeWidth(i), 1, rgba(i.schPaint?.ink || SCH.body));
     } else if (i.kind === "part") {
       emitPartVectors(scene, raw, doc, defs, H, proj, !!opts.hideRegionGuides);
     } else if (i.kind === "junction") {
@@ -394,7 +398,7 @@ globalThis.WaffleSchGPUEmit = (() => {
     if (SCH.isInfinite(doc)) return;
     const p = doc.schDrawing || doc.schRestored?.sheet, bounds = SCH.pageBounds(doc);
     const [left, top, right, bottom] = bounds, sheet = p ? null : SCH.sheetOf(doc);
-    const borderCol = rgba("#64748b"), recs = null, id = "__backdrop__";
+    const borderCol = rgba(SCH.border || "#000000"), recs = null, id = "__backdrop__";
     emitPolyline(recs, id, scene.backdropSeg, [[left, top], [right, top], [right, bottom], [left, bottom]], true, 0, 1, borderCol);
     const zl = SCH.zoneLayout(p, sheet, bounds);
     if (zl) {
@@ -421,51 +425,6 @@ globalThis.WaffleSchGPUEmit = (() => {
   }
 
   // ------------------------------------------------------------------ viewport text & hollow-container captions
-  function drawHollowContainerOverlay(ctx, i, scale, hot) {
-    const obj = WaffleSchObjects, SCH = WaffleSchAppearance;
-    const ink = c => hot ? SCH.select : c;
-    if (i.kind === "compilemask") {
-      const [x0, y0, x1, y1] = obj.frameBounds(i), on = i.enabled !== false, caption = obj.maskCaptionAt(i);
-      if (!on) {
-        ctx.save();
-        ctx.setLineDash([2 / scale, 3 / scale]);
-        ctx.beginPath(); ctx.rect(x0, y0, x1 - x0, y1 - y0);
-        ctx.strokeStyle = ink("#94a3b8"); ctx.lineWidth = Math.max(0.15, 0.8 / scale); ctx.stroke();
-        ctx.restore();
-      }
-      if (caption) obj.text(ctx, caption.label, caption.x, caption.y, {size: caption.size, baseline: "top", ink: ink(on ? obj.INK.sheet : "#64748b"), bold: true}, scale);
-      return;
-    }
-    if (i.kind === "blanket") {
-      const ring = obj.blanketEdges(i), [x0, y0, x1, y1] = obj.box(i);
-      ctx.save();
-      ctx.beginPath(); ctx.moveTo(...ring[0]);
-      for (let k = 1; k < ring.length; k++) ctx.lineTo(...ring[k]);
-      ctx.closePath();
-      ctx.strokeStyle = ink("#b91c1c"); ctx.lineWidth = Math.max(0.24, 1.2 / scale);
-      ctx.setLineDash([5 / scale, 3 / scale]); ctx.stroke(); ctx.setLineDash([]);
-      ctx.restore();
-      if (x1 - x0 > 4 && y1 - y0 > 2.4) obj.text(ctx, obj.blanketLabel(i), x0 + 1.2, y0 + 1.2, {size: SCH.fontSize * 0.82, baseline: "top", ink: ink("#991b1b"), bold: true}, scale);
-      return;
-    }
-    if (i.kind === "textframe" && obj.isFrame(i) && i.text && i.w > 3 && i.h > 2.2) {
-      const dark = isDarkPaper(SCH.paper), fs = SCH.fontSize * 0.88;
-      ctx.save();
-      ctx.beginPath(); ctx.rect(i.x, i.y, i.w, i.h); ctx.clip();
-      ctx.font = "600 " + fs + "px system-ui, sans-serif";
-      const tw = ctx.measureText ? ctx.measureText(i.text).width : obj.textWidth(i.text, fs);
-      const pillH = Math.min(i.h - 1.6, fs * 1.75), pillW = Math.min(i.w - 2.4, tw + 2.8);
-      if (pillH > 0.5 && pillW > 1) {
-        const px = i.x + 1.2, py = i.y + 1.0, pr = Math.min(1.1, pillH / 2);
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(px, py, pillW, pillH, pr); else ctx.rect(px, py, pillW, pillH);
-        ctx.fillStyle = dark ? "rgba(148,163,184,0.20)" : "rgba(71,85,105,0.12)"; ctx.fill();
-        ctx.fillStyle = ink(dark ? "#e2e8f0" : "#334155"); ctx.textAlign = "left"; ctx.textBaseline = "middle";
-        ctx.fillText(i.text, px + 1.4, py + pillH / 2 + 0.05, Math.max(1, pillW - 2.8));
-      }
-      ctx.restore();
-    }
-  }
   function drawTextOnly(ctx, item, doc, defs, scale, opts, H, pinOnly, hot, faint) {
     const SCH = WaffleSchAppearance, obj = G.WaffleSchObjects;
     const i = doc.schRestored ? SCH.displayItem(doc, item) : item;
@@ -493,7 +452,7 @@ globalThis.WaffleSchGPUEmit = (() => {
         return;
       }
       if (pinOnly) return;
-      if (isHollowContainer(i)) { drawHollowContainerOverlay(ctx, i, scale, hot); return; }
+      if (isHollowContainer(i)) { WaffleSchObjects.drawHollowOverlay(ctx, i, scale, hot, opts); return; }
       const selCol = SCH.select;
       if (i.kind === "label" || i.kind === "netlabel") {
         SCH.label(ctx, i, scale, hot, doc, proj, opts.titleBlockParameters);

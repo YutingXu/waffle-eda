@@ -12,13 +12,14 @@ require("../../app/kernel/model/model.js");
 require("../../app/kernel/model/spatial.js");
 require("../../app/packages/schematic-authoring/sch-appearance.js");
 require("../../app/packages/schematic-authoring/sch-objects.js");
+require("../../app/packages/schematic-authoring/sch-curves.js");
 require("../../app/packages/schematic-authoring/sch-clusters.js");
 
 const coreSrc = fs.readFileSync(path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu-core.js"), "utf8");
 const emitSrc = fs.readFileSync(path.join(__dirname, "../../app/packages/schematic-authoring/sch-gpu-emit.js"), "utf8");
 const canvasSrc = fs.readFileSync(path.join(__dirname, "../../app/packages/schematic-authoring/sch-gpu-canvas.js"), "utf8");
 
-function createHarness({idleMode = "sync", prefMode = "auto", prefUse = true, pendingWrites = 0, dragging = false, markup = null} = {}) {
+function createHarness({idleMode = "sync", prefMode = "auto", prefUse = true, pendingWrites = 0, dragging = false, markup = null, panesFn = null} = {}) {
   const glLog = {draws: 0, texUploads: 0, texSubUploads: 0, deletedTex: 0, liveTex: new Set(), bufferData: 0, bufferSubData: 0, uploadBytes: 0, deletedBuffers: 0, deletedVaos: 0, deletedPrograms: 0, readPixels: 0, contexts: []};
   const ctxLog = {clears: [], fillRects: [], strokeRects: [], texts: [], drawImages: []};
   let visible = true, repaints = 0, surfacesLost = 0, powerCb = null, clock = 1000, rafNext = 1, idleNext = 1;
@@ -52,9 +53,11 @@ function createHarness({idleMode = "sync", prefMode = "auto", prefUse = true, pe
   let curPrefMode = prefMode, curPrefUse = prefUse;
   const world = {
     Waffle: globalThis.Waffle,
+    WaffleGeometry: globalThis.WaffleGeometry,
     WaffleSpatial: globalThis.WaffleSpatial,
     WaffleSchAppearance: globalThis.WaffleSchAppearance,
     WaffleSchObjects: globalThis.WaffleSchObjects,
+    WaffleSchCurves: globalThis.WaffleSchCurves,
     WaffleSchClusters: globalThis.WaffleSchClusters,
     WaffleMarkup: markup || undefined,
     WebGL2RenderingContext: function () {},
@@ -77,7 +80,7 @@ function createHarness({idleMode = "sync", prefMode = "auto", prefUse = true, pe
     WaffleNavHost: {
       redraw() { repaints++; },
       units: () => "mm",
-      panes: () => null,
+      panes: () => panesFn ? panesFn() : null,
       drag: () => isDragging,
       folderProject: () => folder,
       on(ev, fn) { hostListeners.set(ev, fn); return () => hostListeners.delete(ev); }
@@ -143,7 +146,7 @@ function createHarness({idleMode = "sync", prefMode = "auto", prefUse = true, pe
     };
     const schHost = {
       sch: globalThis.WaffleSchAppearance,
-      drawingOrder: i => i.kind === "image" || i.kind === "compilemask" || i.kind === "blanket" || (i.kind === "textframe" && i.role === "frame") ? 0 : i.kind === "graphic" && i.layer === "Bottom" ? 0 : i.kind === "wire" ? 1 : i.kind === "part" ? 3 : i.ink ? 5 : 4,
+      drawingOrder: i => i.kind === "image" || (i.kind === "textframe" && i.role === "frame") ? 0 : i.kind === "graphic" && i.layer === "Bottom" ? 0 : i.kind === "wire" ? 1 : i.kind === "part" ? 3 : i.ink ? 5 : 4,
       visible: (i, hidden) => !hidden?.has(i.kind),
       chosen: (i, o) => o?.selected === i.id || !!o?.selectedIds?.has(i.id),
       resolvePart: (i, d, df) => ({item: i, def: df.get(i.def)}),
@@ -151,18 +154,16 @@ function createHarness({idleMode = "sync", prefMode = "auto", prefUse = true, pe
       referencePositions: i => ({ref: [i.x, i.y - 5], value: [i.x, i.y + 5]}),
       schematicStrokeWidth: () => 0.254,
       wireBand: 0.7,
-      worldViewport: () => [cx - 400 / scale, cy - 300 / scale, cx + 400 / scale, cy + 300 / scale],
       artworkViewport: () => [cx - 400 / scale - 2, cy - 300 / scale - 2, cx + 400 / scale + 2, cy + 300 / scale + 2],
       drawingBounds: () => [0, 0, 120, 80],
-      hopPath: () => null,
+      hopPath: (ctx, w, d, h) => globalThis.WaffleSchObjects.hopPath(ctx, w, d, h),
       ownerProject: () => cache.project,
       variantSig: () => "",
       maskedIds: (d, df) => globalThis.WaffleSchObjects.maskedIds(d, df),
       labelAnchor(ctx, i, s) { ctx.beginPath(); ctx.arc(i.x, i.y, 2.5 / s, 0, Math.PI * 2); ctx.stroke(); },
       mirrorText: s => ({...s, x: -s.x}),
       drawItem(ctx, i) { ctx.fillRect(i.x || 0, i.y || 0, i.w || 10, i.h || 10); },
-      drawSheetItem(ctx, i) { ctx.fillRect(i.x || 0, i.y || 0, i.w || 10, i.h || 10); },
-      paintTop() {}
+      drawSheetItem(ctx, i) { ctx.fillRect(i.x || 0, i.y || 0, i.w || 10, i.h || 10); }
     };
     const I = {
       canvas: cv, ctx: cx2d, get cache() { return cache; },
@@ -272,20 +273,40 @@ function createHarness({idleMode = "sync", prefMode = "auto", prefUse = true, pe
 
 // 3. queuePrepare (pendingWrites save guard, drag() guard, START_WAIT_MS, covered pane, evictDocuments cancel)
 {
-  const h = createHarness({idleMode: "manual", pendingWrites: 1});
+  let paneCovered = false, paneDocId = "prep-doc";
+  const h = createHarness({idleMode: "manual", pendingWrites: 1, panesFn: () => [{canvas: h.mainCanvas, covered: paneCovered, docId: paneDocId}]});
   const doc = {id: "prep-doc", kind: "schematic", sheet: {infinite: true}, items: [{id: "w1", kind: "wire", points: [[0, 0], [10, 0]]}]};
   const I = h.makeView(doc);
   assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true}, false), false, "first reuseBase frame queues idle warmup");
   assert.equal(h.GPU.diagnosticState(I).warmupPending, true);
   // Fire idle callback while pendingWrites > 0: must defer until save ends!
-  const [id1, fn1] = [...h.idleJobs.entries()][0]; h.idleJobs.delete(id1);
+  let [id1, fn1] = [...h.idleJobs.entries()][0]; h.idleJobs.delete(id1);
   fn1({didTimeout: false});
   assert.equal(h.GPU.hasView(I), false, "pendingWrites > 0 defers WebGL warmup");
   assert.equal(h.savingCbs.size, 1, "subscribes to folder saving event");
   h.setPendingWrites(0);
   assert.equal(h.idleJobs.size, 1, "re-queues idle warmup when save completes");
 
-  // Fire expired deadline while dragging: must re-queue!
+  // Covered pane skips warmup without building view
+  paneCovered = true;
+  [id1, fn1] = [...h.idleJobs.entries()][0]; h.idleJobs.delete(id1);
+  fn1({didTimeout: false});
+  assert.equal(h.GPU.hasView(I), false, "covered pane suppresses warmup");
+  assert.equal(h.idleJobs.size, 0);
+  paneCovered = false;
+
+  // Re-queue, verify START_WAIT_MS (< 6000 ms) defers timed-out warmup, then evictDocuments cancels it!
+  assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true}, false), false);
+  h.advance(2000);
+  [id1, fn1] = [...h.idleJobs.entries()][0]; h.idleJobs.delete(id1);
+  fn1({didTimeout: true});
+  assert.equal(h.GPU.hasView(I), false, "START_WAIT_MS defers timed-out warmup before 6000 ms");
+  assert.equal(h.idleJobs.size, 1, "re-queued after START_WAIT_MS deferral");
+  h.GPU.evictDocuments(I, [doc]);
+  assert.equal(h.idleJobs.size, 0, "evictDocuments cancels pending queuePrepare");
+
+  // Re-queue, advance past START_WAIT_MS, verify drag() defers, then finish!
+  assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true}, false), false);
   h.setDragging(true);
   h.advance(7000);
   const [id2, fn2] = [...h.idleJobs.entries()][0]; h.idleJobs.delete(id2);
@@ -293,7 +314,6 @@ function createHarness({idleMode = "sync", prefMode = "auto", prefUse = true, pe
   assert.equal(h.GPU.hasView(I), false, "active drag defers timed-out warmup");
   assert.equal(h.idleJobs.size, 1);
 
-  // End drag and fire: builds scene & triggers repaint!
   h.setDragging(false);
   const rp0 = h.repaints;
   const [id3, fn3] = [...h.idleJobs.entries()][0]; h.idleJobs.delete(id3);
@@ -333,22 +353,49 @@ function createHarness({idleMode = "sync", prefMode = "auto", prefUse = true, pe
   h.GPU.reset();
 }
 
-// 5. Compile-mask 30% fading + hollow containers (compilemask, blanket, frame = 0 card textures!)
+// 5. Compile-mask 30% fading (incl. net-highlighted unselected vector) + hollow containers + curves + mirrored part + unfilled schPaint.fill + hopOvers
 {
   const h = createHarness();
-  const doc = {id: "cm", kind: "schematic", sheet: {infinite: true}, items: [
+  const cDef = {
+    id: "curve-ic", name: "CurveIC",
+    symbol: {
+      pins: [{number: "1", name: "A", x: -6, y: 0}],
+      shapes: [
+        // Unfilled zigzag carrying schPaint.fill (must NOT emit filled triangles!)
+        {kind: "path", fill: false, closed: false, schPaint: {fill: "#ffffb0"}, points: [[-3, -2], [0, 2], [3, -2]]},
+        // Cubic bezier
+        {kind: "path", bezier: {controlPoints: [[-2, 0], [-1, -2], [1, 2], [2, 0]]}, points: globalThis.WaffleSchCurves.bezierPoints([[-2, 0], [-1, -2], [1, 2], [2, 0]], 4)},
+        // Full 360° ellipse
+        {kind: "path", fill: true, ellipse: {a: [2, 0], b: [0, 1], sweep: 360}, points: Array.from({length: 9}, (_, k) => globalThis.WaffleSchCurves.ellipsePoint({c: [0, 0], a: [2, 0], b: [0, 1], sweep: 360}, 45 * k))},
+        // pathArc
+        {kind: "path", arc: {kind: "arc", c: [0, 0], r: 2, start: 0, end: 90, ccw: true}, points: Array.from({length: 5}, (_, k) => globalThis.Waffle.arcPoint({c: [0, 0], r: 2, start: 0, end: 90, ccw: true}, 22.5 * k))},
+        // symbol arc
+        {kind: "path", arc: {x: 0, y: 0, r: 1.5, start: 0, end: 180}, points: Array.from({length: 5}, (_, k) => [1.5 * Math.cos(k * Math.PI / 4), 1.5 * Math.sin(k * Math.PI / 4)])}
+      ]
+    }
+  };
+  h.defs.set("curve-ic", cDef);
+  const doc = {id: "cm", kind: "schematic", hopOvers: true, sheet: {infinite: true}, items: [
     {id: "fr1", kind: "textframe", role: "frame", x: 0, y: 0, w: 100, h: 70, text: "Subsystem"},
     {id: "bl1", kind: "blanket", x: 5, y: 5, w: 80, h: 55, text: "Blanket"},
     {id: "cm1", kind: "compilemask", x: 10, y: 10, w: 50, h: 40, enabled: true},
     {id: "w1", kind: "wire", points: [[15, 20], [45, 20]]},
-    {id: "j1", kind: "junction", x: 30, y: 20},
-    {id: "u1", kind: "part", def: "ic", ref: "U1", value: "AMP", x: 25, y: 30, angle: 0},
+    {id: "w-cross", kind: "wire", points: [[30, 12], [30, 28]]},
+    {id: "j1", kind: "junction", x: 40, y: 20},
+    {id: "u1", kind: "part", def: "curve-ic", ref: "U1", value: "AMP", x: 25, y: 30, angle: 0, mirror: true},
     {id: "nl1", kind: "netlabel", x: 20, y: 20, text: "MASKED_NET"}
   ]};
   const I = h.makeView(doc);
-  assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true, noReuse: true}, false), true);
+  assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true, noReuse: true, schematicHighlightIds: new Set(["w1"])}, false), true);
   assert.equal(h.GPU.stats(I).texCount, 0, "hollow containers (frame, blanket, compilemask) allocate 0 card textures");
   assert.ok(h.ctxLog.texts.some(t => t.text === "MASKED_NET" && t.alpha < 0.5), "compile-masked netlabel renders at 0.3 alpha");
+  // Same-size Set mutation (in-place delete+add) must NOT be missed by setToken()!
+  const selSet = new Set(["w1"]);
+  assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true, noReuse: true, selectedIds: selSet}, false), true);
+  const subBefore = h.glLog.bufferSubData;
+  selSet.delete("w1"); selSet.add("w-cross");
+  assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true, noReuse: true, selectedIds: selSet}, false), true);
+  assert.ok(h.glLog.bufferSubData > subBefore, "same-size in-place Set mutation updates GPU selection state");
   // Toggle compile mask disabled -> netlabel returns to full opacity
   doc.items[2].enabled = false;
   h.ctxLog.texts.length = 0;
@@ -357,15 +404,15 @@ function createHarness({idleMode = "sync", prefMode = "auto", prefUse = true, pe
   h.GPU.reset();
 }
 
-// 6. Incremental damage variants: wire-only 0 vp uploads, removed {id, item}, reactive card, imageMarkup, highlighter gesture, callout target, compaction
+// 6. Incremental damage variants: callout target texUploads, reactive card, imageMarkup, highlighter gesture, itemMeta add+delete+Undo/Redo, routing opacity, compaction
 {
-  let notesVisible = true;
+  let notesVisible = true, noteOpacity = 1, leaderDraws = 0;
   const mk = {
     kind: it => it.kind === "textframe" && it.ink ? "inkStroke" : it.kind === "textframe" && it.callout ? "callout" : null,
-    policy: () => ({visible: () => notesVisible, hit: () => notesVisible, opacity: 1}),
+    policy: () => ({visible: () => notesVisible, hit: () => notesVisible, opacity: noteOpacity}),
     localView: () => ({visible: notesVisible, hiddenKinds: new Set(), minimized: new Set()}),
     darkPaper: () => false,
-    drawLeaders() {}
+    drawLeaders() { leaderDraws++; }
   };
   const h = createHarness({markup: mk});
   const doc = {id: "dmg", kind: "schematic", sheet: {infinite: true}, items: [
@@ -381,17 +428,64 @@ function createHarness({idleMode = "sync", prefMode = "auto", prefUse = true, pe
   ]};
   const I = h.makeView(doc);
   assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true, noReuse: true}, false), true);
-  // Two highlighter strokes share 1 gesture card + pen stroke + img1 + im1 + calc1 + co1 = 6 cards
-  assert.equal(h.GPU.stats(I).texCount, 6);
+  // Two highlighter strokes share 1 gesture card + pen stroke + img1 + calc1 + co1 = 5 cards (imageMarkup is painted on parent img1)
+  assert.equal(h.GPU.stats(I).texCount, 5);
 
-  // Wire edit (w1 is callout anchor): updates incrementally (0 builds) and invalidates co1 + chrome!
-  const b0 = h.GPU.stats(I).builds, u0 = h.GPU.stats(I).updates;
+  // Wire edit (w1 is callout anchor): updates incrementally (0 builds) AND re-uploads co1 + chrome!
+  const b0 = h.GPU.stats(I).builds, u0 = h.GPU.stats(I).updates, txBeforeCo = h.glLog.texUploads;
   doc.items[0].points = [[10, 10], [45, 10]];
   let from = I.cache.rev, to = I.bumpRev();
   h.GPU.damage(I, I.cache, {from, to, changed: [doc.items[0]], removed: [], known: true, itemsKnown: true});
   assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true, noReuse: true}, false), true);
   assert.equal(h.GPU.stats(I).builds, b0);
   assert.equal(h.GPU.stats(I).updates, u0 + 1);
+  assert.ok(h.glLog.texUploads > txBeforeCo, "moving callout-anchored wire re-uploads callout & chrome textures");
+
+  // Routing-mode noteOpacity change invalidates reuseBase AND vp.chrome callout leaders!
+  assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true}, false), true);
+  const ldBeforeDim = leaderDraws, drawsBeforeDim = h.glLog.draws;
+  noteOpacity = 0.35;
+  assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true}, false), true);
+  assert.ok(h.glLog.draws > drawsBeforeDim, "routing-mode note opacity bypasses reuseBase");
+  assert.ok(leaderDraws > ldBeforeDim, "routing-mode note opacity re-renders vp.chrome leaders");
+  noteOpacity = 1;
+  assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true, noReuse: true}, false), true);
+
+  // Part edit invalidates reactive card (calc1)
+  const txBeforePart = h.glLog.texUploads;
+  doc.items[1].value = "OPA2";
+  from = I.cache.rev; to = I.bumpRev();
+  h.GPU.damage(I, I.cache, {from, to, changed: [doc.items[1]], removed: [], known: true, itemsKnown: true});
+  assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true, noReuse: true}, false), true);
+  assert.ok(h.glLog.texUploads > txBeforePart, "part edit re-rasterizes reactive card calc1");
+
+  // Highlighter gesture edit invalidates shared gesture texture g:g1
+  const txBeforeHi = h.glLog.texUploads;
+  doc.items[6].x = 12;
+  from = I.cache.rev; to = I.bumpRev();
+  h.GPU.damage(I, I.cache, {from, to, changed: [doc.items[6]], removed: [], known: true, itemsKnown: true});
+  assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true, noReuse: true}, false), true);
+  assert.ok(h.glLog.texUploads > txBeforeHi, "editing highlighter stroke re-uploads shared gesture texture");
+
+  // itemMeta add + Undo/Redo replacement + delete: cardCount must stay accurate (never drop remaining cards!)
+  const extraCard = {id: "note-extra", kind: "textframe", x: 75, y: 10, w: 18, h: 10, text: "Added"};
+  doc.items.push(extraCard);
+  from = I.cache.rev; to = I.bumpRev();
+  h.GPU.damage(I, I.cache, {from, to, changed: [extraCard], removed: [], known: true, itemsKnown: true});
+  assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true, noReuse: true}, false), true);
+  assert.equal(h.GPU.stats(I).texCount, 6);
+  // Undo/Redo replacement (same id in BOTH removed and changed)
+  const replaced = {...extraCard, text: "Replaced"};
+  doc.items[doc.items.length - 1] = replaced;
+  from = I.cache.rev; to = I.bumpRev();
+  h.GPU.damage(I, I.cache, {from, to, changed: [replaced], removed: [{id: extraCard.id, item: extraCard}], known: true, itemsKnown: true});
+  assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true, noReuse: true}, false), true);
+  // Delete extraCard: remaining 5 cards must stay rendered!
+  doc.items.pop();
+  from = I.cache.rev; to = I.bumpRev();
+  h.GPU.damage(I, I.cache, {from, to, changed: [], removed: [{id: replaced.id, item: replaced}], known: true, itemsKnown: true});
+  assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true, noReuse: true}, false), true);
+  assert.equal(h.GPU.stats(I).texCount, 5, "add + Undo/Redo replace + delete preserves exact cardCount");
 
   // Wire NOT anchored to callout: 0 vp/card texture re-uploads!
   const w2 = {id: "w2", kind: "wire", points: [[5, 5], [15, 5]]};
@@ -413,10 +507,28 @@ function createHarness({idleMode = "sync", prefMode = "auto", prefUse = true, pe
   const txBeforeImgDrop = h.glLog.texUploads;
   assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true, noReuse: true}, false), true);
   assert.ok(h.glLog.texUploads > txBeforeImgDrop, "removing {id, item} imageMarkup re-rasterizes parent img1 card");
+
+  // Toggle notesVisible -> triggers lookSig change & rebuild cleanly
+  const buildsBeforeNotes = h.GPU.stats(I).builds;
+  notesVisible = false;
+  assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true, noReuse: true}, false), true);
+  assert.equal(h.GPU.stats(I).builds, buildsBeforeNotes + 1, "toggling notesVisible invalidates scene cleanly");
+
+  // Buffer compaction: >256 dead wire slots compacts on settled frame
+  const bBeforeCompact = h.GPU.stats(I).builds;
+  for (let k = 0; k < 270; k++) {
+    w2.points = [[5, 5], [18 + (k % 3), 5]];
+    from = I.cache.rev; to = I.bumpRev();
+    h.GPU.damage(I, I.cache, {from, to, changed: [w2], removed: [], known: true, itemsKnown: true});
+    h.GPU.render(I, doc, h.defs, {reuseBase: true, noReuse: true}, true);
+  }
+  // Settled frame triggers compaction rebuild (dead * 2 > n)
+  h.GPU.render(I, doc, h.defs, {reuseBase: true, noReuse: true}, false);
+  assert.ok(h.GPU.stats(I).builds > bBeforeCompact, "compaction rebuilds scene when dead slots exceed threshold");
   h.GPU.reset();
 }
 
-// 7. Parked-scene LRU order (4 sheets A/B/C/D -> returning to A MUST NOT evict A before unparking!)
+// 7. Parked-scene LRU order + unparking after evictDocuments() clears st.scene (zero buffer leak!)
 {
   const h = createHarness();
   const docs = ["A", "B", "C", "D"].map(id => ({id, kind: "schematic", sheet: {infinite: true}, items: [{id: "w" + id, kind: "wire", points: [[0, 0], [10, 0]]}]}));
@@ -428,8 +540,15 @@ function createHarness({idleMode = "sync", prefMode = "auto", prefUse = true, pe
   I.sync(docs[0]);
   assert.equal(h.GPU.render(I, docs[0], h.defs, {reuseBase: true, noReuse: true}, false), true);
   assert.equal(h.GPU.stats(I).builds, 4, "switching back to oldest parked sheet A unparks A without rebuilding it");
+  // Evict active sheet A (st.scene becomes null), then render parked sheet C -> MUST unpark C with 0 extra builds!
+  h.GPU.evictDocuments(I, [docs[0]]);
+  assert.equal(h.GPU.stats(I).parked, 3);
+  I.sync(docs[2]);
+  assert.equal(h.GPU.render(I, docs[2], h.defs, {reuseBase: true, noReuse: true}, false), true);
+  assert.equal(h.GPU.stats(I).builds, 4, "unparks parked sheet C after active sheet eviction without duplicate build/leak");
+  assert.equal(h.GPU.stats(I).parked, 2);
   h.GPU.evictDocuments(I, [docs[1]]);
-  assert.equal(h.GPU.stats(I).parked, 2, "evictDocuments frees closed parked doc");
+  assert.equal(h.GPU.stats(I).parked, 1, "evictDocuments frees closed parked doc");
   h.GPU.reset();
 }
 
@@ -471,12 +590,25 @@ function createHarness({idleMode = "sync", prefMode = "auto", prefUse = true, pe
   assert.equal(h.GPU.diagnosticState(I).state, "memory-limit", "diagnosticState reports memory-limit");
   assert.equal(h.GPU.stats(I).texBytes, 0);
   // Same camera frame hits backoff without thrashing GPU draws!
-  const drawsAtBackoff = h.glLog.draws;
+  const drawsAtBackoff = h.glLog.draws, buildsAtBackoff = h.GPU.stats(I).builds;
   assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true, noReuse: true}, false), false);
   assert.equal(h.glLog.draws, drawsAtBackoff, "st.over backoff prevents per-frame GPU<->2D thrashing");
-  // Panning to an empty area recovers GPU rendering!
+  // Moving camera during active gesture=true MUST NOT bypass cap backoff!
+  I.setCam(60, 40, 4, 1);
+  assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true, noReuse: true}, true), false);
+  assert.equal(h.GPU.stats(I).builds, buildsAtBackoff, "active gesture pan does not rebuild under cap backoff");
+  // Settled pan to an empty area recovers GPU rendering!
   I.setCam(5000, 5000, 4, 1);
   assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true, noReuse: true}, false), true, "panning to empty area recovers from memory-limit");
+
+  // Viewport cap rejection MUST NOT be bypassed by moving camera!
+  h.sandbox.__waffleSchGpuCapMB = 1.0; // smaller than 800x600*4 = 1.83 MiB viewport backing
+  assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true, noReuse: true}, false), false);
+  assert.equal(h.GPU.diagnosticState(I).state, "memory-limit");
+  const buildsAtVp = h.GPU.stats(I).builds;
+  I.setCam(5100, 5100, 4, 1);
+  assert.equal(h.GPU.render(I, doc, h.defs, {reuseBase: true, noReuse: true}, false), false);
+  assert.equal(h.GPU.stats(I).builds, buildsAtVp, "camera move never bypasses viewport memory-limit rejection");
   h.GPU.reset();
 }
 
@@ -542,12 +674,21 @@ function createHarness({idleMode = "sync", prefMode = "auto", prefUse = true, pe
   I.setCam(30, 20, 0.9, 1);
   h.ctxLog.texts.length = 0;
   assert.equal(h.GPU.render(I, infDoc, h.defs, {reuseBase: true, noReuse: true}, false), true);
-  assert.ok(h.ctxLog.texts.some(t => t.text === "Power Stage"), "infinite overview draws screen-space cluster header");
+  const hasClusterHeader = () => h.ctxLog.texts.some(t => t.text === "Power Stage" && String(t.font).startsWith("600 11px"));
+  assert.ok(hasClusterHeader(), "infinite overview draws screen-space cluster header");
+
+  // Suppressed on finite sheets
+  const finDoc = {id: "fin-ov", kind: "schematic", sheet: {size: "Altium A4", orientation: "landscape"}, items: infDoc.items};
+  I.sync(finDoc);
+  h.ctxLog.texts.length = 0;
+  assert.equal(h.GPU.render(I, finDoc, h.defs, {reuseBase: true, noReuse: true}, false), true);
+  assert.ok(!hasClusterHeader(), "finite sheet suppresses infinite overview cluster headers");
 
   // Suppressed under pixelParity
+  I.sync(infDoc);
   h.ctxLog.texts.length = 0;
   assert.equal(h.GPU.render(I, infDoc, h.defs, {reuseBase: true, noReuse: true, pixelParity: true}, false), true);
-  assert.ok(!h.ctxLog.texts.some(t => t.text === "Power Stage"), "pixelParity suppresses overview cluster headers");
+  assert.ok(!hasClusterHeader(), "pixelParity suppresses overview cluster headers");
 
   // Hidden window: zero draws
   const d0 = h.glLog.draws;

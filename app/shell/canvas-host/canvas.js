@@ -1616,8 +1616,8 @@ globalThis.WaffleCanvas = (() => {
       set lodForce(v){lodForce=v},set orderForce(v){boardOrder.force=v&&new Map(v.map((l,i)=>[l,i]))},get exactNext(){return exactNext},drawAirwires,artworkViewport,
       // The batches' paths are dropped while the GPU draws the board (renderFrame); tests drop them here.
       releaseBatches(){if(cache?.lod)batches.release(cache.lod);},
-      schHost(){return {sch:SCH,drawingOrder,visible,chosen,resolvePart,partGeom,referencePositions,schematicStrokeWidth,wireBand:WIRE_BAND,worldViewport,artworkViewport,drawingBounds,hopPath,ownerProject,variantSig,drawItem,drawSheetItem,maskedIds,labelAnchor,mirrorText,paintTop};}};
-    let cache=null, connectivity=null, pourCache=null, revs=0, repaint=null, deferred=null, preparing=null, openingOverview=null;
+      schHost(){return schHostObj||={sch:SCH,drawingOrder,visible,chosen,resolvePart,partGeom,referencePositions,schematicStrokeWidth,wireBand:WIRE_BAND,artworkViewport,drawingBounds,hopPath,ownerProject,variantSig,drawItem,drawSheetItem,maskedIds,labelAnchor,mirrorText};}};
+    let cache=null, connectivity=null, pourCache=null, revs=0, repaint=null, deferred=null, preparing=null, openingOverview=null, schHostObj=null;
     // A renderer may park the previous scene. The label supplement belongs
     // to the active scene and should shed its extra references before parking.
     function setCache(next=null){
@@ -2788,7 +2788,7 @@ globalThis.WaffleCanvas = (() => {
       const overview=cold && !g && !opts.noReuse && !opts.print && !opts.static && !rotation && repaint &&
         doc.kind==="pcb" && doc.items.length>=OPEN_OVERVIEW_MIN && !openedBoards.has(doc) && doc.outline?.length>=3 &&
         !opts.hidden?.has("Board") && globalThis.WaffleSpatial && typeof requestAnimationFrame==="function" &&
-        !renderers.some(r=>r.hasView?.(I));
+        !renderers.some(r=>(!r.kinds||r.kinds.includes(doc.kind))&&r.hasView?.(I));
       cancelOpeningOverview();
       if(overview && canvas.inert){span?.end("cancelled");return;} // A foreground report covers the new board.
       gesture=false;last=[doc,defs,opts];

@@ -13,6 +13,7 @@ const {pathToFileURL} = require("node:url");
 const standaloneChromium = require("../support/standalone-chromium.cjs");
 const {projectZIP, openProjectZIP} = require("../support/browser-native-project.cjs");
 require("../../app/packages/schematic-authoring/sch-objects.js");
+require("../../app/packages/schematic-authoring/sch-curves.js");
 
 const editor = pathToFileURL(path.resolve(__dirname, "../../app/index.html")).href;
 const TINY_PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAFUlEQVQYV2NkYGD4z4AHMP7//x8ABb0B/6e8m1sAAAAASUVORK5CYII=";
@@ -56,8 +57,27 @@ function buildTestProject() {
     },
     footprint: {pads: [], shapes: []}
   };
-  const project = A.project("GPU Infinite Schematic Test", [opamp, res]);
-  const infDoc = {...A.sheet("schematic", "Analogue"), id: "inf-sheet", sheet: {infinite: true}};
+  const curveSym = {
+    id: "curve-sym", name: "CurveSym",
+    symbol: {
+      pins: [{number: "1", name: "P1", x: -5, y: 0}, {number: "2", name: "P2", x: 5, y: 0}],
+      shapes: [
+        // Unfilled zigzag with schPaint.fill (must stay unfilled!)
+        {kind: "path", fill: false, closed: false, schPaint: {fill: "#ffffb0"}, points: [[-3, -2], [-1, 2], [1, -2], [3, 2]]},
+        // Cubic bezier
+        {kind: "path", bezier: {controlPoints: [[-3, -3], [-1, -5], [1, -1], [3, -3]]}, points: WaffleSchCurves.bezierPoints([[-3, -3], [-1, -5], [1, -1], [3, -3]], 8)},
+        // Filled 360° ellipse
+        {kind: "path", fill: true, ellipse: {a: [1.4, 0], b: [0, 0.9], sweep: 360}, points: Array.from({length: 13}, (_, k) => WaffleSchCurves.ellipsePoint({c: [0, 3], a: [1.4, 0], b: [0, 0.9], sweep: 360}, 30 * k))},
+        // pathArc
+        {kind: "path", arc: {kind: "arc", c: [0, 0], r: 2.2, start: 20, end: 160, ccw: true}, points: Array.from({length: 9}, (_, k) => Waffle.arcPoint({c: [0, 0], r: 2.2, start: 20, end: 160, ccw: true}, 20 + 17.5 * k))},
+        // symbol arc
+        {kind: "path", arc: {x: 0, y: 0, r: 1.6, start: 200, end: 340}, points: Array.from({length: 9}, (_, k) => [1.6 * Math.cos((200 + 17.5 * k) * Math.PI / 180), 1.6 * Math.sin((200 + 17.5 * k) * Math.PI / 180)])}
+      ]
+    },
+    footprint: {pads: [], shapes: []}
+  };
+  const project = A.project("GPU Infinite Schematic Test", [opamp, res, curveSym]);
+  const infDoc = {...A.sheet("schematic", "Analogue"), id: "inf-sheet", hopOvers: true, sheet: {infinite: true}};
   const finDoc = {...A.sheet("schematic", "Finite Sheet"), id: "fin-sheet", sheet: {size: "Altium A4", orientation: "landscape"}};
   const pcbDoc = {...A.sheet("pcb", "Board"), id: "pcb-board", outline: [[0, 0], [40, 0], [40, 30], [0, 30]], items: [
     {id: "t1", kind: "track", layer: "Top", width: 0.4, points: [[5, 5], [35, 25]]}
@@ -67,9 +87,12 @@ function buildTestProject() {
   infDoc.items.push(
     {...S.make("frame", [-12, -16], {w: 72, h: 42, text: "Analogue Front-End"}), id: "fr-1"},
     {id: "u1", kind: "part", def: "opamp", ref: "U1", value: "OPA2134", x: 20, y: 4, angle: 0},
+    {id: "u1-mir", kind: "part", def: "opamp", ref: "U2", value: "MIR", x: 48, y: -6, angle: 0, mirror: true},
+    {id: "u1-mrot", kind: "part", def: "curve-sym", ref: "U3", value: "CURVE", x: 20, y: -10, angle: 90, mirror: true},
     {id: "r1", kind: "part", def: "res", ref: "R1", value: "10k", x: 4, y: 1.46, angle: 0},
     {id: "w1", kind: "wire", points: [[9.08, 1.46], [14, 1.46]]},
     {id: "w2", kind: "wire", points: [[26, 4], [44, 4]]},
+    {id: "w-hop-v", kind: "wire", points: [[30, -2], [30, 12]]},
     {id: "w3", kind: "wire", points: [[34, 4], [34, 16]]},
     {id: "j1", kind: "junction", x: 34, y: 4},
     {id: "nl1", kind: "netlabel", x: 36, y: 4, text: "VOUT"},
@@ -135,10 +158,12 @@ async function run(browser) {
       const d = WaffleCanvasGPUPref.decision(true);
       const c = document.createElement("canvas");
       const gl = c.getContext("webgl2");
-      return {ok: !!gl, software: d.software, device: d.device};
+      const ok = !!gl;
+      gl?.getExtension("WEBGL_lose_context")?.loseContext();
+      return {ok, use: d.use, software: d.software, device: d.device, reason: d.reason};
     });
-    if (!webgl.ok || (REQUIRE_HW && webgl.software)) {
-      if (REQUIRE_HW) throw Error("Hardware WebGL2 required but unavailable (" + (webgl.device || "no WebGL2") + ")");
+    if (!webgl.ok || (REQUIRE_HW && (!webgl.use || webgl.software))) {
+      if (REQUIRE_HW) throw Error("Hardware WebGL2 required but unavailable (" + (webgl.device || webgl.reason || "no WebGL2") + ")");
       console.log("SKIP browser-gpu-schematic: WebGL2 unavailable in this Chromium environment");
       return;
     }
@@ -190,7 +215,7 @@ async function run(browser) {
           const md = Math.max(dr, dg, db);
           sumDiff += (dr + dg + db) / 3;
           if (md > 32) major++;
-          if (!isBg(r, g, b)) {
+          if (!isBg(r, g, b) || !isBg(dgpu[k], dgpu[k + 1], dgpu[k + 2])) {
             inkPx++;
             if (md > 48) inkMajor++;
           }
@@ -206,18 +231,28 @@ async function run(browser) {
       const inf = await compareDoc("inf-sheet", {cx: 48, cy: 14, scale: 5.0, referenceScale: 4});
       const cm = await compareDoc("inf-sheet", {cx: 12, cy: 42, scale: 7.5, referenceScale: 4});
       const fin = await compareDoc("fin-sheet", {cx: 50, cy: 30, scale: 4.5, referenceScale: 4});
-      // Dark theme + dot grid parity
+      // Dark paper + dot grid parity (explicitly switch schematic sheet paper to dark #1e222a via SCH.setTheme!)
       const infDoc = H.project().documents.find(d => d.id === "inf-sheet");
       const prevGridStyle = infDoc.visibleGridStyle, prevTheme = WaffleTheme.get();
-      infDoc.visibleGridStyle = "dots";
-      WaffleTheme.setPreset("dark");
-      const darkDots = await compareDoc("inf-sheet", {cx: 48, cy: 14, scale: 5.0, referenceScale: 4});
-      WaffleTheme.set(prevTheme);
-      infDoc.visibleGridStyle = prevGridStyle;
-      return {inf, cm, fin, darkDots};
+      const prevPalette = {workspace: SCH.workspace, paper: SCH.paper, grid: SCH.grid};
+      let darkDots, darkPaperHex = "";
+      try {
+        infDoc.visibleGridStyle = "dots";
+        WaffleTheme.setPreset("dark");
+        SCH.setTheme({workspace: "#111318", paper: "#1e222a", grid: "#334155"});
+        darkPaperHex = String(SCH.paper || "").toLowerCase();
+        darkDots = await compareDoc("inf-sheet", {cx: 48, cy: 14, scale: 5.0, referenceScale: 4});
+      } finally {
+        SCH.setTheme(prevPalette);
+        WaffleTheme.set(prevTheme);
+        infDoc.visibleGridStyle = prevGridStyle;
+      }
+      return {inf, cm, fin, darkDots, darkPaperHex};
     });
     console.log("PIXEL PARITY:", JSON.stringify(parity));
-    for (const [label, r] of Object.entries(parity)) {
+    assert.equal(parity.darkPaperHex, "#1e222a", "dark-paper test genuinely switches SCH.paper to dark #1e222a");
+    for (const label of ["inf", "cm", "fin", "darkDots"]) {
+      const r = parity[label];
       assert.equal(r.status.renderer, "gpu", label + " rendered on GPU");
       assert.ok(r.meanAbsDiff < 2.5, `${label} meanAbsDiff=${r.meanAbsDiff} should be < 2.5`);
       assert.ok(r.majorPct < 2.0, `${label} majorPct=${r.majorPct}% should be < 2.0%`);
@@ -305,10 +340,11 @@ async function run(browser) {
       view.render(doc, defs, {reuseBase: true, noReuse: true});
       const hasAfterGPU = GPU.hasView(I) && GPU.status(I).renderer === "gpu";
 
-      // Real WEBGL_lose_context loss + restore recovery
+      // Real WEBGL_lose_context loss + restore recovery + pixel parity check against pre-loss frame
+      const preLossHash = snap();
       const oldCanvas = document.querySelector("canvas.atrium-gpu-schematic");
       const loseExt = oldCanvas?.getContext("webgl2")?.getExtension("WEBGL_lose_context");
-      let contextRestored = false;
+      let contextRestored = false, postRestoreMatches = false;
       if (loseExt) {
         loseExt.loseContext();
         await waitFor(() => GPU.status(I).renderer === "2d", "context loss observed", 3000);
@@ -319,6 +355,7 @@ async function run(browser) {
         }, "context restore recovered", 4000);
         const newCanvas = document.querySelector("canvas.atrium-gpu-schematic");
         contextRestored = !!newCanvas && newCanvas !== oldCanvas && GPU.stats(I).restored >= 1;
+        postRestoreMatches = snap() === preLossHash;
       }
 
       // Real WaffleAgentSnip drag capture over the live GPU schematic canvas
@@ -351,7 +388,7 @@ async function run(browser) {
         img.onerror = () => resolve(false);
         img.src = snipResult.thumb;
       });
-      return {overviewHasTopInk, detailTopInk, panUpload, beforeEdit, afterEdit, afterUndo, schHiddenOnPcb, pcbShownOnPcb, pcbCanvasRel, schShownBack, hasAfter2D, warmedUp, hasAfterGPU, contextRestored, snipParts: snipResult?.parts || [], snipNonUniform};
+      return {overviewHasTopInk, detailTopInk, panUpload, beforeEdit, afterEdit, afterUndo, schHiddenOnPcb, pcbShownOnPcb, pcbCanvasRel, schShownBack, hasAfter2D, warmedUp, hasAfterGPU, contextRestored, postRestoreMatches, snipParts: snipResult?.parts || [], snipNonUniform};
     });
     console.log("WORKFLOW:", JSON.stringify(workflow));
     assert.ok(workflow.overviewHasTopInk > 100, "overview zoom renders Option A cluster header on top 2D canvas");
@@ -367,6 +404,7 @@ async function run(browser) {
     assert.equal(workflow.warmedUp, true, "queuePrepare idle warmup initializes GPU view");
     assert.equal(workflow.hasAfterGPU, true, "switching Renderer back to GPU activates schematic WebGL2 view");
     assert.equal(workflow.contextRestored, true, "real WEBGL_lose_context loss + restore recovers on fresh canvas");
+    assert.equal(workflow.postRestoreMatches, true, "post-restore composited pixels match pre-loss frame");
     assert.ok(workflow.snipParts.includes("U1"), "WaffleAgentSnip captures schematic parts under drag box");
     assert.equal(workflow.snipNonUniform, true, "WaffleAgentSnip thumbnail composites real WebGL2 schematic pixels");
 
@@ -401,12 +439,20 @@ async function run(browser) {
       const measure = async useGpu => {
         WafflePrefs.set("display.renderer", useGpu ? "gpu" : "2d");
         GPU.enable(useGpu);
-        // Warmup zoomed out slightly so all 24 cards are already cached before measuring steady-state pan/zoom.
+        // Warmup at steady-state camera until all 24 cards are cached (respecting SETTLE_BUDGET_MS) and 0 uploads remain.
         view.restoreCamera({cx: 280, cy: 110, scale: 1.6, referenceScale: 2.2});
         view.render(doc, defs, {reuseBase: true, noReuse: true});
         view.restoreCamera({cx: 280, cy: 110, scale: 2.2, referenceScale: 2.2});
         view.render(doc, defs, {reuseBase: true, noReuse: true});
-        if (useGpu) { GPU.finish(I); GPU.stats(I, true); }
+        if (useGpu) {
+          for (let tries = 0; tries < 30; tries++) {
+            const up0 = GPU.stats(I).texUploads;
+            view.render(doc, defs, {reuseBase: true, noReuse: true});
+            const s = GPU.stats(I);
+            if (s.texCount >= 24 && s.texUploads === up0) break;
+          }
+          GPU.finish(I); GPU.stats(I, true);
+        }
         const times = [];
         let maxFrameUpload = 0;
         const glDevice = (() => {

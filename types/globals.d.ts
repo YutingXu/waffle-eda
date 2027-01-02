@@ -723,7 +723,7 @@ declare var WaffleAltiumLibraryExport: WaffleGen<"WaffleAltiumLibraryExport">; /
 declare var WaffleAltiumNetCase: WaffleGen<"WaffleAltiumNetCase">; // app/packages/import-export-altium/net-case.js
 declare var WaffleAltiumRecords: WaffleGen<"WaffleAltiumRecords">; // app/shared/parsers/altium-records.js
 declare var WaffleCanvasGPUCore: WaffleGen<"WaffleCanvasGPUCore">; // app/shell/canvas-host/canvas-gpu-core.js
-declare var WaffleCanvasGPUSchematic: WaffleGen<"WaffleCanvasGPUSchematic">; // app/shell/canvas-host/canvas-gpu-schematic.js
+declare var WaffleCanvasGPUSchematic: WaffleGen<"WaffleCanvasGPUSchematic">; // app/packages/schematic-authoring/sch-gpu-canvas.js
 declare var WaffleChangeTitles: WaffleGen<"WaffleChangeTitles">; // app/packages/ai-assistant/change-titles.js
 declare var WaffleFabProfilesUI: WaffleGen<"WaffleFabProfilesUI">; // app/packages/fab-outputs/fab-profiles-ui.js
 declare var WaffleFaultNotice: WaffleGen<"WaffleFaultNotice">; // app/shell/problems-diagnostics/fault-notice.js
