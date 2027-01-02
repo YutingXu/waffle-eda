@@ -7,6 +7,7 @@ globalThis.WaffleThirdParty = [
   ["OpenOrCadParser (OrCAD design layouts)", "commit be0a83a", "MIT License", "app/packages/import-export-orcad/OpenOrCadParser-LICENSE"],
   ["universal-netlist (OrCAD design layouts)", "commit a02ddfd", "Apache License 2.0", "app/packages/import-export-orcad/universal-netlist-LICENSE"],
   ["zip.js DEFLATE encoder", "2.7.73", "BSD 3-Clause", "app/shared/encoding-crypto/vendor/ZIPJS-DEFLATE-LICENSE"],
+  ["noble cryptography (post-quantum, curves, hashes)", "0.8.2, 2.5.2, 2.5.1", "MIT License", "app/shared/encoding-crypto/vendor/NOBLE-LICENSE"],
   ["Newstroke (KiCad PCB lettering subset)", "", "CC0 1.0 Universal", "app/shared/geometry-graphics/vendor/KICAD-NEWSTROKE-CC0.txt"],
   ["Karla (notebook sans)", "2.004", "SIL Open Font License 1.1", "app/packages/notebook-authoring/notebook-fonts/karla-OFL.txt"],
   ["Neuton (notebook serif)", "1.560", "SIL Open Font License 1.1", "app/packages/notebook-authoring/notebook-fonts/neuton-OFL.txt"],
