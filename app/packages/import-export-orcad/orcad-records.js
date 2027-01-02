@@ -1,9 +1,11 @@
 "use strict";
 if (!globalThis.WaffleSourceFile && typeof require === "function") require("../../kernel/format2/source-file.js");
 // The records of an OrCAD Capture design (.DSN): a compound file of streams, each a chain of framed records.
+// Coordinates are in 1/100 inch with y down the page.
 //
-// The layouts come from two independent open-source readers, OpenOrCadParser (MIT) and universal-netlist
-// (Apache-2.0); see THIRD_PARTY_NOTICES.md. Coordinates are in 1/100 inch with y down the page.
+// Derived from OpenOrCadParser (MIT, Copyright (c) 2021 Dominik Wernberger; ./OpenOrCadParser-LICENSE) and
+// universal-netlist (Apache-2.0, Copyright 2024-2026 Valentino Zegna; ./universal-netlist-LICENSE):
+// the .DSN record layouts were rewritten and adapted in JavaScript for Waffle EDA. See THIRD_PARTY_NOTICES.md.
 globalThis.WaffleOrcadRecords = (() => {
   const PREAMBLE = 0x395ce4ff, WINDOWS_1252 = new TextDecoder("windows-1252");
   const damaged = what => Error("This OrCAD design is damaged: " + what + ". Open it in OrCAD Capture, save it again, and import the new file.");

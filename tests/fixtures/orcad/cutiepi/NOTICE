@@ -13,6 +13,8 @@ pstxnet.dat is the netlist OrCAD Capture itself writes for this design. It comes
 https://github.com/IntelligentElectron/test-fixtures, commit b4948299e317d38b2f959b5db2e743467d7dd96b,
 cadence/CutiePi/allegro/pstxnet.dat, which distributes it under the design's own licence.
 
-Used by tests/formats/import-orcad.cjs, which compares the nets Waffle reads with that netlist.
-Waffle is not affiliated with the authors or with Cadence Design Systems, Inc. OrCAD and Allegro are
-trademarks of Cadence Design Systems, Inc.
+Used by tests/formats/import-orcad.cjs (netlist comparison), tests/importer-robustness/corpus.cjs,
+tests/e2e/census-orcad.cjs, tests/formats/census-orcad-rules.cjs, tests/workers/diff-worker.cjs,
+and tests/automation/mcp-bridge-and-transplant.py.
+Waffle is not affiliated with the authors or with Cadence Design Systems, Inc. Cadence®, OrCAD® and
+Allegro® are registered trademarks of Cadence Design Systems, Inc.

@@ -21,7 +21,7 @@ globalThis.WaffleStartPage = (() => {
     "start.setup_done": "{help} · {done} done",
     "start.opening_project": "Opening {name}…",
   });
-  const FOREIGN_EXTS = [".prjpcb", ".schdoc", ".pcbdoc", ".schlib", ".pcblib", ".kicad_pro", ".kicad_sch", ".kicad_pcb", ".kicad_sym", ".kicad_mod"];
+  const FOREIGN_EXTS = [".prjpcb", ".schdoc", ".pcbdoc", ".schlib", ".pcblib", ".kicad_pro", ".kicad_sch", ".kicad_pcb", ".kicad_sym", ".kicad_mod", ".dsn"];
   const ORIGINS = [
     ["altium", "Altium", "Altium keys"],
     ["kicad", "KiCad", "KiCad keys"],
@@ -104,7 +104,8 @@ globalThis.WaffleStartPage = (() => {
   const recentTypes = new Map([
     ["waffle",["project"]], ["wpcb",["pcb"]], ["wsch",["schematic"]], ["wlib",["library"]], ["wdraw",["drawing"]], ["wpanel",["panel"]],
     ["prjpcb",["project","Altium"]], ["pcbdoc",["pcb","Altium"]], ["schdoc",["schematic","Altium"]],
-    ["kicad_pro",["project","KiCad"]], ["kicad_pcb",["pcb","KiCad"]], ["kicad_sch",["schematic","KiCad"]]
+    ["kicad_pro",["project","KiCad"]], ["kicad_pcb",["pcb","KiCad"]], ["kicad_sch",["schematic","KiCad"]],
+    ["dsn",["schematic","OrCAD"]]
   ]);
   const recentTimeKinds = new Set(["accessed","autosaved","modified"]);
   const text = v => typeof v === "string" ? v.trim() : "";

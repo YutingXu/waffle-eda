@@ -1,5 +1,5 @@
 "use strict";
-// Hostile-input sanitizer shared across Altium, KiCad, Eagle and EasyEDA importers.
+// Hostile-input sanitizer shared across Altium, KiCad, Eagle, EasyEDA and OrCAD importers.
 // Drops geometry with non-finite or absurd coordinates and leaves out malformed mask,
 // paste or land values so one hostile number cannot make a whole import fail validation.
 globalThis.WaffleImportScrub = (() => {
