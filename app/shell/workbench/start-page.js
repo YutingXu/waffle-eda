@@ -479,10 +479,10 @@ globalThis.WaffleStartPage = (() => {
     d.autofocus = true;
     const body = el("div", "sp-body"), left = el("aside", "sp-col sp-left"), right = el("div", "sp-col sp-right");
     const head = el("header", "sp-head"), mark = el("img", "sp-mark");
-    mark.src = "brand/waffle-mark-butter.svg"; mark.alt = ""; mark.width = mark.height = 48;
+    mark.src = "brand/waffle-mark-coconut.svg"; mark.alt = ""; mark.width = mark.height = 48;
     const release = globalThis.WaffleAbout;
     head.append(mark, welcomeWordmark(), el("p", "sp-release", t("start.release_label", {
-      name:release?.CODENAME ?? "Butter", version:release?.VERSION ?? "0.8.10",
+      name:release?.CODENAME ?? "Coconut", version:release?.VERSION ?? "0.9.0",
     })));
     const actions = el("nav", "sp-actions"); actions.setAttribute("aria-label", "Start");
     const fresh = startAction("new", "New project…", "plus", () => pend(h => h?.act?.("new")));
