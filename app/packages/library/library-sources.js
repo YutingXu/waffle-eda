@@ -27,7 +27,7 @@ globalThis.WaffleLibrarySources = (() => {
   const Store = () => globalThis.WaffleLibraryStore, Lib = () => globalThis.WaffleLibrary;
   const KI = () => globalThis.WaffleLibraryImportKiCad, IK = () => globalThis.WaffleKiCadImport, SX = () => globalThis.WaffleSexpr;
   const INDEX_VERSION = 7;
-  const LIMITS = Object.freeze({files: 200000, depth: 24, component: 16 << 20, atrlib: 64 << 20, schlib: 64 << 20, pcblib: 64 << 20, intlib: 128 << 20, lbr: 64 << 20, "kicad-sym": 64 << 20, "kicad-mod": 8 << 20, "kicad-table": 4 << 20, "library-notice": 64 << 10, pins: 4096, pads: 8192});
+  const LIMITS = Object.freeze({files: 200000, depth: 24, component: 16 << 20, atrlib: 64 << 20, schlib: 64 << 20, pcblib: 64 << 20, intlib: 128 << 20, lbr: 64 << 20, olb: 64 << 20, "kicad-sym": 64 << 20, "kicad-mod": 8 << 20, "kicad-table": 4 << 20, "library-notice": 64 << 10, pins: 4096, pads: 8192});
   const sha = s => Store().sha256(s);
   const hid = (...parts) => "lib-" + sha(parts.join("\u0001")).slice(0, 24);
   const base = p => String(p).split("/").pop();
@@ -41,7 +41,9 @@ globalThis.WaffleLibrarySources = (() => {
   // ------------------------------------------------------------------ files
   // Hidden folders (.git), dependency and generated folders are never walked.
   const SKIP_DIR = /^(\.|node_modules$|__pycache__$|.*\.3dshapes$)/;
-  const EXT_KIND = [[".kicad_sym", "kicad-sym"], [".kicad_mod", "kicad-mod"], [".schlib", "schlib"], [".pcblib", "pcblib"], [".intlib", "intlib"], [".lbr", "lbr"], [".atrlib", "atrlib"]];
+  const EXT_KIND = [[".kicad_sym", "kicad-sym"], [".kicad_mod", "kicad-mod"], [".schlib", "schlib"], [".pcblib", "pcblib"], [".intlib", "intlib"], [".lbr", "lbr"], [".olb", "olb"], [".atrlib", "atrlib"]];
+  const INTEGRATED_SOURCE = Object.freeze({intlib: "altium-intlib", lbr: "eagle-lbr", olb: "orcad-olb"});
+  const isIntegrated = kind => Object.hasOwn(INTEGRATED_SOURCE, kind);
   const pushMap = (map, k, v) => { let a = map.get(k); if (!a) map.set(k, a = []); a.push(v); return a; };
   function classify(path) {
     const p = String(path), name = base(p), lower = name.toLowerCase(), parts = p.split("/");
@@ -180,6 +182,11 @@ globalThis.WaffleLibrarySources = (() => {
       if (!globalThis.WaffleAltiumIO?.read) throw Error("Altium library reading is not loaded.");
       return WaffleAltiumIO.read(name, bytes, opts);
     }
+    if (kind === "olb") {
+      const O = globalThis.WaffleOrcadImport;
+      if (!O?.read) throw Error("OrCAD library reading is not loaded.");
+      return O.read(name, bytes, opts);
+    }
     const E = globalThis.WaffleEagleImport;
     if (!E?.readLibrary) throw Error("Eagle library reading is not loaded.");
     return E.readLibrary(name, bytes, opts);
@@ -206,7 +213,7 @@ globalThis.WaffleLibrarySources = (() => {
     if (kind === "kicad-mod") return kicadFootprintRows(bytes, path);
     if (kind === "kicad-table") return tableRows(decode(bytes), path);
     if (kind === "schlib" || kind === "pcblib") return altiumRows(kind, bytes, path);
-    if (kind === "intlib" || kind === "lbr") return integratedRows(kind, bytes, path);
+    if (isIntegrated(kind)) return integratedRows(kind, bytes, path);
     return waffleRows(kind, bytes, path);
   }
 
@@ -302,10 +309,10 @@ globalThis.WaffleLibrarySources = (() => {
         if (r.t === "meta") meta = r;
         else if (r.t === "library-file") nested.set(path, r);
         else if (r.t === "def") {
-          const def = f.kind === "intlib" || f.kind === "lbr" ? integratedStub(r, path, f.kind) : waffleStub(r, path);
+          const def = isIntegrated(f.kind) ? integratedStub(r, path, f.kind) : waffleStub(r, path);
           defs.push(def);
           if (nested.has(path)) nestedRefs.push([def, path, nested.get(path).scope]);
-          if (f.kind === "intlib" || f.kind === "lbr") {
+          if (isIntegrated(f.kind)) {
             if (def.symbol && def.footprint) report.paired++; else if (def.symbol) report.symbolOnly++; else report.footprintOnly++;
           }
         }
@@ -414,7 +421,7 @@ globalThis.WaffleLibrarySources = (() => {
       if (!globalThis.WaffleAltiumIO?.read) throw Error("Altium library reading is not loaded.");
       const defs = WaffleAltiumIO.read(base(path), bytes).library || [];
       data = new Map(defs.map(d => [kind === "pcblib" ? d.footprint?.name || d.name : d.name, d]));
-    } else if (kind === "intlib" || kind === "lbr") {
+    } else if (isIntegrated(kind)) {
       const defs = readIntegrated(kind, base(path), bytes).library || [];
       data = new Map(defs.map((d, i) => [d.source?.entry || d.name || String(i), d]));
     } else if (kind === "atrlib") {
@@ -451,9 +458,9 @@ globalThis.WaffleLibrarySources = (() => {
   function matchesProvenance(lib, def, row) {
     const s = row.stub, src = def.source;
     if (!src || !lib.digests) return false;
-    if (s.kind === "intlib" || s.kind === "lbr") {
+    if (isIntegrated(s.kind)) {
       const f = s.files[0];
-      return src.kind === (s.kind === "intlib" ? "altium-intlib" : "eagle-lbr") &&
+      return src.kind === INTEGRATED_SOURCE[s.kind] &&
         src.file === base(f) && src.sha256 === lib.digests[f] && src.entry === s.entry;
     }
     if (!["altium", "kicad"].includes(s.kind) || s.files.length > 1) return false;
@@ -521,12 +528,13 @@ globalThis.WaffleLibrarySources = (() => {
       const {library} = P.pair(input);
       def = s.entry ? library.find(d => d.source?.entry === s.entry && d.symbol) : library.find(d => d.footprint && !d.symbol && (d.footprint.name || d.name) === s.footprintEntry);
       if (!def) throw Error("The component " + stub.name + " could not be read.");
-    } else if (s.kind === "intlib" || s.kind === "lbr") {
+    } else if (isIntegrated(s.kind)) {
       def = get(s.files[0]).get(s.entry);
       if (!def) throw Error("The component " + stub.name + " could not be read.");
     }
     if (!def) throw Error("The component " + stub.name + " could not be read.");
     def = JSON.parse(JSON.stringify(def));
+    if (isIntegrated(s.kind) && def.source && !def.source.sha256) def.source.sha256 = sha256(s.files[0]);
     def.id = stub.id;
     if (Number.isInteger(stub.rev)) def.rev = stub.rev;
     origins.set(def, s);
@@ -671,9 +679,10 @@ globalThis.WaffleLibrarySources = (() => {
   const pause = () => new Promise(r => setTimeout(r, 0));
   const stopped = () => Object.assign(Error("The library scan was stopped."), {name: "AbortError"});
   const check = signal => { if (signal?.aborted) throw stopped(); };
-  async function ensureReaders({altium, eagle}) {
+  async function ensureReaders({altium, eagle, orcad}, o) {
     if (altium && (!globalThis.WaffleLibraryImportAltium || !globalThis.WaffleAltiumIO?.read) && globalThis.WaffleLazy) await WaffleLazy.need("WaffleImport");
-    if (eagle && !globalThis.WaffleEagleImport?.readLibrary && globalThis.WaffleLazy) await WaffleLazy.need("WaffleImportFormats");
+    if (orcad && !globalThis.WaffleOrcadImport?.read && o?.loadOrCAD) await o.loadOrCAD();
+    if ((eagle && !globalThis.WaffleEagleImport?.readLibrary || orcad && !globalThis.WaffleOrcadImport?.read) && globalThis.WaffleLazy) await WaffleLazy.need("WaffleImportFormats");
   }
   const recordIngest = (stats, r) => { stats[r === "parsed" ? "parsed" : r === "same" ? "same" : "errors"]++; };
   const prepare = lib => {
@@ -719,7 +728,7 @@ globalThis.WaffleLibrarySources = (() => {
       const first = new Set(tables);
       p.read = tables.concat(p.read.filter(x => !first.has(x)));
     }
-    await ensureReaders({altium: p.read.some(x => /\.(schlib|pcblib|intlib)$/i.test(x)), eagle: p.read.some(x => /\.lbr$/i.test(x))});
+    await ensureReaders({altium: p.read.some(x => /\.(schlib|pcblib|intlib)$/i.test(x)), eagle: p.read.some(x => /\.lbr$/i.test(x)), orcad: p.read.some(x => /\.olb$/i.test(x))}, o);
     const total = p.read.length;
     o.progress?.({phase: "read", done: 0, total});
     const byPath = new Map(listing.map(f => [f.path, f]));
@@ -1190,7 +1199,7 @@ globalThis.WaffleLibrarySources = (() => {
       const provider = entry.provider || state.providers.get(lib.folder) || await providerFor(folders().find(f => f.id === lib.folder) || {});
       if (!provider) throw Error("Rescan " + lib.name + " to read its files again.");
       entry.provider = provider;
-      await ensureReaders({altium: stub.stub.kind === "altium" || stub.stub.kind === "intlib", eagle: stub.stub.kind === "lbr"});
+      await ensureReaders({altium: stub.stub.kind === "altium" || stub.stub.kind === "intlib", eagle: stub.stub.kind === "lbr", orcad: stub.stub.kind === "olb"});
       const parsed = new Map();
       for (const path of needs(stub)) parsed.set(path, await fileFor(entry, lib, provider, path));
       const def = buildDefinition(stub, parsed, lib.attribution, lib);
@@ -1315,9 +1324,9 @@ globalThis.WaffleLibrarySources = (() => {
           if (credit) credits.set(digest, credit);
           kicad.push({name, path: String(f.path || name), sha256: digest, text: decode(bytes)});
         }
-        else if (/\.(intlib|lbr)$/i.test(name)) {
-          const isInt = /\.intlib$/i.test(name);
-          const r = readIntegrated(isInt ? "intlib" : "lbr", name, bytes, isInt ? {existing: p.library} : {sha256: sha(bytes)});
+        else if (/\.(intlib|lbr|olb)$/i.test(name)) {
+          const kind = /\.intlib$/i.test(name) ? "intlib" : /\.olb$/i.test(name) ? "olb" : "lbr";
+          const r = readIntegrated(kind, name, bytes, kind === "intlib" ? {existing: p.library} : {sha256: sha(bytes)});
           const lib = r.library || [];
           direct.push({library: lib, ...(r.componentFamilies ? {componentFamilies: r.componentFamilies} : {}), report: r.pairing || {
             paired: lib.filter(d => d.symbol && d.footprint).length, symbolOnly: lib.filter(d => d.symbol && !d.footprint).length,

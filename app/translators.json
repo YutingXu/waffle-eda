@@ -44,7 +44,7 @@
   {
     "id": "orcad", "label": "OrCAD Capture", "import": true, "export": false,
     "adapter": {"import": "design"},
-    "extensions": [".dsn"], "group": "design",
+    "extensions": [".dsn", ".olb"], "libraryExtensions": [".olb"], "group": "design",
     "modules": {"import": ["import-formats"]}
   },
   {
