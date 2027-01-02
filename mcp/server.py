@@ -171,7 +171,7 @@ TRUST_LEVELS = ("read-only", "proposal", "write", "full")
 PROMPTS = [
     {
         "name": "audit-foreign-board",
-        "description": "Inspect an Altium, KiCad, Eagle, or EasyEDA board directly in memory (DRC, SI, stack-up, round-trip safety) without converting or modifying the source file.",
+        "description": "Inspect an Altium, KiCad, Eagle, EasyEDA, or OrCAD design directly in memory (DRC, ERC, SI, stack-up, round-trip safety) without converting or modifying the source file.",
         "arguments": [
             {"name": "path", "description": "Optional workspace-relative path to a .PrjPcb, .PcbDoc, .kicad_pro, .kicad_pcb, .brd, .epro, .epro2, or .dsn file.", "required": False},
         ],
@@ -572,6 +572,7 @@ class Server:
             raise ValueError("Select at most 199 companions with the source.")
 
         validated_explicit = []
+        foreign_info = None
         if foreign:
             seen_explicit = {resolved.name}
             for source in source_files:
@@ -583,10 +584,27 @@ class Server:
             source_inputs, discovered, missing = discover_companions(resolved, validated_explicit)
             new_folder_files = None
             new_path = resolved
+            new_foreign_project = ForeignProject(
+                new_path, source_inputs, self.automation.runner,
+                discovered=discovered, missing=missing, source_rules=source_rules,
+            )
+            if not initial:
+                new_foreign_project.ensure_loaded()
+                foreign_info = new_foreign_project.summary_info()
         else:
             new_folder_files = FolderFiles(resolved)
             new_path = new_folder_files.path
             source_inputs, discovered, missing = [], [], []
+            new_foreign_project = None
+            if not initial:
+                probe = FolderProject(new_folder_files, self.automation.runner, beside=True)
+                try:
+                    probe.list_documents()
+                except Exception:
+                    new_folder_files.close()
+                    raise
+                finally:
+                    probe.run("let_go")
 
         old_folder_files = self.folder_files
         self.folder_files = new_folder_files
@@ -598,10 +616,7 @@ class Server:
         self.missing_companions = missing
         if foreign:
             self.folder = None
-            self.foreign_project = ForeignProject(
-                self.path, self.source_inputs, self.automation.runner,
-                discovered=discovered, missing=missing, source_rules=source_rules,
-            )
+            self.foreign_project = new_foreign_project
         else:
             self.foreign_project = None
             self.folder = FolderProject(self.folder_files, self.automation.runner)
@@ -635,6 +650,7 @@ class Server:
             self.open_projects.popitem(last=False)
         if not initial:
             self._tools_changed = True
+        return foreign_info
 
     def tool_list_workspace_projects(self, a):
         roots = self.effective_workspace_roots()
@@ -674,7 +690,7 @@ class Server:
         created = self._create_project(a, roots) if a.get("create") else None
         target = created or resolve_workspace_path(a["path"], roots, base_dir=base_dir)
         try:
-            self._bind_project(target, source_files=source_files, source_rules=source_rules, initial=False)
+            foreign_info = self._bind_project(target, source_files=source_files, source_rules=source_rules, initial=False)
         except Exception as error:
             if created is None:
                 raise
@@ -690,7 +706,7 @@ class Server:
             "untrusted_design_text": True,
         }
         if self.foreign_project is not None:
-            info = self.foreign_project.summary_info()
+            info = foreign_info or self.foreign_project.summary_info()
             out["source_bridge"] = info
             out["format"] = "foreign:" + (info["translator"] or "unknown")
         else:

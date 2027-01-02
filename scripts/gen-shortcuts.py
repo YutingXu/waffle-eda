@@ -220,9 +220,9 @@ def render(data):
       "default; *Modern (Mac)* has its own table (see [keymap-modern-mac.md](keymap-modern-mac.md)). Choose a preset in "
       "Preferences › Keyboard › Key preset or under Learn on the start page.")
     w("")
-    w("The *Altium-style*, *KiCad-like* and *VS Code-like* presets are named after the tools whose key "
-      "habits they approximate. Waffle is not affiliated with or endorsed by Altium LLC, the KiCad project, Cadence "
-      "Design Systems, Apple, Figma or Microsoft; see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).")
+    w("The *Altium-style*, *KiCad-like*, *VS Code-like* and *Allegro-like* presets are named after the tools whose key "
+      "habits they approximate (Altium®, KiCad, VS Code® and Cadence® Allegro®). Waffle is not affiliated with or endorsed by Altium LLC, the KiCad project, Cadence "
+      "Design Systems, Inc., Apple, Figma or Microsoft; see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).")
     w("")
     w("## Search")
     w("")

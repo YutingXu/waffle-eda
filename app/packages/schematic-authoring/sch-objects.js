@@ -126,6 +126,8 @@ globalThis.WaffleSchObjects = (() => {
     return {label, stem, h, w};
   }
   const frameBounds = i => [Math.min(i.x, i.x + i.w), Math.min(i.y, i.y + i.h), Math.max(i.x, i.x + i.w), Math.max(i.y, i.y + i.h)];
+  const posWidth = v => typeof v === "number" && Number.isFinite(v) && v > 0;
+  const busStrokeWidth = i => posWidth(i.width) ? i.width : posWidth(i.schPaint?.width) ? i.schPaint.width : .6;
   const rectContains = (b, r, eps = 1e-6) => b[0] >= r[0] - eps && b[1] >= r[1] - eps && b[2] <= r[2] + eps && b[3] <= r[3] + eps;
   const ringDist = (ring, pt) => ring.reduce((d, a, k) => Math.min(d, A.nearSegment(pt, a, ring[(k + 1) % ring.length])), Infinity);
   function box(i) {
@@ -155,7 +157,7 @@ globalThis.WaffleSchObjects = (() => {
         b[2] = Math.max(b[2], i.x + textWidth(i.name || "") + 1, i.x + textWidth(fileLabel(i)) + 1);
         return b;
       }
-      case "bus": {const b = A.bounds(i.points), r = (i.width || .6) / 2 + .2; return [b[0] - r, b[1] - r, b[2] + r, b[3] + r];}
+      case "bus": {const b = A.bounds(i.points), r = busStrokeWidth(i) / 2 + .2; return [b[0] - r, b[1] - r, b[2] + r, b[3] + r];}
       case "busentry": {const e = busEntryEnd(i); return [Math.min(i.x, e[0]) - .2, Math.min(i.y, e[1]) - .2, Math.max(i.x, e[0]) + .2, Math.max(i.y, e[1]) + .2];}
       case "harnessconnector": case "signalharness": return SH()?.box(i) || [i.x - .5, i.y - .5, i.x + .5, i.y + .5];
       case "noerc": return [i.x - .9, i.y - .9, i.x + .9, i.y + .9];
@@ -380,7 +382,7 @@ globalThis.WaffleSchObjects = (() => {
     if (i.kind === "bus") {
       let d = Infinity;
       for (let n = 1; n < i.points.length; n++) d = Math.min(d, A.nearSegment(p, i.points[n - 1], i.points[n]));
-      return d - (i.width || .6) / 2;
+      return d - busStrokeWidth(i) / 2;
     }
     if (i.kind === "busentry") return A.nearSegment(p, [i.x, i.y], busEntryEnd(i));
     if (i.kind === "harnessconnector" || i.kind === "signalharness") return SH()?.hit(i, p, tol) ?? Infinity;
@@ -708,7 +710,7 @@ globalThis.WaffleSchObjects = (() => {
       }
       case "bus": {
         path(ctx, i.points, false);
-        ctx.strokeStyle = ink(INK.bus); ctx.lineWidth = Math.max(2 / scale, i.width || .6); ctx.lineCap = "round"; ctx.stroke();
+        ctx.strokeStyle = ink(typeof i.schPaint?.ink === "string" && i.schPaint.ink || INK.bus); ctx.lineWidth = Math.max(2 / scale, busStrokeWidth(i)); ctx.lineCap = "round"; ctx.stroke();
         break;
       }
       case "busentry": stroke(ctx, [[i.x, i.y], busEntryEnd(i)], false, ink(INK.wire), Math.max(thin, .254)); break;

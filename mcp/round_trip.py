@@ -1,4 +1,4 @@
-"""round_trip_report: explicit read-only safety boundary and round-trip risk summary for Altium/KiCad/Eagle/EasyEDA."""
+"""round_trip_report: explicit read-only safety boundary and round-trip risk summary for Altium/KiCad/Eagle/EasyEDA/OrCAD."""
 import json
 import tempfile
 
@@ -11,7 +11,7 @@ EXCHANGE_WRITER_TOOLS = frozenset({"import_design", "export_design", "export_kic
 def tools():
     return [(
         "round_trip_report",
-        "Inspect the read-only vs. edit-and-export-back safety boundary for Altium, KiCad, Eagle or EasyEDA files. "
+        "Inspect the read-only vs. edit-and-export-back safety boundary for Altium, KiCad, Eagle, EasyEDA or OrCAD files. "
         "Runs an in-memory dry-run of the target exporter (writing no files) and combines import fidelity, export fidelity "
         "(kept / converted / lost features via WaffleImportExport.summary), and structural warnings (such as KiCad custom rules, "
         "Altium binary vs. ASCII, rooms, unions, polygon fills, blind/buried vias, or native Waffle features) so an AI knows "
@@ -74,7 +74,7 @@ def _counts_from_summary(summary, report=None):
     return {"kept": kept, "approximated": approx, "dropped": dropped}
 
 
-def _structural_warnings(project, target, *, is_foreign, has_binary_altium):
+def _structural_warnings(project, target, *, is_foreign, has_binary_altium, export_supported=True, format_label=None):
     warnings = []
     recommendations = []
     boards = [d for d in project.get("documents", []) if d.get("kind") == "pcb"]
@@ -132,13 +132,29 @@ def _structural_warnings(project, target, *, is_foreign, has_binary_altium):
     if has_blocks:
         warnings.append("Reusable Waffle layoutBlocks are not exported to foreign formats.")
 
+    if not export_supported:
+        label = format_label or target
+        warnings.insert(
+            0,
+            f"{label} ({target}) is import-only: Waffle has no {label} exporter, so edits cannot be exported back to {label}.",
+        )
     if is_foreign:
         recommendations.insert(
             0,
             "Inspection, DRC/ERC, SI/PDN/thermal analysis, rendering, and manufacturing outputs are completely safe directly on this bound source without exporting back.",
         )
+        if export_supported:
+            recommendations.append(
+                "To make edits safely, run import_design with mode='save-as' (target_format='2.0') first, edit the native Waffle project, and export back to a separate destination."
+            )
+        else:
+            recommendations.append(
+                "To make edits, run import_design with mode='save-as' (target_format='2.0') to save a native Waffle project, "
+                f"or pass target_format ({', '.join(DESIGN_TARGETS)}) to assess exporting to another EDA format."
+            )
+    elif not export_supported:
         recommendations.append(
-            "To make edits safely, run import_design with mode='save-as' (target_format='2.0') first, edit the native Waffle project, and export back to a separate destination."
+            f"Pass target_format ({', '.join(DESIGN_TARGETS)}) to assess exporting this project to another EDA format."
         )
     return warnings, recommendations
 
@@ -192,14 +208,62 @@ def round_trip_report(automation, a):
         except (ValueError, OSError):
             pass
 
-    target = a.get("target_format") or inferred_target
-    if not target:
+    has_explicit = "target_format" in a and a["target_format"] is not None
+    target = a["target_format"] if has_explicit else inferred_target
+    if not has_explicit and not target:
         raise ValueError(
             "Specify target_format (" + ", ".join(DESIGN_TARGETS) + ") when assessing a native project with no retained foreign source."
         )
     entry = next((row for row in translator_table() if row["id"] == target and row.get("export")), None)
     if entry is None:
-        raise ValueError("Translator %r does not support export." % target)
+        source_entry = next((row for row in translator_table() if row["id"] == target), None)
+        if has_explicit or source_entry is None:
+            raise ValueError("Translator %r does not support export." % target)
+        label = source_entry["label"]
+        import_counts = _counts_from_summary(import_summary, import_report) if (import_summary or import_report) else None
+        warnings, recommendations = _structural_warnings(
+            project_json, target, is_foreign=server.foreign_source, has_binary_altium=has_binary_altium,
+            export_supported=False, format_label=label,
+        )
+        if server.foreign_source:
+            note = (
+                f"{label} ({target}) is import-only: Waffle has no {label} exporter. "
+                "Read-only inspection, checks, analysis, rendering, and manufacturing outputs are safe directly. "
+                "To edit, use import_design(mode='save-as', target_format='2.0'), or pass target_format "
+                f"({', '.join(DESIGN_TARGETS)}) to assess exporting to another format."
+            )
+        else:
+            note = (
+                f"{label} ({target}) is import-only: Waffle has no {label} exporter, so edits to this native Waffle project cannot be exported back to {label}. "
+                f"Pass target_format ({', '.join(DESIGN_TARGETS)}) to assess exporting to another format."
+            )
+        return {
+            "target_format": target,
+            "format_label": label,
+            "export_supported": False,
+            "source_kind": "foreign" if server.foreign_source else "native",
+            "source_format": inferred_target,
+            "file_revision": server.digest,
+            "note": note,
+            "boundary": {
+                "safe_operations": _safe_operations(server, automation),
+                "edit_and_export_back": {
+                    "supported": False,
+                    "risk_level": "unsupported",
+                    "safe_for_round_trip": False,
+                    "requires_save_as": bool(server.foreign_source),
+                    "overwrites_original": False,
+                    "total_dropped": import_counts["dropped"] if import_counts else 0,
+                    "total_approximated": import_counts["approximated"] if import_counts else 0,
+                    "reason": f"{label} ({target}) is import-only and has no exporter.",
+                },
+            },
+            **({"import_fidelity": import_counts, "import_summary": import_summary} if import_counts is not None else {}),
+            "would_write_files": [],
+            "warnings": warnings,
+            "recommendations": recommendations,
+            "untrusted_design_text": True,
+        }
 
     options = {"scope": "document" if a.get("document_id") else "project", "usedFeatures": True}
     if a.get("document_id"):
@@ -264,12 +328,14 @@ def round_trip_report(automation, a):
     return {
         "target_format": target,
         "format_label": (export_head or {}).get("formatLabel") or entry["label"],
+        "export_supported": True,
         "source_kind": "foreign" if server.foreign_source else "native",
         "source_format": inferred_target,
         "file_revision": server.digest,
         "boundary": {
             "safe_operations": _safe_operations(server, automation),
             "edit_and_export_back": {
+                "supported": True,
                 "risk_level": risk_level,
                 "safe_for_round_trip": safe_round_trip,
                 "requires_save_as": bool(server.foreign_source),
