@@ -95,6 +95,10 @@ globalThis.WaffleTranslatorRegistry = (() => {
     if (ext === ".xlsx") return bytes[0] === 0x50 && bytes[1] === 0x4b ? get("altium-dblib") : null;
     if (ext === ".xml") return null;
     if (ext === ".dsn" || ext === ".olb") return bytes.length >= 8 && CFB.every((b, i) => bytes[i] === b) ? get("orcad") : null;
+    if (ext === ".lst") {
+      const lst = new TextDecoder("utf-8").decode(bytes.subarray(0, 4096)).replace(/^\uFEFF/, "").trimStart();
+      return lst.startsWith("(") && /\(\s*"[^"\r\n]+"/.test(lst) && /\(\s*base\b/i.test(lst) ? get("orcad") : null;
+    }
     return named;
   }
 
@@ -149,5 +153,7 @@ globalThis.WaffleTranslatorRegistry = (() => {
         ? "This is not an OrCAD Capture design. Other programs, such as Specctra autorouters, also write files named .dsn. Unrecognised input: " + name
         : suffix(name) === ".olb"
         ? "This is not an OrCAD Capture library. Unrecognised input: " + name
+        : suffix(name) === ".lst"
+        ? "This is not an OrCAD Capture Variants.lst file. Unrecognised input: " + name
         : "Choose a Waffle project or a supported design, library, netlist or mechanical file. Unrecognised input: " + name)});
 })();
