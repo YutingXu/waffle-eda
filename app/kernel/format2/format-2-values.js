@@ -196,9 +196,10 @@ globalThis.WaffleFormat2Values = (() => {
   const unwrapCoerced = (value, key) => {
     if (value === null || typeof value !== "object") return value;
     const proto = Object.getPrototypeOf(value);
-    if (proto === Object.prototype || proto === null || proto === Array.prototype) return typeof value.toJSON === "function" ? value.toJSON(key) : value;
+    const plain = proto === Object.prototype || proto === null || proto === Array.prototype;
+    if (plain && typeof value.toJSON !== "function") return value;
     let v = typeof value.toJSON === "function" ? value.toJSON(key) : value;
-    if (v instanceof Number || v instanceof String || v instanceof Boolean) v = v.valueOf();
+    if (v !== null && typeof v === "object" && (v instanceof Number || v instanceof String || v instanceof Boolean)) v = v.valueOf();
     return v;
   };
   function quantizeLength(value, path, onResidual) {
@@ -243,24 +244,25 @@ globalThis.WaffleFormat2Values = (() => {
     }
     return renamed.size ? renamed : null;
   }
-  function quantizeRaw(value, repair, coerce = false, depth = 0, key = "", hasSurr = globalThis.WaffleFormat2?.hasSurrogate) {
+  function quantizeRaw(value, repair, coerce = false, depth = 0, key = "", hasSurr = globalThis.WaffleFormat2?.hasSurrogate, flag = null) {
     if (depth > MAX_DEPTH) tooDeep();
     const v = coerce ? unwrapCoerced(value, key) : value;
+    if (coerce && v !== value && flag) flag.needsNativeCertify = true;
     if (typeof v === "string") { const r = repair(v); return coerce && typeof value !== "string" ? value : r; }
     if (typeof v === "number") {
-      if (coerce && !Number.isFinite(v)) return value;
+      if (coerce && !Number.isFinite(v)) { if (flag) flag.needsNativeCertify = true; return value; }
       if (!Number.isSafeInteger(v)) jsonInvalid("Native JSON numbers must be safe integers.");
       return coerce && typeof value !== "number" ? value : v || 0;
     }
     if (v === null || typeof v === "boolean") return coerce && typeof value !== typeof v ? value : v;
     if (typeof v !== "object") {
-      if (coerce && (v === undefined || typeof v === "function" || typeof v === "symbol")) return value;
+      if (coerce && (v === undefined || typeof v === "function" || typeof v === "symbol")) { if (flag) flag.needsNativeCertify = true; return value; }
       jsonInvalid("A native value must be JSON.");
     }
     if (Array.isArray(v)) {
       let copy = v;
       for (let i = 0; i < v.length; i++) {
-        const p = quantizeRaw(v[i], repair, coerce, depth + 1, String(i), hasSurr);
+        const p = quantizeRaw(v[i], repair, coerce, depth + 1, String(i), hasSurr, flag);
         if (copy === v && !Object.is(p, v[i])) copy = v.slice();
         if (copy !== v) copy[i] = p;
       }
@@ -268,21 +270,22 @@ globalThis.WaffleFormat2Values = (() => {
     }
     if (!coerce && !isPlain(v)) jsonInvalid("A native value must be JSON.");
     const keys = Object.keys(v), renamed = checkKeyRepairs(keys, v, null, coerce, repair, hasSurr);
+    if (renamed && flag) flag.needsNativeCertify = true;
     let copy = v;
     for (let i = 0; i < keys.length; i++) {
       const name = keys[i], part = v[name];
       if (coerce) {
         const u = unwrapCoerced(part, name);
-        if (u === undefined || typeof u === "function" || typeof u === "symbol") continue;
+        if (u === undefined || typeof u === "function" || typeof u === "symbol") { if (flag) flag.needsNativeCertify = true; continue; }
       }
-      const q = quantizeRaw(part, repair, coerce, depth + 1, name, hasSurr);
+      const q = quantizeRaw(part, repair, coerce, depth + 1, name, hasSurr, flag);
       const kept = renamed?.has(name) ? part : q;
       if (copy === v && !Object.is(kept, part)) copy = cloneShallow(v);
       if (copy !== v) setProp(copy, name, kept);
     }
     return v === value ? copy : value;
   }
-  function quantizeVector(value, kind, path, onResidual, repair, coerce, hasSurr, depth = 0) {
+  function quantizeVector(value, kind, path, onResidual, repair, coerce, hasSurr, depth = 0, flag = null) {
     if (depth > MAX_DEPTH) tooDeep();
     const n = value.length, isLen = kind === "length", nm = U.NM_PER_MM, mm = U.mm;
     let copy = value;
@@ -304,17 +307,18 @@ globalThis.WaffleFormat2Values = (() => {
         }
       }
       const p = coerce ? unwrapCoerced(orig, String(i)) : orig;
+      if (coerce && p !== orig && flag) flag.needsNativeCertify = true;
       let q;
       if (typeof p === "number") {
-        if (!Number.isFinite(p)) { if (coerce) q = null; else { path.push(i); physical(p, kind, path, onResidual); path.pop(); } }
+        if (!Number.isFinite(p)) { if (coerce) { if (flag) flag.needsNativeCertify = true; q = null; } else { path.push(i); physical(p, kind, path, onResidual); path.pop(); } }
         else if (isLen) { const ex = Math.round(p * nm); if (Number.isSafeInteger(ex) && mm(ex) === p) q = p === 0 ? 0 : p; else { path.push(i); q = quantizeLength(p, path, onResidual); path.pop(); } }
         else { path.push(i); q = U.degrees(physical(p, kind, path, onResidual)); path.pop(); }
       } else if (Array.isArray(p)) {
-        path.push(i); q = quantizeVector(p, kind, path, onResidual, repair, coerce, hasSurr, depth + 1); path.pop();
+        path.push(i); q = quantizeVector(p, kind, path, onResidual, repair, coerce, hasSurr, depth + 1, flag); path.pop();
       } else if (typeof p === "string") q = repair(p);
       else if (p === null || typeof p === "boolean") q = p;
-      else if (p && typeof p === "object" && (coerce || isPlain(p))) q = quantizeRaw(p, repair, coerce, depth + 1, String(i), hasSurr);
-      else if (coerce && (p === undefined || typeof p === "function" || typeof p === "symbol")) q = null;
+      else if (p && typeof p === "object" && (coerce || isPlain(p))) q = quantizeRaw(p, repair, coerce, depth + 1, String(i), hasSurr, flag);
+      else if (coerce && (p === undefined || typeof p === "function" || typeof p === "symbol")) { if (flag) flag.needsNativeCertify = true; q = null; }
       else jsonInvalid("A native value must be JSON.");
       const kept = coerce && (p !== orig || typeof orig !== typeof q) ? orig : q;
       if (copy === value && !Object.is(kept, orig)) copy = value.slice();
@@ -323,33 +327,40 @@ globalThis.WaffleFormat2Values = (() => {
     return copy;
   }
   // Single-pass copy-on-write quantizer equivalent to asRead(live, decode(written(encode(live)))).
-  function quantize(value, key = "", path = [], onResidual, opts, geometry = true, stackup = false, isRoot = true, context = 0, depth = 0, userKey = false) {
+  function quantize(value, key = "", path = [], onResidual, opts, geometry = true, stackup = false, isRoot = true, context = 0, depth = 0, userKey = false, foldItem = false) {
     if (depth > MAX_DEPTH) tooDeep();
-    const {repair, coerce, skip, hasSurr} = opts;
-    if (!userKey && isExtKey(key)) return quantizeRaw(value, repair, coerce, depth, key, hasSurr);
+    const {repair, coerce, skip, hasSurr, flag} = opts;
+    if (!userKey && isExtKey(key)) return quantizeRaw(value, repair, coerce, depth, key, hasSurr, flag);
     if (isRoot && geometry && nonGeometryOwners.has(key)) geometry = false;
     const v = coerce ? unwrapCoerced(value, key) : value;
+    if (coerce && v !== value && flag) flag.needsNativeCertify = true;
     if (typeof v === "number") {
       const q = quantizeNum(v, key, path, onResidual, geometry, coerce);
+      if (coerce && q === null && flag) flag.needsNativeCertify = true;
       return coerce && (typeof value !== "number" || q === null) ? value : q;
     }
-    if (typeof v === "string") { const r = repair(v); return coerce && typeof value !== "string" ? value : r; }
+    if (typeof v === "string") {
+      if (flag && geometry && (scalar.has(key) || stackup && stackupScalar.has(key)) && U.isDecimal(v)) flag.needsNativeCertify = true;
+      const r = repair(v); return coerce && typeof value !== "string" ? value : r;
+    }
     if (v === null || typeof v === "boolean") return coerce && typeof value !== typeof v ? value : v;
     if (typeof v !== "object") {
-      if (coerce && (v === undefined || typeof v === "function" || typeof v === "symbol")) return value;
+      if (coerce && (v === undefined || typeof v === "function" || typeof v === "symbol")) { if (flag) flag.needsNativeCertify = true; return value; }
       jsonInvalid("A native value must be JSON.");
     }
     if (Array.isArray(v)) {
-      if (geometry && vectors.has(key)) { const res = quantizeVector(v, "length", path, onResidual, repair, coerce, hasSurr, depth + 1); return v === value ? res : value; }
-      if (geometry && key === "rotation") { const res = quantizeVector(v, "angle", path, onResidual, repair, coerce, hasSurr, depth + 1); return v === value ? res : value; }
+      if (geometry && vectors.has(key)) { const res = quantizeVector(v, "length", path, onResidual, repair, coerce, hasSurr, depth + 1, flag); return v === value ? res : value; }
+      if (geometry && key === "rotation") { const res = quantizeVector(v, "angle", path, onResidual, repair, coerce, hasSurr, depth + 1, flag); return v === value ? res : value; }
       const nextStackup = stackup || STACKUP_OWNERS.has(key), folds = geometry && stackup && key === "bends", itemCtx = arrayItemContext(key, context), n = v.length;
       let copy = v;
       for (let i = 0; i < n; i++) {
-        const p = v[i]; path.push(i);
-        let res = quantize(p, "", path, onResidual, opts, geometry, nextStackup, false, itemCtx, depth + 1, false);
-        if (folds && jsonObject(p) && typeof p.angle === "number" && (!coerce || Number.isFinite(p.angle))) {
-          const storedAngle = physical(p.angle, "clockwise", path, undefined);
-          const storedBend = p.angle < 0 && storedAngle === HALF ? -HALF : (typeof p.bendAngle === "number" && (!coerce || Number.isFinite(p.bendAngle)) ? physical(p.bendAngle, "sweep", path, undefined) : undefined);
+        const p = v[i], pv = folds && coerce ? unwrapCoerced(p, String(i)) : p;
+        const isFold = folds && jsonObject(pv) && !reserved(pv) && typeof pv.angle === "number" && (!coerce || Number.isFinite(pv.angle));
+        path.push(i);
+        let res = quantize(p, "", path, onResidual, opts, geometry, nextStackup, false, itemCtx, depth + 1, false, isFold);
+        if (isFold && pv === p) {
+          const storedAngle = physical(pv.angle, "clockwise", path, undefined);
+          const storedBend = pv.angle < 0 && storedAngle === HALF ? -HALF : (typeof pv.bendAngle === "number" && (!coerce || Number.isFinite(pv.bendAngle)) ? physical(pv.bendAngle, "sweep", path, undefined) : undefined);
           const foldAngle = foldDecodedAngle(storedAngle, storedBend);
           if (!Object.is(res.angle, foldAngle)) { if (res === p) res = cloneShallow(p); res.angle = foldAngle; }
         }
@@ -363,6 +374,7 @@ globalThis.WaffleFormat2Values = (() => {
     const arc = geometry && arcShape(v) && typeof v.start === "number" && typeof v.end === "number" && typeof v.ccw === "boolean" &&
       (!coerce || Number.isFinite(v.r) && Number.isFinite(v.start) && Number.isFinite(v.end));
     const keys = Object.keys(v), skipSet = isRoot ? skip : null, renamed = checkKeyRepairs(keys, v, skipSet, coerce, repair, hasSurr);
+    if (renamed && flag) flag.needsNativeCertify = true;
     const extraDepth = reserved(v) ? 1 : 0, nextDepth = depth + 1 + extraDepth;
     if (depth + extraDepth > MAX_DEPTH) tooDeep();
     const nm = U.NM_PER_MM, mm = U.mm;
@@ -370,15 +382,17 @@ globalThis.WaffleFormat2Values = (() => {
     for (let i = 0; i < keys.length; i++) {
       const name = keys[i]; if (skipSet?.has(name)) continue;
       const part = v[name];
-      if (part === undefined) { if (opts.flag) opts.flag.sawUndefined = true; continue; }
-      if (coerce && (typeof part === "function" || typeof part === "symbol")) { if (opts.flag) opts.flag.sawUndefined = true; continue; }
+      if (part === undefined) { if (flag) flag.sawUndefined = true; continue; }
+      if (coerce && (typeof part === "function" || typeof part === "symbol")) { if (flag) { flag.sawUndefined = true; flag.needsNativeCertify = true; } continue; }
       if (arc && (name === "start" || name === "end" || name === "ccw")) continue;
       let q;
       const t = typeof part, isExt = !dictChild && isExtKey(name);
-      if (t === "string") q = repair(part);
-      else if (t === "boolean" || part === null) q = part;
+      if (t === "string") {
+        if (flag && geometry && !isExt && (scalar.has(name) || nextStackup && stackupScalar.has(name)) && U.isDecimal(part)) flag.needsNativeCertify = true;
+        q = repair(part);
+      } else if (t === "boolean" || part === null) q = part;
       else if (t === "number" && !isExt) {
-        if (!Number.isFinite(part)) { if (coerce) q = part; else U.decimal(part); }
+        if (!Number.isFinite(part)) { if (coerce) { if (flag) flag.needsNativeCertify = true; q = part; } else U.decimal(part); }
         else if (geometry && lengths.has(name)) {
           const ex = Math.round(part * nm);
           if (Number.isSafeInteger(ex) && mm(ex) === part) q = part === 0 ? 0 : part;
@@ -387,17 +401,19 @@ globalThis.WaffleFormat2Values = (() => {
           path.push(name); q = quantizeNum(part, name, path, onResidual, true, coerce); path.pop();
         } else q = part === 0 ? 0 : part;
       } else if (Array.isArray(part) && !isExt && geometry && vectors.has(name)) {
-        path.push(name); q = quantizeVector(part, "length", path, onResidual, repair, coerce, hasSurr, nextDepth + 1); path.pop();
+        path.push(name); q = quantizeVector(part, "length", path, onResidual, repair, coerce, hasSurr, nextDepth + 1, flag); path.pop();
       } else {
         if (coerce && part !== null && typeof part === "object" && typeof part.toJSON === "function") {
           const u = part.toJSON(name);
-          if (u === undefined || typeof u === "function" || typeof u === "symbol") { if (opts.flag) opts.flag.sawUndefined = true; continue; }
+          if (u === undefined || typeof u === "function" || typeof u === "symbol") { if (flag) { flag.sawUndefined = true; flag.needsNativeCertify = true; } continue; }
         }
         path.push(name);
         q = quantize(part, name, path, onResidual, opts, childGeometry(geometry, name, curCtx), nextStackup, false, childContext(name, curCtx), nextDepth, dictChild);
         path.pop();
       }
-      const kept = renamed?.has(name) ? part : q;
+      const skipWrite = renamed?.has(name) || (foldItem && name === "bendAngle") || (arc && name === "sweep");
+      if (skipWrite && flag && (foldItem && name === "bendAngle" || arc && name === "sweep")) flag.needsNativeCertify = true;
+      const kept = skipWrite ? part : q;
       if (copy === v && !Object.is(kept, part)) copy = cloneShallow(v);
       if (copy !== v) setProp(copy, name, kept);
     }

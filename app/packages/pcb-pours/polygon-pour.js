@@ -4503,7 +4503,7 @@ globalThis.WafflePolygonPour=(()=>{
         // meet the copper: it connects by its own rule too.
         let d=decided.get(key);
         if(!d&&connect){
-          const def=parent?defs?.get?.(parent.def):undefined,fp=parent?partFp(defs,parent,doc):null,o=connectTarget(doc,P,p,parent,link[0],link[1],index,fp,def,null,options.byLayer?.memo);
+          const def=parent?defs?.get?.(parent.def):undefined,fp=parent?partFp(defs,parent,doc):null,o=connectTarget(doc,P,p,parent,link[0],link[1],index,fp,def,null,!options.byLayer?.memo?.authored?options.byLayer?.memo:undefined);
           if(o){d=connect.decide(o);decided.set(key,d);}
         }
         d||={style:isVia?"direct":"relief",spokeWidth:P.reliefConductorWidth,entries:P.reliefEntries,angle:P.reliefAngle,airGap:P.reliefAirGap};
@@ -8265,7 +8265,7 @@ globalThis.WafflePolygonPour=(()=>{
     options=heldRules(doc,options);
     const shared=options.sharedTable;
     let byMemo;
-    if(shared&&shared.memoDoc===doc)byMemo=shared.byMemo;
+    if(shared&&shared.memoDoc===doc)byMemo={authored:true,lands:shared.byMemo.lands,pads:shared.byMemo.pads,texts:new WeakMap()};
     else{byMemo={authored:true,lands:new Map(),pads:new WeakMap(),texts:new WeakMap()};if(shared&&!shared.memoDoc){shared.memoDoc=doc;shared.byMemo=byMemo;}}
     options={...options,ruleReach:ruleReach(doc,pourRules(doc,options),options),byLayer:{memo:byMemo}};
     const basis=yield* rowBasisSteps(doc,defs,options,chunk);

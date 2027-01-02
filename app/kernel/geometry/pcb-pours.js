@@ -80,7 +80,6 @@ globalThis.WafflePCBPours = (() => {
   const nativeContours = r => { const rings = []; walk(decode(r.data), r.count, (ri, i, n, x, y, u, v) => { if (!i) rings.push([]); rings[ri].push([u, v]); }); return rings; };
 
   // ---- board signature & memoised hashing ----
-  const geometryFields = ["kind", "x", "y", "angle", "points", "w", "h", "width", "diameter", "drill", "shape", "layer", "fromLayer", "toLayer", "plated", "net", "pinNets", "footprintName", "closed", "fill", "size", "text", "keepoutRestrictions", "stackMode", "padStack", "backdrill", "tent", "ipc4761", "slotLength", "slotAngle", "holeOnly", "roundrectRadiusRatio"];
   const zoneFields = ["outline", "priority", "pourIndex", "clearance", "clearanceMode", "pourOverSameNet", "removeDeadCopper", "connectStyle", "viaConnectStyle", "connectOverrides", "reliefConductorWidth", "reliefEntries", "reliefAngle", "reliefAirGap", "minPrimLength", "arcApproximation", "islandAreaThreshold", "boardClearance", "cutout", "shelved", "fillMode", "hatchPitch", "hatchWidth", "hatchAngle", "powerPlane"];
   const hashWords = new Int32Array(2), TEXT_SPAN = 65536, TEXT_PAGE = 1 << 18, DIGITS = new Uint8Array(32), TENS = Array.from({length: 16}, (_, p) => Number("1e" + p));
   const COPPER_RULES = new Set(["clearance", "polygonConnect", "width"]), NEAR = /\bnear\s+(?:origin\s+of\s+)?\S+\s+within\b/i;

@@ -965,14 +965,17 @@ globalThis.WaffleRules = (() => {
     const fallbackKey=(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18)=>
       "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);
     function subjectKey(o){
+      if(o.span!=null&&(!Array.isArray(o.span)||o.span.length===0))return null;
       const item=o.item||o,k=o.kind||item.kind,span=Array.isArray(o.span)?o.span:null;
-      if(!span&&(k==="pad"||k==="via"))return null;
       const k0=queryContext?queryContext.kindOf(o):k;
+      if(!span&&(k0==="pad"||k0==="via"||k==="pad"||k==="via"))return null;
       const n2=o.name,n3=item.name,n4=item.text,onet=o.net,n5=onet&&typeof onet==="object"?"\u0003"+onet.name:onet;
       const n6=item.net,n7=o.pair,n8=o.layer,n9=item.layer,n10=span?span[0]:undefined,n11=span?span[1]:undefined;
       const oc=o.component,n12=oc&&typeof oc==="object"?"\u0003"+oc.ref:oc,n13=(o.part||item).ref;
       const n14=o.designator,n15=item.designator,n16=o.xSignal,n17=o.package,n18=byPin?o.pin??o.number??item.number:null;
-      let mask=0,s=k0+"\u0001"+k;
+      let mask=0,s="";
+      if(k0!=null){if(badKeyStr(k0))return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=131072;s+="\u0001"+k0;}
+      if(k!=null){if(badKeyStr(k))return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=262144;s+="\u0001"+k;}
       if(n2!=null){if(badKeyStr(n2))return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=1;s+="\u0001"+n2;}
       if(n3!=null){if(badKeyStr(n3))return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=2;s+="\u0001"+n3;}
       if(n4!=null){if(badKeyStr(n4))return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=4;s+="\u0001"+n4;}
@@ -990,7 +993,7 @@ globalThis.WaffleRules = (() => {
       if(n16!=null){if(badKeyStr(n16))return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=16384;s+="\u0001"+n16;}
       if(n17!=null){if(badKeyStr(n17))return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=32768;s+="\u0001"+n17;}
       if(n18!=null){if(badKeyStr(n18))return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=65536;s+="\u0001"+n18;}
-      return mask+"\u0001"+s;
+      return mask+s;
     }
     const pairKey=(a,b)=>{const x=subjectKey(a),y=x==null?null:subjectKey(b);return y==null?null:x<y?x+"\u0002"+y:y+"\u0002"+x;};
     function rememberMap(m,key,ask){
@@ -1005,7 +1008,8 @@ globalThis.WaffleRules = (() => {
       const list=byType[type],n=list.length;
       let ea=subj.get(xa);if(!ea)subj.set(xa,ea={id:subj.size,c:new Uint8Array(n<<1)});
       let eb=subj.get(xb);if(!eb)subj.set(xb,eb={id:subj.size,c:new Uint8Array(n<<1)});
-      const pk=ea.id<eb.id?ea.id*67108864+eb.id:eb.id*67108864+ea.id;
+      const lo=ea.id<eb.id?ea.id:eb.id,hi=ea.id<eb.id?eb.id:ea.id;
+      const pk=hi<67108864?lo*67108864+hi:lo+":"+hi;
       const hit=pairMap.get(pk);
       if(hit!==undefined)return hit;
       const ca=ea.c,cb=eb.c;

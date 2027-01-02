@@ -367,12 +367,90 @@ function checkQuantizeParity() {
     const saved = M.fromEditor(bCopy, {adopted}), reopened = M.projectOfFiles(new Map(saved.files.map(f => [f.path, F.serialize(f.file)])), saved.manifestPath);
     const qB = proj.documents.find(d => d.id === board.id), fB = reopened.documents.find(d => d.id === board.id);
     deq([qB.sourcePourSignature, qB.items.find(i => i.id === polyId).copperBasis], [fB.sourcePourSignature, fB.items.find(i => i.id === polyId).copperBasis]);
-    // Pre-existing sourceFill: true clears r.links on every board even when not in adopted, without mutating original pours
-    const sfProj = Waffle.project("SourceFillLinks"), sfBoard = sfProj.documents.find(d => d.kind === "pcb");
-    const origPours = [{layer: "Top", net: "GND", bounds: [0, 0, 5, 5], count: 1, data: R.region([rect(0, 0, 5, 5)], "Top", "GND").data, links: [["p1", "pad0"]]}];
-    sfBoard.pcbDrawing = {sourceFill: true, pours: origPours};
-    M.quantize(sfProj, undefined, new Map([[sfBoard.id, {ids: [], stamp: false, verifyCustom: true}]]));
-    deq([sfProj.documents.find(d => d.kind === "pcb").pcbDrawing.pours[0].links, origPours[0].links], [[], [["p1", "pad0"]]]);
+    // Pre-existing sourceFill: true clears r.links both with verifyCustom: true (empty ids) and with no adopted map, without mutating original pours
+    for (const withAdopted of [true, false]) {
+      const sfProj = Waffle.project("SourceFillLinks"), sfBoard = sfProj.documents.find(d => d.kind === "pcb");
+      const origPours = [{layer: "Top", net: "GND", bounds: [0, 0, 5, 5], count: 1, data: R.region([rect(0, 0, 5, 5)], "Top", "GND").data, links: [["p1", "pad0"]]}];
+      sfBoard.pcbDrawing = {sourceFill: true, pours: origPours};
+      M.quantize(sfProj, undefined, withAdopted ? new Map([[sfBoard.id, {ids: [], stamp: false, verifyCustom: true}]]) : undefined);
+      deq([sfProj.documents.find(d => d.kind === "pcb").pcbDrawing.pours[0].links, origPours[0].links], [[], [["p1", "pad0"]]]);
+    }
+    // SOURCE_ITEM (sourceRecord) + annotations copperBasis parity, scalar string "0.25" reopen freshness, non-placed item with stray `at`, pcbDrawing.pourSignatureVersion preservation, and certifyCopper verifyCustom persistence
+    const scDefId = "01900000-0000-7000-8000-000000000301", scBoardId = "01900000-0000-7000-8000-000000000302", scPolyId = "01900000-0000-7000-8000-000000000303";
+    const scDef = {id: scDefId, name: "StrRatio", symbol: {pins: [], shapes: []},
+      footprint: {name: "FP", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "roundrect", roundrectRadiusRatio: "0.25", layer: "Top", nativeId: "01900000-0000-7000-8000-000000000309", nativeIdOwner: scDefId}], shapes: []}};
+    const scProj = Waffle.project("CertifySubtle", [scDef]), scBoard = scProj.documents.find(d => d.kind === "pcb");
+    scProj.id = "01900000-0000-7000-8000-000000000300"; scBoard.id = scBoardId;
+    scBoard.outline = rect(0, 0, 20, 20);
+    scBoard.pcbDrawing = {annotations: {note: {x: 1.0000004, y: 2}}, pourSignatureVersion: 6, pourSignatures: null};
+    scBoard.items = [
+      {id: "01900000-0000-7000-8000-000000000304", kind: "part", def: scDefId, ref: "U1", x: 5, y: 5, layer: "Top", pinNets: {1: "VCC"}, sourceRecord: "SR1"},
+      {id: "01900000-0000-7000-8000-000000000305", kind: "track", layer: "Top", net: "VCC", width: 0.2, points: [[1, 1], [3, 1]], at: [9, 9]},
+      P.make(rect(0.5, 0.5, 19.5, 19.5), {id: scPolyId, net: "GND", layer: "Top", removeDeadCopper: false}),
+    ];
+    scProj.rules = WaffleRules.create();
+    scProj.rules.list.forEach((r, idx) => { r.id = "01900000-0000-7000-8000-0000000003" + String(10 + idx); });
+    const scDefs = new Map([[scDefId, scDef]]);
+    P.apply(scBoard, scDefs, {project: scProj, reuse: false}); R.storeSignature(scBoard, scDefs, scProj);
+    const scCopy = clone(scProj), scAdopted = new Map([[scBoardId, {ids: [scPolyId], stamp: true, verifyCustom: false}]]);
+    M.quantize(scProj, undefined, scAdopted);
+    const scSaved = M.fromEditor(scCopy, {adopted: scAdopted}), scReopen = M.projectOfFiles(new Map(scSaved.files.map(f => [f.path, F.serialize(f.file)])), scSaved.manifestPath);
+    const scQB = scProj.documents.find(d => d.id === scBoardId), scFB = scReopen.documents.find(d => d.id === scBoardId);
+    deq([scQB.sourcePourSignature, scQB.items.find(i => i.id === scPolyId).copperBasis, scQB.items[1].at, scFB.items[1].x, scFB.items[1].y],
+      [scFB.sourcePourSignature, scFB.items.find(i => i.id === scPolyId).copperBasis, [9, 9], 9, 9]);
+    // Save quantized project and reopen: copper and source signature must remain current (proves roundrectRadiusRatio "0.25" certified against native decoded value)
+    const scReSaved = M.fromEditor(scProj), scReOpen2 = M.projectOfFiles(new Map(scReSaved.files.map(f => [f.path, F.serialize(f.file)])), scReSaved.manifestPath);
+    const scB2 = scReOpen2.documents.find(d => d.id === scBoardId), scD2 = new Map(scReOpen2.library.map(d => [d.id, d]));
+    deq([P.inspectCopper(scB2, scD2, {project: scReOpen2}).state, R.matchesSignature(scB2, scD2, scReOpen2)], ["current", true]);
+    // pcbDrawing.pourSignatureVersion + pourSignatures: null preserved when sibling pcbDrawing property changes
+    const psvProj = Waffle.project("PourSigVer"), psvBoard = psvProj.documents.find(d => d.kind === "pcb");
+    psvBoard.pcbDrawing = {pourSignatureVersion: 6, pourSignatures: null, grid: 0.2500004};
+    M.quantize(psvProj);
+    const psvD = psvProj.documents.find(d => d.kind === "pcb").pcbDrawing;
+    deq([psvD.pourSignatureVersion, psvD.pourSignatures, psvD.grid], [6, null, 0.25]);
+    // certifyCopper verifyCustom failure persists sourceFill: true and cleared copperRegion links into saved file
+    const vcProj = Waffle.project("VerifyCustomSave"), vcBoard = vcProj.documents.find(d => d.kind === "pcb");
+    const vcPolyId = "01900000-0000-7000-8000-000000000399";
+    vcBoard.outline = rect(0, 0, 20, 20);
+    vcBoard.items = [P.make(rect(1, 1, 19, 19), {id: vcPolyId, net: "GND", layer: "Top", removeDeadCopper: false})];
+    vcBoard.pcbDrawing = {pours: [{layer: "Top", net: "GND", polygon: vcPolyId, bounds: [1, 1, 19, 19], count: 1, data: R.region([rect(1, 1, 19, 19)], "Top", "GND").data, links: [["p1", "pad0"]]}]};
+    vcProj.rules = WaffleRules.create();
+    vcProj.rules.list.push({id: "01900000-0000-7000-8000-000000000398", type: "clearance", name: "CustomScope", comment: "", enabled: true, priority: 1, gap: 0.5,
+      scope: {languageVersion: 1, source: 'object where net.name = "GND"'}, scope2: WaffleDesignQueryRecord.selector("all")});
+    const savedQuery = globalThis.WaffleDesignQuery; let vcSaved;
+    globalThis.WaffleDesignQuery = null;
+    try { vcSaved = M.fromEditor(vcProj, {adopted: new Map([[vcBoard.id, {ids: [vcPolyId], stamp: true, verifyCustom: true}]])}); } finally { globalThis.WaffleDesignQuery = savedQuery; }
+    const vcReopen = M.projectOfFiles(new Map(vcSaved.files.map(f => [f.path, F.serialize(f.file)])), vcSaved.manifestPath);
+    const vcRB = vcReopen.documents.find(d => d.id === vcBoard.id);
+    deq([vcRB.pcbDrawing.sourceFill, vcRB.pcbDrawing.pours[0].links], [true, []]);
+    // Rigid-flex 4-layer board with through-hole pad in 2-layer flex region: connectTarget memo must not flip authored=true during signatures
+    const rfProj = Waffle.project("RigidFlexSig"), rfBoard = rfProj.documents.find(d => d.kind === "pcb");
+    const rfPolyId = "01900000-0000-7000-8000-000000000401";
+    rfBoard.outline = rect(0, 0, 20, 20);
+    const rfSt = WaffleStackup.preset(4); delete rfSt.derived;
+    for (const l of rfSt.layers) if (l.type === "Plane") l.type = "Signal";
+    rfSt.substacks = [{id: "flex", name: "Flex", flex: true, layers: WaffleStackup.flexLayers(["Inner 1", "Inner 2"], rfSt.layers.filter(WaffleStackup.isCopper))}];
+    rfSt.regions = [{id: "r1", name: "Rigid", stack: "main", points: rect(0, 0, 10, 20)}, {id: "r2", name: "Flex", stack: "flex", points: rect(10, 0, 20, 20)}];
+    rfBoard.stackup = clone(rfSt); WaffleStackup.touch(rfBoard);
+    rfBoard.items = [
+      {id: "01900000-0000-7000-8000-000000000402", kind: "pad", x: 15, y: 10, w: 2, h: 2, drill: 1, shape: "circle", layer: "Multi", net: "GND"},
+      P.make(rect(1, 1, 19, 19), {id: rfPolyId, net: "GND", layer: "Top", connectStyle: "relief", removeDeadCopper: false}),
+    ];
+    rfProj.rules = WaffleRules.create();
+    rfProj.rules.list.push({id: "01900000-0000-7000-8000-000000000403", type: "polygonConnect", name: "DirectGND", comment: "", enabled: true, priority: 1, style: "direct",
+      scope: WaffleDesignQueryRecord.selector("net", "GND"), scope2: WaffleDesignQueryRecord.selector("all")});
+    P.apply(rfBoard, new Map(), {project: rfProj, reuse: false});
+    const rfSigA = P.polygonSignatures(rfBoard, new Map(), {project: rfProj});
+    const rfSigB = P.polygonSignatures(rfBoard, new Map(), {project: rfProj, mirrorSignatures: new WeakMap(), sharedTable: {}});
+    deq([rfSigA, P.inspectCopper(rfBoard, new Map(), {project: rfProj}).state], [rfSigB, "current"]);
+    // stackup.bends preserves live bendAngle untouched; arcShape preserves live sweep untouched (matching decode + asRead)
+    const bsProj = Waffle.project("BendAndSweep"), bsBoard = bsProj.documents.find(d => d.kind === "pcb");
+    bsBoard.stackup = {layers: [{key: "Top", type: "Signal", thickness: 0.035}], bends: [{angle: -90, bendAngle: 12.3456789}]};
+    bsBoard.items = [{id: "01900000-0000-7000-8000-000000000410", kind: "track", layer: "Top", width: 0.2, points: [[0, 0], [5, 0]],
+      arc: {kind: "arc", c: [2.5, 0], r: 2.5, start: 0, end: 180, ccw: true, sweep: 77.123456789}}];
+    M.quantize(bsProj);
+    const bsB = bsProj.documents.find(d => d.kind === "pcb");
+    deq([bsB.stackup.bends[0].bendAngle, bsB.items[0].arc.sweep], [12.3456789, 77.123456789]);
   }
   { // Coerce/validation parity: doc.sheet strictness, bends/arc non-finite under coerce, boxed String/toJSON repairs, nativeId & def.name rejection
     const sProj = Waffle.project("StrictSheet"); sProj.documents.find(d => d.kind === "schematic").sheet = {size: "A4", width: NaN};

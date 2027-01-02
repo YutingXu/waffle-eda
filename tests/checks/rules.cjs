@@ -149,6 +149,7 @@ console.log("PASS version 2 rule records, migration, scopes, priorities, net cla
   w.impedanceProfile="se50";assert.equal(R.resolver({kind:"pcb",items:[]},{rules:set})("width",{net:"A",layer:"Top"}).min,.15);
   // Layer boolean fields (multilayer, signalLayer, innerLayer, outerLayer) and kind stay keyed and match uncached evaluation.
   const layerSet=edited(c=>{
+    for(const r of c.list)if(r.type==="clearance")r.priority=5;
     c.list.unshift(
       {id:"cl-multi",type:"clearance",name:"Multi",comment:"",enabled:true,priority:1,gap:.45,scope:{languageVersion:1,source:"object where multilayer"},scope2:scope("all")},
       {id:"cl-inner",type:"clearance",name:"Inner",comment:"",enabled:true,priority:2,gap:.35,scope:{languageVersion:1,source:"object where innerLayer"},scope2:scope("all")},
@@ -166,10 +167,33 @@ console.log("PASS version 2 rule records, migration, scopes, priorities, net cla
     {kind:"pad",layer:"Multi",span:[0,3],net:"A"},
     {kind:"via",layer:"Multi",span:[0,3],net:"B"},
     {kind:"via",layer:"Top",span:[0,1],net:"B"},
+    {kind:undefined,layer:"Top",net:"A"},
+    {kind:"undefined",layer:"Top",net:"A"},
+    {kind:"track\u0001x",layer:"Top",net:"A"},
+    {kind:"track\u0002x",layer:"Top",net:"A"},
+    {kind:"Pad",layer:"Multi",net:"A"},
+    {kind:"pad",layer:"Top",span:[],net:"A"},
   ];
+  const matchedIds=new Set();
   for(const a of subjects)for(const b of subjects){
     const got=comp.clearanceRule(a,b),expected=comp.byType.clearance.find(r=>r.scopePlan.matches(a)&&r.scope2Plan.matches(b)||r.scopePlan.matches(b)&&r.scope2Plan.matches(a))||null;
     assert.equal(got?.id,expected?.id,"cached clearanceRule matches uncached scope plans for layer/kind predicates");
+    if(got)matchedIds.add(got.id);
   }
+  for(const id of ["cl-multi","cl-inner","cl-outer","cl-sig"])assert.ok(matchedIds.has(id),"expected "+id+" to be exercised");
+  // Distinct cache keys for k===undefined vs k==="undefined", delimiter chars in kind, mixed-case "Pad", and empty span: [].
+  const edgeSet=edited(c=>{
+    for(const r of c.list)if(r.type==="clearance")r.priority=5;
+    c.list.unshift(
+      {id:"cl-undef-str",type:"clearance",name:"UndefStr",comment:"",enabled:true,priority:1,gap:.6,scope:{languageVersion:1,source:'object where kind = "undefined"'},scope2:scope("all")},
+      {id:"cl-pad-all",type:"clearance",name:"PadAll",comment:"",enabled:true,priority:2,gap:.5,scope:{languageVersion:1,source:'object where kind = "pad"'},scope2:scope("all")},
+    );
+  });
+  const ec=R.kit.compile(edgeSet,{doc:doc4}),trk={kind:"track",layer:"Top",net:"A"};
+  assert.equal(ec.clearanceRule({kind:"undefined",layer:"Top",net:"A"},trk)?.id,"cl-undef-str");
+  assert.equal(ec.clearanceRule({kind:undefined,layer:"Top",net:"A"},trk)?.id,"clearance-1");
+  assert.equal(ec.clearanceRule({kind:"undefined\u0001track",layer:"Top",net:"A"},trk)?.id,"clearance-1");
+  assert.equal(ec.clearanceRule({kind:"Pad",layer:"Top",net:"A"},trk)?.id,"cl-pad-all");
+  assert.equal(ec.clearanceRule({kind:"pad",layer:"Top",span:[],net:"A"},trk)?.id,"cl-pad-all");
   console.log("PASS impedance profile links and rigid-flex rule types");
 }
