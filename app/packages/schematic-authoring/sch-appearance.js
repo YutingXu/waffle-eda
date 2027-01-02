@@ -493,6 +493,35 @@ globalThis.WaffleSchAppearance = (() => {
     return {inset,inner:[x,y,r,b],zones:p?.zones!==false&&sheet?.showZones!==false,
       cols:clamped(p?.zonesX||sheet?.zonesX||6,1,32),rows:clamped(p?.zonesY||sheet?.zonesY||4,1,26),ansi:sheet?.family==="ANSI"};
   }
+  function drawZoneChrome(ctx,doc,p,sheet,zl,inner,scale,viewport,project,projectParameters,withLines){
+    const [left,top,right,bottom]=pageBounds(doc);
+    if(zl){
+      const [x,y,r,b]=inner,{inset,zones,cols,rows,ansi}=zl;
+      if(withLines){ctx.strokeStyle=border;ctx.lineWidth=1/scale;ctx.strokeRect(x,y,r-x,b-y);}
+      if(zones){
+        const paint={family:system,size:Math.min(fontSize*inset/5.08,inset*.55),align:"center",baseline:"middle",ink:border};
+        for(let i=0;i<cols;i++){
+          const x0=x+(r-x)*i/cols,mid=x0+(r-x)/(2*cols),name=String(ansi?cols-i:i+1);
+          if(withLines&&i){path(ctx,[[x0,top],[x0,y]]);ctx.stroke();path(ctx,[[x0,b],[x0,bottom]]);ctx.stroke();}
+          for(const y0 of [top+inset*.5,bottom-inset*.5])glyph(ctx,name,mid,y0,paint,scale);
+        }
+        for(let i=0;i<rows;i++){
+          const y0=y+(b-y)*i/rows,mid=y0+(b-y)/(2*rows),name=zoneLetter(ansi?rows-1-i:i,ansi);
+          if(withLines&&i){path(ctx,[[left,y0],[x,y0]]);ctx.stroke();path(ctx,[[r,y0],[right,y0]]);ctx.stroke();}
+          for(const x0 of [left+inset*.5,right-inset*.5])glyph(ctx,name,x0,mid,paint,scale);
+        }
+      }
+    }
+    if(sheet)titleBlock(ctx,doc,project,sheet.titleBlock,inner[2],inner[3],scale,{5.08:1,7.62:1.25,10.16:1.5}[sheet.margin]||1,projectParameters);
+    if(templateVisible(p?.frame,viewport))for(const shape of p.frame){
+      if(shape.kind==="text"){glyph(ctx,shape.text,shape.x,shape.y,shape,scale);continue;}
+      if(!withLines||shape.kind!=="path")continue;
+      if(path(ctx,shape.points,shape.closed)){
+        if(shape.solid){ctx.fillStyle=shape.fill;ctx.fill();}
+        ctx.strokeStyle=shape.ink;ctx.lineWidth=Math.max(shape.width,.65/scale);ctx.stroke();
+      }
+    }
+  }
   function page(ctx,doc,scale,drawGrid,viewport,project,extent,projectParameters){
     if (isInfinite(doc)) {
       const style = sheetOf(doc).titleBlock, title = templateOf(style, doc);
@@ -511,33 +540,7 @@ globalThis.WaffleSchAppearance = (() => {
     if(drawGrid && p?.showGrid!==false)sheetGrid(ctx,[left,top,right,bottom],visibleGrid(doc),scale,viewport,doc.visibleGridStyle||"lines");
     ctx.strokeStyle=border;ctx.lineWidth=1/scale;ctx.strokeRect(left,top,w,h);
     const zl=zoneLayout(p,sheet,[left,top,right,bottom]),inner=zl?zl.inner:[left,top,right,bottom];
-    if(zl){
-      const [x,y,r,b]=inner,{inset,zones,cols,rows,ansi}=zl;
-      ctx.strokeStyle=border;ctx.lineWidth=1/scale;ctx.strokeRect(x,y,r-x,b-y);
-      if(zones){
-        const paint={family:system,size:Math.min(fontSize*inset/5.08,inset*.55),align:"center",baseline:"middle",ink:border};
-        for(let i=0;i<cols;i++){
-          const x0=x+(r-x)*i/cols,mid=x0+(r-x)/(2*cols),name=String(ansi?cols-i:i+1);
-          if(i){path(ctx,[[x0,top],[x0,y]]);ctx.stroke();path(ctx,[[x0,b],[x0,bottom]]);ctx.stroke();}
-          for(const y0 of [top+inset*.5,bottom-inset*.5])glyph(ctx,name,mid,y0,paint,scale);
-        }
-        for(let i=0;i<rows;i++){
-          const y0=y+(b-y)*i/rows,mid=y0+(b-y)/(2*rows),name=zoneLetter(ansi?rows-1-i:i,ansi);
-          if(i){path(ctx,[[left,y0],[x,y0]]);ctx.stroke();path(ctx,[[r,y0],[right,y0]]);ctx.stroke();}
-          for(const x0 of [left+inset*.5,right-inset*.5])glyph(ctx,name,x0,mid,paint,scale);
-        }
-      }
-    }
-    // Native sheets carry their chosen title block. Imported sheets draw their own frame.
-    if(sheet)titleBlock(ctx,doc,project,sheet.titleBlock,inner[2],inner[3],scale,{5.08:1,7.62:1.25,10.16:1.5}[sheet.margin]||1,projectParameters);
-    if(templateVisible(p?.frame,viewport))for(const shape of p.frame){
-      if(shape.kind==="text"){glyph(ctx,shape.text,shape.x,shape.y,shape,scale);continue;}
-      if(shape.kind!=="path")continue; // a frame shape from a newer version
-      if(path(ctx,shape.points,shape.closed)){
-        if(shape.solid){ctx.fillStyle=shape.fill;ctx.fill();}
-        ctx.strokeStyle=shape.ink;ctx.lineWidth=Math.max(shape.width,.65/scale);ctx.stroke();
-      }
-    }
+    drawZoneChrome(ctx,doc,p,sheet,zl,inner,scale,viewport,project,projectParameters,true);
     ctx.restore();
   }
   // Library drawings without source pens take Altium's defaults: black pins, maroon
@@ -879,24 +882,9 @@ globalThis.WaffleSchAppearance = (() => {
         titleBlock(ctx,doc,project,style,b[2],b[3],scale,1,projectParameters);
       return;
     }
-    const p=doc.schDrawing||doc.schRestored?.sheet,[left,top,right,bottom]=pageBounds(doc);
-    const sheet=p?null:sheetOf(doc),zl=zoneLayout(p,sheet,[left,top,right,bottom]),inner=zl?zl.inner:[left,top,right,bottom];
-    ctx.save();
-    if(zl&&zl.zones){
-      const [x,y,r,b]=inner,{inset,cols,rows,ansi}=zl;
-      const paint={family:system,size:Math.min(fontSize*inset/5.08,inset*.55),align:"center",baseline:"middle",ink:border};
-      for(let i=0;i<cols;i++){
-        const x0=x+(r-x)*i/cols,mid=x0+(r-x)/(2*cols),name=String(ansi?cols-i:i+1);
-        for(const y0 of [top+inset*.5,bottom-inset*.5])glyph(ctx,name,mid,y0,paint,scale);
-      }
-      for(let i=0;i<rows;i++){
-        const y0=y+(b-y)*i/rows,mid=y0+(b-y)/(2*rows),name=zoneLetter(ansi?rows-1-i:i,ansi);
-        for(const x0 of [left+inset*.5,right-inset*.5])glyph(ctx,name,x0,mid,paint,scale);
-      }
-    }
-    if(sheet)titleBlock(ctx,doc,project,sheet.titleBlock,inner[2],inner[3],scale,{5.08:1,7.62:1.25,10.16:1.5}[sheet.margin]||1,projectParameters);
-    if(templateVisible(p?.frame,viewport))for(const shape of p.frame)if(shape.kind==="text")glyph(ctx,shape.text,shape.x,shape.y,shape,scale);
-    ctx.restore();
+    const p=doc.schDrawing||doc.schRestored?.sheet,sheet=p?null:sheetOf(doc);
+    const zl=zoneLayout(p,sheet,pageBounds(doc)),inner=zl?zl.inner:pageBounds(doc);
+    ctx.save();drawZoneChrome(ctx,doc,p,sheet,zl,inner,scale,viewport,project,projectParameters,false);ctx.restore();
   }
   function titleBlockBounds(doc,defs,project,extent){
     const style=sheetOf(doc).titleBlock,t=templateOf(style,doc);

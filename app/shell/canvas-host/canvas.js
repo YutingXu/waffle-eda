@@ -788,7 +788,7 @@ globalThis.WaffleCanvas = (() => {
     if(markup?.kind(i)){
       if(opts.notesDeferred)return;
       markup.draw(ctx,i,doc,defs,{...opts,scale});
-      if(selected && markup.policy(doc,opts).hit({kind:markup.kind(i),id:i.id})){
+      if(selected && !opts.noSelectionChrome && markup.policy(doc,opts).hit({kind:markup.kind(i),id:i.id})){
         const rg=schObj?.grips?.(i) || [];
         schBox(markup.rect(i),rg.length>0);
         if(SCH?.grip)for(const g of rg)SCH.grip(ctx,g.at,scale);
@@ -798,7 +798,7 @@ globalThis.WaffleCanvas = (() => {
     const projOf=()=>ownerProject(doc,opts?.project);
     if (schObj&&schObj.KINDS.has(i.kind)) {
       schObj.draw(ctx,i,{doc,defs,project:projOf(),projectParameters:opts.titleBlockParameters,purpose:opts.purpose,print:opts.print,calculationRecords:opts.calculationRecords,widgetViews:opts.widgetViews,assets:opts.assets,policy:opts.notePolicy,viewport:opts.imageViewport,
-        liveCrossRef:opts.liveCrossRefs?.get(i.id)||null,scale,selected,lit:lit||!scoped&&!!opts.highlight&&i.text===opts.highlight,select:accent,schBox});
+        liveCrossRef:opts.liveCrossRefs?.get(i.id)||null,scale,selected,lit:lit||!scoped&&!!opts.highlight&&i.text===opts.highlight,select:accent,schBox:opts.noSelectionChrome?null:schBox});
       return;
     }
     if (i.kind==="part") {
@@ -1595,7 +1595,7 @@ globalThis.WaffleCanvas = (() => {
       set lodForce(v){lodForce=v},set orderForce(v){boardOrder.force=v&&new Map(v.map((l,i)=>[l,i]))},get exactNext(){return exactNext},drawAirwires,artworkViewport,
       // The batches' paths are dropped while the GPU draws the board (renderFrame); tests drop them here.
       releaseBatches(){if(cache?.lod)batches.release(cache.lod);},
-      schHost(){return {sch:SCH,drawingOrder,visible,chosen,resolvePart,partGeom,referencePositions,schematicStrokeWidth,wireBand:WIRE_BAND,worldViewport,artworkViewport,drawingBounds,hopPath,ownerProject,drawItem,paintTop};}};
+      schHost(){return {sch:SCH,drawingOrder,visible,chosen,resolvePart,partGeom,referencePositions,schematicStrokeWidth,wireBand:WIRE_BAND,worldViewport,artworkViewport,drawingBounds,hopPath,ownerProject,variantSig,drawItem,paintTop};}};
     let cache=null, connectivity=null, pourCache=null, revs=0, repaint=null, deferred=null, preparing=null, openingOverview=null;
     // A renderer may park the previous scene. The label supplement belongs
     // to the active scene and should shed its extra references before parking.
@@ -2771,15 +2771,25 @@ globalThis.WaffleCanvas = (() => {
       if(deferred&&(deferred.doc!==doc||!showingAirwires()))cancelAirwires();
       if(!showingAirwires())waitForSave=false;
       dimensions(measured);
-      if(!width || !height){span?.end("cancelled");return;}
+      if(!width || !height){for(const r of renderers)r.hide?.(I);span?.end("cancelled");return;}
       if(doc.kind!=="pcb")flipped=false;
       noteView(doc,opts);
       if(doc.kind==="pcb" && doc.items.length>=OPEN_OVERVIEW_MIN)openedBoards.add(doc);
-      if(overview && paintOpeningOverview(doc,defs,opts)){finishDraw(span,true);return;}
+      if(overview && paintOpeningOverview(doc,defs,opts)){for(const r of renderers)r.hide?.(I);finishDraw(span,true);return;}
       const frame=doc.kind==="pcb"?pourFrame(doc,defs,opts):null;
       // WebGL2 board and schematic renderers (Preferences › Display › Renderer): draw when active.
-      if(globalThis.WaffleCanvasGPU?.render(I,doc,defs,rotation?null:opts,g,frame) ||
-         renderers.some(r=>r.render(I,doc,defs,rotation?null:opts,g,frame))){
+      const gpuOpts=rotation?null:opts;
+      let gpuWinner=false;
+      if(globalThis.WaffleCanvasGPU?.render(I,doc,defs,gpuOpts,g,frame)){
+        gpuWinner=true;
+        for(const r of renderers)r.hide?.(I);
+      }else{
+        for(const r of renderers){
+          if(!gpuWinner&&r.render(I,doc,defs,gpuOpts,g,frame))gpuWinner=true;
+          else r.hide?.(I);
+        }
+      }
+      if(gpuWinner){
         if(shown){finishGesture();globalThis.WaffleCanvasFast?.releasePixels(I);shown=null;exactNext=false;}
         if(cache?.lod)batches.release(cache.lod);
         finishDraw(span);

@@ -90,9 +90,11 @@ function makeMockCanvas(w, h, glLog, ctxLog) {
     get ownerDocument() { return globalThis.document; },
     setAttribute() {},
     addEventListener(ev, fn) { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(fn); },
-    emit(ev, arg) { for (const fn of listeners.get(ev) || []) fn(arg); },
+    removeEventListener(ev, fn) { const a = listeners.get(ev); if (!a) return; const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); },
+    emit(ev, arg) { for (const fn of [...(listeners.get(ev) || [])]) fn(arg); },
     remove() { this.isConnected = false; this.parentNode = null; },
     replaceWith(next) { next.parentNode = this.parentNode; this.parentNode = null; this.isConnected = false; },
+    toDataURL() { return "data:image/png;base64,MOCK"; },
     getContext(kind) {
       if (kind === "webgl2") {
         curGl = makeMockGL(glLog);
@@ -126,7 +128,7 @@ function createHarness() {
   globalThis.OffscreenCanvas = undefined;
   globalThis.WafflePower = {visible: () => visible, onChange: cb => { powerCb = cb; }};
   globalThis.WaffleIdle = {idle: fn => { fn({didTimeout: false}); return 1; }, cancel() {}};
-  globalThis.WaffleNavHost = {redraw() { repaints++; }};
+  globalThis.WaffleNavHost = {redraw() { repaints++; }, units: () => "mm", panes: () => null};
   globalThis.WaffleCanvasGPUPref = {
     decision: () => ({mode: prefMode, use: prefMode !== "2d" && prefUse, powerPreference: "low-power", reason: prefMode === "2d" ? "set to 2D" : "", device: "MockGPU"})
   };
@@ -166,10 +168,11 @@ function createHarness() {
   function makeView(doc) {
     let cx = 50, cy = 40, scale = 4, dpr = 1;
     let rev = 1;
-    const boxes = new Map();
+    const boxes = new Map(), byId = new Map();
     const rebuildBoxes = d => {
-      boxes.clear();
+      boxes.clear(); byId.clear();
       for (const it of d.items) {
+        byId.set(it.id, it);
         if (it.kind === "wire") boxes.set(it, Waffle.bounds(it.points));
         else if (it.kind === "part") boxes.set(it, [it.x - 8, it.y - 6, it.x + 8, it.y + 6]);
         else if (it.kind === "textframe" || it.kind === "sheetsymbol" || it.kind === "image") boxes.set(it, [it.x, it.y, it.x + (it.w || 20), it.y + (it.h || 10)]);
@@ -177,7 +180,7 @@ function createHarness() {
       }
     };
     rebuildBoxes(doc);
-    const cache = {doc, rev, all: doc.items, boxes, project: null, bounds: [0, 0, 200, 120]};
+    const cache = {doc, rev, all: doc.items, boxes, byId, project: null, bounds: [0, 0, 200, 120]};
     const schHost = {
       sch: WaffleSchAppearance,
       drawingOrder: i => i.kind === "textframe" || i.kind === "sheetsymbol" || i.kind === "image" ? 0 : i.kind === "wire" ? 1 : i.kind === "part" ? 3 : 4,
@@ -335,17 +338,113 @@ function createHarness() {
   assert.equal(h.GPU.render(I3, finiteDoc, h.defs, {reuseBase: true, noReuse: true}, false), true);
   assert.ok(!h.ctxLog.texts.some(t => t.text === "Power Stage"), "finite sheet never draws infinite overview headers");
 
-  // 7. LRU VRAM cap eviction
-  globalThis.__waffleSchGpuTexCapMB = 0.08; // 80 KB cap so 12 cards (~230 KB) force LRU eviction
+  // 7. LRU VRAM cap eviction (never evicts current-frame textures; evicts previous-frame textures cleanly)
+  globalThis.__waffleSchGpuTexCapMB = 0.08;
   const manyCards = {id: "cards-lru", kind: "schematic", sheet: {infinite: true}, items: []};
   for (let k = 0; k < 12; k++) manyCards.items.push({id: "card" + k, kind: "textframe", x: k * 25, y: 0, w: 20, h: 15, text: "Card " + k});
   const I4 = h.makeView(manyCards);
-  I4.setCam(120, 10, 4, 1);
+  I4.setCam(40, 10, 4, 1);
+  assert.equal(h.GPU.render(I4, manyCards, h.defs, {reuseBase: true, noReuse: true}, false), true);
+  // Pan to reveal later cards in a new frame so earlier cards from frame 1 are evicted under cap.
+  I4.setCam(240, 10, 4, 1);
   assert.equal(h.GPU.render(I4, manyCards, h.defs, {reuseBase: true, noReuse: true}, false), true);
   const st4 = h.GPU.stats(I4);
-  assert.ok(st4.texEvictions > 0, "LRU evicts textures under tight VRAM cap (evictions=" + st4.texEvictions + ")");
-  assert.ok(st4.texBytes <= 0.08 * 1048576, "texture VRAM stays within strict cap (" + st4.texBytes + ")");
+  assert.ok(st4.texEvictions > 0, "LRU evicts previous-frame textures under tight VRAM cap (evictions=" + st4.texEvictions + ")");
   delete globalThis.__waffleSchGpuTexCapMB;
+
+  // 7b. capBytes() hard fallback to 2D, NaN/Infinity card bounds safety, and zero-size canvas hide
+  {
+    const badDoc = {id: "bad-bounds", kind: "schematic", sheet: {infinite: true}, items: [
+      {id: "nanCard", kind: "textframe", x: NaN, y: 0, w: 20, h: 10, text: "NaN"},
+      {id: "closedPoly", kind: "graphic", layer: "Bottom", fill: true, closed: true, points: [[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]},
+      {id: "okCard", kind: "textframe", x: 10, y: 10, w: 20, h: 10, text: "OK"}
+    ]};
+    const Ib = h.makeView(badDoc);
+    Ib.cache.boxes.set(badDoc.items[0], [NaN, 0, Infinity, 10]);
+    assert.equal(h.GPU.render(Ib, badDoc, h.defs, {reuseBase: true, noReuse: true}, false), true, "NaN/Infinity card box does not crash or poison texBytes");
+    assert.ok(Number.isFinite(h.GPU.stats(Ib).texBytes), "texBytes remains finite after NaN card box");
+
+    globalThis.__waffleSchGpuCapMB = 0.01; // smaller than 800x600 backing
+    assert.equal(h.GPU.render(Ib, badDoc, h.defs, {reuseBase: true, noReuse: true}, false), false, "exceeding capBytes falls back cleanly to 2D");
+    delete globalThis.__waffleSchGpuCapMB;
+
+    // Zero backing size hides cleanly
+    const origW = h.mainCanvas.width;
+    h.mainCanvas.width = 0;
+    assert.equal(h.GPU.render(Ib, badDoc, h.defs, {reuseBase: true, noReuse: true}, false), false, "zero canvas width hides and returns false");
+    h.mainCanvas.width = origW;
+  }
+
+  // 7c. doc.id collision isolation between two distinct document objects sharing id "shared-id"
+  {
+    const d1 = {id: "shared-id", kind: "schematic", sheet: {infinite: true}, items: [{id: "c", kind: "textframe", x: 10, y: 10, w: 20, h: 10, text: "Doc 1"}]};
+    const d2 = {id: "shared-id", kind: "schematic", sheet: {infinite: true}, items: [{id: "c", kind: "textframe", x: 10, y: 10, w: 20, h: 10, text: "Doc 2"}]};
+    const Ic = h.makeView(d1);
+    h.GPU.render(Ic, d1, h.defs, {reuseBase: true, noReuse: true}, false);
+    const up1 = h.glLog.texUploads;
+    Ic.sync(d2);
+    h.GPU.render(Ic, d2, h.defs, {reuseBase: true, noReuse: true}, false);
+    assert.ok(h.glLog.texUploads > up1, "distinct document objects with the same doc.id do not collide in card cache");
+  }
+
+  // 7d. Explicit hide(I) hides schematic WebGL canvas (PCB -> Schematic -> PCB switch)
+  {
+    const schEl = h.mainCanvas.parentNode.children.find(c => String(c.className).includes("atrium-gpu-schematic"));
+    assert.ok(schEl, "schematic WebGL canvas mounted");
+    h.GPU.render(I, infDoc, h.defs, {reuseBase: true, noReuse: true}, false);
+    assert.equal(schEl.style.display, "block");
+    h.GPU.hide(I);
+    assert.equal(schEl.style.display, "none", "hide(I) hides schematic canvas so PCB renderer is never occluded");
+    assert.equal(h.GPU.status(I).shown, false);
+  }
+
+  // 7e. Freehand pen ink (vector) & highlighter ink (gesture-grouped card) + notesDeferred policy
+  {
+    let notesVisible = true;
+    const mkExt = {
+      kind: it => it.kind === "textframe" && it.ink ? "inkStroke" : null,
+      policy: () => ({visible: () => notesVisible, hit: () => notesVisible, opacity: 1}),
+      localView: () => ({visible: notesVisible, hiddenKinds: new Set(), minimized: new Set()}),
+      darkPaper: () => false,
+      paint: col => ({line: col === "amber" ? "#9a6510" : "#424d58"}),
+      points: it => [[it.x + it.ink.at[0], it.y + it.ink.at[1], it.ink.p], [it.x + it.ink.at[0] + it.ink.path[0], it.y + it.ink.at[1] + it.ink.path[1], it.ink.path[2]]],
+      drawLeaders() {}
+    };
+    const origExt = I.schHost().sch.ext;
+    I.schHost().sch.ext = name => name === "markup" ? mkExt : name === "ink" ? {} : origExt(name);
+    const inkDoc = {id: "ink-doc", kind: "schematic", sheet: {infinite: true}, items: [
+      {id: "pen1", kind: "textframe", x: 0, y: 0, w: 20, h: 6, ink: {brush: "pen", width: 0.4, colour: "ink", p: 160, at: [0, 0], path: [20, 5, 160]}},
+      {id: "hi1", kind: "textframe", x: 0, y: 10, w: 15, h: 4, ink: {brush: "highlighter", gesture: "g1", width: 2.0, colour: "amber", p: 128, at: [0, 2], path: [15, 0, 128]}},
+      {id: "hi2", kind: "textframe", x: 15, y: 10, w: 10, h: 4, ink: {brush: "highlighter", gesture: "g1", width: 2.0, colour: "amber", p: 128, at: [0, 2], path: [10, 0, 128]}}
+    ]};
+    // Release prior helper views first so we stay under MAX_VIEWS (6)
+    h.GPU.release(I2); h.GPU.release(I3); h.GPU.release(I4);
+    const Iink = h.makeView(inkDoc);
+    assert.equal(h.GPU.render(Iink, inkDoc, h.defs, {reuseBase: true, noReuse: true}, false), true, "pen & highlighter ink render cleanly");
+    assert.equal(h.GPU.stats(Iink).texCount, 1, "pen ink uses vectors and two highlighter strokes sharing one gesture upload exactly 1 grouped card texture");
+    const texDeferred = h.glLog.texUploads;
+    notesVisible = false;
+    assert.equal(h.GPU.render(Iink, inkDoc, h.defs, {reuseBase: true, noReuse: true, notesDeferred: true}, false), true, "notesDeferred renders cleanly without caching hidden ink");
+    assert.equal(h.glLog.texUploads, texDeferred, "notesDeferred skips highlighter card texture upload");
+    I.schHost().sch.ext = origExt;
+    h.GPU.release(Iink);
+  }
+
+  // 7f. composite() edge cases (context-lost returns null; undersized backing returns null) & MAX_VIEWS guard
+  {
+    h.GPU.render(I, infDoc, h.defs, {reuseBase: true, noReuse: true}, false);
+    const origW = h.mainCanvas.width;
+    h.mainCanvas.width = 4096; // larger than WebGL backing
+    assert.equal(h.GPU.composite(I), null, "composite() returns null when WebGL backing is smaller than 2D canvas");
+    h.mainCanvas.width = origW;
+    assert.ok(h.GPU.composite(I), "composite() succeeds when WebGL backing covers 2D canvas");
+    // Verify agent-snip.js calls WaffleCanvasGPUSchematic.composite(I)
+    const snipSrc = fs.readFileSync(path.join(__dirname, "../../app/packages/ai-assistant/agent-snip.js"), "utf8");
+    assert.ok(snipSrc.includes("WaffleCanvasGPUSchematic?.composite?.(I)"), "agent-snip.js delegates to WaffleCanvasGPUSchematic.composite(I)");
+  }
+
+  // Release temporary views before parked-scene / context-loss lifecycle tests
+  h.GPU.release(I);
 
   // 8. evictDocuments & parked scenes
   const docA = {id: "docA", kind: "schematic", sheet: {infinite: true}, items: [{id: "wa", kind: "wire", points: [[0, 0], [10, 0]]}]};
@@ -358,21 +457,25 @@ function createHarness() {
   h.GPU.evictDocuments(I5, [docA]);
   assert.equal(h.GPU.stats(I5).parked, 0, "evictDocuments frees closed document's parked scene");
 
-  // 9. composite() returns composited 2D canvas
+  // 9. composite() returns composited 2D canvas drawing both WebGL & 2D layers
+  h.ctxLog.drawImages.length = 0;
   const comp = h.GPU.composite(I5);
   assert.ok(comp && comp.width === 800 && comp.height === 600, "composite() produces full-size merged canvas");
+  assert.equal(h.ctxLog.drawImages.length, 2, "composite() draws both bottom WebGL canvas and top 2D canvas");
 
-  // 10. webglcontextlost & webglcontextrestored
+  // 10. webglcontextlost & webglcontextrestored across 3+ subsequent frames (no frame-2 wedge!)
   const lostCountBefore = h.surfacesLost;
   assert.equal(h.GPU.loseContext(I5), true, "loseContext triggers context loss");
   assert.equal(h.GPU.status(I5).renderer, "2d", "context loss falls back to 2D status");
   assert.equal(h.surfacesLost, lostCountBefore + 1, "surfacesLost notified on context loss");
   assert.equal(h.GPU.render(I5, docB, h.defs, {reuseBase: true, noReuse: true}, false), false, "render falls back to 2D while context lost");
-  // Trigger restore event
   const glCtx = h.glLog.contexts.at(-1);
   glCtx.getExtension("WEBGL_lose_context").restoreContext();
-  assert.equal(h.GPU.render(I5, docB, h.defs, {reuseBase: true, noReuse: true}, false), true, "render restores GPU cleanly on webglcontextrestored");
-  assert.equal(h.GPU.stats(I5).restored, 1, "restored counter incremented");
+  for (let frame = 1; frame <= 4; frame++) {
+    assert.equal(h.GPU.render(I5, docB, h.defs, {reuseBase: true, noReuse: true}, false), true, "restored frame " + frame + " stays on GPU without wedging");
+  }
+  assert.equal(h.GPU.stats(I5).restored, 1, "restored counter incremented once");
+  assert.equal(h.GPU.status(I5).renderer, "gpu");
 
   // 11. Clean release frees all WebGL resources
   h.GPU.reset();

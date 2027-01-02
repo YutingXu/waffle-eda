@@ -115,7 +115,8 @@ globalThis.WaffleCanvasGPUPref = (() => {
     if (m === "2d") return "2D: " + decision().reason;
     if (!visible()) return "Paused while the editor window is hidden";
     if (!probes.has(powerFor(m))) return "No PCB view is using a renderer";
-    const s = G.WaffleCanvasGPU?.status?.() || G.WaffleCanvasGPUSchematic?.status?.();
+    const sBoard = G.WaffleCanvasGPU?.status?.(), sSch = G.WaffleCanvasGPUSchematic?.status?.();
+    const s = (sSch?.shown ? sSch : null) || sBoard || sSch;
     const d = decision();
     const gpu = s ? s.renderer === "gpu" : d.use;
     const device = s?.device || d.device;

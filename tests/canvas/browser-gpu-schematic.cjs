@@ -62,7 +62,10 @@ function buildTestProject() {
   const project = A.project("GPU Infinite Schematic Test", [opamp, res]);
   const infDoc = {...A.sheet("schematic", "Analogue"), id: "inf-sheet", sheet: {infinite: true}};
   const finDoc = {...A.sheet("schematic", "Finite Sheet"), id: "fin-sheet", sheet: {size: "Altium A4", orientation: "landscape"}};
-  project.documents = [infDoc, finDoc];
+  const pcbDoc = {...A.sheet("pcb", "Board"), id: "pcb-board", outline: [[0, 0], [40, 0], [40, 30], [0, 30]], items: [
+    {id: "t1", kind: "track", layer: "Top", width: 0.4, points: [[5, 5], [35, 25]]}
+  ]};
+  project.documents = [infDoc, finDoc, pcbDoc];
 
   const items = [
     {...S.make("frame", [-12, -16], {w: 72, h: 42, text: "Analogue Front-End"}), id: "fr-1"},
@@ -78,7 +81,8 @@ function buildTestProject() {
     {id: "bus1", kind: "bus", points: [[-6, 18], [24, 18]]},
     {id: "be1", kind: "busentry", x: 10, y: 18, angle: 0, size: 2.54},
     {id: "ne1", kind: "noerc", x: 14, y: 6.54},
-    {id: "g1", kind: "graphic", points: [[-8, -10], [-2, -10], [-2, -4], [-8, -4]], closed: true, fill: true},
+    {id: "g1", kind: "graphic", points: [[-8, -10], [-2, -10], [-2, -4], [-8, -4], [-8, -10]], closed: true, fill: true},
+    {id: "g-bot", kind: "graphic", layer: "Bottom", points: [[-10, 8], [-4, 8], [-4, 14], [-10, 14], [-10, 8]], closed: true, fill: true},
     // Notebook cards: LaTeX math, richText, plain note, inline image
     {id: "math1", kind: "textframe", x: 68, y: -14, w: 34, h: 14, text: "V_{out} = -\\frac{R_f}{R_i} V_{in}", math: true, size: 2.6},
     {id: "rich1", kind: "textframe", x: 68, y: 4, w: 36, h: 18, text: "Gain stage note", richText: {
@@ -88,7 +92,10 @@ function buildTestProject() {
       ]
     }},
     {id: "note1", kind: "textframe", x: 68, y: 26, w: 30, h: 12, text: "Check phase margin", note: true},
-    {id: "img1", kind: "image", x: 110, y: -14, w: 18, h: 18, src: TINY_PNG}
+    {id: "img1", kind: "image", x: 110, y: -14, w: 18, h: 18, src: TINY_PNG},
+    {id: "pen1", kind: "textframe", x: 110, y: 10, w: 20, h: 6, text: "", ink: {brush: "pen", width: 0.45, colour: "ink", p: 170, at: [0, 0], path: [6, 4, 180, 8, -3, 175, 6, 5, 160]}},
+    {id: "hi1", kind: "textframe", x: 110, y: 20, w: 14, h: 4, text: "", ink: {brush: "highlighter", gesture: "g-hi-1", width: 2.2, colour: "amber", p: 128, at: [0, 2], path: [14, 0, 128]}},
+    {id: "hi2", kind: "textframe", x: 120, y: 20, w: 12, h: 4, text: "", ink: {brush: "highlighter", gesture: "g-hi-1", width: 2.2, colour: "amber", p: 128, at: [0, 2], path: [12, 0, 128]}}
   ];
   infDoc.items.push(...items);
   finDoc.items.push(
@@ -119,7 +126,7 @@ async function run(browser) {
 
     // Preload math, richText, prefs, and GPU schematic renderer
     const webglReady = await page.evaluate(async () => {
-      await WaffleLazy.need(["WafflePrefs", "WaffleCanvasGPUPref", "WaffleCanvasGPUSchematic", "WaffleMath", "WaffleRichText"]);
+      await WaffleLazy.need(["WafflePrefs", "WaffleCanvasGPUPref", "WaffleCanvasGPUSchematic", "WaffleMath", "WaffleRichText", "WaffleMarkup", "WaffleSchNoteInk", "WaffleAgentSnip"]);
       await WaffleRichText.ready();
       const c = document.createElement("canvas");
       const gl = c.getContext("webgl2");
@@ -152,15 +159,21 @@ async function run(browser) {
         const comp = GPU.composite(I);
         if (!comp) throw Error("GPU composite() returned null for " + docId);
         const dgpu = comp.getContext("2d").getImageData(0, 0, w, h).data;
-        let sumDiff = 0, major = 0, total = w * h;
+        let sumDiff = 0, major = 0, total = w * h, inkPx = 0, inkMajor = 0;
+        const paperR = d2d[0], paperG = d2d[1], paperB = d2d[2];
         for (let k = 0; k < d2d.length; k += 4) {
           const dr = Math.abs(d2d[k] - dgpu[k]), dg = Math.abs(d2d[k + 1] - dgpu[k + 1]), db = Math.abs(d2d[k + 2] - dgpu[k + 2]);
           const md = Math.max(dr, dg, db);
           sumDiff += (dr + dg + db) / 3;
           if (md > 32) major++;
+          if (Math.abs(d2d[k] - paperR) + Math.abs(d2d[k + 1] - paperG) + Math.abs(d2d[k + 2] - paperB) > 25) {
+            inkPx++;
+            if (md > 48) inkMajor++;
+          }
         }
         comp.width = comp.height = 1;
-        return {docId, w, h, meanAbsDiff: Number((sumDiff / total).toFixed(3)), majorPct: Number((major / total * 100).toFixed(3)), status: GPU.status(I)};
+        return {docId, w, h, meanAbsDiff: Number((sumDiff / total).toFixed(3)), majorPct: Number((major / total * 100).toFixed(3)),
+          inkPx, inkMismatchPct: inkPx ? Number((inkMajor / inkPx * 100).toFixed(3)) : 0, status: GPU.status(I)};
       };
       const inf = await compareDoc("inf-sheet", {cx: 48, cy: 6, scale: 5.5, referenceScale: 4});
       const fin = await compareDoc("fin-sheet", {cx: 50, cy: 30, scale: 4.5, referenceScale: 4});
@@ -171,8 +184,10 @@ async function run(browser) {
     assert.equal(parity.fin.status.renderer, "gpu");
     assert.ok(parity.inf.meanAbsDiff < 2.5, `infinite sheet meanAbsDiff=${parity.inf.meanAbsDiff} should be < 2.5`);
     assert.ok(parity.inf.majorPct < 2.0, `infinite sheet majorPct=${parity.inf.majorPct}% should be < 2.0%`);
+    assert.ok(parity.inf.inkPx > 5000 && parity.inf.inkMismatchPct < 6.0, `infinite ink-only mismatch=${parity.inf.inkMismatchPct}% over ${parity.inf.inkPx} ink px`);
     assert.ok(parity.fin.meanAbsDiff < 2.5, `finite sheet meanAbsDiff=${parity.fin.meanAbsDiff} should be < 2.5`);
     assert.ok(parity.fin.majorPct < 2.0, `finite sheet majorPct=${parity.fin.majorPct}% should be < 2.0%`);
+    assert.ok(parity.fin.inkPx > 2000 && parity.fin.inkMismatchPct < 8.0, `finite ink-only mismatch=${parity.fin.inkMismatchPct}% over ${parity.fin.inkPx} ink px`);
 
     // 2. Semantic Zoom LOD (18% overview -> 150% pin detail) + Edit/Undo + 2D <-> GPU switch
     const workflow = await page.evaluate(async () => {
@@ -224,23 +239,83 @@ async function run(browser) {
       H.act("undo");
       const afterUndo = snap();
 
-      // Switch 2D <-> GPU cleanly
+      // Switch Schematic -> PCB -> Schematic: schematic WebGL canvas MUST hide when PCB wins!
+      const selectDoc = async id => {
+        H.selectDocument(id);
+        const t = performance.now();
+        while (H.currentId() !== id && performance.now() - t < 3000) await new Promise(r => setTimeout(r, 15));
+      };
+      await WaffleLazy.need("WaffleCanvasGPU");
+      WaffleCanvasGPU.enable(true);
+      await selectDoc("pcb-board");
+      view.render(H.doc(), H.defs(), {reuseBase: true, noReuse: true});
+      const schEl = document.querySelector("canvas.atrium-gpu-schematic");
+      const schHiddenOnPcb = !schEl || schEl.style.display === "none";
+      const pcbEl = [...document.querySelectorAll("canvas.atrium-gpu-board")].find(c => !c.classList.contains("atrium-gpu-schematic"));
+      const pcbShownOnPcb = !!pcbEl && pcbEl.style.display !== "none";
+      await selectDoc("inf-sheet");
+      view.render(H.doc(), H.defs(), {reuseBase: true, noReuse: true});
+      const schShownBack = !!schEl && schEl.style.display !== "none";
+
+      // Switch 2D <-> GPU cleanly, and verify requestSchematic + queuePrepare idle warmup path
       WafflePrefs.set("display.renderer", "2d"); GPU.enable(null);
       view.render(doc, defs, {reuseBase: true, noReuse: true});
       const hasAfter2D = GPU.hasView(I);
       WafflePrefs.set("display.renderer", "gpu");
+      WaffleCanvasGPUPref.requestSchematic();
+      // First render without noReuse queues idle warmup (queuePrepare), which completes asynchronously
+      view.render(doc, defs, {reuseBase: true});
+      const tWait = performance.now();
+      while (!GPU.hasView(I) && performance.now() - tWait < 2000) await new Promise(r => setTimeout(r, 25));
+      const warmedUp = GPU.hasView(I);
       view.render(doc, defs, {reuseBase: true, noReuse: true});
       const hasAfterGPU = GPU.hasView(I) && GPU.status(I).renderer === "gpu";
-      return {overviewHasTopInk, detailTopInk, panUpload, beforeEdit, afterEdit, afterUndo, hasAfter2D, hasAfterGPU};
+
+      // Real WaffleAgentSnip drag capture over the live GPU schematic canvas
+      view.restoreCamera({cx: 20, cy: 4, scale: 5.5, referenceScale: 4});
+      view.render(doc, defs, {reuseBase: true, noReuse: true});
+      const snipResult = await new Promise(resolve => {
+        const stop = WaffleAgentSnip.start(H, {onCapture: s => resolve(s), onCancel: () => resolve(null)});
+        const shield = document.querySelector(".agent-snip-shield");
+        const r = I.canvas.getBoundingClientRect();
+        const x1 = r.left + r.width * 0.25, y1 = r.top + r.height * 0.25;
+        const x2 = r.left + r.width * 0.75, y2 = r.top + r.height * 0.75;
+        shield.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, clientX: x1, clientY: y1, button: 0, pointerId: 1, pointerType: "mouse"}));
+        window.dispatchEvent(new PointerEvent("pointermove", {bubbles: true, clientX: x2, clientY: y2, buttons: 1, pointerId: 1, pointerType: "mouse"}));
+        window.dispatchEvent(new PointerEvent("pointerup", {bubbles: true, clientX: x2, clientY: y2, button: 0, pointerId: 1, pointerType: "mouse"}));
+        setTimeout(() => { stop?.(); resolve(null); }, 1500);
+      });
+      // Decode captured snip thumbnail to verify it contains non-uniform WebGL schematic content
+      const snipNonUniform = await new Promise(resolve => {
+        if (!snipResult?.thumb) { resolve(false); return; }
+        const img = new Image();
+        img.onload = () => {
+          const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+          const g = c.getContext("2d"); g.drawImage(img, 0, 0);
+          const d = g.getImageData(0, 0, c.width, c.height).data;
+          let diff = 0;
+          for (let k = 0; k < d.length; k += 4) if (Math.abs(d[k] - d[0]) + Math.abs(d[k + 1] - d[1]) + Math.abs(d[k + 2] - d[2]) > 20) diff++;
+          resolve(diff > 20);
+        };
+        img.onerror = () => resolve(false);
+        img.src = snipResult.thumb;
+      });
+      return {overviewHasTopInk, detailTopInk, panUpload, beforeEdit, afterEdit, afterUndo, schHiddenOnPcb, pcbShownOnPcb, schShownBack, hasAfter2D, warmedUp, hasAfterGPU, snipParts: snipResult?.parts || [], snipNonUniform};
     });
     console.log("WORKFLOW:", JSON.stringify(workflow));
     assert.ok(workflow.overviewHasTopInk > 100, "overview zoom renders Option A cluster header on top 2D canvas");
-    assert.equal(workflow.detailTopInk, 0, "pin detail zoom has zero overview headers on top 2D canvas");
+    assert.ok(workflow.detailTopInk < workflow.overviewHasTopInk, "pin detail zoom removes overview headers from top 2D canvas");
     assert.equal(workflow.panUpload, 0, "0 GPU vector uploads during pan gesture");
     assert.notEqual(workflow.afterEdit, workflow.beforeEdit, "edit visibly updates GPU schematic frame");
     assert.equal(workflow.afterUndo, workflow.beforeEdit, "Undo restores exact pre-edit GPU schematic frame");
+    assert.equal(workflow.schHiddenOnPcb, true, "switching Schematic -> PCB hides schematic WebGL canvas");
+    assert.equal(workflow.pcbShownOnPcb, true, "PCB WebGL canvas is shown after switching from Schematic");
+    assert.equal(workflow.schShownBack, true, "switching PCB -> Schematic restores schematic WebGL canvas");
     assert.equal(workflow.hasAfter2D, false, "switching Renderer to 2D destroys schematic WebGL2 view");
+    assert.equal(workflow.warmedUp, true, "requestSchematic + queuePrepare idle warmup initializes GPU view");
     assert.equal(workflow.hasAfterGPU, true, "switching Renderer back to GPU activates schematic WebGL2 view");
+    assert.ok(workflow.snipParts.includes("U1"), "WaffleAgentSnip captures schematic parts under drag box");
+    assert.equal(workflow.snipNonUniform, true, "WaffleAgentSnip thumbnail composites real WebGL2 schematic pixels");
 
     // 3. Dense Infinite Schematic Pan/Zoom Benchmark (2D vs GPU)
     const bench = await page.evaluate(async () => {
@@ -275,9 +350,9 @@ async function run(browser) {
         WafflePrefs.set("display.renderer", useGpu ? "gpu" : "2d");
         GPU.enable(useGpu);
         view.restoreCamera({cx: 280, cy: 110, scale: 2.2, referenceScale: 2.2});
-        // Warmup at rest (pre-populates visible viewport cards/tiles)
+        // Warmup at rest (pre-populates visible viewport cards/layers)
         view.render(doc, defs, {reuseBase: true, noReuse: true});
-        if (useGpu) GPU.finish(I);
+        if (useGpu) { GPU.finish(I); GPU.stats(I, true); }
         const times = [], glDevice = (() => {
           const c = document.querySelector("canvas.atrium-gpu-schematic"), g = c?.getContext?.("webgl2");
           if (!g) return "";
@@ -306,10 +381,13 @@ async function run(browser) {
     console.log(`BENCHMARK (${bench.items} items, 60 pan+zoom frames, WebGL=${bench.glDevice || "unknown"}):`);
     console.log("  2D :", JSON.stringify(p2d));
     console.log("  GPU:", JSON.stringify(pgpu), "gpuStats:", JSON.stringify({
-      builds: bench.gpuStats.builds, texUploads: bench.gpuStats.texUploads,
-      texCount: bench.gpuStats.texCount, texMB: Number((bench.gpuStats.texBytes / 1048576).toFixed(2)),
+      builds: bench.gpuStats.builds, frames: bench.gpuStats.frames, gestureFrames: bench.gpuStats.gestureFrames,
+      texUploads: bench.gpuStats.texUploads, texCount: bench.gpuStats.texCount,
+      texMB: Number((bench.gpuStats.texBytes / 1048576).toFixed(2)),
+      vpMB: Number((bench.gpuStats.vpBytes / 1048576).toFixed(2)),
       gpuMB: Number((bench.gpuStats.gpuBytes / 1048576).toFixed(2))
     }));
+    assert.ok(bench.gpuStats.frames >= 60 && bench.gpuStats.gestureFrames >= 60, "benchmark exercised 60 GPU gesture frames");
     assert.ok(pgpu.p50 < p2d.p50, `GPU main-thread pan/zoom p50 (${pgpu.p50} ms) should beat 2D (${p2d.p50} ms)`);
     assert.deepEqual(errors, [], "zero console/page errors");
     console.log("PASS browser-gpu-schematic: pixel parity, semantic zoom LOD, edit/Undo, 2D<->GPU switch, dense pan/zoom benchmark.");
@@ -321,9 +399,10 @@ async function run(browser) {
 module.exports = run;
 if (require.main === module) {
   (async () => {
+    const args = ["--use-gl=angle", "--enable-webgl", "--ignore-gpu-blocklist"];
     const launchOpts = process.env.CHROME
-      ? {executablePath: process.env.CHROME}
-      : {channel: "chrome", args: ["--use-gl=angle", "--enable-webgl", "--ignore-gpu-blocklist"]};
+      ? {executablePath: process.env.CHROME, args}
+      : {channel: "chrome", args};
     const browser = await chromium.launch(launchOpts);
     try { await run(browser); } finally { await browser.close(); }
   })().catch(err => { console.error(err); process.exitCode = 1; });

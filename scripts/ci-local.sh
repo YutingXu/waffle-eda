@@ -165,6 +165,17 @@ gpu_pour_lod() {
   NODE_PATH="${NODE_PATH:+$NODE_PATH:}$root/scripts/ci/node_modules:$ci_modules" \
     "$node_bin" tests/canvas/browser-gpu-pour-lod.cjs "${args[@]}"
 }
+gpu_schematic() {
+  local node_bin ci_modules
+  node_bin=$(pinned_node) || {
+    [[ -n $gh ]] && { print -u2 "GPU schematic regression requires Node"; return 1; }
+    print "SKIP browser-gpu-schematic: Node is unavailable."
+    return 0
+  }
+  ci_modules=$(ensure_ci_node_modules) || return 1
+  NODE_PATH="${NODE_PATH:+$NODE_PATH:}$root/scripts/ci/node_modules:$ci_modules" \
+    "$node_bin" tests/canvas/browser-gpu-schematic.cjs
+}
 perf_view_feel() {
   local node_bin ci_modules
   if [[ -n $gh ]]; then
@@ -307,6 +318,7 @@ for step in $steps; do
              run "perf-sch board edits with pours" scripts/perf-sch.sh --board pours --skip-if-no-browser ;;
     gpu)     run "gpu-pixels (Chrome, GPU vs 2D)" scripts/gpu-pixels.sh --skip-if-no-webgl
              run "Retained copper LOD and GPU allocation recovery" gpu_pour_lod
+             run "GPU infinite schematic canvas parity and benchmark" gpu_schematic
              run "gpu-pixels (WKWebView, GPU vs 2D)" gpu_harness
              run "Board geometry through zoom in WKWebView" native/tests/macos-harness/zoom-geometry.sh "$scratch/zoom-geometry"
              run "WebKit GPU-process recovery" native/tests/macos-harness/gpu-restart.sh "$scratch/gpu-restart"
