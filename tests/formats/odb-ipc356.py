@@ -28,8 +28,7 @@ def compare(root, fetch_missing):
             file.write_bytes(fetch(SOURCE + name))
         assert sha256(file.read_bytes()).hexdigest() == expected, f"Changed upstream fixture {file.name}"
     root_dir = PUBLIC["ROOT"]
-    modules = [(name, str(file)) for name, file in PUBLIC["resolve"](PUBLIC["MODULES"])]
-    modules.extend((name, str(root_dir / "app" / (name + ".js"))) for name in PUBLIC["TRANSLATORS"])
+    modules = [(name, str(file)) for name, file in PUBLIC["resolve"](PUBLIC["MODULES"] + PUBLIC["TRANSLATORS"])]
     subprocess.run(["node", str(HERE / "formats/odb-output.cjs"), "--ipc356"], cwd=root_dir, check=True, text=True, timeout=180,
                    input=json.dumps({"directory": str(root), "modules": modules}))
 

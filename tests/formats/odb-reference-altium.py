@@ -70,8 +70,8 @@ def main():
         release = fetch(FIXTURE["releaseUrl"])
 
     root = PUBLIC["ROOT"]
-    modules = [(name, str(file)) for name, file in PUBLIC["resolve"]((*PUBLIC["MODULES"], "odb", "netlist"))]
-    modules.extend((name, str(root / "app" / (name + ".js"))) for name in PUBLIC["TRANSLATORS"] if name != "translator-table")
+    translators = [name for name in PUBLIC["TRANSLATORS"] if name != "translator-table"]
+    modules = [(name, str(file)) for name, file in PUBLIC["resolve"]((*PUBLIC["MODULES"], "odb", "netlist", *translators))]
     with tempfile.TemporaryDirectory(prefix="waffle-altium-reference-") as directory:
         source, vendor, ipc356, include = extract(Path(directory), release)
         payload = {"modules": modules, "source": str(Path(directory) / source), "vendor": vendor, "ipc356": ipc356,
