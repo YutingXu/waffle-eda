@@ -1,5 +1,5 @@
 "use strict";
-// Reads every byte of an OrCAD Capture design (.DSN) for census-orcad.cjs. No app code but the vendored compound-file
+// Reads every byte of an OrCAD Capture design (.DSN) or library (.OLB) for census-orcad.cjs. No app code but the vendored compound-file
 // library, so the census cannot share a blind spot with app/packages/import-export-orcad/.
 //
 // Derived from universal-netlist (Apache-2.0, Copyright 2024-2026 Valentino Zegna; docs/cadence-dsn-format.md at a02ddfd0,
@@ -146,7 +146,9 @@ function readDesign(bytes, file) {
     "outerLineStyle outerLineWidth innerLineStyle innerLineWidth styleX separatorWidthX styleY separatorWidthY outerBorderVisible innerBorderVisible lettersX visibleX ascendingX lettersY visibleY ascendingY " +
     "metric borderDisplayed borderPrinted gridDisplayed gridPrinted titleBlockDisplayed titleBlockPrinted ansiGrid";
   function library(c) {
-    const e = add("Design", null, {introduction: text1252.decode(c.raw(32)).split("\0")[0].trim()});
+    const introduction = text1252.decode(c.raw(32)).split("\0")[0].trim();
+    const isLibrary = introduction.startsWith("OrCAD Windows Library");
+    const e = add("Design", null, {introduction}, {kind: isLibrary ? "library" : "design"});
     c.read("u16 major minor", e.fields);
     if (e.fields.major !== 3) c.fail("file format " + e.fields.major + " is not read by the census");
     c.read("u32 created modified reserved", e.fields);
@@ -160,7 +162,7 @@ function readDesign(bytes, file) {
     add("Default page", e, c.read(PAGE_SETTINGS));
     c.list("u32", n => strings.push(c.get("str")));
     c.list("u16", () => add("Part alias", e, c.read("str alias package")));
-    c.read("u32 reservedSuffix highestOccurrence str root", e.fields);
+    if (!isLibrary) c.read("u32 reservedSuffix highestOccurrence str root", e.fields);
     return e;
   }
 
@@ -292,7 +294,7 @@ function readDesign(bytes, file) {
     [/^Views\/([^/]+)\/Schematic$/, folder], [/^Views\/([^/]+)\/Pages\/[^/]+$/, page], [/^Views\/([^/]+)\/Hierarchy\/Hierarchy$/, hierarchy],
     [/^(Views|Symbols|Packages|Cells|Parts|ExportBlocks|Graphics) Directory$/, c => directory(c.name)(c)],
     [/^(Symbols|Graphics)\/\$Types\$$/, c => typeList(c.name)(c)],
-    [/^Symbols\/[^/]+$/, c => symbol(c, null, "Symbols/" + SYMBOL[c.b[0]])],
+    [/^Symbols\/[^/]+$/, c => symbol(c, null, "Symbols/" + (SYMBOL[c.b[0]] || c.fail("a symbol of the unknown type " + c.b[0])))],
     [/^Packages\/[^/]+$/, c => {
       const e = add("Packages", null, {stream: c.name});
       c.list("u16", () => { cell(c, {copy: true}, "Packages/part cell", e); c.list("u16", () => symbol(c, e, "Packages/part view")); });

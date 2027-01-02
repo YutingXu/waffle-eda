@@ -7,7 +7,7 @@ const pidp = altium + "PiDP11IOExpander.";
 const formats = [
   "altium-schdoc", "altium-pcbdoc", "altium-schlib", "altium-pcblib", "altium-project",
   "kicad-board", "kicad-sheet", "kicad-project", "kicad-symbol", "kicad-footprint",
-  "eagle-board", "eagle-sheet", "easyeda-board", "easyeda-sheet", "easyeda-pro", "easyeda-epcb", "easyeda-esch", "easyeda-log-board", "easyeda-log-sheet", "orcad-design",
+  "eagle-board", "eagle-sheet", "easyeda-board", "easyeda-sheet", "easyeda-pro", "easyeda-epcb", "easyeda-esch", "easyeda-log-board", "easyeda-log-sheet", "orcad-design", "orcad-olb",
   "ipc2581", "gerber", "excellon", "step", "step-reference", "odb"
 ];
 const modes = ["original", "variation", "truncated", "missing"];
@@ -192,6 +192,35 @@ function build(format, mode, seed, round) {
     }
     const mutated = Buffer.from(CFB.write(c, {type: "buffer"}));
     return loaded.map(([name, data], i) => file(name, i === pick ? mutated : data));
+  }
+  if (format === "orcad-olb") {
+    // Fixtures: Clay R6 SYMLIB.OLB (github.com/ah-cog/Clay, commit 31a84237, MIT) and BeeSafe
+    // GU-MICROPROCESSOR.OLB (github.com/itsBelinda/ENG5220-2020-Team13, commit 91da5e6f, MIT);
+    // see tests/fixtures/orcad/{clay,beesafe}/LICENSE.txt and NOTICE.
+    const sets = [
+      {name: "SYMLIB.OLB", rel: "orcad/clay/SYMLIB.OLB", stream: "Library", token: "1/4W", next: () => (2 + rand(8)) + "/4W"},
+      {name: "GU-MICROPROCESSOR.OLB", rel: "orcad/beesafe/GU-MICROPROCESSOR.OLB", stream: "Packages/MBED", token: "GU-DIP40-900", next: () => "GU-DIP40-" + (100 + rand(800))}
+    ];
+    const chosen = sets[round % sets.length], data = bytes(chosen.rel);
+    if (mode === "original") return [file(chosen.name, data)];
+    if (mode === "truncated") return [file(chosen.name, prefix(data, rand))];
+    const c = CFB.read(data, {type: "buffer"});
+    if (mode === "variation") {
+      replaceStream(c, chosen.stream, b => {
+        const text = b.toString("latin1"), out = text.replaceAll(chosen.token, chosen.next());
+        assert.notEqual(out, text, "structure-aware edit changed a field");
+        return Buffer.from(out, "latin1");
+      });
+    } else {
+      // Rotate stream corruption across Library and Packages/* streams.
+      const streams = c.FullPaths.filter((p, i) => c.FileIndex[i].type === 2).map(p => p.split("/").slice(1).join("/"));
+      const targets = [/^Library$/, /^Packages\/[^/]+$/];
+      const matches = streams.filter(s => targets[round % targets.length].test(s));
+      assert.ok(matches.length, "missing target stream for round " + round);
+      const target = matches[rand(matches.length)];
+      replaceStream(c, target, b => { if (rand(2)) return prefix(b, rand); b[rand(b.length)] ^= 1 + rand(255); return b; });
+    }
+    return [file(chosen.name, Buffer.from(CFB.write(c, {type: "buffer"})))];
   }
   if (format === "step-reference") {
     const name = "kicad/Lab_Package.pretty/R_0603_Test.kicad_mod", source = bytes(name).toString();
