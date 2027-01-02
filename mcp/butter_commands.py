@@ -25,7 +25,7 @@ INSTALLED_APP = APP
 FEATURE_HANDLERS = {
     'ai': 'packages/ai-assistant/ai-service.js',
     'datasheets': 'packages/datasheets/datasheet-commands.js',
-    'drop': 'shell/commands-keymap/design-drop-service.js',
+    'drop': 'packages/automation/design-drop-service.js',
     'links': 'packages/slides-views/link-commands.js',
     'macros': 'packages/macros/macro-service.js',
     'motion': 'packages/editor-tools/motion-service.js',

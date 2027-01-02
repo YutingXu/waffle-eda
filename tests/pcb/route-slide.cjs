@@ -8,7 +8,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "connectivity", "rules", "drc", "router", "diffpair"]) require(appFile(m + ".js"));
 require(appFile("legacy-command-contract.js"));
 require(appFile("kernel/transactions/proposal.js"));require(appFile("kernel/transactions/commit.js"));require(appFile("headless-keeper.js"));
-require(appFile("shell/commands-keymap/commands-headless.js"));
+require(appFile("packages/automation/commands-headless.js"));
 const R = globalThis.WaffleRouter;
 const cases = [];
 const test = (name, run) => cases.push({name, run});

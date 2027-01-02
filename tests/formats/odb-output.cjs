@@ -928,7 +928,7 @@ function flexAndMixedStacks() {
 }
 
 function manufacturingReuse() {
-  require("../../app/shell/project-io-staging/output-jobs.js");
+  require("../../app/packages/release/output-jobs.js");
   const {project,board}=synthetic(), settings={date}, J=G.WaffleOutputJobs;
   const gerber={kind:"gerber",options:{drill:false,readme:false}};
   const odb={kind:"odb",options:{}};

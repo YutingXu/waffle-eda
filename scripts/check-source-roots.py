@@ -8,6 +8,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 RETAINED = {
     'app/VERSION',
+    'app/design-worker-modules.js',
+    'app/folder-worker-modules.js',
     'app/index.html',
     'app/lazy.js',
     'app/style.css',
