@@ -1,25 +1,9 @@
 "use strict";
-importScripts("../../kernel/trace/kernel-host.js", "../../shared/encoding-crypto/base64.js", "../../shared/encoding-crypto/order-keys.js", "../../shared/geometry-graphics/geometry.js", "../../shared/encoding-crypto/sha256.js", "../../kernel/format2/source-file.js", "../../shared/encoding-crypto/uuid-v7.js", "../../kernel/geometry/copper.js", "../../kernel/model/layers.js", "../../kernel/format2/format-2-codec.js", "../../kernel/format2/format-2-upgrades.js", "../../kernel/format2/format-2-units.js", "../../kernel/format2/format-2-values.js", "../../kernel/records/link-record.js", "../../kernel/format2/format-2-model.js", "../project-io-staging/folder-project-engine.js");
+importScripts("../../kernel/trace/kernel-host.js", "../../shared/encoding-crypto/base64.js", "../../shared/encoding-crypto/order-keys.js", "../../shared/geometry-graphics/geometry.js", "../../shared/encoding-crypto/sha256.js", "../../kernel/format2/source-file.js", "../../shared/encoding-crypto/uuid-v7.js", "../../kernel/geometry/copper.js", "../../kernel/model/layers.js", "../../kernel/format2/format-2-codec.js", "../../kernel/format2/format-2-upgrades.js", "../../kernel/format2/format-2-units.js", "../../kernel/format2/format-2-values.js", "../../kernel/records/link-record.js", "../../kernel/format2/format-2-model.js", "../project-io-staging/folder-project-engine.js", "../../folder-worker-modules.js");
 const session = globalThis.WaffleFolderProjectEngine.create();
 const reads = new Map();
 let nextRead = 0;
-function prepare(message) {
-  const H = globalThis.WaffleKernelHost;
-  const need = (ok, file) => { if (!ok) importScripts(file); };
-  if (message.op === "archiveSaved") {
-    need(H.get("importSidecars"), "../../packages/translator-worker/import-sidecars.js");
-    need(globalThis.WaffleFormat2Closure, "../../kernel/format2/format-2-closure.js");
-    need(globalThis.WaffleZip, "../../shared/encoding-crypto/zip.js");
-    need(H.get("projectArchive"), "../../shell/project-io-staging/project-archive.js");
-  } else if (message.op === "probeRecords") {
-    need(H.get("importSidecars"), "../../packages/translator-worker/import-sidecars.js");
-  } else if (message.op === "closure" && message.full) {
-    need(H.get("importSidecars"), "../../packages/translator-worker/import-sidecars.js");
-    need(globalThis.WaffleFormat2Closure, "../../kernel/format2/format-2-closure.js");
-  } else if (message.op === "convert") {
-    need(H.get("translatorProvenance"), "../../packages/translator-worker/translator-provenance.js");
-  }
-}
+const load = file => importScripts("../../" + file);
 // The error's code and member path, where its thrower gave them, travel with its message.
 function fail(requestId, e) {
   self.postMessage({requestId, ok: false, error: e?.message || String(e), code: e?.code, path: e?.path});
@@ -34,7 +18,7 @@ self.onmessage = async ({data: message}) => {
     return;
   }
   try {
-    prepare(message);
+    globalThis.WaffleFolderWorkerModules.prepare(message, load);
     const requestRead = fields => {
       const readId = ++nextRead;
       return new Promise((resolve,reject) => {

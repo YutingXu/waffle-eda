@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs/promises"), path = require("node:path");
 const {pathToFileURL} = require("node:url");
 require("../../app/shared/encoding-crypto/zip.js");
-require("../../app/packages/translator-worker/import-sidecars.js");
+require("../../app/kernel/format2/import-sidecars.js");
 
 const fixture = path.join(__dirname, "../fixtures/butter-acceptance/saved-views");
 async function entries(folder, prefix = "") {
@@ -26,7 +26,7 @@ module.exports = async function savedViews(browser) {
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Continue to editor",exact:true}).click();
     const cold = await page.evaluate(() => ({readyMs:performance.now(),heap:performance.memory?.usedJSHeapSize ?? null}));
-    assert.ok(!requests.some(name => name.startsWith("butter-") || name === "saved-views.js"), "default startup stays cold");
+    assert.ok(!requests.some(name => (name.startsWith("butter-") && name !== "butter-catalog.js") || name === "saved-views.js" || name === "saved-view-commands.js" || name === "views-panel.js"), "default startup stays cold");
     const {IGNORE,ignoreText} = WaffleImportSidecars;
     const bytes = WaffleZip.create([...await entries(fixture), {name:IGNORE, data:ignoreText}]);
     await page.locator("#file-input").setInputFiles({name:"Study.zip",mimeType:"application/zip",buffer:Buffer.from(bytes)});

@@ -180,22 +180,26 @@ globalThis.WaffleSchObjects = (() => {
     return null;
   }
   const maskCache = new WeakMap(), EMPTY_MASK = new Set();
-  // Enabled compile masks exclude enclosed schematic items from connectivity, ERC, ECO and BOM.
+  const COMPILED = new Set(["part", "wire", "junction", "bus", "busentry", "sheetsymbol", "harnessconnector", "signalharness", "directive", "noerc", ...A.NET_TAG_KINDS]);
+  // Enabled compile masks exclude enclosed schematic items from connectivity, ERC, ECO and BOM: these ids, which the
+  // canvas draws faint. Text, notes and drawn shapes are not compiled anyway, so a mask leaves them as they are.
   function maskedIds(doc, defs) {
     if (!doc || doc.kind !== "schematic" || !Array.isArray(doc.items)) return EMPTY_MASK;
-    const ver = globalThis.WaffleJournal?.documentVersions?.(doc);
+    const J = globalThis.WaffleJournal, ver = J?.documentVersions?.(doc) ?? J?.verifiedDocumentVersions?.(doc, page()?.project?.());
     if (ver) {
       const hit = maskCache.get(doc);
-      if (hit && hit.itemsVer === ver.items && hit.libVer === ver.library && hit.items === doc.items && hit.len === doc.items.length && hit.defs === defs) return hit.set;
+      if (hit && hit.itemsVer === ver.items && hit.libVer === ver.library && hit.items === doc.items && hit.len === doc.items.length && hit.defs === defs &&
+          // A mask being dragged moves before the journal records it.
+          hit.from.every((m, k) => frameBounds(m).every((v, n) => v === hit.masks[k][n]))) return hit.set;
     }
-    const cache = set => { if (ver) maskCache.set(doc, {itemsVer: ver.items, libVer: ver.library, items: doc.items, len: doc.items.length, defs, set}); return set; };
-    const masks = [];
-    for (const i of doc.items) if (i.kind === "compilemask" && i.enabled !== false && i.w > 0 && i.h > 0) masks.push(frameBounds(i));
+    const masks = [], from = [];
+    const cache = set => { if (ver) maskCache.set(doc, {itemsVer: ver.items, libVer: ver.library, items: doc.items, len: doc.items.length, defs, from, masks, set}); return set; };
+    for (const i of doc.items) if (i.kind === "compilemask" && i.enabled !== false && i.w > 0 && i.h > 0) { from.push(i); masks.push(frameBounds(i)); }
     if (!masks.length) return cache(EMPTY_MASK);
     const maskIndex = masks.length > 8 && globalThis.WaffleSpatial?.create ? WaffleSpatial.create(masks, r => r, 25.4) : null;
     const out = new Set();
     for (const i of doc.items) {
-      if (i.kind === "compilemask" || i.kind === "blanket") continue;
+      if (!COMPILED.has(i.kind)) continue;
       const b = itemAuthoredBounds(i, defs);
       if (!b) continue;
       let cands = masks;
@@ -228,6 +232,17 @@ globalThis.WaffleSchObjects = (() => {
     flatSheet: "Inside a compile mask, which this format does not have: drawn, with its entries as text. This format has no sheet symbols: the child sheet's ports join nets by name, as they do without a mask.",
     mask: "This format has no compile mask: written as a dashed outline with its caption."};
   const maskCaption = i => (i.text || "Compile mask") + (i.enabled === false ? " (off)" : "");
+  // On the sheet the triangle stands for an enabled mask without a caption of its own.
+  const maskLabel = i => i.enabled === false ? maskCaption(i) : i.text || "";
+  const maskRoomy = i => Math.abs(i.w) > 4 && Math.abs(i.h) > 2.4;
+  // A caption may run out of its mask. Its painted bounds are for the canvas's repaint only: box(), which frames,
+  // channels, selection and alignment read, is the mask's own rectangle.
+  function maskCaptionAt(i) {
+    const label = maskRoomy(i) && maskLabel(i), b = frameBounds(i);
+    if (!label) return null;
+    const size = SIZE * .82, x = b[0] + (i.enabled === false ? 1.2 : 3.2), y = b[1] + 1.1;
+    return {label, size, x, y, bounds:[x, y, x + globalLabelWidth(label) * .82 * 1.35, y + size * 1.3]};   // Bold is up to a third wider.
+  }
   function maskedExport(docs, defs, {sheets = false} = {}) {
     // A sheet without a mask item has nothing masked, so only a sheet with one is searched.
     const masked = new Map(docs.filter(d => d.kind === "schematic").map(d => [d, d.items.some(i => i.kind === "compilemask") ? maskedIds(d, defs) : EMPTY_MASK]));
@@ -372,7 +387,7 @@ globalThis.WaffleSchObjects = (() => {
     if (isFrame(i) || i.kind === "compilemask" || i.kind === "blanket") {
       if (i.kind === "blanket" && Array.isArray(i.points) && i.points.length >= 3) return ringDist(i.points, p);
       const [x,y,r,b] = frameBounds(i), [px,py] = p;
-      const title = i.kind === "blanket" ? blanketLabel(i) : (i.text || (i.kind === "compilemask" ? "Compile mask" : ""));
+      const title = i.kind === "blanket" ? blanketLabel(i) : i.kind === "compilemask" ? maskLabel(i) || "▲" : i.text;
       if (px >= x && px <= r && py >= y && py <= b) {
         if (title && px <= x + Math.min(r - x, textWidth(title, SIZE * .88) + 4.0) && py <= y + Math.min(b - y, 1.0 + SIZE * .88 * 1.75)) return 0;
         return Math.min(px-x, r-px, py-y, b-py);
@@ -732,23 +747,16 @@ globalThis.WaffleSchObjects = (() => {
         break;
       }
       case "compilemask": {
-        const [x0, y0, x1, y1] = frameBounds(i), w = x1 - x0, h = y1 - y0, on = i.enabled !== false;
+        // As Altium prints it: an outline with a warning triangle. The canvas fades the objects it leaves out.
+        const [x0, y0, x1, y1] = frameBounds(i), on = i.enabled !== false, caption = maskCaptionAt(i);
         ctx.save();
-        ctx.beginPath(); ctx.rect(x0, y0, w, h);
-        ctx.fillStyle = on ? "rgba(180,120,20,0.11)" : "rgba(120,120,120,0.05)"; ctx.fill();
-        if (on && w > 0 && h > 0) {
-          ctx.save(); ctx.clip();
-          const step = Math.max(2.54, 12 / scale);
-          ctx.strokeStyle = "rgba(180,120,20,0.22)"; ctx.lineWidth = Math.max(.14, .75 / scale);
-          ctx.beginPath();
-          for (let d = -h; d < w + h; d += step) {ctx.moveTo(x0 + d, y0); ctx.lineTo(x0 + d - h, y1);}
-          ctx.stroke(); ctx.restore();
+        if (!on) ctx.setLineDash([2 / scale, 3 / scale]);
+        stroke(ctx, [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true, ink(on ? INK.sheet : "#94a3b8"), thin); ctx.setLineDash([]);
+        if (on && maskRoomy(i)) {
+          path(ctx, [[x0 + 1.3, y0 + .5], [x0 + 2.5, y0 + 2.5], [x0 + .1, y0 + 2.5]], true);
+          ctx.fillStyle = "#ffc8c8"; ctx.fill(); ctx.strokeStyle = ink(INK.sheet); ctx.stroke();
         }
-        ctx.strokeStyle = ink(on ? "#b45309" : "#94a3b8"); ctx.lineWidth = Math.max(.22, 1.1 / scale);
-        ctx.setLineDash(on ? [4 / scale, 2.5 / scale] : [2 / scale, 3 / scale]);
-        ctx.strokeRect(x0, y0, w, h); ctx.setLineDash([]);
-        const caption = maskCaption(i);
-        if (w > 4 && h > 2.4) text(ctx, caption, x0 + 1.2, y0 + 1.4, {size:SIZE * .82, baseline:"top", ink:ink(on ? "#92400e" : "#64748b"), bold:true}, scale);
+        if (caption) text(ctx, caption.label, caption.x, caption.y, {size:caption.size, baseline:"top", ink:ink(on ? INK.sheet : "#64748b"), bold:true}, scale);
         ctx.restore();
         break;
       }
@@ -1215,7 +1223,7 @@ globalThis.WaffleSchObjects = (() => {
     addControls(panel, (ui, target) => ui.partParameters(target, part, def, c, toolHost), c.info);
   }
   const exported = {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, LABELS, kindLabel, isBus, busGroup:group, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busSlots, busNetworks,
-    isFrame, frameBounds, frameContents, maskedIds, maskedExport, blanketContains, blanketPerimeter, blanketNets, grips, hasEntries, reflow, resizeAt, withEntryWires, editEntries, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
+    isFrame, frameBounds, frameContents, maskedIds, maskCaptionAt, maskedExport, blanketContains, blanketPerimeter, blanketNets, grips, hasEntries, reflow, resizeAt, withEntryWires, editEntries, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
     hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, text, textWidth, hops, hopPath, shownParams, drawParams, make, powerStyleFor, isPort, portsOf, layoutEntries,
     fitSymbol, syncEntries, handles, command, live, click, preview, finish, rotatable, upright, turnable, floatingTurns, cancel, active, dblclick, inspector,
     partParameters, directives, toolHost, owns:i => KINDS.has(i?.kind)};

@@ -12,7 +12,7 @@ module.exports = async function settingsOptIn(page, requested, root, menuAction)
   const descriptors = fs.readdirSync(descriptorRoot).filter(name=>name.endsWith(".json"))
     .map(name=>JSON.parse(fs.readFileSync(path.join(descriptorRoot,name),"utf8")));
   const catalogue = {};
-  runInNewContext(fs.readFileSync(path.join(automation,"command-catalog.js"),"utf8"),catalogue);
+  runInNewContext(fs.readFileSync(path.join(root,"app","butter-catalog.js"),"utf8"),catalogue);
   const flags = descriptors.map(({feature})=>`butter.${feature}`);
   const engineIds = descriptors.flatMap(({feature,commands})=>commands
     .filter(spec=>!spec.surfaces || spec.surfaces.includes("editor")).map(spec=>`butter.${feature}.${spec.id}`)).sort();
@@ -20,7 +20,7 @@ module.exports = async function settingsOptIn(page, requested, root, menuAction)
   const expected = [...engineIds, ...editorActionIds].sort();
   const handler = feature => path.basename(catalogue.WaffleButterCatalog[feature].editorHandler);
   const butterAssets = new Set([
-    "command-broker.js", "command-catalog.js", "editor-command-host.js", ...descriptors.map(({feature})=>handler(feature)),
+    "command-broker.js", "butter-catalog.js", "editor-command-host.js", ...descriptors.map(({feature})=>handler(feature)),
     "ai-ui.js", "links-ui.js", "macros-ui.js", "query-service.js", "query-ui.js",
     "window-commands-ui.js", "workspace-tools.js", "workspace-tools.css"
   ]);
