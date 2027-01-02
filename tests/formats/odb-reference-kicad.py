@@ -97,8 +97,7 @@ def compare(cache, offline, canary):
         entries = zip_members(inputs["test-odb.zip"], MEMBERS)
 
     repo = PUBLIC["ROOT"]
-    modules = [(name, str(file)) for name, file in PUBLIC["resolve"](PUBLIC["MODULES"])]
-    modules.extend((name, str(repo / "app" / (name + ".js"))) for name in PUBLIC["TRANSLATORS"])
+    modules = [(name, str(file)) for name, file in PUBLIC["resolve"](PUBLIC["MODULES"] + PUBLIC["TRANSLATORS"])]
     repository = f"https://github.com/{upstream}"
     payload = {
         "modules": modules,

@@ -217,11 +217,11 @@ globalThis.WaffleMultichannel = (() => {
       // Several sheet symbols on one child sheet: each symbol is a channel.
       const symbols = new Set(list.map(i => i.symbol?.id).filter(Boolean));
       if (symbols.size > 1) {
-        const used = new Set();
+        const used = new Set(), next = new Map(); // next: the first number not tried yet for a label
         list.forEach((i, k) => {
           if (i.channel || !i.symbol) return;
           let label = clean(i.symbol.name) || "CH" + (k + 1);
-          if (used.has(label)) {let n = 2; while (used.has(label + "_" + n)) n++; label += "_" + n;}
+          if (used.has(label)) {let n = next.get(label) || 2; while (used.has(label + "_" + n)) n++; next.set(label, n + 1); label += "_" + n;}
           used.add(label); i.mcLabel = label;
         });
       }

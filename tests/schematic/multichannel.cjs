@@ -1234,5 +1234,18 @@ assert.throws(() => A.validate({...world.p, documents:world.p.documents.map(d =>
   assert.throws(() => WaffleBOM.collect(pLim, {source: "schematic"}), /256|channel/i, "WaffleBOM.collect throws on channelLimit instead of truncating");
 }
 
+// One sheet placed many times under one name: the labels are numbered in order, past a name that is
+// already taken, and the work grows with the copies, not with their square.
+{
+  const doc = {id: "child"}, copies = 2000, has = Set.prototype.has;
+  const insts = Array.from({length: copies}, (_, k) => ({id: "i" + k, doc, symbol: {id: "s" + k, name: k === 1 ? "A_3" : "A"}}));
+  let asked = 0;
+  Set.prototype.has = function(x) {asked++; return has.call(this, x);};
+  try { M.decorate({}, insts); } finally { Set.prototype.has = has; }
+  assert.deepEqual(insts.slice(0, 5).map(i => i.channelLabel), ["A", "A_3", "A_2", "A_4", "A_5"]);
+  assert.equal(new Set(insts.map(i => i.channelLabel)).size, copies);
+  assert.ok(asked < 10 * copies, `${asked} label look-ups for ${copies} copies`);
+}
+
 console.log("Multichannel tests passed" +
   ": channels and naming, per-channel nets, ERC/BOM/ECO/netlist, board sync and rooms, Room Definition DRC, Copy Room Formats (turned, mirrored, detected), room moves, annotation, inline channel groups on the board.");
