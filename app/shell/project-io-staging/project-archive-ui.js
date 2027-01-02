@@ -1,7 +1,8 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
 globalThis.WaffleProjectArchiveUI = (() => {
-  const G=globalThis, S=G.WaffleImportSidecars, Z=G.WaffleProjectArchive, R=G.WaffleImportReports;
+  const G=globalThis, S=G.WaffleImportSidecars, Z=G.WaffleProjectArchive, R=()=>G.WaffleKernelHost.get("importReports");
   const utf8=new TextEncoder(), decode=new TextDecoder("utf-8",{fatal:true});
   const check=(ok,message)=>{if(!ok)throw Error(message);};
   const folderOf=host=>{const s=host?.folderProject?.();check(s,"Save the project to a Waffle folder first.");return s;};
@@ -45,11 +46,11 @@ globalThis.WaffleProjectArchiveUI = (() => {
     // A new import can be added before the existing reports have ever been opened.
     // This marks the reports loaded, so restoreSidecars will not run: tell here what the open-time notice may have missed.
     if(!entries && (was.length || kept.length)) {
-      R.installRetained(fileSession,was.map(S.restore),kept.map(k=>S.unreadableGroup(k.lost)));
+      R()?.installRetained(fileSession,was.map(S.restore),kept.map(k=>S.unreadableGroup(k.lost)));
       if(host?.fileSession)await announce(host,fileSession,kept.map(k=>k.lost));
     }
     // Persist authorized input bytes. Repository membership is never part of a save plan.
-    const prepared=await S.prepare(entries || R.retainedForSession(fileSession),{signal});
+    const prepared=await S.prepare(entries || R()?.retainedForSession(fileSession) || [],{signal});
     if(host?.fileSession?.()===fileSession)for(const note of prepared.notes)host?.info?.(note);
     const now=prepared.refs.map(r=>S.parse(prepared.files.get(r.path),r)),plan=[];
     const indexes=new Map(now.map(binding=>[binding.ref.path,binding])),logicalHashes=new Map();
@@ -104,7 +105,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
       if(binding)entries.push(S.restore(binding));else notes.push(lost);
     }
     if(host.fileSession()!==session)throw Error("The project changed while loading import reports.");
-    R.installRetained(session,entries,notes.map(S.unreadableGroup));
+    R()?.installRetained(session,entries,notes.map(S.unreadableGroup));
     await announce(host,session,notes);
   }
   // At open (folder-project-ui.js): the records a project opens without, probed in the folder worker, told once for
@@ -296,10 +297,10 @@ globalThis.WaffleProjectArchiveUI = (() => {
   async function discard({host=G.WaffleNavHost}={}) {
     const current=G.WaffleProjectSession.capture(host),session=host.fileSession();
     await host.folderProject?.()?.ensureImportReports?.();
-    const reports=R.capture();
-    const verify=()=>check(current() && host.fileSession()===session && R.capture()===reports,"The project changed. Review its import data again.");
+    const reports=R()?.capture();
+    const verify=()=>check(current() && host.fileSession()===session && R()?.capture()===reports,"The project changed. Review its import data again.");
     verify();
-    const rows=R.retained();
+    const rows=R()?.retained() || [];
     if(!rows.length){host.info("This project has no retained import data.");return false;}
     const pick=await choose("Discard import data","Choose one import. Discarding it removes its source comparison, exact re-import, precision residuals and source-assisted export. Your native design and original source files remain available.",
       rows.map(e=>e.names.join(", ")),[["cancel","Cancel"],["discard","Discard selected import"]]);
@@ -323,7 +324,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
       }finally{await lease.release();}
     }
     verify();
-    if(!R.discard(row.scopeId))return false;
+    if(!R()?.discard(row.scopeId))return false;
     host.folderProject?.()?.markSidecarsDirty?.();
     host.info("Import data discarded. Save all to update the project folder.");return true;
   }

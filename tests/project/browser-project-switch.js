@@ -428,7 +428,9 @@ async function workbench(page) {
     await lazy.need(["WaffleCatalogue", "WaffleBoardShapeUI", "WaffleDatasheetReader", "WaffleEditorWorkflows"]);
     // Discard import data is offered while the project retains some.
     const reports = await lazy.need("WaffleImportReports");
-    globalThis.WaffleImportReports = {...reports, retained: () => [{}]};
+    const patchedReports = {...reports, retained: () => [{}]};
+    globalThis.WaffleImportReports = patchedReports;
+    WaffleKernelHost.provide("importReports", patchedReports);
     const archive = {save: () => calls.push("save"), discard: () => calls.push("discard")};
     for (const switchProject of [true, false]) {
       await h.activateProject(owner);
@@ -454,6 +456,7 @@ async function workbench(page) {
     }
 
     globalThis.WaffleImportReports = reports;
+    WaffleKernelHost.provide("importReports", reports);
 
     // A different selected part can reuse the very same Datasheet row.
     const reader = WaffleDatasheetReader;

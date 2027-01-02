@@ -719,7 +719,7 @@
     if(state?.project!=null)return WaffleCommit.diffProjectIds(parsedSnapshot(state),project,filter);
     return null;
   }
-  const snapshot=()=>{followJournal();A.locks.begin();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture(),projectEpoch:activeEntry.projectEpoch,draft:WaffleRevisionRecord.draftState(project)};
+  const snapshot=()=>{followJournal();A.locks.begin();const meta={current,selected,ids:[...selectedIds],fileSession,imports:WaffleKernelHost.get("importReports")?.capture(),projectEpoch:activeEntry.projectEpoch,draft:WaffleRevisionRecord.draftState(project)};
     if(!undoStore())return {project:JSON.stringify(project),...meta};
     const state=UNDO.mark(project,meta);
     // Align the index to the journal before a command caches geometry.
@@ -905,7 +905,7 @@
     if(units0)restored.units=units0;else delete restored.units;
     const newSession=saved.fileSession!==fileSession;
     if(newSession){if(!hasOtherNativeBindings())globalThis.WaffleHost?.clearProjectPath?.();setFileSession(saved.fileSession);}
-    const reports=globalThis.WaffleImportReports, imports=reports?.capture();
+    const reports=WaffleKernelHost.get("importReports"), imports=reports?.capture();
     reports?.restore(fileSession,saved.imports);
     if(imports!==saved.imports)folder()?.markSidecarsDirty();
     project=restored;current=saved.current;folder()?.focus(current);
@@ -1455,7 +1455,7 @@
       get turns(){return canRotate(true);},
       // Why nothing selected on a sheet turns, and the component whose own text is selected.
       get stays(){const S=globalThis.WaffleSchPlace;return pcb()||!S?"":S.report(S.transformItems(d,defs,selectedIds,90,undefined,undefined,{trial:true}),90);},
-      get importData(){return !!fileSession.folder?.hasImportIndexes?.()||!!globalThis.WaffleImportReports?.retained().length||!!mirrorWorkspace();},
+      get importData(){return !!fileSession.folder?.hasImportIndexes?.()||!!WaffleKernelHost.get("importReports")?.retained().length||!!mirrorWorkspace();},
       get textOf(){return pcb()||!fieldSel?"":d.items.find(i=>i.id===fieldSel.id)?.ref||"its component";},
       get corridor(){return corridorHere()||!!d.rooms?.length;},
       get net(){return highlight||globalThis.WaffleContextMenu?.net(navHost)||(this.own??=items.find(i=>i.kind!=="part"&&A.itemNet(d,i,nets))||"");}};
@@ -4311,7 +4311,7 @@
     undoSteps:()=>({history,future}),historyGo:(n,tree,requestDoc)=>undo(n>0,n,tree,requestDoc),
     fileSession:()=>fileSession,importSession,importSessionChanged,
     restoreImportSession:input=>fileUI().then(ui=>ui.restoreImported(input,navHost)),
-    showImportReport(result,ids,names,options){const s=fileSession;return WaffleLazy.need("WaffleImportReports").then(r=>s===fileSession&&r.show(r.remember(s,result,ids,names,options)));},
+    showImportReport(result,ids,names,options){const s=fileSession,mods=WaffleLazy.forAction("import-report");return (mods?.length?WaffleLazy.need(mods):Promise.resolve()).then(()=>{const r=WaffleKernelHost.get("importReports");return s===fileSession&&r?r.show(r.remember(s,result,ids,names,options)):false;});},
     isDirty,markUnsaved(){starter=false;autosaveAsked=true;dirtyState(true);viewsLater();},openFiles:importFiles,openFilePicker,finishedOpening,saveProject:save,
     moduleLoaded(name){const lazy=!!name;refreshDefs(!lazy);refresh(lazy,!lazy||name==="WaffleMultichannel");navEmit("reread");},
     async openProject(p,o={}){

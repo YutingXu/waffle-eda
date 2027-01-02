@@ -18,7 +18,7 @@ from agent_tool_list import engine_modules
 # These optional accelerators and PDF display assets have JS/data-only paths in a worker.
 OMIT = {"kernel/journal/fixed-journal.js", "engine-core.js", "shared/pdf-fonts/vendor/dejavu-sans.js", "shared/pdf-fonts/pdf.js", "shared/geometry-graphics/path-record.js",
         "shell/prefs-theme-i18n/theme.js"}   # the page's preferences come with the work (release-session.js settings, drc-worker.js)
-FRAMEWORK = ("translator-table.js", "shell/project-io-staging/translator-registry.js", "translator-worker-modules.js", "packages/translator-worker/translators.js")
+FRAMEWORK = ("translator-table.js", "packages/translator-worker/translator-registry.js", "translator-worker-modules.js", "packages/translator-worker/translators.js")
 ADAPTERS = ("packages/translator-worker/translator-provenance.js", "packages/translator-worker/translator-adapters.js", "packages/translator-worker/translator-exports.js", "packages/translator-worker/translator-manufacturing.js")
 # What the worker of the Assembly tab loads: with the first call, and with the first that needs it (assembly-jobs.js needs).
 ASSEMBLY = {"assembly-jobs": ("findings", "waivers", "assembly-findings", "assembly-jobs"), "assembly-fit": ("assembly-fit", "mcad-step", "panel"),

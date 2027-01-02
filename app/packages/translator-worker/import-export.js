@@ -465,4 +465,4 @@ globalThis.WaffleImportExport = (() => {
   }
   return Object.freeze({message:t,prepare,summary,snapshot,descriptor,formatName,recall,forget,exportImported});
 })();
-globalThis.WaffleLazy?.register?.("WaffleBrowserImportExport",{scripts:["shell/project-io-staging/import-export-browser.js"],deps:["WaffleZip"]});
+globalThis.WaffleLazy?.register?.("WaffleBrowserImportExport",{scripts:["packages/translator-worker/import-export-browser.js"],deps:["WaffleZip"]});

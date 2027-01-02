@@ -40,7 +40,7 @@
     globalThis.WaffleFabProfiles?.readFrom(settings.profiles);
     if (globalThis.WaffleSchAppearance) for (const [name, value] of Object.entries(settings.text)) WaffleSchAppearance[name](value);
   }
-  scripts(["translator-table.js", "shell/project-io-staging/translator-registry.js", "translator-worker-modules.js", "packages/translator-worker/translators.js"]);
+  scripts(["translator-table.js", "packages/translator-worker/translator-registry.js", "translator-worker-modules.js", "packages/translator-worker/translators.js"]);
   globalThis.WaffleLoadTranslator = (row, direction, adapterScript) => {
     modules(row.modules[direction]);
     scripts(["packages/translator-worker/translator-provenance.js", adapterScript]);

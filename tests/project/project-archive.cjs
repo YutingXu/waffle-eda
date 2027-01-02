@@ -92,8 +92,20 @@ async function main() {
       {cwd: require("node:path").resolve(__dirname, "../.."), input: JSON.stringify([manifest, rows, version, packPath])});
   }
 
-  // 3. ProjectArchiveUI: useOriginal/discard races, sidecarPlan, export snapshot lease, browser save, edge validation
-  globalThis.WaffleImportReports = {capture: () => null, retained: () => []}; loadApp("project-archive-ui");
+  // 3. ProjectArchiveUI: late-loading & leave-out importReports port, useOriginal/discard races, sidecarPlan, export snapshot lease, browser save, edge validation
+  WaffleKernelHost.provide("importReports", null);
+  loadApp("project-archive-ui");
+  {
+    const infos = [], sess = {};
+    const leaveHost = {project: () => project, fileSession: () => sess, info: m => infos.push(m)};
+    assert.equal(await WaffleProjectArchiveUI.discard({host: leaveHost}), false, "discard handles absent importReports port cleanly");
+    assert.deepEqual(infos, ["This project has no retained import data."]);
+    const emptyPlan = await WaffleProjectArchiveUI.sidecarPlan({fileSession: sess, prior: [], read: async () => null});
+    assert.deepEqual(emptyPlan.refs, [], "sidecarPlan handles absent importReports port cleanly");
+  }
+  const lateReports = {capture: () => null, retained: () => []};
+  WaffleKernelHost.provide("importReports", lateReports);
+  globalThis.WaffleImportReports = lateReports;
   {
     const shown = [], asked = [], sess = {}; let working = project; const host = {project: () => working, fileSession: () => sess, info: m => shown.push(m)};
     await withGlobals({WaffleLazy: {need: async () => [{import: async (_, o) => (asked.push(o.readings), {model: {documents: [{id: project.documents[0].id, notes: ["Said now."]}]}})}, {start: (a, b) => (shown.push(b.project), assert.deepEqual(a.project.documents[0].notes, b.project.documents[0].notes))}, {readOptions: d => d.id}]}}, async () => {

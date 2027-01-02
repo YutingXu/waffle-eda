@@ -1,5 +1,8 @@
 {
  "comment": "Uses of page code per app script that MCP or a worker loads (tests/core/headless-code.cjs). May only shrink, and may not grow since origin/main (tests/support/ratchet.cjs). The uses of WaffleWorkerPool and Waffle3D were counted when the release worker, which loaded both without the page, was deleted: they are as old as that worker.",
+ "moved": {
+  "packages/translator-worker/import-export.js": "shell/project-io-staging/import-export.js"
+ },
  "counts": {
   "packages/ai-assistant/ai-service.js|WaffleAIProvidersDesktop": 4,
   "packages/annotate/annotate.js|WaffleECOView": 2,
@@ -408,6 +411,9 @@
   "packages/tables/table-visual.js|WaffleNotebookForeign": 2,
   "packages/thermal/ipc2152.js|WaffleNavHost": 1,
   "packages/translator-worker/frame-conversion.js|WaffleProjectConnections": 1,
+  "packages/translator-worker/import-export.js|WaffleBrowserImportExport": 2,
+  "packages/translator-worker/import-export.js|WaffleImportReports": 2,
+  "packages/translator-worker/import-export.js|WaffleImportSaveView": 1,
   "packages/translator-worker/import-rules.js|WaffleMessages": 4,
   "packages/translator-worker/import-rules.js|WafflePrefs": 3,
   "packages/translator-worker/import-rules.js|WaffleQueryView": 1,
@@ -493,9 +499,6 @@
   "shell/problems-diagnostics/checks.js|document": 3,
   "shell/problems-diagnostics/diagnostics.js|WaffleNavHost": 1,
   "shell/problems-diagnostics/diagnostics.js|localStorage": 1,
-  "shell/project-io-staging/import-export.js|WaffleBrowserImportExport": 2,
-  "shell/project-io-staging/import-export.js|WaffleImportReports": 2,
-  "shell/project-io-staging/import-export.js|WaffleImportSaveView": 1,
   "shell/project-io-staging/window-commands.js|WaffleProjectWindowClient": 1,
   "shell/ui/commit-graph.js|document": 2,
   "shell/ui/commit-graph.js|getComputedStyle": 1,

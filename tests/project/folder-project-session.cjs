@@ -260,5 +260,94 @@ require("../support/async-suite.cjs")(async () => {
     recording.stop(); const stopped = WaffleDiagnostics.performanceSnapshot();
     temporary.record([change(temporary.project.documents[0], 19)]); await temporary.save(); assert.deepEqual(WaffleDiagnostics.performanceSnapshot(), stopped);
   } finally { await temporary.close(); recording.stop(); }
+  // 12. WaffleEditorFiles translator registration inversion and leave-out safety (packages/translator-worker absent).
+  {
+    const prevReports = WaffleKernelHost.get("importReports");
+    const dialogs = [], infos = [], needed = [];
+    const leaveLazy = {forAction: () => null, need: async n => { needed.push(n); throw Error("unexpected need: " + n); }};
+    const fakeDoc = {createElement: tag => ({tag, textContent: "", setAttribute() {}, remove() {}, style: {setProperty() {}, removeProperty() {}}})};
+    const fakeShell = {dialog(o) { dialogs.push(o.title); return {done: Promise.resolve("dismiss")}; }};
+    try {
+      WaffleEditorFiles.registerDesignOpener(null);
+      WaffleEditorFiles.registerImportExporter(null);
+      WaffleEditorFiles.registerTranslatorRegistry(null);
+      WaffleKernelHost.provide("importReports", null);
+      await withGlobals({WaffleLazy: leaveLazy, WaffleShell: fakeShell, document: fakeDoc}, async () => {
+        assert.deepEqual(await WaffleEditorFiles.designMemberSuffixes(), [...WaffleEditorFiles.nativeMemberSuffixes],
+          "leave-out designMemberSuffixes falls back cleanly to native suffixes");
+        const opened = await WaffleEditorFiles.open([{name: "Board.kicad_pcb"}], {}, {host: {}, info: m => infos.push(m)});
+        assert.equal(opened, false, "leave-out foreign open returns false without throwing");
+        assert.match(infos.at(-1), /not available in this build/i);
+        assert.equal(dialogs.at(-1), "Couldn’t open this file");
+        await assert.rejects(WaffleEditorFiles.restoreImported({pending: {id: "s1", translator: "kicad", sourceKey: "k"}, model: {name: "M"}, entries: []}, {}),
+          /not available in this build/i, "leave-out restoreImported rejects cleanly");
+        let seenCanExport = null, choice = "cancel";
+        const saveLazy = {
+          forAction: () => null,
+          need: async n => n === "WaffleImportSaveView" ? {async firstSave(v) { seenCanExport = v.canExport; return choice; }} : assert.fail("unexpected " + n)
+        };
+        const state = {id: "s1", sourceKey: "k", translator: "kicad", formatLabel: "KiCad", canExport: true, sourceFile: {name: "B.kicad_pcb"}, entry: {scopeId: "s1"}, current: () => true, revision: () => 1};
+        const saveHost = {project: () => ({name: "M"}), isDirty: () => true, revision: () => 1, info: m => infos.push(m), importSessionChanged() {}};
+        await withGlobals({WaffleLazy: saveLazy}, async () => {
+          assert.equal(await WaffleEditorFiles.saveImported(state, {}, {host: saveHost}), false);
+          assert.equal(seenCanExport, false, "leave-out saveImported advertises canExport=false when exporter is absent");
+          choice = "export";
+          assert.equal(await WaffleEditorFiles.saveImported(state, {}, {host: saveHost}), false);
+          assert.match(infos.at(-1), /Exporting to this format is not available/i);
+        });
+        assert.deepEqual(needed, []);
+      });
+      // Registered opener, registry and exporter work without WaffleLazy.need, and re-registering replaces cleanly.
+      const calls = [];
+      WaffleEditorFiles.registerDesignOpener({async open(sel) { calls.push(["open1", sel[0].name]); return true; }});
+      WaffleEditorFiles.registerDesignOpener({async open(sel) { calls.push(["open2", sel[0].name]); return true; }});
+      WaffleEditorFiles.registerTranslatorRegistry({list: () => [{group: "design", extensions: [".kicad_pcb", ".kicad_pro"], projectExtensions: [".kicad_pro"]}]});
+      WaffleEditorFiles.registerImportExporter({async recall() { calls.push(["recall"]); return true; }, async exportImported() { calls.push(["export"]); return {status: "exported", name: "Out.kicad_pcb", revision: 1}; }});
+      await withGlobals({WaffleLazy: leaveLazy, document: fakeDoc}, async () => {
+        assert.deepEqual(await WaffleEditorFiles.designMemberSuffixes(), [...WaffleEditorFiles.nativeMemberSuffixes, ".kicad_pcb"]);
+        assert.equal(await WaffleEditorFiles.open([{name: "Board.kicad_pcb"}], {}, {host: {}, info: m => infos.push(m)}), true);
+      });
+      assert.deepEqual(calls, [["open2", "Board.kicad_pcb"]]);
+      // Clearing registrations falls back to WaffleLazy.forAction -> WaffleLazy.need and importReports port.
+      WaffleEditorFiles.registerDesignOpener(null);
+      WaffleEditorFiles.registerImportExporter(null);
+      WaffleEditorFiles.registerTranslatorRegistry(null);
+      const loadedActions = [];
+      const installed = [];
+      const reportsStub = {installRetained: (a, e) => installed.push([a, e])};
+      const regStub = {list: () => [{group: "design", extensions: [".schdoc"], projectExtensions: []}], get: id => id === "altium" ? {id: "altium", group: "design", label: "Altium", export: true} : null};
+      const openerStub = {async open(sel) { calls.push(["lazy-open", sel[0].name]); return true; }};
+      const actionLazy = {
+        forAction: a => ({
+          "open-foreign": ["WaffleOpenerStub"],
+          "open-translator-registry": ["WaffleRegStub"],
+          "import-report": ["WaffleReportsStub"]
+        }[a] || null),
+        need: async mods => {
+          loadedActions.push(mods[0]);
+          if (mods[0] === "WaffleReportsStub") { WaffleKernelHost.provide("importReports", reportsStub); return [reportsStub]; }
+          if (mods[0] === "WaffleRegStub") return [regStub];
+          if (mods[0] === "WaffleOpenerStub") return [openerStub];
+          throw Error("unexpected " + mods);
+        }
+      };
+      await withGlobals({WaffleLazy: actionLazy, document: fakeDoc}, async () => {
+        assert.deepEqual(await WaffleEditorFiles.designMemberSuffixes(), [...WaffleEditorFiles.nativeMemberSuffixes, ".schdoc"]);
+        assert.equal(await WaffleEditorFiles.open([{name: "Board.PcbDoc"}], {}, {host: {}, info: m => infos.push(m)}), true);
+        let restoredModel = null;
+        const ok = await WaffleEditorFiles.restoreImported(
+          {pending: {id: "s2", translator: "altium", sourceKey: "altium:1", sourceLabel: "Board.PcbDoc", inputs: [{name: "Board.PcbDoc"}]}, model: {name: "B"}, entries: [{scopeId: "s2"}]},
+          {openProject: async m => { restoredModel = m; return true; }, fileSession: () => null, revision: () => 1}
+        );
+        assert.deepEqual([ok, restoredModel?.name, installed.length, loadedActions],
+          [true, "B", 1, ["WaffleRegStub", "WaffleOpenerStub", "WaffleReportsStub"]]);
+      });
+    } finally {
+      WaffleEditorFiles.registerDesignOpener(null);
+      WaffleEditorFiles.registerImportExporter(null);
+      WaffleEditorFiles.registerTranslatorRegistry(null);
+      WaffleKernelHost.provide("importReports", prevReports);
+    }
+  }
   console.log("PASS visible-only folder open, six boards, coherent leases, document scope, Undo, concurrent Save, atomic asset and Save All");
 });

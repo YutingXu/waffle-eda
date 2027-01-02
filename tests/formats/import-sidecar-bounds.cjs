@@ -11,6 +11,7 @@ const installed = [];
 globalThis.WaffleImportReports = {retainedForSession:session => installed.find(i=>i.session===session)?.entries || [],
   installRetained:(session, entries, lost) => installed.push({session, entries, lost})};
 require(require("../support/app-source-paths.cjs").appFile("project-archive-ui.js"));
+WaffleKernelHost.provide("importReports", globalThis.WaffleImportReports);
 require("../../mcp/folder-project.js");
 const F = WaffleFormat2, M = WaffleFormat2Model, S = WaffleImportSidecars, Z = WaffleProjectArchive, U = WaffleProjectArchiveUI;
 const {nativeSave} = require("../support/native-save.cjs"), {exactRows} = require("../support/exact-values.cjs");

@@ -53,7 +53,7 @@ globalThis.WaffleLazy = (() => {
     WaffleProjectTree: {scripts: ["shell/navigation/project-tree.js"], deps:["WaffleSpatialMotion"]},
     WaffleProjectConnections: {scripts: ["shell/navigation/project-connections.js"], css: ["shell/navigation/project-connections.css"]},
     WaffleDocumentInspector: {scripts: ["shell/navigation/document-inspector.js"]},
-    WaffleTranslatorRegistry: {scripts: ["translator-table.js", "shell/project-io-staging/translator-registry.js"]},
+    WaffleTranslatorRegistry: {scripts: ["translator-table.js", "packages/translator-worker/translator-registry.js"]},
     WaffleLinkRecord: {scripts:["kernel/records/link-record.js"]},
     WaffleLinksDesktop: {scripts:["packages/slides-views/links.js","shell/project-io-staging/links-desktop.js"], deps:["WaffleLinkRecord","WaffleUndoStore","WaffleFormat2Closure","WaffleDatasheetRecord","WaffleDesignQueryRecord","WaffleCalculationRecords","WaffleMentionsParse"]},
     WaffleDesignQueryRecord: {scripts:["kernel/records/design-query-record.js"]},
@@ -75,11 +75,11 @@ globalThis.WaffleLazy = (() => {
     WaffleTranslatorClient: {scripts: ["packages/translator-worker/import-worker-client.js", "packages/translator-worker/translator-jobs.js"], deps: ["WaffleTranslatorRegistry", "WaffleAltiumIO", "WaffleJobHost"]},
     WaffleImportWorkerSource: {scripts: ["worker-source.js"]},
     WaffleTranslatorProvenance: {scripts: ["packages/translator-worker/translator-provenance.js"], deps: ["WaffleSignals", "WaffleSourceFile"]},
-    WaffleDesignReader: {scripts: ["shell/project-io-staging/design-reader.js"], deps: ["WaffleTranslatorClient"]},
+    WaffleDesignReader: {scripts: ["packages/translator-worker/design-reader.js"], deps: ["WaffleTranslatorClient"]},
     WaffleEditorFiles: {scripts: ["shell/project-io-staging/editor-files.js"]},
     WaffleNativeMemberUI: {scripts:["shell/project-io-staging/native-member-ui.js"],css:["shell/project-io-staging/native-member-ui.css"],deps:["WaffleFormat2Closure"]},
     WaffleImportSaveView: {scripts:["shell/project-io-staging/import-save-view.js"],css:["shell/project-io-staging/import-save-view.css"],deps:["WaffleUIKit"]},
-    WaffleImportExport: {scripts:["shell/project-io-staging/import-export.js"],deps:["WaffleTranslatorRegistry"]},
+    WaffleImportExport: {scripts:["packages/translator-worker/import-export.js"],deps:["WaffleTranslatorRegistry"]},
     WaffleFolderDrafts: {scripts:["shell/project-io-staging/folder-drafts.js"],deps:["WaffleBase64"]},
     WaffleForeignDrafts: {scripts:["shell/project-io-staging/foreign-draft-ui.js","shell/project-io-staging/foreign-drafts.js"],deps:["WaffleFolderProjectUI","WaffleProjectArchiveUI","WaffleFormat2Closure","WaffleUIKit"]},
     WaffleFolderProjectUI: {scripts: ["shell/project-io-staging/folder-project.js", "shell/project-io-staging/folder-project-ui.js"], css: ["shell/project-io-staging/folder-project-ui.css"], deps: ["WaffleFolderDrafts", "WaffleUndoStore", "WaffleJobHost", "WaffleFormat2Values"]},
@@ -487,6 +487,9 @@ globalThis.WaffleLazy = (() => {
   on({schematic:["WaffleWireEdit"]}, "route", "junction", "split-wire");
   on(["WaffleCrossProbe", "WaffleContextMenu"], "highlight-net");
   on(["WaffleContextMenu"], "drc-fix", "drc-explain", "drc-ignore", "drc-waive", "close-project", "add-existing", "reveal-project");
+  on(["WaffleDesignReader"], "open-foreign");
+  on(["WaffleImportExport"], "save-import-export");
+  on(["WaffleTranslatorRegistry"], "open-translator-registry");
   on(["WaffleInputDiagnostics"],"input-diagnostics");
   on(["WaffleFrameMonitor"],"frame-monitor");
   on(["WaffleUIGallery"],"ui-gallery");
@@ -599,7 +602,7 @@ globalThis.WaffleLazy = (() => {
   // File › Import › Altium project or document… (altium-bridge.js) and schematic Find Similar
   // (sch-similar.js plus packages/editor-tools/find-similar-dialog.js; boards still match in pcb-edit.js,
   // so the schematic module loads only for the action on a sheet).
-  register("WaffleImportReports", {scripts: ["shell/project-io-staging/import-reports.js"], css: ["shell/project-io-staging/import-reports.css"], deps: ["WaffleDocViews","WaffleTranslatorRegistry"]}, ["import-report"]);
+  register("WaffleImportReports", {scripts: ["packages/translator-worker/import-reports.js"], css: ["packages/translator-worker/import-reports.css"], deps: ["WaffleDocViews","WaffleTranslatorRegistry"]}, ["import-report"]);
   register("WaffleAltiumBridge", {scripts: ["packages/import-export-altium/altium-bridge.js"], deps:["WaffleTranslatorRegistry"]}, ["import-altium"]);
   register("WaffleAltiumExport", {scripts: ["shared/encoding-crypto/vendor/cfb.min.js", "shared/encoding-crypto/vendor/zipjs-deflate.js", "packages/import-export-altium/altium-library-export.js", "packages/import-export-altium/net-case.js", "packages/import-export-altium/altium-export.js"], deps: ["WafflePartBody", "WaffleFlexTransfer", "WaffleRigidFlex", "WaffleBase64", "WaffleSourceFile", "WaffleAltiumRecords", "WaffleSchematicOutput", "WaffleSchCurves", "WaffleSchHarness", "WaffleZip", "WaffleRules", "WaffleAltiumRuleConversion", "WafflePCBDraw"]});
   register("WaffleAltiumProjectExport", {scripts: ["packages/import-export-altium/altium-project-export.js"], deps: ["WaffleTranslatorClient", "WaffleZip", "WaffleSchematicOutput"]}, ["export-altium", "export-schlib", "export-pcblib"]);

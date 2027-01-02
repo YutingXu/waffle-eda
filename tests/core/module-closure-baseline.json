@@ -1,8 +1,5 @@
 {
  "comment": "Dereferences of Waffle* globals with no guard outside the closure of every page context that runs them, per app file and global. May only shrink, and may not grow since origin/main (tests/support/ratchet.cjs): declare the dependency in app/lazy.js or await WaffleLazy.need() on the read's path, then lower the counts (node tests/core/module-closure.cjs --update).",
- "moved": {
-  "packages/editor-tools/palette-actions.js": "shell/palette-search/palette-actions.js"
- },
  "counts": {
   "kernel/geometry/board-shape-core.js|WaffleGeometryCurves": 2,
   "packages/ai-assistant/ai-provider-desktop.js|WaffleAIProviders": 2,
@@ -130,7 +127,6 @@
   "shell/problems-diagnostics/problem-hover.js|WaffleDRCFixesUI": 1,
   "shell/problems-diagnostics/problem-hover.js|WaffleDRCMarkers": 1,
   "shell/project-io-staging/autosave.js|WaffleForeignDraftUI": 1,
-  "shell/project-io-staging/editor-files.js|WaffleImportReports": 1,
   "shell/project-io-staging/folder-project.js|WaffleBrowserProject": 1,
   "shell/project-io-staging/folder-project.js|WaffleImportSidecars": 1,
   "shell/project-io-staging/native-member-ui.js|WaffleDrawing": 1,
