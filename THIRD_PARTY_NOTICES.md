@@ -42,6 +42,7 @@ Third-party design files used only by tests. The app packages never include them
 - **Rust engine (`engine/`).** Has no third-party crate dependencies.
 - **Python.** The MCP server and the Linux host use the Python standard library. PyGObject, GTK and WebKitGTK are system libraries installed by the user's distribution and are not bundled.
 - **System webviews and JavaScriptCore.** WKWebView, WebKitGTK and JavaScriptCore are provided by the operating system.
+- **OrCAD Capture CIS variant format references.** Waffle's clean-room reader for Cadence `Variants.lst` files and embedded `CIS/VariantStore` streams was implemented independently without copying third-party code or vendoring binary fixtures, consulting the MIT-licensed [`juulsA/exportJson`](https://github.com/juulsA/exportJson) (commit `04d3c276`) and [`juulsA/exportStep`](https://github.com/juulsA/exportStep) (commit `f661e200`) format references and Apache-2.0-licensed [`Seeed-Studio/OSHW-Jetson-Series`](https://github.com/Seeed-Studio/OSHW-Jetson-Series) (commit `47824234`) design files.
 
 ## Trademarks and disclaimer
 **Waffle is an independent project. It is not affiliated with, endorsed by, sponsored by or approved by Altium LLC, Cadence Design Systems, Inc., or any other vendor.**
