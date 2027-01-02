@@ -532,6 +532,105 @@ for (const mirror of [0, 1]) for (const turns of [0, 1, 2, 3]) {
   assert.ok(pinFails.includes("Packages/package/section/pin"), "omitting part on section-specific pin fails Packages/package/section/pin");
 }
 
+// CIS VariantStore & Views/*/CISSchematic/* binary parsing (all 12 stream kinds, 0 unread bytes) and census rules + mutations.
+{
+  const CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
+  const {ERROR} = require("../e2e/orcad-reader.cjs");
+  const u32 = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n >>> 0, 0); return b; };
+  const pstr = s => { const buf = Buffer.from(s, "latin1"); const b = Buffer.alloc(2 + buf.length + 1); b.writeUInt16LE(buf.length, 0); buf.copy(b, 2); return b; };
+  const lenPayload = s => { const buf = Buffer.from(s, "latin1"); return Buffer.concat([u32(buf.length), buf]); };
+
+  const beeRaw = fs.readFileSync(path.join(root, "tests/fixtures/orcad/beesafe/BEESAFE.DSN"));
+  const c = CFB.read(beeRaw, {type: "buffer"});
+  // occId 27 -> R14 (partId 66526), occId 57 -> U3, occId 379 -> C4; occId 999999 -> stale deleted occurrence.
+  const cisStreams = {
+    "CIS/VariantStore/VariantNames": Buffer.concat([u32(900), u32(2), pstr("Base_BOM"), pstr("Lite_BOM"), pstr("Lite_BOM")]),
+    "CIS/VariantStore/BOM/BOMDataStream": lenPayload("2\xf9Base_BOM\xf9Lite_BOM"),
+    "CIS/VariantStore/BOM/Base_BOM/Base_BOM": lenPayload("1\xf9Common"),
+    "CIS/VariantStore/BOM/Base_BOM/BOMAmbugity": lenPayload("0"),
+    "CIS/VariantStore/BOM/Base_BOM/BOMPartData": lenPayload("2\xf927\xf957"),
+    "CIS/VariantStore/BOM/Lite_BOM/Lite_BOM": lenPayload("2\xf9Common\xf9DNP_Opt"),
+    "CIS/VariantStore/BOM/Lite_BOM/BOMAmbugity": u32(0),
+    "CIS/VariantStore/BOM/Lite_BOM/BOMPartData": lenPayload("1\xf957"),
+    "CIS/VariantStore/Groups/GroupsDataStream": lenPayload("Common\xb00\xb0\xb0DNP_Opt\xb01\xb0Sub1\xb0\xb0"),
+    "CIS/VariantStore/Groups/Common/Common": lenPayload("0\xb0\xb057~0\xb0"),
+    "CIS/VariantStore/Groups/DNP_Opt/DNP_Opt": lenPayload("1\xb027~0\xb0999999~0\xb0\xb0379~0\xb0"),
+    "CIS/VariantStore/Groups/DNP_Opt/UpdateStorageGroupDataStream": lenPayload("379\xb0Value^Tolerance\xc01uF^5%~"),
+    "CIS/CISSchematicStore/CISSchematicStream": Buffer.concat([u32(1), pstr("RaspberryPi_Hat")]),
+    "Views/RaspberryPi_Hat/CISSchematic/VariantOCCStorage/VariantOCCStream": Buffer.concat([u32(0), u32(0)]),
+    "Views/RaspberryPi_Hat/CISSchematic/SchematicInfoStorage/SchematicInfoStream": Buffer.concat([u32(1), pstr("SARA-G3")]),
+    "Views/RaspberryPi_Hat/CISSchematic/SchematicInfoStorage/SARA-G3": Buffer.concat([
+      u32(1), u32(66526), u32(1), pstr("DNP_Opt"), u32(1), pstr("DNP"),
+      u32(1), u32(1), pstr("Value"), u32(1), pstr("0"), u32(1)
+    ])
+  };
+  for (const [p, data] of Object.entries(cisStreams)) CFB.utils.cfb_add(c, "/" + p, data);
+  // CFB.write adds SheetJS's own "\x01Sh33tJ5" marker stream; filter it out so only design streams are checked.
+  const cisEntries = C.census([{name: "BEESAFE.DSN", bytes: new Uint8Array(CFB.write(c, {type: "buffer"}))}])
+    .filter(e => e.fields?.stream !== "\x01Sh33tJ5");
+  assert.deepEqual(cisEntries.filter(e => e.kind === ERROR), [], "populated CIS streams parse with zero unread bytes");
+  for (const kind of [
+    "CIS/variant names", "CIS/BOM list", "CIS/BOM variant", "CIS/BOM ambiguity", "CIS/BOM part data",
+    "CIS/group list", "CIS/group", "CIS/group update", "CIS/schematic store", "CIS/variant occ",
+    "CIS/schematic info list", "CIS/schematic info"
+  ]) assert.ok(cisEntries.some(e => e.kind === kind), "orcad-reader emits " + kind);
+
+  const withCis = clone(boards["orcad-beesafe"].imported);
+  const r14 = first(withCis.model, "part", p => p.ref === "R14");
+  assert.ok(r14?.link, "BEESAFE has R14 with link");
+  withCis.model.variants = [
+    {id: "v-base", name: "Base_BOM", parts: {}},
+    {id: "v-lite", name: "Lite_BOM", parts: {[r14.link]: {fitted: false}}}
+  ];
+  assert.deepEqual(failing({entries: cisEntries, imported: withCis}), [], "populated CIS BOM variants pass census");
+
+  // Mutation 1: deleting a CIS BOM variant fails CIS/BOM variant.
+  const deletedVar = clone(withCis);
+  deletedVar.model.variants = deletedVar.model.variants.filter(v => v.name !== "Lite_BOM");
+  assert.ok(failing({entries: cisEntries, imported: deletedVar}).includes("CIS/BOM variant"), "deleting a CIS BOM variant fails CIS/BOM variant");
+
+  // Mutation 2: flipping a Section 0 DNP part's fitted flag to true fails CIS/BOM variant.groups.
+  const flippedFit = clone(withCis);
+  flippedFit.model.variants.find(v => v.name === "Lite_BOM").parts[r14.link] = {fitted: true};
+  assert.ok(failing({entries: cisEntries, imported: flippedFit}).includes("CIS/BOM variant.groups"), "flipping DNP part fitted=true fails CIS/BOM variant.groups");
+
+  // Mutation 3: removing a Section 0 DNP part override fails CIS/BOM variant.groups.
+  const droppedPart = clone(withCis);
+  delete droppedPart.model.variants.find(v => v.name === "Lite_BOM").parts[r14.link];
+  assert.ok(failing({entries: cisEntries, imported: droppedPart}).includes("CIS/BOM variant.groups"), "removing DNP part override fails CIS/BOM variant.groups");
+
+  // Mutation 4: repeated-block hierarchical part (link@instId) must match the exact occurrence instance.
+  const placedBase = clone(boards.placed.imported);
+  const findOccByRef = ref => boards.placed.entries.find(e => e.kind === "Occurrences/part" && e.extra.parent?.kind === "Occurrences/part" && (e.fields.designator || e.fields.reference) === ref);
+  const repPart = items(placedBase.model, "part").find(p => p.instanceRefs && Object.keys(p.instanceRefs).length === 2 && Object.values(p.instanceRefs).some(findOccByRef));
+  assert.ok(repPart, "boards.placed has a repeated-block part with a named occurrence");
+  const instEntries = Object.entries(repPart.instanceRefs);
+  const [instB, refB] = instEntries.find(([, r]) => findOccByRef(r));
+  const [instA] = instEntries.find(([k]) => k !== instB);
+  const repOcc = findOccByRef(refB);
+  assert.ok(repOcc, "found repeated-block Occurrences/part for " + refB);
+  const origOccId = repOcc.fields.id;
+  repOcc.fields.id = 888001;
+  try {
+    const file = repOcc.extra.file;
+    const hierCis = [
+      ...boards.placed.entries,
+      {kind: "CIS/group", id: "CIS/group#hier", fields: {name: "OnlyB", hasUpdate: 0, section0: [{occId: 888001, subIndex: 0}], section1: []}, extra: {file, parent: null, kids: []}},
+      {kind: "CIS/BOM variant", id: "CIS/BOM variant#hier", fields: {name: "DropInstB", groups: ["OnlyB"]}, extra: {file, parent: null, kids: []}}
+    ];
+    placedBase.model.variants = [{id: "v-hier", name: "DropInstB", parts: {[repPart.link + "@" + instB]: {fitted: false}}}];
+    assert.deepEqual(failing({entries: hierCis, imported: placedBase}), [], "repeated-block link@instId CIS override passes census");
+
+    const wrongInst = clone(placedBase);
+    wrongInst.model.variants[0].parts = {[repPart.link + "@" + instA]: {fitted: false}};
+    assert.ok(failing({entries: hierCis, imported: wrongInst}).includes("CIS/BOM variant.groups"), "wrong instance link@instId fails CIS/BOM variant.groups");
+
+    const flippedHier = clone(placedBase);
+    flippedHier.model.variants[0].parts = {[repPart.link + "@" + instB]: {fitted: true}};
+    assert.ok(failing({entries: hierCis, imported: flippedHier}).includes("CIS/BOM variant.groups"), "flipping repeated-block fitted=true fails CIS/BOM variant.groups");
+  } finally { repOcc.fields.id = origOccId; }
+}
+
 // A record that the reader finds and no rule knows is not passed over.
 const strange = {kind: "Page/new record", id: "1", fields: {size: 1}, extra: {parent: null, kids: []}};
 assert.ok(failing({...boards["orcad-beesafe"], entries: [...boards["orcad-beesafe"].entries, strange]}).some(id => id.startsWith(strange.kind)), "an unknown record fails");
