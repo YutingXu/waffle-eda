@@ -138,8 +138,8 @@ def parse_lan_proto(value):
 def lan_info(lan):
     """Build the pre-join LAN info message, omitting optional proto when unset."""
     info = {"t": "info", "v": VERSION, "salt": lan.get("salt"), "name": lan.get("name"), "host": lan.get("host")}
-    proto = lan.get("proto")
-    if proto:
+    proto = parse_lan_proto(lan.get("proto"))
+    if proto is not None:
         info["proto"] = proto
     return info
 

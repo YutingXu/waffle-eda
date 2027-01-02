@@ -150,8 +150,7 @@ globalThis.WaffleGroupLibraryUI = (() => {
         if (cancelled() || sharing) return null;
         invite = G.WaffleGroupSync.parseInvitation(raw);
         info = invite.info;
-        const pqSuite = G.WaffleCollabTransport.constants.PQ_SUITE;
-        const loading = invite.suite === pqSuite ? loadHostTransport() : null;
+        const loading = invite.suite === "v6-mlkem768-mldsa65" ? loadHostTransport() : null;
         if (loading) await loading;
       }
       if (cancelled() || sharing) return null;

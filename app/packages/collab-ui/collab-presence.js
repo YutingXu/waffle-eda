@@ -54,7 +54,7 @@ globalThis.WaffleCollabPresence = (() => {
     if (proto != null) {
       if (!Number.isInteger(proto) || proto < 1) throw Error("Invalid session protocol.");
       if (proto > C.PQ_PROTOCOL) throw Error(C.UPGRADE_MESSAGE);
-      if (proto < 5) throw Error("This session uses an older protocol (" + proto + ") that is no longer supported.");
+      if (proto < 5) throw Error("This session uses an older Waffle protocol (" + proto + ") that is no longer supported.");
       return opts?.suite || (proto === C.PQ_PROTOCOL ? C.PQ_SUITE : C.LEGACY_SUITE);
     }
     return opts?.suite || fallback;
@@ -152,7 +152,7 @@ globalThis.WaffleCollabPresence = (() => {
   const notify = (t, kind, ms = 4200) => { G.WaffleNavCommon.toast(t, {kind, ms}); host?.info?.(t); };
   let host = null;
   // The live-session renderers load with the first session (lazy.js registers this module only).
-  for (const [name, file, deps] of [["WaffleCollabAccessPolicy", "packages/collab-ui/collab-access-policy.js"], ["WaffleCollabCursors", "packages/collab-ui/collab-cursors.js"], ["WaffleCollabObjectMotion", "packages/collab-ui/collab-object-motion.js"], ["WaffleCollabPair", "packages/collab-ui/collab-pair.js", ["WaffleBase64"]]])
+  for (const [name, file, deps] of [["WaffleCollabAccessPolicy", "packages/collab-ui/collab-access-policy.js"], ["WaffleCollabCursors", "packages/collab-ui/collab-cursors.js"], ["WaffleCollabObjectMotion", "packages/collab-ui/collab-object-motion.js"], ["WaffleCollabPair", "packages/collab-ui/collab-pair.js", ["WaffleBase64", "WaffleDeflateRaw"]]])
     if (G.WaffleLazy?.register && !G.WaffleLazy.modules?.().includes(name)) G.WaffleLazy.register(name, {scripts: [file], ...(deps ? {deps} : {})});
 
   // ------------------------------------------------------------------ badges
@@ -1482,6 +1482,9 @@ globalThis.WaffleCollabPresence = (() => {
         if (!entry) {
           const snap = session.r.snapshot();
           const reviewRecords = !!snap.reviewRecords;
+          if (reviewRecords && !target?.reviewRecords) {
+            t.send("snapshot", {to, joinRound, error: "Update Waffle to join this project with shared Review records. Your current project is unchanged."}); return;
+          }
           const tailBytes = utf8.encode(JSON.stringify(snap) + "}");
           const rawLen = tailBytes.byteLength;
           entry = {r: session.r, key, reviewRecords, rawLen, ready: null};
@@ -1491,6 +1494,7 @@ globalThis.WaffleCollabPresence = (() => {
                 err => { if (session.snapCache === entry) clearSnapCache(session); throw err; }
               )
             : Promise.resolve({bytes: tailBytes, compressed: false});
+          entry.ready.catch(() => { /* silent: optional-cache */ });
           session.snapCache = entry;
         }
         clearTimeout(session.snapCacheTimer);
@@ -1502,31 +1506,39 @@ globalThis.WaffleCollabPresence = (() => {
         const fallback = () => {
           if (S !== session || session.t !== t || session.connection !== "open" || !session.r) return;
           const peerInfo = session.peers.get(to);
-          const body = {to, joinRound, ...(reset && {reset: true}), ...(isHost(session.me) && session.restoreBoundary), snap: session.r.snapshot()};
+          const snap = session.r.snapshot();
+          if (snap.reviewRecords && !peerInfo?.reviewRecords) {
+            t.send("snapshot", {to, joinRound, error: "Update Waffle to join this project with shared Review records. Your current project is unchanged."}); return;
+          }
+          const body = {to, joinRound, ...(reset && {reset: true}), ...(isHost(session.me) && session.restoreBoundary), snap};
           sendVersion("snapshot", body, !!(peerInfo?.pagedVersions || peerInfo?.sharedRestore));
         };
         entry.ready.then(packed => {
-          if (S !== session || session.t !== t || session.connection !== "open") return;
+          if (S !== session || session.t !== t || session.connection !== "open" || !session.r) return;
+          if (session.r !== entry.r || stateKey(session) !== entry.key) { sendSnapshot(to, joinRound, reset); return; }
           const prefix = utf8.encode(JSON.stringify(snapHeader).slice(0, -1) + ',"snap":');
-          const maxTransfer = t.maxTransfer || VERSION_LIMIT, maxBody = t.maxBody || VERSION_LIMIT;
-          if (packed.compressed && prefix.byteLength <= 0xffff &&
-              5 + prefix.byteLength + packed.bytes.byteLength <= maxTransfer &&
-              prefix.byteLength + entry.rawLen <= maxBody) {
-            const len = prefix.byteLength;
-            const out = new Uint8Array(5 + len + packed.bytes.byteLength);
-            out[0] = 0x00; out[1] = len & 0xff; out[2] = len >> 8; out[3] = (~len) & 0xff; out[4] = ((~len) >> 8) & 0xff;
-            out.set(prefix, 5);
-            out.set(packed.bytes, 5 + len);
-            t.send("snapshot", null, {to, encoded: out, precompressed: true});
-            return;
-          }
-          if (!packed.compressed && prefix.byteLength + entry.rawLen <= maxTransfer && prefix.byteLength + entry.rawLen <= maxBody) {
-            const out = new Uint8Array(prefix.byteLength + packed.bytes.byteLength);
-            out.set(prefix, 0);
-            out.set(packed.bytes, prefix.byteLength);
-            t.send("snapshot", null, {to, encoded: out});
-            return;
-          }
+          const maxTransfer = t.maxTransfer || G.WaffleCollabTransport?.constants?.MAX_BIN_TRANSFER_BYTES || VERSION_LIMIT;
+          const maxBody = t.maxBody || VERSION_LIMIT;
+          try {
+            if (packed.compressed && prefix.byteLength <= 0xffff &&
+                5 + prefix.byteLength + packed.bytes.byteLength <= maxTransfer &&
+                prefix.byteLength + entry.rawLen <= maxBody) {
+              const len = prefix.byteLength;
+              const out = new Uint8Array(5 + len + packed.bytes.byteLength);
+              out[0] = 0x00; out[1] = len & 0xff; out[2] = len >> 8; out[3] = (~len) & 0xff; out[4] = ((~len) >> 8) & 0xff;
+              out.set(prefix, 5);
+              out.set(packed.bytes, 5 + len);
+              t.send("snapshot", null, {to, encoded: out, precompressed: true});
+              return;
+            }
+            if (!packed.compressed && prefix.byteLength + entry.rawLen <= maxTransfer && prefix.byteLength + entry.rawLen <= maxBody) {
+              const out = new Uint8Array(prefix.byteLength + packed.bytes.byteLength);
+              out.set(prefix, 0);
+              out.set(packed.bytes, prefix.byteLength);
+              t.send("snapshot", null, {to, encoded: out, compress: false});
+              return;
+            }
+          } catch { /* silent: optional-cache */ fallback(); return; }
           fallback();
         }, fallback);
         return;
@@ -1593,6 +1605,7 @@ globalThis.WaffleCollabPresence = (() => {
         else if (typeof v === "boolean") size += v ? 4 : 5;
         else if (Array.isArray(v)) {
           size += 2 + (v.length > 1 ? v.length - 1 : 0);
+          if (size + v.length > limit) return size + v.length;
           for (let i = 0; i < v.length; i++) stack.push(v[i]);
         } else if (typeof v === "object") {
           size += 2;

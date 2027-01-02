@@ -921,7 +921,7 @@ declare var WaffleAutorouterJobs: WaffleGen<"WaffleAutorouterJobs">; // app/auto
 declare var WaffleAutorouterV2: WaffleGen<"WaffleAutorouterV2">; // app/autorouter-v2.js
 declare var WaffleAutorouterWorker: WaffleGen<"WaffleAutorouterWorker">; // app/autorouter-worker.js
 declare var WaffleAutosave: WaffleGen<"WaffleAutosave">; // app/autosave.js
-declare var WaffleBase64: WaffleGen<"WaffleBase64"> & {
+declare var WaffleBase64: Omit<WaffleGen<"WaffleBase64">, "encodeUrl" | "decodeUrl"> & {
   encodeUrl(input: Uint8Array | ArrayBuffer): string;
   decodeUrl(text: string, opts?: Record<string, any>): Uint8Array<ArrayBuffer>;
 }; // app/shared/encoding-crypto/base64.js
@@ -1031,10 +1031,10 @@ declare var WaffleCreepage: WaffleGen<"WaffleCreepage">; // app/creepage.js
 declare var WaffleCrossProbe: WaffleGen<"WaffleCrossProbe">; // app/crossprobe.js
 declare var WaffleDeflateRaw: {
   readonly native: boolean;
-  compress(input: Uint8Array, opts?: {level?: number; sliceBytes?: number; forceFallback?: boolean}): Promise<Uint8Array>;
-  decompress(input: Uint8Array, opts?: {maxOut?: number; forceFallback?: boolean}): Promise<Uint8Array>;
-  compressFallback(input: Uint8Array, opts?: {level?: number; sliceBytes?: number}): Promise<Uint8Array>;
-  decompressFallback(input: Uint8Array, opts?: {maxOut?: number}): Promise<Uint8Array>;
+  compress(input: Uint8Array, opts?: {level?: number; sliceBytes?: number; forceFallback?: boolean}): Promise<Uint8Array<ArrayBuffer>>;
+  decompress(input: Uint8Array, opts?: {maxOut?: number; forceFallback?: boolean}): Promise<Uint8Array<ArrayBuffer>>;
+  compressFallback(input: Uint8Array, opts?: {level?: number; sliceBytes?: number}): Promise<Uint8Array<ArrayBuffer>>;
+  decompressFallback(input: Uint8Array, opts?: {maxOut?: number}): Promise<Uint8Array<ArrayBuffer>>;
 }; // app/shared/encoding-crypto/deflate-raw.js
 declare var WaffleDesignatorPlan: WaffleGen<"WaffleDesignatorPlan">; // app/designator-plan.js
 declare var WaffleDesignators: WaffleGen<"WaffleDesignators">; // app/designator-place.js
@@ -1301,6 +1301,9 @@ interface WaffleShake256Xof {
   update(data: Uint8Array): this;
   digest(): Uint8Array;
   xof(n: number): Uint8Array;
+  _cloneInto?(to?: WaffleShake256Xof): WaffleShake256Xof;
+  digestInto?(out: Uint8Array): Uint8Array;
+  destroy?(): void;
 }
 declare var WaffleNoble: {
   ml_dsa65: {

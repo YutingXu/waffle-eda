@@ -11,6 +11,7 @@ globalThis.WaffleDeflateRaw = (() => {
   const DEFAULT_MAX_OUT = 8 * 1024 * 1024;
   const FALLBACK_SLICE = 256 * 1024;
   const SMALL_DECOMPRESS_BYTES = 4096;
+  const SMALL_DECOMPRESS_MAX_OUT = 65536;
   const YIELD_MS = 16;
 
   const now = () => G.performance?.now?.() ?? Date.now();
@@ -164,7 +165,12 @@ globalThis.WaffleDeflateRaw = (() => {
   async function decompress(input, opts = {}) {
     const bytes = asBytes(input);
     const maxOut = checkMaxOut(opts.maxOut);
-    if (opts.forceFallback === true || !hasNative() || bytes.byteLength <= SMALL_DECOMPRESS_BYTES) return inflateBounded(bytes, maxOut);
+    if (opts.forceFallback === true || !hasNative()) return inflateBounded(bytes, maxOut);
+    if (bytes.byteLength <= SMALL_DECOMPRESS_BYTES) {
+      if (maxOut <= SMALL_DECOMPRESS_MAX_OUT) return inflateBounded(bytes, maxOut);
+      try { return inflateBounded(bytes, SMALL_DECOMPRESS_MAX_OUT); }
+      catch (err) { if (/exceeds limit/i.test(err?.message)) return decompressNative(bytes, maxOut); throw err; }
+    }
     return decompressNative(bytes, maxOut);
   }
 

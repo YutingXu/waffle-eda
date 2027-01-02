@@ -1,6 +1,7 @@
 "use strict";
 // @ts-check
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
+if (!globalThis.WaffleDeflateRaw && typeof require === "function") require("../../shared/encoding-crypto/deflate-raw.js");
 // Pairing codes: a live session between computers with no server (docs/collaboration.md, Other ways
 // to connect). The host makes one code per guest: a WebRTC offer (all candidates gathered, no STUN or
 // TURN) and the session's invitation, compressed. The guest answers with a reply code. The data
@@ -24,29 +25,11 @@ globalThis.WaffleCollabPair = (() => {
   const toBytes = d => d instanceof Uint8Array ? d : d instanceof ArrayBuffer ? new Uint8Array(d) : ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : null;
   const concatBytes = (parts, size) => { const all = new Uint8Array(size); let at = 0; for (const p of parts) { all.set(p, at); at += p.byteLength; } return all; };
 
-  async function through(stream, bytes, limit) {
-    const out = new Response(new Blob([bytes]).stream().pipeThrough(stream)).body?.getReader();
-    if (!out) throw Error("no stream");
-    const parts = []; let size = 0;
-    for (;;) {
-      const {done, value} = await out.read();
-      if (done) break;
-      size += value.length;
-      if (size > limit) { out.cancel(); throw Error("too large"); }
-      parts.push(value);
-    }
-    return concatBytes(parts, size);
-  }
   // "atrium-offer.z.<base64url deflate-raw JSON>" ("j." where deflate-raw is unavailable).
   async function pack(prefix, obj) {
     const raw = enc.encode(JSON.stringify(obj));
     if (G.WaffleDeflateRaw) {
       return prefix + "z." + G.WaffleBase64.encodeUrl(await G.WaffleDeflateRaw.compress(raw));
-    }
-    if (typeof G.CompressionStream === "function") {
-      let stream = null;
-      try { stream = new G.CompressionStream("deflate-raw"); } catch { /* silent: probe */ }
-      if (stream) return prefix + "z." + G.WaffleBase64.encodeUrl(await through(stream, raw, MAX_JSON));
     }
     return prefix + "j." + G.WaffleBase64.encodeUrl(raw);
   }
@@ -59,16 +42,8 @@ globalThis.WaffleCollabPair = (() => {
     try {
       let bytes = G.WaffleBase64.decodeUrl(m[2]);
       if (m[1] === "z") {
-        if (G.WaffleDeflateRaw) {
-          bytes = await G.WaffleDeflateRaw.decompress(bytes, {maxOut: MAX_JSON});
-        } else {
-          let stream = null;
-          if (typeof G.DecompressionStream === "function") {
-            try { stream = new G.DecompressionStream("deflate-raw"); } catch { /* silent: probe */ }
-          }
-          if (!stream) throw Error("This Waffle cannot read compressed codes.");
-          bytes = await through(stream, bytes, MAX_JSON);
-        }
+        if (!G.WaffleDeflateRaw) throw Error("This Waffle cannot read compressed codes.");
+        bytes = await G.WaffleDeflateRaw.decompress(bytes, {maxOut: MAX_JSON});
       }
       const o = JSON.parse(dec.decode(bytes));
       if (!o || typeof o !== "object" || o.v !== 1 || typeof o.sdp !== "string" || o.sdp.length > MAX_JSON || !/^[0-9a-f]{8}$/.test(o.i)) throw Error("bad");
@@ -86,7 +61,8 @@ globalThis.WaffleCollabPair = (() => {
     });
   }
   function opened(dc, ms, pc = null) {
-    return new Promise((resolve, reject) => {
+    let cancel = () => {};
+    const promise = new Promise((resolve, reject) => {
       if (dc.readyState === "open") { resolve(); return; }
       if (dc.readyState === "closed" || pc?.connectionState === "failed" || pc?.connectionState === "closed") {
         reject(Error("The pairing was closed.")); return;
@@ -108,10 +84,12 @@ globalThis.WaffleCollabPair = (() => {
         else if (pc?.connectionState === "closed") done(false, Error("The pairing was closed."));
       };
       const timer = unrefTimer(setTimeout(() => done(false, Error("The other computer did not connect. Are both on the same network, or is one of them reachable?")), ms));
+      cancel = () => done(false, Error("The pairing was closed."));
       dc.addEventListener("open", onOpen);
       dc.addEventListener("close", onClose);
       pc?.addEventListener?.("connectionstatechange", onState);
     });
+    return {promise, cancel};
   }
   function inspectCandidates(sdp) {
     const lines = String(sdp || "").split(/\r?\n/).filter(l => l.startsWith("a=candidate:"));
@@ -418,12 +396,13 @@ globalThis.WaffleCollabPair = (() => {
       async p => p.setLocalDescription(await p.createOffer()),
       sdp => pack(OFFER, {v: 1, i: id, sdp, k: invite.roomKey, s: invite.salt || undefined, h: invite.host || undefined, n: invite.name || undefined, r: invite.relayed ? 1 : undefined, p: proto})
     );
-    let done = false, closed = false, expired = false, accepting = false;
+    let done = false, closed = false, expired = false, accepting = false, cancelOpen = () => {};
     const expiresAt = Date.now() + ttl;
     const close = () => {
       if (closed) return;
       closed = true;
       clearTimeout(ttlTimer);
+      cancelOpen();
       try { pc.close(); } catch { /* closed */ }
     };
     const ttlTimer = unrefTimer(setTimeout(() => {
@@ -452,7 +431,9 @@ globalThis.WaffleCollabPair = (() => {
           await pc.setRemoteDescription({type: "answer", sdp: r.sdp});
           done = true;
           const waitMs = Number.isFinite(invite?.acceptTimeout) && invite.acceptTimeout > 0 ? invite.acceptTimeout : 20000;
-          await opened(dc, waitMs, pc);
+          const wait = opened(dc, waitMs, pc);
+          cancelOpen = wait.cancel;
+          await wait.promise;
           if (closed) throw Error("The pairing was closed.");
           carry(channelSocket(dc));
         } catch (e) {
@@ -467,15 +448,16 @@ globalThis.WaffleCollabPair = (() => {
   // a socket class for the transport.
   async function answer(text, RTC = G.RTCPeerConnection, opts = {}) {
     const o = await unpack(OFFER, text);
-    if (typeof o.k !== "string" || o.k.length > 128 || (o.s !== undefined && !/^[A-Za-z0-9_-]{16,64}$/.test(o.s)) ||
-        (o.h !== undefined && !/^p[A-Za-z0-9_-]{8,64}$/.test(o.h))) throw Error("The code is damaged. Copy it again, whole.");
     const T = G.WaffleCollabTransport, C = transportConstants();
+    const saltRe = T?.constants?.SALT_RE || /^[A-Za-z0-9_-]{16,64}$/;
+    if (typeof o.k !== "string" || o.k.length > 128 || (o.s !== undefined && !saltRe.test(o.s)) ||
+        (o.h !== undefined && !/^p[A-Za-z0-9_-]{8,64}$/.test(o.h))) throw Error("The code is damaged. Copy it again, whole.");
     let suite;
     if (o.p !== undefined) {
       if (!Number.isInteger(o.p) || o.p < 1) throw Error("The code is damaged. Copy it again, whole.");
       if (typeof T?.resolveSuite === "function") suite = T.resolveSuite({protocol: o.p}, C.LEGACY_SUITE);
       else if (o.p > C.PQ_PROTOCOL) throw Error(C.UPGRADE_MESSAGE);
-      else if (o.p < 5) throw Error("This session uses an older protocol (" + o.p + ") that is no longer supported.");
+      else if (o.p < 5) throw Error("This session uses an older Waffle protocol (" + o.p + ") that is no longer supported.");
       else suite = o.p === C.PQ_PROTOCOL ? C.PQ_SUITE : C.LEGACY_SUITE;
     }
     const {pc, dc, code, candidates} = await gatherSdp(
@@ -483,15 +465,18 @@ globalThis.WaffleCollabPair = (() => {
       async p => { await p.setRemoteDescription({type: "offer", sdp: o.sdp}); await p.setLocalDescription(await p.createAnswer()); },
       sdp => pack(REPLY, {v: 1, i: o.i, sdp})
     );
-    let used = false, closed = false;
+    let used = false, closed = false, cancelOpen = () => {};
     const close = () => {
       if (closed) return;
       closed = true;
+      cancelOpen();
       try { pc.close(); } catch { /* closed */ }
     };
     pc.addEventListener?.("connectionstatechange", () => { if (pc.connectionState === "failed") close(); });
     const waitMs = Number.isFinite(opts?.timeout) && opts.timeout > 0 ? opts.timeout : ANSWER_TTL;
-    const ready = opened(dc, waitMs, pc).catch(e => { close(); throw e; });
+    const wait = opened(dc, waitMs, pc);
+    cancelOpen = wait.cancel;
+    const ready = wait.promise.catch(e => { close(); throw e; });
     return {code, pc, dc, candidates, invite: {roomKey: o.k, salt: o.s || null, host: o.h || null, name: typeof o.n === "string" ? o.n.slice(0, 64) : "", relayed: o.r === 1, ...(suite === C.PQ_SUITE ? {suite} : {})},
       ready,
       // The transport connects once; when the channel closes the pairing is over.

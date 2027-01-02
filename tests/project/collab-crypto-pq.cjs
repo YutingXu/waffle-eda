@@ -678,12 +678,13 @@ require("../support/async-suite.cjs")(async () => {
     );
     // Identical id proof re-verification must preserve peerIdentities object so concurrent handshakes do not abort
     const initProofAgain = await initS.signProof("cid-i-dup", 1);
-    const [rVerify, rHs] = await Promise.all([
-      respS.verifyProof("cid-i-dup", initProofAgain),
-      initS.beginPairwise(respS.peer).then(m => respS.acceptPairwise(initS.peer, m).then(r => initS.finishPairwise(respS.peer, r)))
+    const initMsg = await initS.beginPairwise(respS.peer);
+    const [rResp, rVerify] = await Promise.all([
+      respS.acceptPairwise(initS.peer, initMsg),
+      respS.verifyProof("cid-i-dup", initProofAgain)
     ]);
     assert.equal(rVerify?.ok, true, "identical id proof re-verification succeeds alongside concurrent handshake");
-    assert.equal(rHs, true, "concurrent handshake completes cleanly alongside identical id proof re-verification");
+    assert.equal(await initS.finishPairwise(respS.peer, rResp), true, "concurrent handshake completes cleanly alongside identical id proof re-verification");
     const msgWire = await initS.sealRaw(enc.encode("still-alive"), {lane: 1, to: respS.peer});
     const opened = await respS.openRaw(msgWire, {lane: 1, expectedSender: initS.peer});
     assert.equal(dec.decode(opened.bytes), "still-alive", "live pairwise session undisturbed by forged/replayed pq:init");

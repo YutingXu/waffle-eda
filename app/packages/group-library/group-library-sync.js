@@ -177,7 +177,7 @@ globalThis.WaffleGroupSync = (() => {
     if (proto != null) {
       if (!Number.isInteger(proto) || proto < 1) throw Error("Invalid session protocol.");
       if (proto > C.PQ_PROTOCOL) throw Error(C.UPGRADE_MESSAGE);
-      if (proto < 5) throw Error("This session uses an older protocol (" + proto + ") that is no longer supported.");
+      if (proto < 5) throw Error("This session uses an older Waffle protocol (" + proto + ") that is no longer supported.");
       return opts?.suite || (proto === C.PQ_PROTOCOL ? C.PQ_SUITE : C.LEGACY_SUITE);
     }
     return opts?.suite || fallback;

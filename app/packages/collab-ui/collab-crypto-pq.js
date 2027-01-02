@@ -8,14 +8,14 @@ if (!globalThis.WaffleCollabTransport && typeof require === "function") require(
 // Sender Keys with pairwise SHAKE256 MACs / ML-DSA-65 bootstrap, PCS rekey on peer leave).
 globalThis.WaffleCollabCryptoPQ = (() => {
   const G = globalThis;
-  const SUITE_ID = "v6-mlkem768-mldsa65", PROTOCOL = 6;
+  const {PQ_SUITE: SUITE_ID, PQ_PROTOCOL: PROTOCOL, PEER_ID} = G.WaffleCollabTransport.constants;
   const DSA_PUB_LEN = 1952, DSA_SIG_LEN = 3309, ECDSA_PUB_LEN = 65, ECDSA_SIG_LEN = 64;
   const ML_KEM_PUB_LEN = 1184, KEM_PUB_LEN = 1249, KEM_CT_LEN = 1153, HS_ID_LEN = 16, WRAP_LEN = 64;
   const HEADER_LEN = 36, MIN_FRAME_LEN = HEADER_LEN + 16, MAX_FRAME_LEN = 1024 * 1024, MAX_SIG_LEN = 65536;
   const MAX_IDENTITIES = 32, MAX_KEY_CACHE = 1024, MAX_PEER_IDENTITIES = 128, MAX_PENDING_HS = MAX_PEER_IDENTITIES, MAX_SEEN_HS = 64;
   const REKEY_GRACE_MS = 10000, REKEY_GRACE_FRAMES = 16, MAX_LOOKAHEAD_GEN = 16;
   const FT_CONTROL = 1, FT_BROADCAST = 2, FT_UNICAST = 3, AUTH_AEAD = 0, AUTH_MAC = 1, AUTH_DSA = 2;
-  const PEER_ID = /^p[A-Za-z0-9_-]{22}$/, V5_FRAME = /^5:p[A-Za-z0-9_-]{22}\./, SIG_FRAME = /^6s:(p[A-Za-z0-9_-]{22})\./;
+  const V5_FRAME = /^5:p[A-Za-z0-9_-]{22}\./, SIG_FRAME = /^6s:(p[A-Za-z0-9_-]{22})\./;
   const CTRL_LABEL = "waffle-collab/v6/ctrl/", SIG_LABEL = "waffle-collab/v6/sig/";
   const ECDSA_SIGN = {name: "ECDSA", hash: "SHA-256"}, ECDSA_CURVE = {name: "ECDSA", namedCurve: "P-256"};
   const AES_GCM_256 = {name: "AES-GCM", length: 256};

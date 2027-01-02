@@ -28,8 +28,7 @@ globalThis.WaffleCollabTransport = (() => {
   const RETRY = [20000, 60000, 180000];
   const enc = new TextEncoder(), dec = new TextDecoder();
   const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
-  const {encode: b64, decode: unb64} = G.WaffleBase64;
-  const b64url = bytes => b64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const {encode: b64, decode: unb64, encodeUrl: b64url} = G.WaffleBase64;
   const subtle = () => { const s = G.crypto?.subtle; if (!s) throw Error("This window has no Web Crypto (a secure context is needed for live sessions)."); return s; };
   const PEER_ID = /^p[A-Za-z0-9_-]{22}$/, SALT_RE = /^[A-Za-z0-9_-]{16,64}$/, CID_ASCII = /^[\x21-\x7e]{1,32}$/;
   const BIN_FALLBACK_RE = /^b1:([0-3]):(\d{1,3}):/, LOOPBACK_V4 = /^127(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
@@ -333,8 +332,8 @@ globalThis.WaffleCollabTransport = (() => {
   }
   const verifyProof = async (room, cid, body) => (await verifyProofRecord(room, cid, body))?.peer || null;
 
-  // ---- CryptoSuite registry (Phase-2 PQ-E2EE hook) ----------------------------------------------
-  // Phase 1 ships "v5-aes256-ecdsa"; Phase 2 registers "v6-mlkem768-mldsa65" (@noble/post-quantum).
+  // ---- CryptoSuite registry ---------------------------------------------------------------------
+  // Ships "v5-aes256-ecdsa"; collab-crypto-pq.js registers "v6-mlkem768-mldsa65".
   const suites = new Map();
   function registerSuite(id, factory) {
     if (typeof id !== "string" || !id || typeof factory !== "function") throw Error("Invalid crypto suite registration.");
@@ -494,7 +493,7 @@ globalThis.WaffleCollabTransport = (() => {
       try {
         while (inbox.length && !closed) {
           const [wire, from, via, meta] = inbox.shift();
-          if (via !== "direct-released") waiting.set(from, Math.max(0, (waiting.get(from) || 0) - wireSize(wire)));
+          if (via !== "direct-released") { const rem = (waiting.get(from) || 0) - wireSize(wire); if (rem > 0) waiting.set(from, rem); else waiting.delete(from); }
           try {
             if (via === "sig") await handleSignal(from, wire, wireSize(wire));
             else await up(wire, from, via, meta);
@@ -503,9 +502,8 @@ globalThis.WaffleCollabTransport = (() => {
       } finally { reading = false; }
     }
     function queuePending(from, wire, via, meta, size) {
-      const q = pending.get(from) || [];
-      q.bytes = (q.bytes || 0) + size;
-      if (q.length < 256 && q.bytes <= PENDING_BYTES) { q.push([wire, via, meta]); pending.set(from, q); }
+      const q = pending.get(from) || [], next = (q.bytes || 0) + size;
+      if (q.length < 256 && next <= PENDING_BYTES) { q.bytes = next; q.push([wire, via, meta]); pending.set(from, q); }
       else stats.dropped++;
     }
     async function drainPending(who, c) {
@@ -679,7 +677,6 @@ globalThis.WaffleCollabTransport = (() => {
     async function notifyBound(who, from, rec) {
       if (rec.pubKey) peerPubKey.set(who, rec.pubKey);
       if (typeof suite.onPeerBound === "function") await suite.onPeerBound(who, rec, suiteCtx);
-      else if (typeof suite.onBound === "function") await suite.onBound(who, rec, suiteCtx);
       if (closed || departedCids.has(from) || peerOfCid.get(from) !== who) return false;
       if (typeof suite.beginPairwise === "function" && peer < who) {
         const init = await suite.beginPairwise(who, rec.pubKey, suiteCtx);
@@ -768,8 +765,8 @@ globalThis.WaffleCollabTransport = (() => {
       return peers.length === 1 ? peers[0] : peers.length > 1 ? peers : null;
     }
     const onChain = fn => { const p = chain.then(fn).then(() => true, e => { if (!closed) onState("error", e.message); return false; }); chain = p; return p; };
-    const coalescePoint = body => {
-      if (!queuedPoint || queuedPoint.body.doc !== body.doc || (queuedPoint.body.turn && !body.turn)) return false;
+    const coalescePoint = (body, to) => {
+      if (!queuedPoint || queuedPoint.to !== to || queuedPoint.body.doc !== body.doc || (queuedPoint.body.turn && !body.turn)) return false;
       queuedPoint.body = body; if (body.end) queuedPoint = null; return true;
     };
     async function sealSingle(kind, body, lane, to, {compress = false, transient = false, seq = null} = {}) {
@@ -780,14 +777,15 @@ globalThis.WaffleCollabTransport = (() => {
     function post(kind, body, to) {
       if (closed) return Promise.resolve(false);
       const point = kind === "cursor" && body?.posOnly === true;
-      if (point && coalescePoint(body)) return chain.then(() => true);
-      const frame = {body}, transient = point && !body.end, lane = laneOf(kind, transient), compress = !transient && !CONTROL.has(kind) && kind !== "cursor";
+      if (point && coalescePoint(body, to)) return chain.then(() => true);
+      const frame = {body, to}, transient = point && !body.end, compress = !transient && !CONTROL.has(kind) && kind !== "cursor";
       queuedPoint = transient ? frame : null;
       return onChain(async () => {
         if (queuedPoint === frame) queuedPoint = null;
         if (closed) return;
-        const {wire, flags} = await sealSingle(kind, frame.body, lane, to, {compress, transient});
-        if (!closed) { stats.sent++; route(wire, to, transient, lane, flags); }
+        const isTransient = point ? !frame.body.end : transient, sendLane = laneOf(kind, isTransient);
+        const {wire, flags} = await sealSingle(kind, frame.body, sendLane, to, {compress, transient: isTransient});
+        if (!closed) { stats.sent++; route(wire, to, isTransient, sendLane, flags); }
       });
     }
     async function sealRawMsg(kind, data, payloadType, compressed, to, transient) {
@@ -815,17 +813,19 @@ globalThis.WaffleCollabTransport = (() => {
     }
     function sendRaw(kind, raw, payloadType, to, {compress = true, precompressed = false, transient = false, point = false, body = null} = {}) {
       if (closed) return Promise.resolve(false);
-      const frame = point ? {body} : null;
+      const frame = point ? {body, to} : null;
       queuedPoint = frame && !body.end ? frame : null;
       const canCompress = !precompressed && compress && !transient && !NO_COMPRESS.has(kind) && !!raw && raw.byteLength >= 1024 && !!G.WaffleDeflateRaw;
       if (!canCompress && raw && raw.byteLength > MAX_BIN_TRANSFER_BYTES) throw Error("The message is too large to send.");
       return onChain(async () => {
         if (frame && queuedPoint === frame) queuedPoint = null;
-        if (closed) return;
+        if (closed) { raw = null; return; }
         let data = frame ? enc.encode(JSON.stringify(frame.body ?? null)) : raw, comp = precompressed;
+        raw = null;
         if (frame && data.byteLength > t.maxBody) throw Error("The message is too large to send.");
         if (canCompress) { const c = await G.WaffleDeflateRaw.compress(data); if (closed) return; if (c.byteLength < data.byteLength - 8) { data = c; comp = true; } }
-        await sealRawMsg(kind, data, payloadType, comp, to, transient);
+        const isTransient = frame ? !frame.body.end : transient;
+        await sealRawMsg(kind, data, payloadType, comp, to, isTransient);
       });
     }
     function route(wire, to, transient, lane = LANE_INTERACTIVE, flags = 0) {
@@ -844,16 +844,17 @@ globalThis.WaffleCollabTransport = (() => {
     }
     t.send = (kind, body, opts) => {
       if (!KINDS.has(kind) || (rawFraming && kind === "chunk")) throw Error("Unknown message kind.");
+      if (opts?.precompressed === true && NO_COMPRESS.has(kind)) throw Error("Cannot precompress this message kind.");
       if (closed) return Promise.resolve(false);
       const to = typeof (opts?.to ?? body?.to) === "string" ? (opts?.to ?? body.to) : undefined;
       if (rawFraming) {
         const encoded = opts?.encoded instanceof Uint8Array ? opts.encoded : null;
-        const precompressed = opts?.precompressed === true && !NO_COMPRESS.has(kind) && !!encoded;
+        const precompressed = opts?.precompressed === true && !!encoded;
         const point = !encoded && kind === "cursor" && body?.posOnly === true;
-        if (point) return coalescePoint(body) ? chain.then(() => true) : sendRaw(kind, null, PT_JSON, to, {transient: !body.end, point: true, body});
+        if (point) return coalescePoint(body, to) ? chain.then(() => true) : sendRaw(kind, null, PT_JSON, to, {transient: !body.end, point: true, body});
         const raw = encoded || enc.encode(JSON.stringify(body ?? null));
         if (raw.byteLength > (precompressed ? MAX_BIN_TRANSFER_BYTES : t.maxBody)) throw Error("The message is too large to send.");
-        return sendRaw(kind, raw, PT_JSON, to, {precompressed});
+        return sendRaw(kind, raw, PT_JSON, to, {precompressed, compress: !precompressed && opts?.compress !== false});
       }
       const text = typeof opts?.json === "string" ? opts.json : JSON.stringify(body ?? null);
       if (text.length > MAX_BODY) throw Error("The message is too large to send.");
@@ -882,7 +883,7 @@ globalThis.WaffleCollabTransport = (() => {
     }
 
     // ---- the relay socket -------------------------------------------------------------------------
-    let ws = null, joined = false, everJoined = false, proofReady = false, attempts = 0, retryTimer = 0, keepTimer = 0, pumpTimer = 0, refused = "";
+    let ws = null, joined = false, everJoined = false, proofReady = false, attempts = 0, retryTimer = 0, keepTimer = 0, pumpTimer = 0, pumpWaitLane = -1, refused = "";
     const relayQueues = [makeQueue(), makeQueue(), makeQueue(), makeQueue()], sent = makeQueue();
     let queued = 0, sentBytes = 0, dialAt = 0, lastIn = 0, pingAt = 0, echo = null, silent = 0, outBytes = 0, outAtIn = 0, owed = 0;
     const windowMs = 10250, maxBytes = 20 * 1024 * 1024, maxFrames = 320;
@@ -894,7 +895,7 @@ globalThis.WaffleCollabTransport = (() => {
       iceRequestedAt = Date.now(); raw({t: "ice"}); return true;
     }
     function enqueue(entry, first = false) {
-      const q = relayQueues[queueLane(entry.lane)];
+      const lane = queueLane(entry.lane), q = relayQueues[lane];
       if (first) q.unshiftAll([entry]); else q.push(entry);
       queued += entry.size;
       // Disconnected: lowest-priority oldest messages give way first (catch-up resends edits).
@@ -904,6 +905,12 @@ globalThis.WaffleCollabTransport = (() => {
         if (!dropped) break;
         queued -= dropped.size;
       }
+      while (joined && queued > LINK_STALL && totalQueued(relayQueues) > 1) {
+        const dropped = relayQueues[LANE_TRANSIENT].shift() || relayQueues[LANE_BULK].shift();
+        if (!dropped) break;
+        queued -= dropped.size; stats.dropped++;
+      }
+      if (pumpTimer && pumpWaitLane > lane) { clearTimeout(pumpTimer); pumpTimer = 0; pumpWaitLane = -1; }
       pump();
     }
     function packRelayFrame(entry) {
@@ -933,9 +940,9 @@ globalThis.WaffleCollabTransport = (() => {
         while (sent.length && at - sent.peek().at >= windowMs) sentBytes -= sent.shift().bytes;
         let delay = sent.length >= maxFrames ? Math.ceil(sent.peek().at + windowMs - at) : 0;
         if (ws.bufferedAmount >= 4 * CHUNK) delay = Math.max(delay, 25);
-        if (delay > 0) { pumpTimer = setTimeout(() => { pumpTimer = 0; pump(); }, delay); return; }
+        if (delay > 0) { pumpWaitLane = -1; pumpTimer = setTimeout(() => { pumpTimer = 0; pumpWaitLane = -1; pump(); }, delay); return; }
         const entry = relayQueues[qLane].peek(), frame = entry.packed || (entry.packed = packRelayFrame(entry)), size = wireSize(frame);
-        if (sent.length && sentBytes + size > maxBytes) { pumpTimer = setTimeout(() => { pumpTimer = 0; pump(); }, Math.max(1, Math.ceil(sent.peek().at + windowMs - at))); return; }
+        if (sent.length && sentBytes + size > maxBytes) { pumpWaitLane = qLane; pumpTimer = setTimeout(() => { pumpTimer = 0; pumpWaitLane = -1; pump(); }, Math.max(1, Math.ceil(sent.peek().at + windowMs - at))); return; }
         relayQueues[qLane].shift(); queued -= entry.size;
         ws.send(frame); sent.push({at, bytes: size}); sentBytes += size; outBytes += size;
       }
@@ -1068,7 +1075,7 @@ globalThis.WaffleCollabTransport = (() => {
     function lost() {
       const was = joined;
       ws = null; joined = false; proofReady = false; t.proof = null; cid = null; relayBin = false;
-      clearTimeout(pumpTimer); pumpTimer = 0; clearTimeout(keepTimer); keepTimer = 0;
+      clearTimeout(pumpTimer); pumpTimer = 0; pumpWaitLane = -1; clearTimeout(keepTimer); keepTimer = 0;
       for (const done of iceWaiters.splice(0)) done();
       if (closed) return;
       if (refused && !was) { closed = true; onState("error", refused); return; }
@@ -1120,7 +1127,7 @@ globalThis.WaffleCollabTransport = (() => {
       links.delete(c); pending.delete(c); pendingSig.delete(c); rate.delete(c); waiting.delete(c); gate.delete(c);
     }
     function clearPeer(who, tellIfReady = false) {
-      cidOfPeer.delete(who); peerPubKey.delete(who); chunks.delete(who); binChunks.delete(who);
+      cidOfPeer.delete(who); peerPubKey.delete(who); chunks.delete(who); binChunks.delete(who); rate.delete(who);
       const wasReady = readyPeers.delete(who);
       try { suite.onPeerLeft?.(who, suiteCtx); } catch { /* silent: best-effort-cleanup */ }
       if (tellIfReady && wasReady) onState("left", {peer: who});
@@ -1228,9 +1235,8 @@ globalThis.WaffleCollabTransport = (() => {
       if (!useRTC) return;
       const boundPeer = peerOfCid.get(from);
       if (!boundPeer) {
-        const q = pendingSig.get(from) || [];
-        q.bytes = (q.bytes || 0) + size;
-        if (q.length < PENDING_SIG_MAX && q.bytes <= PENDING_SIG_BYTES) { q.push([d, size]); pendingSig.set(from, q); }
+        const q = pendingSig.get(from) || [], next = (q.bytes || 0) + size;
+        if (q.length < PENDING_SIG_MAX && next <= PENDING_SIG_BYTES) { q.bytes = next; q.push([d, size]); pendingSig.set(from, q); }
         else stats.dropped++;
         return;
       }
@@ -1411,7 +1417,7 @@ globalThis.WaffleCollabTransport = (() => {
       readyPeers.clear(); departedCids.clear(); incompatiblePeers.clear(); queuedPoint = null;
       for (const q of relayQueues) q.clear();
       queued = 0;
-      clearTimeout(retryTimer); clearTimeout(keepTimer); clearTimeout(pumpTimer);
+      clearTimeout(retryTimer); clearTimeout(keepTimer); clearTimeout(pumpTimer); pumpTimer = 0; pumpWaitLane = -1;
       for (const done of iceWaiters.splice(0)) done();
       try { offPower?.(); G.removeEventListener?.("online", onOnline); } catch { /* gone */ }
       for (const L of links.values()) closeLink(L);

@@ -398,7 +398,7 @@ require("../support/async-suite.cjs")(async () => {
   // ---- v6-mlkem768-mldsa65 pairing round-trip: p: 6 invite propagation & binary frame exchange ----
   {
     const v6Suite = "v6-mlkem768-mldsa65";
-    const v6Key = T.newRoomKey(), v6Salt = T.newSalt(), v6Keys = await T.keys(v6Key, v6Salt);
+    const v6Key = T.newRoomKey(), v6Salt = T.newSalt();
     const v6HostId = "p" + "B".repeat(22);
     const v6Offer = await P.offer({roomKey: v6Key, salt: v6Salt, host: v6HostId, suite: v6Suite, ttl: 60000}, () => {}, MockRTC);
     const unpackedV6 = await P.unpack("atrium-offer.", v6Offer.code);

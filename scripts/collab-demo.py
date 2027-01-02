@@ -383,7 +383,7 @@ def simultaneous_drag(cdp):
         ids.append(cdp.run(i, """
           const h=WaffleNavHost, s=WaffleCollabLive.session(), send=s.t.send.bind(s.t);
           let claim;
-          s.t.send=(kind,body)=>{ if(kind==='cursor' && body.lock.length){claim=body;return Promise.resolve();}return send(kind,body); };
+          s.t.send=(kind,body,...rest)=>{ if(kind==='cursor' && body?.lock?.length){claim=body;return Promise.resolve();}return send(kind,body,...rest); };
           window.releaseClaim=()=>{s.t.send=send;return send('cursor',claim);};
           const v=h.doc().items.find(x=>x.id==='live-via');
           h.beginStickyMove(v,[v.x,v.y]); h.select([v.id],v.id);
@@ -441,9 +441,9 @@ def waypoint_demo(cdp):
       const h = WaffleNavHost, canvas = h.canvas(), box = canvas.getBoundingClientRect();
       const session = WaffleCollabLive.session(), transport = session.t, send = transport.send;
       const frames = [], events = 181;
-      transport.send = function(kind, body) {
+      transport.send = function(kind, body, ...rest) {
         if (kind === 'cursor') frames.push(body);
-        return send.call(this, kind, body);
+        return send.call(this, kind, body, ...rest);
       };
       try {
         const start = performance.now();
@@ -822,7 +822,7 @@ def live_demo(cdp, out, relay_port, shared):
     cdp.run(0, """
       const t = WaffleCollabLive.session().t, send = t.send;
       let count = 0;
-      t.send = (kind, body) => { if (kind === 'snapshot') count++; return send(kind, body); };
+      t.send = (kind, body, ...rest) => { if (kind === 'snapshot') count++; return send(kind, body, ...rest); };
       window.finishSnapshotCount = () => { t.send = send; return count; };
       return true;
     """)
@@ -971,7 +971,7 @@ def shared_large_reconnect(cdp):
     wait(cdp, 1, "WaffleNavHost.project().historyTest0===undefined", "large fields removed")
     cdp.run(0, """const s=WaffleCollabLive.session(), send=s.t.send;
       window.testResumeVersion=()=>{s.t.send=send;};window.testDroppedPages=0;
-      s.t.send=(kind,b,...rest)=>{if(kind==='ops'&&b.page>0){testDroppedPages++;return Promise.resolve();}
+      s.t.send=(kind,b,...rest)=>{if(kind==='ops'&&b?.page>0){testDroppedPages++;return Promise.resolve();}
         return send(kind,b,...rest);};
       const review=await WaffleCollabLive.prepareRestore({id:testLargeVersion.id,snapshot:testLargeVersion});
       await review.apply();return true;""")

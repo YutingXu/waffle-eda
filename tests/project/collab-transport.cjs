@@ -1048,11 +1048,16 @@ async function testV6TransportRegressions() {
   {
     const roomKey = T.newRoomKey(), salt = T.newSalt(), relay = fakeRelay({bin: true});
     const V5 = editor("V5", relay, null, {salt, suite: LEGACY_SUITE, RTCPeerConnection: null, path: "relay"});
-    const v5 = await V5.connect(roomKey);
-    await until(() => v5.state === "open", "v5 open");
+    const V5B = editor("V5B", relay, null, {salt, suite: LEGACY_SUITE, RTCPeerConnection: null, path: "relay"});
+    const [v5, v5b] = await Promise.all([V5.connect(roomKey), V5B.connect(roomKey)]);
+    await until(() => v5.state === "open" && v5b.state === "open" && V5.states.some(([s, d]) => s === "peers" && d?.peers === 1) && V5B.states.some(([s, d]) => s === "peers" && d?.peers === 1), "v5 pair open", 10000);
     assert.equal(v5.rawFraming, false, "v5 transport exposes rawFraming === false");
     assert.throws(() => v5.sendBinary("ops", new Uint8Array(4)), /rawFraming/i, "v5 sendBinary rejected");
-    v5.close();
+    const v5JsonObj = {fromOpts: true, pad: "x".repeat(T.constants.CHUNK)};
+    await v5.send("ops", {fromBody: true}, {json: JSON.stringify(v5JsonObj)});
+    await until(() => V5B.got.some(g => g.kind === "ops"), "v5 t.send({json}) delivers");
+    assert.deepEqual(V5B.got.find(g => g.kind === "ops").body, v5JsonObj, "v5 t.send({json}) uses opts.json instead of body");
+    v5.close(); v5b.close();
 
     const r6 = fakeRelay({bin: true});
     const A = editor("A", r6, null, {salt, suite: PQ_SUITE, RTCPeerConnection: null, path: "relay"});
@@ -1065,7 +1070,8 @@ async function testV6TransportRegressions() {
     assert.throws(() => a.sendBinary("ops", "not-bytes"), /Uint8Array/);
     assert.throws(() => a.sendBinary("ops", new Uint8Array(a.maxBody + 1)), /too large/);
 
-    // t.send with {json} and {encoded, precompressed}
+    // t.send with {json}, {encoded, precompressed}, and precompressed rejection on NO_COMPRESS kind
+    assert.throws(() => a.send("bye", {}, {precompressed: true, encoded: new Uint8Array(4)}), /precompressed|compress/i, "v6 rejects precompressed on NO_COMPRESS kind");
     const jsonObj = {to: b.peer, viaJsonOpt: "ok", pad: "x".repeat(1500)};
     await a.send("ops", jsonObj, {json: JSON.stringify(jsonObj)});
     await until(() => B.got.some(g => g.body?.viaJsonOpt === "ok"), "t.send({json}) delivers");
