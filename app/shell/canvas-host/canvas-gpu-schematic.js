@@ -505,8 +505,8 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
       cache: c, doc: c.doc, rev: c.rev, lookSig, wireColorsSig, stateKey: "",
       levels: Array.from({length: 6}, () => ({tri: makeBuf("tri"), seg: makeBuf("seg"), disc: makeBuf("disc")})),
       backdropSeg: makeBuf("seg"), backdropTri: makeBuf("tri"), wireBandSeg: makeBuf("seg"),
-      recs: new Map(), bandRecs: new Map(), itemBoxes: new Map(), pendingDamage: [],
-      clustersRev: -1, clusters: null, hasMarkup: false
+      recs: new Map(), bandRecs: new Map(), itemBoxes: new Map(), textState: new Map(), pendingDamage: [],
+      pinRev: 0, labelRev: 0, chromeRev: 0, clustersRev: -1, clusters: null, hasMarkup: false
     };
   }
   function sceneBufs(S) {
@@ -539,7 +539,7 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
       themeEpoch, sch?.paper || "", sch?.workspace || "", sch?.grid || "",
       sch?.singleNegation?.() ? 1 : 0, sch?.convertSpecialStrings?.() ? 1 : 0,
       doc.hopOvers ? 1 : 0, opts.hideRegionGuides ? 1 : 0, opts.notesDeferred ? 1 : 0,
-      pol ? (pol.opacity + ":" + (lv?.visible !== false ? 1 : 0) + ":" + (lv?.hiddenKinds?.size || 0) + ":" + (lv?.minimized?.size || 0)) : "",
+      pol ? (pol.opacity + ":" + (lv?.visible !== false ? 1 : 0) + ":" + [...(lv?.hiddenKinds || [])].sort().join(",") + ":" + [...(lv?.minimized || [])].sort().join(",")) : "",
       H.variantSig?.(c.project) || "",
       opts.compiledView ? (opts.compiledView.instanceId || "") + ":" + (opts.compiledView.rev ?? "") : "",
       WaffleNavHost.units() || "",
@@ -601,30 +601,33 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
       return S;
     }
     if (S.rev === c.rev) return S;
-    const t0 = now(), proj = c.project;
-    let ok = true, curRev = S.rev, partChanged = false;
+    const t0 = now(), proj = c.project, mk = H.sch?.ext?.("markup");
+    const hasInfTB = H.sch.isInfinite(c.doc) && H.sch.sheetOf(c.doc)?.titleBlock && H.sch.sheetOf(c.doc).titleBlock !== "none";
+    let ok = true, curRev = S.rev, partChanged = false, pinDirty = false, labelDirty = false, chromeDirty = false;
     for (const d of S.pendingDamage) {
       if ((!d.known && !d.itemsKnown) || (d.from != null && d.from !== curRev)) { ok = false; break; }
       if (d.to != null) curRev = d.to;
       for (const r of d.removed || []) {
-        const item = typeof r === "object" ? r : null, id = item ? item.id : r;
-        killItemSlots(S, id);
-        S.itemBoxes.delete(id);
-        dropCardTexture(st, c.doc, id);
+        const item = r && typeof r === "object" ? (r.item || r) : null, id = typeof r === "string" ? r : r?.id;
+        killItemSlots(S, id); S.itemBoxes.delete(id); S.textState.delete(id); dropCardTexture(st, c.doc, id);
         if (item?.kind === "imageMarkup" && item.imageId) dropCardTexture(st, c.doc, item.imageId);
-        if (item?.kind === "part") partChanged = true;
+        if (item?.ink?.gesture) dropCardTexture(st, c.doc, "g:" + item.ink.gesture);
+        if (item?.kind === "part") { partChanged = true; pinDirty = labelDirty = true; }
+        else if (item && hasText(item)) labelDirty = true;
+        if (hasInfTB || (item && mk?.kind(item))) chromeDirty = true;
       }
       for (const item of d.changed || []) {
         killItemSlots(S, item.id);
         const nb = c.boxes.get(item);
-        if (nb) S.itemBoxes.set(item.id, nb.slice());
-        else S.itemBoxes.delete(item.id);
+        if (nb) S.itemBoxes.set(item.id, nb.slice()); else S.itemBoxes.delete(item.id);
         if (isVectorItem(item, H)) emitItemVectors(S, item, c.doc, defs, H, proj, null, opts);
-        if (H.sch?.ext?.("markup")?.kind(item)) S.hasMarkup = true;
+        if (mk?.kind(item)) { S.hasMarkup = true; chromeDirty = true; }
         dropCardTexture(st, c.doc, item.id);
         if (item.kind === "imageMarkup" && item.imageId) dropCardTexture(st, c.doc, item.imageId);
         if (item.ink?.gesture) dropCardTexture(st, c.doc, "g:" + item.ink.gesture);
-        if (item.kind === "part") partChanged = true;
+        if (item.kind === "part") { partChanged = true; pinDirty = labelDirty = true; }
+        else if (hasText(item)) labelDirty = true;
+        if (hasInfTB) chromeDirty = true;
       }
     }
     S.pendingDamage.length = 0;
@@ -633,11 +636,11 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
       st.scene = S = buildScene(st, c, defs, H, opts);
       return S;
     }
-    if (partChanged) {
-      for (const it of c.all) if (isReactiveCard(it)) dropCardTexture(st, c.doc, it.id);
-    }
+    if (partChanged) for (const it of c.all) if (isReactiveCard(it)) dropCardTexture(st, c.doc, it.id);
+    if (pinDirty) S.pinRev++;
+    if (labelDirty) S.labelRev++;
+    if (chromeDirty) S.chromeRev++;
     S.rev = c.rev; S.stateKey = "";
-    invalidateVpLayers(st);
     st.stats.updates++; st.stats.updateMs += now() - t0;
     return S;
   }
@@ -664,21 +667,24 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
     const key = selectionKey(opts);
     if (S.stateKey === key) return;
     S.stateKey = key;
-    invalidateVpLayers(st, false);
+    let pinDirty = false, labelDirty = false;
     for (const item of S.cache.all) {
       const id = item.id, vis = H.visible(item, opts.hidden) && !opts.hide?.has(item) && opts.editing !== id;
       const hot = itemHot(item, H, opts);
+      if (item.kind === "part" || hasText(item)) {
+        const ts = (vis ? 1 : 0) | (hot ? 2 : 0), prev = S.textState.get(id);
+        if (prev !== ts) {
+          S.textState.set(id, ts);
+          if (prev !== undefined) { if (item.kind === "part") pinDirty = true; labelDirty = true; }
+        }
+      }
       const list = S.recs.get(id);
-      if (list) {
-        const val = !vis ? -1 : hot ? 1 : 0;
-        for (const [b, first, count] of list) markBufState(b, first, count, val);
-      }
+      if (list) { const val = !vis ? -1 : hot ? 1 : 0; for (const [b, first, count] of list) markBufState(b, first, count, val); }
       const bList = S.bandRecs.get(id);
-      if (bList) {
-        const bVal = vis ? 0 : -1;
-        for (const [b, first, count] of bList) markBufState(b, first, count, bVal);
-      }
+      if (bList) { const bVal = vis ? 0 : -1; for (const [b, first, count] of bList) markBufState(b, first, count, bVal); }
     }
+    if (pinDirty) S.pinRev++;
+    if (labelDirty) S.labelRev++;
   }
 
   // ------------------------------------------------------------------ 2×-tiered card cache & viewport layers
@@ -1075,14 +1081,17 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
     if (st.budgetRaf && typeof cancelAnimationFrame === "function") { cancelAnimationFrame(st.budgetRaf); st.budgetRaf = 0; }
     st.needsTierSettle = false; st.gestureTier = 0;
   }
+  const clearCardAndVpTextures = st => {
+    for (const entry of [...(st.texLru?.values() || [])]) deleteTexEntry(st, entry);
+    if (st.vp) { freeVpLayer(st, "chrome"); freeVpLayer(st, "pin"); freeVpLayer(st, "label"); }
+  };
   function freeAllGlResources(st) {
     const gl = st.gl;
     if (gl) {
       freeScene(gl, st.scene); st.scene = null;
       for (const S of st.parked?.values() || []) freeScene(gl, S);
       st.parked?.clear();
-      for (const entry of [...(st.texLru?.values() || [])]) deleteTexEntry(st, entry);
-      if (st.vp) { freeVpLayer(st, "chrome"); freeVpLayer(st, "pin"); freeVpLayer(st, "label"); }
+      clearCardAndVpTextures(st);
       for (const p of Object.values(st.prog || {})) gl.deleteProgram(p.p);
       st.prog = null;
       if (st.empty) { gl.deleteVertexArray(st.empty); st.empty = null; }
@@ -1093,7 +1102,10 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
     if (!st) return;
     cancelSettle(st); st.lastBaseKey = ""; shrinkScratches(st);
     if (!st.shown) return;
-    st.canvas.style.display = "none"; I.canvas.style.position = st.position; st.shown = false;
+    st.canvas.style.display = "none";
+    const otherGpu = [...(I.canvas?.parentNode?.querySelectorAll?.("canvas.atrium-gpu-board") || [])].some(el => el !== st.canvas && el.style.display !== "none");
+    if (!otherGpu) I.canvas.style.position = st.position;
+    st.shown = false;
   }
   function detachListeners(st) {
     if (!st.listeners || !st.canvas) return;
@@ -1244,23 +1256,27 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
     const gl = st.gl, W = I.canvas.width, Ht = I.canvas.height, scale = cam[2], dpr = cam[6];
     const viewport = H.artworkViewport(), targetTier = pickTier(scale * dpr), SCH = H.sch;
     const activeTier = gesture ? (st.gestureTier || (st.gestureTier = st.lastTier || targetTier)) : (st.gestureTier = 0, st.lastTier = targetTier);
-    const selRgb = rgba(SCH.select), S = st.scene, contentKey = docUid(doc) + "|" + S.rev + "|" + S.stateKey + "|" + S.lookSig;
+    const selRgb = rgba(SCH.select), S = st.scene, uid = docUid(doc);
+    const chromeKey = uid + "|c|" + S.chromeRev + "|" + S.lookSig;
+    const pinKey = uid + "|p|" + S.pinRev + "|" + S.lookSig;
+    const labelKey = uid + "|l|" + S.labelRev + "|" + S.lookSig;
+    const contentKey = uid + "|" + S.rev + "|" + S.stateKey + "|" + S.lookSig;
     const cards = I.query(doc, defs, viewport, i => isCardItem(i, H) && H.visible(i, opts.hidden) && !opts.hide?.has(i), false, opts.project);
     const cardLevels = [[], [], [], [], [], []];
     for (const item of cards) cardLevels[H.drawingOrder(item)].push(item);
     const budget = gesture ? null : {t0: now(), more: false};
-    st.drawCam = cam; st.drawW = W; st.drawH = Ht; st.frameNum++; st.needsTierSettle = false;
+    st.drawCam = cam; st.drawW = W; st.drawH = Ht; st.needsTierSettle = false;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, W, Ht); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
     let uploadBytes = 0;
     drawGridPass(st, doc, H, cam, W, Ht, opts);
     uploadBytes += drawVecBuf(st, S.backdropTri, cam, W, Ht, selRgb);
     uploadBytes += drawVecBuf(st, S.backdropSeg, cam, W, Ht, selRgb);
-    const inf = SCH.isInfinite(doc), p = doc.schDrawing || doc.schRestored?.sheet, sheet = p ? null : SCH.sheetOf(doc);
+    const inf = SCH.isInfinite(doc), p = doc.schDrawing || doc.schRestored?.sheet, sheet = inf || !p ? SCH.sheetOf(doc) : null;
     const hasChrome = (sheet && sheet.titleBlock && sheet.titleBlock !== "none") ||
       (!inf && p?.border !== false && sheet?.border !== false && p?.zones !== false && sheet?.showZones !== false) ||
-      !!p?.frame?.some(s => s.kind === "text") || (!opts.notesDeferred && S.hasMarkup);
-    drawViewportLayer(I, st, "chrome", contentKey, cam, W, Ht, gesture, 1, () => hasChrome, (ctx, s, vBox) => {
+      (!inf && !!p?.frame?.some(s => s.kind === "text")) || (!opts.notesDeferred && S.hasMarkup);
+    drawViewportLayer(I, st, "chrome", chromeKey, cam, W, Ht, gesture, 1, () => hasChrome, (ctx, s, vBox) => {
       const proj = H.ownerProject(doc, opts.project);
       SCH.pageChrome(ctx, doc, s, vBox, proj, inf ? H.drawingBounds(doc, defs, proj) : undefined, opts.titleBlockParameters);
       const mk = S.hasMarkup && !opts.notesDeferred ? SCH.ext?.("markup") : null;
@@ -1274,7 +1290,7 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
       uploadBytes += drawVecBuf(st, S.levels[lv].disc, cam, W, Ht, selRgb);
       if (lv === 3) {
         const pinAlpha = inf && !opts.pixelParity ? clamp01((scale - PIN_FADE_LOW) / (PIN_FADE_HIGH - PIN_FADE_LOW)) : 1;
-        drawViewportLayer(I, st, "pin", contentKey, cam, W, Ht, gesture, pinAlpha,
+        drawViewportLayer(I, st, "pin", pinKey, cam, W, Ht, gesture, pinAlpha,
           () => I.query(doc, defs, viewport, i => i.kind === "part" && H.visible(i, opts.hidden) && !opts.hide?.has(i), false, opts.project).length > 0,
           (ctx, s, vBox) => {
             const list = I.query(doc, defs, vBox, i => i.kind === "part" && H.visible(i, opts.hidden) && !opts.hide?.has(i) && opts.editing !== i.id, false, opts.project);
@@ -1282,7 +1298,7 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
           });
       }
       if (lv === 4) {
-        drawViewportLayer(I, st, "label", contentKey, cam, W, Ht, gesture, 1,
+        drawViewportLayer(I, st, "label", labelKey, cam, W, Ht, gesture, 1,
           () => I.query(doc, defs, viewport, i => hasText(i) && H.visible(i, opts.hidden) && !opts.hide?.has(i), false, opts.project).length > 0,
           (ctx, s, vBox) => {
             const list = I.query(doc, defs, vBox, i => hasText(i) && H.visible(i, opts.hidden) && !opts.hide?.has(i) && opts.editing !== i.id, false, opts.project);
@@ -1336,17 +1352,18 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
         st.stats.frames++; st.stats.lastMs = now() - t0;
         return !st.gl.isContextLost();
       }
-      if (bytesOf(st) > capBytes()) {
+      const trimCap = dropAll => {
+        if (bytesOf(st) <= capBytes()) return true;
         for (const [d, S] of [...st.parked]) { freeScene(st.gl, S); st.parked.delete(d); invalidateDocTextures(st, d); }
         enforceTexCap(st, Math.max(0, capBytes() - (bytesOf(st) - st.texBytes)));
-        if (bytesOf(st) > capBytes()) { hide(I, st); return false; }
-      }
+        if (bytesOf(st) <= capBytes()) return true;
+        if (dropAll) clearCardAndVpTextures(st);
+        return bytesOf(st) <= capBytes();
+      };
+      st.frameNum++;
+      if (!trimCap(true)) { hide(I, st); return false; }
       drawSchematicFrame(I, st, doc, defs, opts, moving, H, cam);
-      if (bytesOf(st) > capBytes()) {
-        for (const [d, S] of [...st.parked]) { freeScene(st.gl, S); st.parked.delete(d); invalidateDocTextures(st, d); }
-        enforceTexCap(st, Math.max(0, capBytes() - (bytesOf(st) - st.texBytes)));
-        if (bytesOf(st) > capBytes()) { hide(I, st); return false; }
-      }
+      if (!trimCap(false)) { clearCardAndVpTextures(st); hide(I, st); return false; }
       st.stats.frames++; if (moving) st.stats.gestureFrames++;
       st.stats.lastMs = now() - t0;
       return !st.gl.isContextLost();

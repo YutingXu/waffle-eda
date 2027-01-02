@@ -2780,6 +2780,7 @@ globalThis.WaffleCanvas = (() => {
       // WebGL2 board and schematic renderers (Preferences › Display › Renderer): draw when active.
       const gpuOpts=rotation?null:opts;
       let gpuWinner=false;
+      if(doc.kind==="pcb")for(const r of renderers)r.hide?.(I);
       if(globalThis.WaffleCanvasGPU?.render(I,doc,defs,gpuOpts,g,frame)){
         gpuWinner=true;
         for(const r of renderers)r.hide?.(I);

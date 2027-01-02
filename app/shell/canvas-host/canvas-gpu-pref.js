@@ -116,7 +116,8 @@ globalThis.WaffleCanvasGPUPref = (() => {
     if (!visible()) return "Paused while the editor window is hidden";
     if (!probes.has(powerFor(m))) return "No PCB view is using a renderer";
     const sBoard = G.WaffleCanvasGPU?.status?.(), sSch = G.WaffleCanvasGPUSchematic?.status?.();
-    const s = (sSch?.shown ? sSch : null) || sBoard || sSch;
+    const schActive = G.WaffleNavHost?.doc?.()?.kind === "schematic";
+    const s = (schActive && sSch) || (sSch?.shown ? sSch : null) || (!sBoard?.shown && sSch?.reason ? sSch : null) || sBoard || sSch;
     const d = decision();
     const gpu = s ? s.renderer === "gpu" : d.use;
     const device = s?.device || d.device;
@@ -190,7 +191,7 @@ globalThis.WaffleCanvasGPUPref = (() => {
       cancel(); cached = null; requested = false; requestedSch = false;
       if (G.WaffleCanvasGPU) G.WaffleCanvasGPU.refresh(true);
       if (G.WaffleCanvasGPUSchematic) G.WaffleCanvasGPUSchematic.refresh(true);
-      if (!G.WaffleCanvasGPU && !G.WaffleCanvasGPUSchematic && visible()) G.WaffleNavHost?.redraw?.(true);
+      if (!G.WaffleCanvasGPU && !G.WaffleCanvasGPUSchematic && visible()) redraw();
     });
     return true;
   }

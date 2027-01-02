@@ -291,16 +291,17 @@ function createHarness() {
   assert.equal(h.GPU.render(I, infDoc, h.defs, {reuseBase: true, noReuse: true}, false), true);
   assert.ok(h.glLog.texUploads > duringZoomTex, "settling after gesture upgrades visible textures to higher 2× tier");
 
-  // 4. Incremental damage invalidation updates vector buffers & only affected card/tiles
+  // 4. Incremental wire-only damage updates vector buffers WITHOUT re-uploading viewport text/chrome layers!
   I.setCam(50, 40, 4, 1);
   h.GPU.render(I, infDoc, h.defs, {reuseBase: true, noReuse: true}, false);
-  const buildsPreEdit = h.GPU.stats(I).builds, updatesPreEdit = h.GPU.stats(I).updates;
+  const buildsPreEdit = h.GPU.stats(I).builds, updatesPreEdit = h.GPU.stats(I).updates, texPreWireEdit = h.glLog.texUploads;
   infDoc.items[0].points = [[10, 10], [45, 10]];
   const fromRev = I.cache.rev, toRev = I.bumpRev();
   h.GPU.damage(I, I.cache, {from: fromRev, to: toRev, changed: [infDoc.items[0]], removed: [], box: [10, 10, 45, 10], known: true, itemsKnown: true});
   assert.equal(h.GPU.render(I, infDoc, h.defs, {reuseBase: true, noReuse: true}, false), true);
   assert.equal(h.GPU.stats(I).builds, buildsPreEdit, "incremental damage does not trigger full rebuild");
   assert.equal(h.GPU.stats(I).updates, updatesPreEdit + 1, "incremental damage applies targeted update");
+  assert.equal(h.glLog.texUploads, texPreWireEdit, "wire-only incremental damage performs 0 viewport text/chrome texture re-uploads");
 
   // 5. Hidden/occluded zero-GPU-draw invariant
   const drawsBeforeHide = h.glLog.draws;
@@ -357,15 +358,21 @@ function createHarness() {
     const badDoc = {id: "bad-bounds", kind: "schematic", sheet: {infinite: true}, items: [
       {id: "nanCard", kind: "textframe", x: NaN, y: 0, w: 20, h: 10, text: "NaN"},
       {id: "closedPoly", kind: "graphic", layer: "Bottom", fill: true, closed: true, points: [[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]},
-      {id: "okCard", kind: "textframe", x: 10, y: 10, w: 20, h: 10, text: "OK"}
+      {id: "okCard", kind: "textframe", x: 10, y: 10, w: 100, h: 80, text: "Big card"}
     ]};
     const Ib = h.makeView(badDoc);
     Ib.cache.boxes.set(badDoc.items[0], [NaN, 0, Infinity, 10]);
     assert.equal(h.GPU.render(Ib, badDoc, h.defs, {reuseBase: true, noReuse: true}, false), true, "NaN/Infinity card box does not crash or poison texBytes");
     assert.ok(Number.isFinite(h.GPU.stats(Ib).texBytes), "texBytes remains finite after NaN card box");
 
-    globalThis.__waffleSchGpuCapMB = 0.01; // smaller than 800x600 backing
+    globalThis.__waffleSchGpuCapMB = 1.95; // allows 800x600 backing (1.83 MiB) but not backing + 100x80 card (~2.3 MiB)
     assert.equal(h.GPU.render(Ib, badDoc, h.defs, {reuseBase: true, noReuse: true}, false), false, "exceeding capBytes falls back cleanly to 2D");
+    assert.equal(h.GPU.stats(Ib).texBytes, 0, "capBytes fallback releases cached card textures");
+    assert.equal(h.GPU.stats(Ib).vpBytes, 0, "capBytes fallback releases viewport layer textures");
+    // Panning to an empty area where backing alone fits recovers GPU rendering cleanly!
+    Ib.setCam(5000, 5000, 4, 1);
+    assert.equal(h.GPU.render(Ib, badDoc, h.defs, {reuseBase: true, noReuse: true}, false), true, "panning to empty area recovers GPU after capBytes fallback");
+    Ib.setCam(50, 40, 4, 1);
     delete globalThis.__waffleSchGpuCapMB;
 
     // Zero backing size hides cleanly
@@ -387,15 +394,20 @@ function createHarness() {
     assert.ok(h.glLog.texUploads > up1, "distinct document objects with the same doc.id do not collide in card cache");
   }
 
-  // 7d. Explicit hide(I) hides schematic WebGL canvas (PCB -> Schematic -> PCB switch)
+  // 7d. Explicit hide(I) hides schematic WebGL canvas & preserves position="relative" if PCB WebGL canvas is shown
   {
     const schEl = h.mainCanvas.parentNode.children.find(c => String(c.className).includes("atrium-gpu-schematic"));
     assert.ok(schEl, "schematic WebGL canvas mounted");
     h.GPU.render(I, infDoc, h.defs, {reuseBase: true, noReuse: true}, false);
     assert.equal(schEl.style.display, "block");
+    // Simulate sibling PCB WebGL canvas already shown (Schematic -> PCB switch): hide(I) must NOT clobber I.canvas.style.position!
+    const fakePcb = {className: "atrium-gpu-board", style: {display: "block"}};
+    h.mainCanvas.parentNode.children.push(fakePcb);
     h.GPU.hide(I);
     assert.equal(schEl.style.display, "none", "hide(I) hides schematic canvas so PCB renderer is never occluded");
+    assert.equal(h.mainCanvas.style.position, "relative", "hide(I) preserves I.canvas.style.position='relative' while sibling PCB WebGL canvas is visible");
     assert.equal(h.GPU.status(I).shown, false);
+    h.mainCanvas.parentNode.children.pop();
   }
 
   // 7e. Freehand pen ink (vector) & highlighter ink (gesture-grouped card) + notesDeferred policy
