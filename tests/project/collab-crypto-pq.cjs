@@ -8,7 +8,8 @@ const assert = require("node:assert/strict"), {webcrypto} = require("node:crypto
 if (!webcrypto?.subtle) throw Error("collab-crypto-pq requires Web Crypto.");
 Object.defineProperty(globalThis, "crypto", {value: webcrypto, configurable: true});
 
-const {loadApp, withGlobals, tick, until} = require("../support/project-test.cjs");
+const {loadApp, withGlobals, until} = require("../support/project-test.cjs");
+const {fakeRelay, fakeRTC, prngBytes, bytesEqual, pairSuites, drainMicrotasks} = require("../support/collab-test.cjs");
 loadApp("base64", "zip", "zipjs-deflate", "deflate-raw", "noble", "collab-access-policy", "collab-transport", "collab-crypto-pq");
 
 const T = globalThis.WaffleCollabTransport;
@@ -17,176 +18,10 @@ const D = globalThis.WaffleDeflateRaw;
 const SUITE = PQ.SUITE_ID;
 const enc = new TextEncoder(), dec = new TextDecoder();
 
-function prngBytes(len, seed = 0x51A7F00D) {
-  const out = new Uint8Array(len);
-  let s = seed >>> 0;
-  for (let i = 0; i < len; i++) {
-    s = (s + 0x6D2B79F5) | 0;
-    let t = Math.imul(s ^ (s >>> 15), 1 | s);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    out[i] = ((t ^ (t >>> 14)) >>> 0) & 0xff;
-  }
-  return out;
-}
-
-function bytesEqual(a, b) {
-  if (!(a instanceof Uint8Array) || !(b instanceof Uint8Array) || a.byteLength !== b.byteLength) return false;
-  for (let i = 0; i < a.byteLength; i++) if (a[i] !== b[i]) return false;
-  return true;
-}
-
 function flipB64(str, byteIndex = 1) {
   const raw = WaffleBase64.decode(str);
   raw[byteIndex % raw.length] ^= 0x01;
   return WaffleBase64.encode(raw);
-}
-
-// ---- in-process relay supporting binary op=0x2 (0x51), legacy text (bin=0), inspection & injection ----
-function fakeRelay({bin = true, ice = [], echo = true} = {}) {
-  const sockets = new Map();
-  const relay = {sockets, binLog: [], textLog: [], delayBin: null, onBin: null};
-  let n = 0;
-
-  const deliverText = (ws, obj) => setImmediate(() => {
-    if (ws.readyState === 1) ws.onmessage?.({data: JSON.stringify(obj)});
-  });
-  const deliverBin = (ws, bytes, meta) => setImmediate(() => {
-    if (ws.readyState !== 1) return;
-    const send = () => {
-      if (ws.readyState !== 1) return;
-      const data = ws.binaryType === "arraybuffer"
-        ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
-        : bytes.slice();
-      ws.onmessage?.({data});
-    };
-    if (relay.delayBin && relay.delayBin(ws, bytes, meta, send)) return;
-    send();
-  });
-
-  relay.injectBin = (fromCid, toCid, lane, flags, payload) => {
-    const target = sockets.get(toCid);
-    if (!target || target.readyState !== 1) throw Error("missing target cid " + toCid);
-    const out = T.rewriteSenderBinaryFrame({lane, flags, payload}, fromCid);
-    deliverBin(target, out, {from: fromCid, to: toCid, lane, flags, payload, injected: true});
-  };
-  relay.injectText = (fromCid, toCid, d) => {
-    const target = sockets.get(toCid);
-    if (!target || target.readyState !== 1) throw Error("missing target cid " + toCid);
-    deliverText(target, {t: "m", from: fromCid, d});
-  };
-
-  relay.WebSocket = class {
-    constructor(url) {
-      this.url = url; this.readyState = 0; this.bufferedAmount = 0; this.binaryType = "blob";
-      this.id = "c" + String(++n).padStart(16, "0");
-      setImmediate(() => { this.readyState = 1; this.onopen?.(); });
-    }
-    send(data) {
-      if (data instanceof Uint8Array || ArrayBuffer.isView(data) || data instanceof ArrayBuffer) {
-        const raw = data instanceof Uint8Array ? data : data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-        if (!bin) { this.close(); return; }
-        const parsed = T.parseClientBinaryFrame(raw);
-        if (!parsed) { this.close(); return; }
-        const entry = {
-          from: this.id, to: parsed.to ? [...parsed.to] : null,
-          lane: parsed.lane, flags: parsed.flags,
-          payload: parsed.payload.slice(), wireLen: raw.byteLength
-        };
-        relay.binLog.push(entry);
-        relay.onBin?.(this, entry);
-        const out = T.rewriteSenderBinaryFrame(parsed, this.id);
-        const targets = parsed.to ? new Set(parsed.to) : null;
-        for (const s of sockets.values()) {
-          if (s !== this && s.room === this.room && (!targets || targets.has(s.id))) {
-            deliverBin(s, out, {from: this.id, to: s.id, lane: parsed.lane, flags: parsed.flags, payload: entry.payload});
-          }
-        }
-        return;
-      }
-      const m = JSON.parse(data);
-      relay.textLog.push({from: this.id, m});
-      if (m.t === "p") { if (echo) deliverText(this, {t: "p"}); }
-      else if (m.t === "join") {
-        const others = [...sockets.values()].filter(s => s.room === m.room);
-        this.room = m.room; sockets.set(this.id, this); this.owner = !others.length;
-        deliverText(this, {t: "joined", v: 2, ...(bin ? {bin: 1} : {}), id: this.id, peers: others.map(s => s.id), ice, ttl: 600, owner: this.owner});
-        for (const s of others) deliverText(s, {t: "peer", id: this.id, joined: true});
-      } else if (m.t === "m") {
-        const out = {t: "m", d: m.d, from: this.id};
-        for (const s of sockets.values()) {
-          if (s !== this && s.room === this.room && (!m.to || m.to.includes(s.id))) deliverText(s, out);
-        }
-      } else if (m.t === "sig") {
-        const s = sockets.get(m.to);
-        if (s) deliverText(s, {t: "sig", from: this.id, d: m.d});
-      }
-    }
-    close() {
-      if (this.readyState === 3) return;
-      this.readyState = 3; sockets.delete(this.id);
-      for (const s of sockets.values()) if (s.room === this.room) deliverText(s, {t: "peer", id: this.id, joined: false});
-      setImmediate(() => this.onclose?.());
-    }
-  };
-  return relay;
-}
-
-// ---- in-process WebRTC stand-in (binary + text, optional hook on dc open) ----------------------
-function fakeRTC({onDcOpen = null} = {}) {
-  const offers = new Map(), all = [];
-  class DataChannel {
-    constructor(pc) { this.pc = pc; this.readyState = "connecting"; this.bufferedAmount = 0; this.bufferedAmountLowThreshold = 0; this.binaryType = "arraybuffer"; this.sent = 0; }
-    send(data) {
-      if (this.readyState !== "open") throw Error("not open");
-      this.sent++;
-      const other = this.pc.remote?.dc;
-      const copy = data instanceof Uint8Array
-        ? (other?.binaryType === "arraybuffer" ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) : data.slice())
-        : data;
-      setImmediate(() => { if (other?.readyState === "open") other.onmessage?.({data: copy}); });
-    }
-    close() {
-      if (this.readyState === "closed") return;
-      this.readyState = "closed";
-      setImmediate(() => this.onclose?.());
-      const o = this.pc.remote?.dc;
-      if (o && o.readyState === "open") o.close();
-    }
-  }
-  class PeerConnection {
-    constructor(config) { this.config = config; this.id = Math.random().toString(36).slice(2); this.connectionState = "new"; all.push(this); }
-    createDataChannel(_label, o) { assert.equal(o.negotiated, true); assert.equal(o.ordered, true); this.dc = new DataChannel(this); return this.dc; }
-    async createOffer() { return {type: "offer", sdp: "fake:" + this.id}; }
-    async createAnswer() { return {type: "answer", sdp: "fake:" + this.id}; }
-    async setLocalDescription(d) { this.localDescription = d; if (d.type === "offer") offers.set(this.id, this); this.connect(); }
-    async setRemoteDescription(d) { this.remoteDescription = d; this.remote = offers.get(d.sdp.slice(5)) || all.find(p => p.id === d.sdp.slice(5)); this.connect(); }
-    async addIceCandidate() {}
-    connect() {
-      const r = this.remote;
-      if (!this.localDescription || !this.remoteDescription || !r) return;
-      r.remote = this;
-      if (r.localDescription && r.remoteDescription) setImmediate(() => {
-        for (const pc of [this, r]) {
-          pc.connectionState = "connected";
-          if (pc.dc.readyState === "connecting") {
-            pc.dc.readyState = "open";
-            pc.dc.onopen?.();
-            onDcOpen?.(pc);
-          }
-        }
-      });
-    }
-    async getStats() {
-      return new Map([
-        ["T", {type: "transport", selectedCandidatePairId: "P"}],
-        ["P", {type: "candidate-pair", localCandidateId: "L", remoteCandidateId: "R"}],
-        ["L", {type: "local-candidate", candidateType: "host"}],
-        ["R", {type: "remote-candidate", candidateType: "host"}]
-      ]);
-    }
-    close() { this.connectionState = "closed"; this.dc?.close(); }
-  }
-  return {RTCPeerConnection: PeerConnection, all};
 }
 
 // ---- in-process BroadcastChannel hub for local transport tests ---------------------------------
@@ -245,8 +80,10 @@ require("../support/async-suite.cjs")(async () => {
   // ----------------------------------------------------------------------------------------------
   {
     const roomKey = T.newRoomKey(), salt = T.newSalt();
-    const sA = await T.createSuite({roomKey, salt, suite: SUITE});
-    const sB = await T.createSuite({roomKey, salt, suite: SUITE});
+    const [sA, sB] = await Promise.all([
+      T.createSuite({roomKey, salt, suite: SUITE}),
+      T.createSuite({roomKey, salt, suite: SUITE})
+    ]);
     assert.equal(sA.protocol, 6);
     assert.equal(sA.maxBody, 64 * 1024 * 1024);
     assert.match(sA.peer, PEER_RE);
@@ -342,13 +179,13 @@ require("../support/async-suite.cjs")(async () => {
     const B = await connectPeer("B", {relay, roomKey, salt});
     // Wait until pq:init is held (meaning id proofs have bound on at least the initiator).
     await until(() => heldPq.length >= 1, "pq:init held while id proofs bound");
-    await tick(30);
+    await drainMicrotasks();
     await A.t.send("hello", {boot: "pre-pq-dsa"});
     await until(() => relay.binLog.some(f => f.from === A.t.connectionId() && f.lane === 1 && f.payload[1] === 2), "A sent bootstrap broadcast");
     const bootFrame = relay.binLog.find(f => f.from === A.t.connectionId() && f.lane === 1 && f.payload[1] === 2);
     const bootAuthMode = (bootFrame.payload[2] >>> 2) & 0x03;
     assert.equal(bootAuthMode, 2, "pre-PQ bootstrap hello uses authMode = 0x02 (ML-DSA-65)");
-    await tick(30);
+    await drainMicrotasks();
     assert.equal(B.got.some(m => m.body?.boot === "pre-pq-dsa"), false, "bootstrap hello deferred until PQ completes");
     // Release PQ handshake frames -> drainPending decrypts and delivers the bootstrap hello!
     relay.delayBin = null;
@@ -378,11 +215,13 @@ require("../support/async-suite.cjs")(async () => {
     try {
       suiteA = await T.createSuite({roomKey, salt, suite: SUITE});
       skABytes = importedRawKeys.at(-1);
-      suiteB = await T.createSuite({roomKey, salt, suite: SUITE});
-      suiteC = await T.createSuite({roomKey, salt, suite: SUITE});
     } finally {
       crypto.subtle.importKey = origImportKey;
     }
+    [suiteB, suiteC] = await Promise.all([
+      T.createSuite({roomKey, salt, suite: SUITE}),
+      T.createSuite({roomKey, salt, suite: SUITE})
+    ]);
     assert.equal(skABytes?.byteLength, 32, "captured A's 32-byte Sender Key (gen 1)");
 
     // Keep suiteC alive after C.close() so we can prove eavesdropping C cannot decrypt post-leave gen=2 frames.
@@ -445,7 +284,7 @@ require("../support/async-suite.cjs")(async () => {
     const cBad0 = C.t.stats.bad;
     relay.injectBin(A.t.connectionId(), C.t.connectionId(), 1, 0, forgedWire);
     await until(() => C.t.stats.bad === cBad0 + 1, "C rejects B+relay forged broadcast claiming sender=A");
-    await tick(30);
+    await drainMicrotasks();
     assert.equal(C.got.some(m => m.body?.spoofedByB), false, "forged broadcast never delivered to C");
 
     // Also reject count === 0 unauthenticated broadcast trailer
@@ -471,7 +310,7 @@ require("../support/async-suite.cjs")(async () => {
     const cBadBeforeCopy = C.t.stats.bad;
     relay.injectBin(A.t.connectionId(), C.t.connectionId(), 3, 0, unicastFrame.payload);
     await until(() => C.t.stats.bad === cBadBeforeCopy + 1, "C fails to decrypt A->B unicast ciphertext");
-    await tick(30);
+    await drainMicrotasks();
     assert.equal(C.got.some(m => m.body?.secret === "unicast-only-for-B"), false, "C never receives B's unicast secret");
 
     // --------------------------------------------------------------------------------------------
@@ -484,7 +323,7 @@ require("../support/async-suite.cjs")(async () => {
                       B.states.some(([s, d]) => s === "left" && d?.peer === C.t.peer), "A and B observe C left");
     // Wait for A's rekey control frame to B.
     await until(() => relay.binLog.some(f => f.from === A.t.connectionId() && f.lane === 0), "A sends rekey control frame");
-    await tick(30);
+    await drainMicrotasks();
     const rekeysFromA = relay.binLog.filter(f => f.from === A.t.connectionId() && f.lane === 0);
     assert.ok(rekeysFromA.length >= 1, "A sent rekey");
     assert.ok(rekeysFromA.every(f => Array.isArray(f.to) && f.to.includes(B.t.connectionId()) && !f.to.includes(cidC)),
@@ -539,7 +378,7 @@ require("../support/async-suite.cjs")(async () => {
       await L2.t.send("snapshot", {to: L3.t.peer, localUni: "for-L3"});
       await until(() => L2.got.some(m => m.body?.localAll === 7) && L3.got.some(m => m.body?.localAll === 7), "local broadcast delivered to both");
       await until(() => L3.got.some(m => m.body?.localUni === "for-L3"), "local unicast delivered to L3");
-      await tick(30);
+      await drainMicrotasks();
       assert.equal(L1.got.some(m => m.body?.localUni), false, "local unicast isolated from L1");
       assert.deepEqual([L1.t.stats.bad, L2.t.stats.bad, L3.t.stats.bad], [0, 0, 0], "0 bad frames on 3-peer local BroadcastChannel");
       L1.t.close(); L2.t.close(); L3.t.close();
@@ -583,7 +422,7 @@ require("../support/async-suite.cjs")(async () => {
 
     // Wait until BOTH dc.onopen have fired AND pq:resp is still held!
     await until(() => dcOpenedCount >= 2 && heldResp.length >= 1, "dc.onopen fired before pq:resp arrived");
-    await tick(30);
+    await drainMicrotasks();
     // Confirm the initiator (holding dcPendingReady) has not prematurely activated before PQ finishes.
     const initiator = A.t.peer < B.t.peer ? A : B;
     const responder = A.t.peer < B.t.peer ? B : A;
@@ -682,8 +521,10 @@ require("../support/async-suite.cjs")(async () => {
   {
     const roomKey = T.newRoomKey(), salt = T.newSalt();
     const relay = fakeRelay({bin: true});
-    const suiteA = await T.createSuite({roomKey, salt, suite: SUITE});
-    const suiteB = await T.createSuite({roomKey, salt, suite: SUITE});
+    const [suiteA, suiteB] = await Promise.all([
+      T.createSuite({roomKey, salt, suite: SUITE}),
+      T.createSuite({roomKey, salt, suite: SUITE})
+    ]);
     const A = await connectPeer("A", {relay, roomKey, salt, cryptoSuite: suiteA});
     const B = await connectPeer("B", {relay, roomKey, salt, cryptoSuite: suiteB});
     await waitPeerReady([A, B], 1, "tamper & zip-bomb PQ ready");
@@ -782,9 +623,11 @@ require("../support/async-suite.cjs")(async () => {
     // 11a & 11b. Forged pq:init (missing/corrupt/wrong-signer sig) & hsId replay rejected without
     //            disturbing an existing live A <-> C session.
     const roomKey = T.newRoomKey(), salt = T.newSalt();
-    const s1 = await T.createSuite({roomKey, salt, suite: SUITE});
-    const s2 = await T.createSuite({roomKey, salt, suite: SUITE});
-    const sEvil = await T.createSuite({roomKey, salt, suite: SUITE});
+    const [s1, s2, sEvil] = await Promise.all([
+      T.createSuite({roomKey, salt, suite: SUITE}),
+      T.createSuite({roomKey, salt, suite: SUITE}),
+      T.createSuite({roomKey, salt, suite: SUITE})
+    ]);
     const [initS, respS] = s1.peer < s2.peer ? [s1, s2] : [s2, s1];
 
     const pInit = await initS.signProof("cid-i", 1);
@@ -840,7 +683,7 @@ require("../support/async-suite.cjs")(async () => {
       initS.beginPairwise(respS.peer).then(m => respS.acceptPairwise(initS.peer, m).then(r => initS.finishPairwise(respS.peer, r)))
     ]);
     assert.equal(rVerify?.ok, true, "identical id proof re-verification succeeds alongside concurrent handshake");
-    void rHs;
+    assert.equal(rHs, true, "concurrent handshake completes cleanly alongside identical id proof re-verification");
     const msgWire = await initS.sealRaw(enc.encode("still-alive"), {lane: 1, to: respS.peer});
     const opened = await respS.openRaw(msgWire, {lane: 1, expectedSender: initS.peer});
     assert.equal(dec.decode(opened.bytes), "still-alive", "live pairwise session undisturbed by forged/replayed pq:init");
@@ -872,9 +715,12 @@ require("../support/async-suite.cjs")(async () => {
   {
     // 11d. verifyPeerProof: bogus P-256 curve point in kemPub, epoch monotonicity, expectedWho non-mutation
     const roomKey = T.newRoomKey(), salt = T.newSalt();
-    const sA = await T.createSuite({roomKey, salt, suite: SUITE});
-    const sB = await T.createSuite({roomKey, salt, suite: SUITE});
-    const sOther = await T.createSuite({roomKey, salt, suite: SUITE});
+    const [sA, sB, sOther] = await Promise.all([
+      T.createSuite({roomKey, salt, suite: SUITE}),
+      T.createSuite({roomKey, salt, suite: SUITE}),
+      T.createSuite({roomKey, salt, suite: SUITE})
+    ]);
+    const [verifier, sender] = sA.peer < sB.peer ? [sA, sB] : [sB, sA];
 
     // Craft a fully validly-signed proof whose kemPub has a bogus P-256 point (0x04 || 64 zeros)
     const {ml_dsa65, ml_kem768_p256} = WaffleNoble;
@@ -903,30 +749,30 @@ require("../support/async-suite.cjs")(async () => {
     };
     assert.equal(await sB.verifyProof("cid-bad-kem", badKemProof), null, "bogus P-256 point in kemPub rejected even with valid hybrid signatures");
 
-    // expectedWho mismatch must NOT mutate S.peerIdentities
-    const pA1 = await sA.signProof("cid-a", 1);
-    const mismatch = await sB.verifyProof(sOther.peer, "cid-a", pA1);
+    // expectedWho mismatch must NOT mutate S.peerIdentities (verifier.peer < sender.peer deterministically)
+    const pSender1 = await sender.signProof("cid-s", 1);
+    const mismatch = await verifier.verifyProof(sOther.peer, "cid-s", pSender1);
     assert.deepEqual(mismatch, {ok: false}, "expectedWho mismatch returns {ok: false}");
-    if (sB.peer < sA.peer) {
-      await assert.rejects(sB.beginPairwise(sA.peer), /Peer identity not verified/i, "expectedWho mismatch did not cache identity");
-    }
+    await assert.rejects(verifier.beginPairwise(sender.peer), /Peer identity not verified/i, "expectedWho mismatch did not cache identity");
 
     // Epoch monotonicity: accept epoch 2, then reject replayed epoch 1 (must NOT overwrite)
-    const pA2 = await sA.signProof("cid-a", 2);
-    assert.equal((await sB.verifyProof("cid-a", pA2))?.ok, true, "epoch 2 accepted");
-    assert.equal(await sB.verifyProof("cid-a", pA1), null, "older epoch 1 proof rejected");
+    const pSender2 = await sender.signProof("cid-s", 2);
+    assert.equal((await verifier.verifyProof("cid-s", pSender2))?.ok, true, "epoch 2 accepted");
+    assert.equal(await verifier.verifyProof("cid-s", pSender1), null, "older epoch 1 proof rejected");
 
     // Same epoch with a different kemPub (new suite with same identity impossible, so simulate via persistent room)
-    const sP1 = await T.createSuite({roomKey, salt, suite: SUITE, persist: true});
-    const sP2 = await T.createSuite({roomKey, salt, suite: SUITE, persist: true}); // same persistent identity, fresh kemPub!
+    const [sP1, sP2] = await Promise.all([
+      T.createSuite({roomKey, salt, suite: SUITE, persist: true}),
+      T.createSuite({roomKey, salt, suite: SUITE, persist: true})
+    ]); // same persistent identity, fresh kemPub!
     assert.equal(sP1.peer, sP2.peer, "persist: true shares identity across suites");
     const proofP1 = await sP1.signProof("cid-p", 5);
     const proofP2 = await sP2.signProof("cid-p", 5);
     assert.notEqual(proofP1.pub.kem, proofP2.pub.kem, "distinct kemPub for same epoch");
-    assert.equal((await sB.verifyProof("cid-p", proofP1))?.ok, true, "first epoch 5 kemPub accepted");
-    assert.equal(await sB.verifyProof("cid-p", proofP2), null, "conflicting kemPub at same epoch 5 rejected");
+    assert.equal((await verifier.verifyProof("cid-p", proofP1))?.ok, true, "first epoch 5 kemPub accepted");
+    assert.equal(await verifier.verifyProof("cid-p", proofP2), null, "conflicting kemPub at same epoch 5 rejected");
     const proofP2Next = await sP2.signProof("cid-p", 6);
-    assert.equal((await sB.verifyProof("cid-p", proofP2Next))?.ok, true, "newer epoch 6 kemPub accepted");
+    assert.equal((await verifier.verifyProof("cid-p", proofP2Next))?.ok, true, "newer epoch 6 kemPub accepted");
 
     sA.dispose(); sB.dispose(); sOther.dispose(); sP1.dispose(); sP2.dispose();
   }
@@ -940,7 +786,7 @@ require("../support/async-suite.cjs")(async () => {
     await waitPeerReady([A, C], 1, "A and C ready before B joins");
 
     // Hold only the A <-> B pq:resp (not C's) while C leaves mid-handshake!
-    const cCid = [...relay.sockets.keys()][1];
+    const cCid = C.t.connectionId();
     const heldResp = [];
     relay.delayBin = (ws, _bytes, meta, send) => {
       if (meta.lane === 0 && meta.payload.byteLength < 3000 && meta.from !== cCid && ws.id !== cCid) { heldResp.push(send); return true; }
@@ -968,18 +814,14 @@ require("../support/async-suite.cjs")(async () => {
     A.t.close(); B.t.close();
 
     // Direct suite check of acceptPairwise wrap-loop re-wrapping when senderKeyGen advances mid-await
-    const x1 = await T.createSuite({roomKey, salt, suite: SUITE});
-    const x2 = await T.createSuite({roomKey, salt, suite: SUITE});
-    const x3 = await T.createSuite({roomKey, salt, suite: SUITE});
+    const [x1, x2, x3, y1, y2, y3] = await Promise.all(
+      Array.from({length: 6}, () => T.createSuite({roomKey, salt, suite: SUITE}))
+    );
     const [initX, respX] = x1.peer < x2.peer ? [x1, x2] : [x2, x1];
     assert.equal((await respX.verifyProof("c1", await initX.signProof("c1", 1)))?.ok, true);
     assert.equal((await initX.verifyProof("c2", await respX.signProof("c2", 1)))?.ok, true);
-    assert.equal((await respX.verifyProof("c3", await x3.signProof("c3", 1)))?.ok, true);
-    assert.equal((await x3.verifyProof("c2", await respX.signProof("c2", 2)))?.ok, true);
     // Establish respX <-> x3 so onPeerLeft(x3) actually rotates respX's SK!
-    const [i3, r3] = respX.peer < x3.peer ? [respX, x3] : [x3, respX];
-    const m3 = await i3.beginPairwise(r3.peer);
-    await i3.finishPairwise(r3.peer, await r3.acceptPairwise(i3.peer, m3));
+    await pairSuites(respX, x3, {cidPrefix: "rx", epoch: 2});
     const initXMsg = await initX.beginPairwise(respX.peer);
     // Trigger respX.onPeerLeft(x3.peer) right when respX calls subtle.encrypt (inside wrapSenderKey)
     const origEnc = crypto.subtle.encrypt.bind(crypto.subtle);
@@ -998,17 +840,10 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(dec.decode((await initX.openRaw(gen2Wire, {lane: 1, expectedSender: respX.peer})).bytes), "resp-gen2", "initX got respX gen 2 in pq:resp");
 
     // Direct suite check of finishPairwise sending rekey(gen=2) when initS rotates mid-handshake
-    const y1 = await T.createSuite({roomKey, salt, suite: SUITE});
-    const y2 = await T.createSuite({roomKey, salt, suite: SUITE});
-    const y3 = await T.createSuite({roomKey, salt, suite: SUITE});
     const [initY, respY] = y1.peer < y2.peer ? [y1, y2] : [y2, y1];
     assert.equal((await respY.verifyProof("cy1", await initY.signProof("cy1", 1)))?.ok, true);
     assert.equal((await initY.verifyProof("cy2", await respY.signProof("cy2", 1)))?.ok, true);
-    assert.equal((await initY.verifyProof("cy3", await y3.signProof("cy3", 1)))?.ok, true);
-    assert.equal((await y3.verifyProof("cy1", await initY.signProof("cy1", 2)))?.ok, true);
-    const [iy3, ry3] = initY.peer < y3.peer ? [initY, y3] : [y3, initY];
-    const my3 = await iy3.beginPairwise(ry3.peer);
-    await iy3.finishPairwise(ry3.peer, await ry3.acceptPairwise(iy3.peer, my3));
+    await pairSuites(initY, y3, {cidPrefix: "iy", epoch: 2});
     const initYMsg = await initY.beginPairwise(respY.peer); // sentSkGen = 1
     const respYMsg = await respY.acceptPairwise(initY.peer, initYMsg);
     // y3 leaves initY BEFORE initY processes respYMsg -> initY rotates to gen=2 while respY is still pendingHs!
@@ -1035,8 +870,9 @@ require("../support/async-suite.cjs")(async () => {
   {
     // 11f. dispose() mid-async and onPeerLeft mid-async do not resurrect pairwise/pendingHs
     const roomKey = T.newRoomKey(), salt = T.newSalt();
-    const s1 = await T.createSuite({roomKey, salt, suite: SUITE});
-    const s2 = await T.createSuite({roomKey, salt, suite: SUITE});
+    const [s1, s2, s3, s4] = await Promise.all(
+      Array.from({length: 4}, () => T.createSuite({roomKey, salt, suite: SUITE}))
+    );
     const [initS, respS] = s1.peer < s2.peer ? [s1, s2] : [s2, s1];
     assert.equal((await respS.verifyProof("c1", await initS.signProof("c1", 1)))?.ok, true);
     assert.equal((await initS.verifyProof("c2", await respS.signProof("c2", 1)))?.ok, true);
@@ -1049,8 +885,6 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(respS.isReady(initS.peer), false, "peer not resurrected after onPeerLeft");
 
     // dispose() mid-beginPairwise must abort and never populate pendingHs
-    const s3 = await T.createSuite({roomKey, salt, suite: SUITE});
-    const s4 = await T.createSuite({roomKey, salt, suite: SUITE});
     const [iD, rD] = s3.peer < s4.peer ? [s3, s4] : [s4, s3];
     assert.equal((await iD.verifyProof("c4", await rD.signProof("c4", 1)))?.ok, true);
     const pBegin = iD.beginPairwise(rD.peer);
@@ -1071,7 +905,7 @@ require("../support/async-suite.cjs")(async () => {
     const bad0 = V6.t.stats.bad;
     relay.injectText("c9999999999999998", V6.t.connectionId(), wrongFrame);
     await until(() => V6.t.stats.bad > bad0, "unauthenticated v5 frame counted as bad");
-    await tick(30);
+    await drainMicrotasks();
     assert.equal(
       V6.states.some(([s]) => s === "incompatible"),
       false,
@@ -1082,20 +916,14 @@ require("../support/async-suite.cjs")(async () => {
   }
 
   {
-    // 11h. REKEY_GRACE_FRAMES (16) grace window accepts up to 16 in-flight old-gen frames, rejects 17th
+    // 11h. REKEY_GRACE_FRAMES (16) grace window, handleRekey stale-gen rejection,
+    //      MAX_LOOKAHEAD_GEN (<=16 defer vs >16 reject), and forged v5 spam not bloating v5ProbeKeys
     const roomKey = T.newRoomKey(), salt = T.newSalt();
-    const sA = await T.createSuite({roomKey, salt, suite: SUITE});
-    const sB = await T.createSuite({roomKey, salt, suite: SUITE});
-    const sC = await T.createSuite({roomKey, salt, suite: SUITE});
-    const pair = async (x, y) => {
-      const [i, r] = x.peer < y.peer ? [x, y] : [y, x];
-      assert.equal((await r.verifyProof("ci", await i.signProof("ci", 1)))?.ok, true);
-      assert.equal((await i.verifyProof("cr", await r.signProof("cr", 1)))?.ok, true);
-      const im = await i.beginPairwise(r.peer);
-      await i.finishPairwise(r.peer, await r.acceptPairwise(i.peer, im));
-    };
-    await pair(sA, sB);
-    await pair(sA, sC);
+    const suites = await Promise.all(Array.from({length: 3}, () => T.createSuite({roomKey, salt, suite: SUITE})));
+    suites.sort((x, y) => (x.peer < y.peer ? -1 : 1));
+    const [sA, sB, sC] = suites; // sA.peer < sB.peer < sC.peer deterministically
+    await pairSuites(sA, sB, {cidPrefix: "ab"});
+    await pairSuites(sA, sC, {cidPrefix: "ac"});
 
     // Seal 17 gen=1 frames from A before rotating to gen=2
     const inFlight = [];
@@ -1108,6 +936,23 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(sentRekeys[0].to, sB.peer);
     assert.equal(sentRekeys[0].body.gen, 2);
     await sB.onControl(sA.peer, sentRekeys[0].body);
+
+    // handleRekey rejects stale generation (same gen=2 and older gen=1) and unknown peers
+    await assert.rejects(
+      sB.onControl(sA.peer, sentRekeys[0].body),
+      /Stale sender key generation/i,
+      "handleRekey rejects duplicate current gen=2"
+    );
+    await assert.rejects(
+      sB.onControl(sA.peer, {...sentRekeys[0].body, gen: 1}),
+      /Stale sender key generation/i,
+      "handleRekey rejects older gen=1"
+    );
+    await assert.rejects(
+      sB.onControl(sC.peer, {...sentRekeys[0].body, to: sB.peer}),
+      /Rekey from peer without pairwise session/i,
+      "handleRekey rejects peer without pairwise session"
+    );
 
     // B accepts 16 in-flight gen=1 frames during the grace window, then rejects the 17th
     for (let i = 0; i < 16; i++) {
@@ -1122,6 +967,55 @@ require("../support/async-suite.cjs")(async () => {
     // And gen=2 frame opens cleanly!
     const gen2Frame = await sA.sealRaw(enc.encode("gen2-ok"), {lane: 1});
     assert.equal(dec.decode((await sB.openRaw(gen2Frame, {lane: 1, expectedSender: sA.peer})).bytes), "gen2-ok");
+
+    // MAX_LOOKAHEAD_GEN (16): rotate sA 16 times without delivering rekeys to sB (sB is at gen=2).
+    // gen = 18 (sk.gen + 16) must defer; gen = 19 (sk.gen + 17) must reject without defer.
+    for (let r = 0; r < 16; r++) {
+      const ep = 10 + r;
+      const proof = await sC.signProof("c-rot-" + r, ep);
+      assert.equal((await sA.verifyProof("c-rot-" + r, proof))?.ok, true);
+      await sA.beginPairwise(sC.peer);
+      await sA.onPeerLeft(sC.peer);
+    }
+    const lookahead16 = await sA.sealRaw(enc.encode("gen-18"), {lane: 1});
+    assert.equal(new DataView(lookahead16.buffer, lookahead16.byteOffset, 8).getUint32(4, false), 18);
+    await assert.rejects(
+      sB.openRaw(lookahead16, {lane: 1, expectedSender: sA.peer}),
+      e => e.defer === true,
+      "keyGen === sk.gen + 16 (MAX_LOOKAHEAD_GEN) defers"
+    );
+    const proof17 = await sC.signProof("c-rot-16", 30);
+    assert.equal((await sA.verifyProof("c-rot-16", proof17))?.ok, true);
+    await sA.beginPairwise(sC.peer);
+    await sA.onPeerLeft(sC.peer);
+    const lookahead17 = await sA.sealRaw(enc.encode("gen-19"), {lane: 1});
+    assert.equal(new DataView(lookahead17.buffer, lookahead17.byteOffset, 8).getUint32(4, false), 19);
+    await assert.rejects(
+      sB.openRaw(lookahead17, {lane: 1, expectedSender: sA.peer}),
+      e => !e.defer && /Unknown sender key generation/i.test(e.message),
+      "keyGen === sk.gen + 17 (> MAX_LOOKAHEAD_GEN) rejects immediately"
+    );
+
+    // Forged v5 spam across many distinct peer IDs must NOT bloat v5ProbeKeys.
+    let maxProbeCache = 0;
+    const origOpen = T.open;
+    const probeTransport = Object.assign(Object.create(Object.getPrototypeOf(T)), T, {
+      open(k, text, context) {
+        if (k?.senders instanceof Map) maxProbeCache = Math.max(maxProbeCache, k.senders.size);
+        return origOpen(k, text, context);
+      }
+    });
+    await withGlobals({WaffleCollabTransport: probeTransport}, async () => {
+      for (let i = 0; i < 300; i++) {
+        const fakePeer = "p" + String(i).padStart(22, "A");
+        await assert.rejects(
+          sB.openRaw("5:" + fakePeer + "." + "A".repeat(48)),
+          e => e.protocol === 5 && e.authenticated === false
+        );
+      }
+    });
+    assert.ok(maxProbeCache <= 64, "forged v5 spam did not bloat v5ProbeKeys (max observed=" + maxProbeCache + ")");
+
     sA.dispose(); sB.dispose(); sC.dispose();
   }
 

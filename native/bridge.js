@@ -604,7 +604,16 @@
     if (!m || typeof m !== "object") return;
     const s = sockets.get(m.socket);
     if (!s) return;
-    if (m.event === "message" && typeof m.data === "string") s.onmessage?.(m.binary === true ? decodeBytes(m.data) : m.data);
+    if (m.event === "message" && typeof m.data === "string") {
+      if (m.binary === true) {
+        const bytes = decodeBytes(m.data);
+        s.onmessage?.(bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+          ? bytes.buffer
+          : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+      } else {
+        s.onmessage?.(m.data);
+      }
+    }
     else if (m.event === "drain" && typeof m.bytes === "number") s.bufferedAmount = Math.max(0, s.bufferedAmount - m.bytes);
     else if (m.event === "error") {
       const msg = (typeof m.message === "string" && m.message) || (typeof m.error === "string" && m.error) || "The connection failed.";

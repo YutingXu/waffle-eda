@@ -1018,7 +1018,7 @@ namespace Waffle.Windows
             /// One WebSocket message (fragments joined; RFC 6455 control frames validated and handled). Throws Closed.
             async Task<IncomingFrame> Receive(Peer p, int maxFrame, bool allowBinary)
             {
-                var parts = new MemoryStream();
+                MemoryStream parts = null;
                 int opcode = -1, fragments = 0, controlFrames = 0;
                 long size = 0;
                 while (true)
@@ -1064,16 +1064,26 @@ namespace Waffle.Windows
                     var mask = await p.Reader.Exact(4).ConfigureAwait(false);
                     var data = await p.Reader.Exact((int)length).ConfigureAwait(false);
                     for (int i = 0; i < data.Length; i++) data[i] ^= mask[i & 3];
-                    parts.Write(data, 0, data.Length);
-                    size += length;
-                    if (!fin) continue;
+                    byte[] raw;
+                    if (fin && fragments == 1)
+                    {
+                        raw = data;
+                    }
+                    else
+                    {
+                        if (parts == null) parts = new MemoryStream();
+                        parts.Write(data, 0, data.Length);
+                        size += length;
+                        if (!fin) continue;
+                        raw = parts.ToArray();
+                    }
                     if (opcode == 0x2)
                     {
                         lock (gate) p.Heard = Now;
-                        return new IncomingFrame { Binary = true, Raw = parts.ToArray() };
+                        return new IncomingFrame { Binary = true, Raw = raw };
                     }
                     string text;
-                    try { text = StrictUtf8.GetString(parts.ToArray()); }
+                    try { text = StrictUtf8.GetString(raw); }
                     catch (DecoderFallbackException) { Close(p, 1007, false); throw new Closed(); }
                     lock (gate) p.Heard = Now;
                     return new IncomingFrame { Binary = false, Text = text };

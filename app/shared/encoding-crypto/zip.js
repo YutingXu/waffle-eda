@@ -97,6 +97,13 @@ globalThis.WaffleZip = (() => {
   const DBASE = [1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577];
   const DEXT = [0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
   const ORDER = [16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];
+  const FAST_BITS = 9, FAST_SIZE = 1 << FAST_BITS, FAST_MASK = FAST_SIZE - 1;
+  const REV9 = new Uint16Array(FAST_SIZE);
+  for (let i = 0; i < FAST_SIZE; i++) {
+    let r = 0, v = i;
+    for (let b = 0; b < FAST_BITS; b++) { r = (r << 1) | (v & 1); v >>>= 1; }
+    REV9[i] = r;
+  }
   function huffman(lengths, strict) {
     const count = new Uint16Array(16), offs = new Uint16Array(16), sym = new Uint16Array(lengths.length);
     for (const l of lengths) count[l]++;
@@ -112,11 +119,26 @@ globalThis.WaffleZip = (() => {
     }
     for (let l = 1; l < 15; l++) offs[l + 1] = offs[l] + count[l];
     for (let s = 0; s < lengths.length; s++) if (lengths[s]) sym[offs[lengths[s]]++] = s;
-    return {count, sym};
+    const fast = new Uint16Array(FAST_SIZE);
+    let code = 0, index = 0;
+    for (let l = 1; l <= FAST_BITS; l++) {
+      const c = count[l], step = 1 << l;
+      for (let i = 0; i < c; i++, code++) {
+        if (code < step) {
+          const entry = (sym[index + i] << 4) | l;
+          for (let idx = REV9[code] >>> (FAST_BITS - l); idx < FAST_SIZE; idx += step) fast[idx] = entry;
+        }
+      }
+      index += c; code <<= 1;
+    }
+    return {count, sym, fast};
   }
   let fixed = null;
   function inflate(data, expected = 0, limit = 256 * 1024 * 1024, exact = false) {
-    let pos = 0, bitbuf = 0, bitcnt = 0, out = new Uint8Array(Math.min(limit, Math.max(1024, expected))), len = 0;
+    const initCap = expected == null
+      ? Math.min(limit, Math.max(1024, Math.min(data.length * 4, 4 * 1024 * 1024)))
+      : Math.min(limit, Math.max(1024, expected));
+    let pos = 0, bitbuf = 0, bitcnt = 0, out = new Uint8Array(initCap), len = 0;
     const need = n => {
       if (len + n > limit) throw Error("A compressed entry expands beyond its declared size.");
       if (len + n > out.length) { const g = new Uint8Array(Math.min(limit, Math.max(out.length * 2, len + n))); g.set(out.subarray(0, len)); out = g; }
@@ -126,6 +148,14 @@ globalThis.WaffleZip = (() => {
       const v = bitbuf & ((1 << n) - 1); bitbuf >>>= n; bitcnt -= n; return v;
     };
     const decode = h => {
+      while (bitcnt < FAST_BITS && pos < data.length) { bitbuf |= data[pos++] << bitcnt; bitcnt += 8; }
+      const e = h.fast[bitbuf & FAST_MASK];
+      if (e) {
+        const l = e & 15;
+        if (l > bitcnt) throw Error("The compressed data is truncated.");
+        bitbuf >>>= l; bitcnt -= l;
+        return e >>> 4;
+      }
       let code = 0, first = 0, index = 0;
       for (let l = 1; l <= 15; l++) {
         code |= bits(1);
@@ -144,6 +174,7 @@ globalThis.WaffleZip = (() => {
       last = bits(1);
       const type = bits(2);
       if (type === 0) {
+        pos -= bitcnt >> 3;
         bitbuf = 0; bitcnt = 0;
         if (pos + 4 > data.length) throw Error("The compressed data is truncated.");
         const n = data[pos] | data[pos + 1] << 8;
@@ -186,10 +217,13 @@ globalThis.WaffleZip = (() => {
         const d = DBASE[dk] + bits(DEXT[dk]);
         if (d > len) throw Error("Invalid compressed back-reference.");
         need(n);
-        for (let i = 0; i < n; i++, len++) out[len] = out[len - d];
+        if (d >= n) { out.copyWithin(len, len - d, len - d + n); len += n; }
+        else for (let i = 0; i < n; i++, len++) out[len] = out[len - d];
       }
     }
+    pos -= bitcnt >> 3;
     if (exact && (pos !== data.length || expected != null && len !== expected)) throw Error("The compressed entry has trailing bytes or the wrong expanded length.");
+    if (expected == null && out.length > len * 1.25 && out.length - len > 4096) return out.slice(0, len);
     return out.subarray(0, len);
   }
   function inflateZlib(b, limit = 32 * 1048576, exact = false, label = "zlib") {

@@ -1,5 +1,6 @@
 "use strict";
 // @ts-check
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
 // Pairing codes: a live session between computers with no server (docs/collaboration.md, Other ways
 // to connect). The host makes one code per guest: a WebRTC offer (all candidates gathered, no STUN or
 // TURN) and the session's invitation, compressed. The guest answers with a reply code. The data
@@ -8,16 +9,20 @@
 // the host's own window (hub). Everything on it stays end-to-end encrypted with the session key.
 globalThis.WaffleCollabPair = (() => {
   const G = globalThis;
-  const OFFER = "atrium-offer.", REPLY = "atrium-reply.", PIECE = 16 * 1024, GATHER = 3000, PQ_SUITE = "v6-mlkem768-mldsa65", PQ_PROTO = 6;
+  const OFFER = "atrium-offer.", REPLY = "atrium-reply.", PIECE = 16 * 1024 - 1, GATHER = 3000;
   const MAX_CODE = 48 * 1024, MAX_JSON = 96 * 1024, MAX_MESSAGE = 2 * 1024 * 1024, MAX_PIECES = 4096, STALL = 4 * 1024 * 1024, PEERS = 16;
   const OFFER_TTL = 10 * 60 * 1000, ANSWER_TTL = 30 * 60 * 1000, JOIN_TIMEOUT = 10 * 1000, PRE_JOIN_MAX = 8 * 1024;
   const HUB_RATE = Object.freeze({window: 10000, messages: 1200, bytes: 32 * 1024 * 1024, joinsPerMin: 30});
+  const FALLBACK_C = Object.freeze({PQ_SUITE: "v6-mlkem768-mldsa65", LEGACY_SUITE: "v5-aes256-ecdsa", PQ_PROTOCOL: 6, UPGRADE_MESSAGE: "Update Waffle to join this session."});
+  const transportConstants = () => {
+    const c = G.WaffleCollabTransport?.constants;
+    return c?.PQ_SUITE ? c : FALLBACK_C;
+  };
+  const enc = new TextEncoder(), dec = new TextDecoder();
   const unrefTimer = t => { if (t && typeof t === "object" && typeof (/** @type {any} */ (t)).unref === "function") (/** @type {any} */ (t)).unref(); return t; };
   const hex = n => [...G.crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, "0")).join("");
   const toBytes = d => d instanceof Uint8Array ? d : d instanceof ArrayBuffer ? new Uint8Array(d) : ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : null;
   const concatBytes = (parts, size) => { const all = new Uint8Array(size); let at = 0; for (const p of parts) { all.set(p, at); at += p.byteLength; } return all; };
-  const b64u = bytes => { let s = ""; for (const b of bytes) s += String.fromCharCode(b); return G.btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
-  const unb64u = text => Uint8Array.from(G.atob(text.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
 
   async function through(stream, bytes, limit) {
     const out = new Response(new Blob([bytes]).stream().pipeThrough(stream)).body?.getReader();
@@ -32,11 +37,18 @@ globalThis.WaffleCollabPair = (() => {
     }
     return concatBytes(parts, size);
   }
-  // "atrium-offer.z.<base64url deflate-raw JSON>" ("j." where CompressionStream is missing).
+  // "atrium-offer.z.<base64url deflate-raw JSON>" ("j." where deflate-raw is unavailable).
   async function pack(prefix, obj) {
-    const raw = new TextEncoder().encode(JSON.stringify(obj));
-    if (typeof G.CompressionStream === "function") return prefix + "z." + b64u(await through(new G.CompressionStream("deflate-raw"), raw, MAX_JSON));
-    return prefix + "j." + b64u(raw);
+    const raw = enc.encode(JSON.stringify(obj));
+    if (G.WaffleDeflateRaw) {
+      return prefix + "z." + G.WaffleBase64.encodeUrl(await G.WaffleDeflateRaw.compress(raw));
+    }
+    if (typeof G.CompressionStream === "function") {
+      let stream = null;
+      try { stream = new G.CompressionStream("deflate-raw"); } catch { /* silent: probe */ }
+      if (stream) return prefix + "z." + G.WaffleBase64.encodeUrl(await through(stream, raw, MAX_JSON));
+    }
+    return prefix + "j." + G.WaffleBase64.encodeUrl(raw);
   }
   // Whitespace and line breaks a chat or e-mail adds are ignored.
   async function unpack(prefix, text) {
@@ -45,12 +57,20 @@ globalThis.WaffleCollabPair = (() => {
     const m = /^(z|j)\.([A-Za-z0-9_-]+)$/.exec(t.slice(prefix.length));
     if (!m) throw Error("The code is incomplete. Copy it again, whole.");
     try {
-      let bytes = unb64u(m[2]);
+      let bytes = G.WaffleBase64.decodeUrl(m[2]);
       if (m[1] === "z") {
-        if (typeof G.DecompressionStream !== "function") throw Error("This Waffle cannot read compressed codes.");
-        bytes = await through(new G.DecompressionStream("deflate-raw"), bytes, MAX_JSON);
+        if (G.WaffleDeflateRaw) {
+          bytes = await G.WaffleDeflateRaw.decompress(bytes, {maxOut: MAX_JSON});
+        } else {
+          let stream = null;
+          if (typeof G.DecompressionStream === "function") {
+            try { stream = new G.DecompressionStream("deflate-raw"); } catch { /* silent: probe */ }
+          }
+          if (!stream) throw Error("This Waffle cannot read compressed codes.");
+          bytes = await through(stream, bytes, MAX_JSON);
+        }
       }
-      const o = JSON.parse(new TextDecoder().decode(bytes));
+      const o = JSON.parse(dec.decode(bytes));
       if (!o || typeof o !== "object" || o.v !== 1 || typeof o.sdp !== "string" || o.sdp.length > MAX_JSON || !/^[0-9a-f]{8}$/.test(o.i)) throw Error("bad");
       return o;
     } catch (e) { throw Error(/cannot read/.test(e.message) ? e.message : "The code is damaged. Copy it again, whole."); }
@@ -107,11 +127,16 @@ globalThis.WaffleCollabPair = (() => {
           const bytes = toBytes(data);
           if (bytes) {
             if (!bytes.byteLength) { dc.send(new Uint8Array([0x2E])); return; }
+            const chunks = Math.ceil(bytes.byteLength / PIECE);
+            const slab = new Uint8Array(bytes.byteLength + chunks);
+            let at = 0;
             for (let i = 0; i < bytes.byteLength; i += PIECE) {
               if (dc.readyState !== "open") { s.close(); return; }
-              const slice = bytes.subarray(i, i + PIECE), out = new Uint8Array(1 + slice.byteLength);
+              const slice = bytes.subarray(i, i + PIECE);
+              const out = slab.subarray(at, at + 1 + slice.byteLength);
               out[0] = i + PIECE < bytes.byteLength ? 0x2B : 0x2E;
               out.set(slice, 1);
+              at += out.byteLength;
               dc.send(out);
             }
             return;
@@ -138,6 +163,10 @@ globalThis.WaffleCollabPair = (() => {
       if (reasm && reasm.bin !== isBin) { reasm = null; s.close(); return; }
       const body = isBin ? bin.subarray(1) : e.data.slice(1);
       const bodyLen = isBin ? body.byteLength : body.length;
+      if (!reasm && tag === 0x2E) {
+        if (bodyLen <= MAX_MESSAGE) s.onmessage?.(body); else s.close();
+        return;
+      }
       if (tag === 0x2B && !bodyLen) { reasm = null; s.close(); return; }
       const r = reasm || (reasm = {bin: isBin, parts: [], size: 0});
       r.size += bodyLen;
@@ -216,11 +245,11 @@ globalThis.WaffleCollabPair = (() => {
     };
     const joinAttempts = [];
     let closed = false;
-    function deliver(c, text) {
+    function deliver(c, frame) {
       const m = members.get(c);
       if (!m) return;
       if (m.sock.bufferedAmount > STALL) { m.sock.close(); return; }   // a guest that stopped reading
-      m.sock.send(text);
+      m.sock.send(frame);
     }
     const send = (c, obj) => deliver(c, JSON.stringify(obj));
     function attach(sock, owner = false) {
@@ -248,14 +277,19 @@ globalThis.WaffleCollabPair = (() => {
           if (!id || bin.byteLength > MAX_MESSAGE || overRate(bin.byteLength)) { drop(); return; }
           const T = G.WaffleCollabTransport;
           const parsed = T?.parseClientBinaryFrame?.(bin);
-          const out = parsed ? T?.rewriteSenderBinaryFrame?.(parsed, id) : null;
-          if (!parsed || !out) { drop(); return; }
-          const to = parsed.to ? parsed.to.filter(c => c !== id && members.has(c)) : [...members.keys()].filter(c => c !== id);
-          for (const c of to) {
+          if (!parsed) { drop(); return; }
+          let out = null;
+          for (const c of parsed.to || members.keys()) {
+            if (c === id) continue;
             const m = members.get(c);
             if (!m) continue;
             if (parsed.lane === 2 && m.sock.bufferedAmount > STALL / 4) continue;   // shed transient frames without closing
-            deliver(c, out);
+            if (m.sock.bufferedAmount > STALL) { m.sock.close(); continue; }
+            if (!out) {
+              out = T.rewriteSenderBinaryFrame?.(parsed, id);
+              if (!out) { drop(); return; }
+            }
+            m.sock.send(out);
           }
           return;
         }
@@ -377,7 +411,8 @@ globalThis.WaffleCollabPair = (() => {
   async function offer(invite, carry, RTC = G.RTCPeerConnection) {
     invite?.supersede?.close?.();
     const id = hex(4), ttl = Number.isFinite(invite?.ttl) && invite.ttl > 0 ? invite.ttl : OFFER_TTL;
-    const proto = invite?.suite === PQ_SUITE || invite?.suite === PQ_PROTO ? PQ_PROTO : undefined;
+    const C = transportConstants();
+    const proto = invite?.suite === C.PQ_SUITE || invite?.suite === C.PQ_PROTOCOL ? C.PQ_PROTOCOL : undefined;
     const {pc, dc, code, candidates} = await gatherSdp(
       RTC,
       async p => p.setLocalDescription(await p.createOffer()),
@@ -434,9 +469,14 @@ globalThis.WaffleCollabPair = (() => {
     const o = await unpack(OFFER, text);
     if (typeof o.k !== "string" || o.k.length > 128 || (o.s !== undefined && !/^[A-Za-z0-9_-]{16,64}$/.test(o.s)) ||
         (o.h !== undefined && !/^p[A-Za-z0-9_-]{8,64}$/.test(o.h))) throw Error("The code is damaged. Copy it again, whole.");
+    const T = G.WaffleCollabTransport, C = transportConstants();
+    let suite;
     if (o.p !== undefined) {
       if (!Number.isInteger(o.p) || o.p < 1) throw Error("The code is damaged. Copy it again, whole.");
-      if (o.p > PQ_PROTO) throw Error("Update Waffle to join this session.");
+      if (typeof T?.resolveSuite === "function") suite = T.resolveSuite({protocol: o.p}, C.LEGACY_SUITE);
+      else if (o.p > C.PQ_PROTOCOL) throw Error(C.UPGRADE_MESSAGE);
+      else if (o.p < 5) throw Error("This session uses an older protocol (" + o.p + ") that is no longer supported.");
+      else suite = o.p === C.PQ_PROTOCOL ? C.PQ_SUITE : C.LEGACY_SUITE;
     }
     const {pc, dc, code, candidates} = await gatherSdp(
       RTC,
@@ -452,7 +492,7 @@ globalThis.WaffleCollabPair = (() => {
     pc.addEventListener?.("connectionstatechange", () => { if (pc.connectionState === "failed") close(); });
     const waitMs = Number.isFinite(opts?.timeout) && opts.timeout > 0 ? opts.timeout : ANSWER_TTL;
     const ready = opened(dc, waitMs, pc).catch(e => { close(); throw e; });
-    return {code, pc, dc, candidates, invite: {roomKey: o.k, salt: o.s || null, host: o.h || null, name: typeof o.n === "string" ? o.n.slice(0, 64) : "", relayed: o.r === 1, ...(o.p === PQ_PROTO ? {suite: PQ_SUITE} : {})},
+    return {code, pc, dc, candidates, invite: {roomKey: o.k, salt: o.s || null, host: o.h || null, name: typeof o.n === "string" ? o.n.slice(0, 64) : "", relayed: o.r === 1, ...(suite === C.PQ_SUITE ? {suite} : {})},
       ready,
       // The transport connects once; when the channel closes the pairing is over.
       socket: socketClass(() => { if (used || dc.readyState !== "open") return null; used = true; return channelSocket(dc); }),

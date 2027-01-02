@@ -128,6 +128,10 @@ globalThis.WaffleGroupLibraryUI = (() => {
     const channel = sharingProtocol();
     channel.attach(live.bindGroupLibrary(channel.handlers)); return channel.sync;
   }
+  function loadHostTransport() {
+    if (!G.WaffleCollabTransport || (!G.WaffleCollabCryptoPQ && G.WaffleCollabTransport.registerSuite))
+      return G.WaffleLazy.need("WaffleCollabCryptoPQ");
+  }
   async function libraryRoom(info, raw) {
     if (pendingConnect || sharing) throw Error("Stop the current library connection first.");
     const owner = view?.dialog || null;
@@ -136,14 +140,20 @@ globalThis.WaffleGroupLibraryUI = (() => {
     const cancelled = () => attempt.cancelled || (pendingConnect === attempt && owner && (!owner.open || view?.dialog !== owner));
     let channel = null;
     try {
-      const loadPQ = !G.WaffleCollabTransport || !!G.WaffleCollabTransport.registerSuite;
-      if (!G.WaffleCollabTransport) await G.WaffleLazy.need("WaffleCollabTransport");
-      if (cancelled() || sharing) return null;
-      const invite = raw ? G.WaffleGroupSync.parseInvitation(raw) : null;
-      info = invite?.info || info;
-      if (!info) throw Error("Choose a group library or paste an invitation.");
-      const wantPQ = !invite || invite.suite === "v6-mlkem768-mldsa65";
-      if (wantPQ && loadPQ && !G.WaffleCollabCryptoPQ) await G.WaffleLazy.need("WaffleCollabCryptoPQ");
+      let invite = null;
+      if (!raw) {
+        if (!info) throw Error("Choose a group library or paste an invitation.");
+        const loading = loadHostTransport();
+        if (loading) await loading;
+      } else {
+        if (!G.WaffleCollabTransport) await G.WaffleLazy.need("WaffleCollabTransport");
+        if (cancelled() || sharing) return null;
+        invite = G.WaffleGroupSync.parseInvitation(raw);
+        info = invite.info;
+        const pqSuite = G.WaffleCollabTransport.constants.PQ_SUITE;
+        const loading = invite.suite === pqSuite ? loadHostTransport() : null;
+        if (loading) await loading;
+      }
       if (cancelled() || sharing) return null;
       await Local.edit(info, () => {});
       if (cancelled() || sharing) return null;

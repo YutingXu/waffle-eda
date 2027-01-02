@@ -9,9 +9,9 @@ if (!globalThis.WaffleZipDeflate && typeof require === "function") require("./ve
 globalThis.WaffleDeflateRaw = (() => {
   const G = globalThis;
   const DEFAULT_MAX_OUT = 8 * 1024 * 1024;
-  const COMPRESS_SLICE = 64 * 1024;
   const FALLBACK_SLICE = 256 * 1024;
-  const YIELD_MS = 8;
+  const SMALL_DECOMPRESS_BYTES = 4096;
+  const YIELD_MS = 16;
 
   const now = () => G.performance?.now?.() ?? Date.now();
   let nativeCached = null;
@@ -47,22 +47,34 @@ globalThis.WaffleDeflateRaw = (() => {
     return out;
   }
 
-  function pullSource(bytes, sliceBytes, aborted) {
-    let offset = 0;
-    return new ReadableStream({
-      pull(controller) {
-        if (aborted.flag || offset >= bytes.byteLength) { controller.close(); return; }
-        const end = Math.min(bytes.byteLength, offset + sliceBytes);
-        controller.enqueue(bytes.subarray(offset, end));
-        offset = end;
-      },
-      cancel() { aborted.flag = true; }
-    });
+  function yieldTurn() {
+    if (typeof G.MessageChannel === "function") {
+      return new Promise(resolve => {
+        const ch = new G.MessageChannel();
+        ch.port1.onmessage = () => { ch.port1.close(); ch.port2.close(); resolve(); };
+        ch.port2.postMessage(null);
+      });
+    }
+    return new Promise(r => setTimeout(r, 0));
   }
 
-  async function compressNative(bytes, sliceBytes) {
-    const aborted = {flag: false};
-    const reader = pullSource(bytes, sliceBytes, aborted).pipeThrough(new CompressionStream("deflate-raw")).getReader();
+  function inflateBounded(bytes, maxOut) {
+    try {
+      return G.WaffleZip.inflate(bytes, null, maxOut, true);
+    } catch (err) {
+      if (/expands beyond/i.test(err?.message)) throw Error("Decompressed payload exceeds limit.");
+      throw err;
+    }
+  }
+
+  async function compressNative(bytes) {
+    const cs = new CompressionStream("deflate-raw");
+    const writer = cs.writable.getWriter();
+    const reader = cs.readable.getReader();
+    const writeP = bytes.byteLength ? writer.write(bytes) : Promise.resolve();
+    const closeP = writer.close();
+    writeP.catch(() => { /* silent: best-effort-cleanup */ });
+    closeP.catch(() => { /* silent: best-effort-cleanup */ });
     const parts = [];
     let total = 0;
     try {
@@ -71,19 +83,30 @@ globalThis.WaffleDeflateRaw = (() => {
         if (done) break;
         if (value && value.byteLength) { parts.push(value); total += value.byteLength; }
       }
+      await writeP;
+      await closeP;
     } finally {
-      aborted.flag = true;
+      writer.releaseLock();
       reader.releaseLock();
     }
     return concat(parts, total);
   }
 
   async function decompressNative(bytes, maxOut) {
-    const aborted = {flag: false};
-    const sliceBytes = Math.min(4096, Math.max(512, Math.ceil(maxOut / 512)));
-    const reader = pullSource(bytes, sliceBytes, aborted).pipeThrough(new DecompressionStream("deflate-raw")).getReader();
+    let offset = 0, total = 0, aborted = false;
+    const source = new ReadableStream({
+      pull(controller) {
+        if (aborted || offset >= bytes.byteLength) { controller.close(); return; }
+        const remaining = maxOut - total;
+        const sliceBytes = Math.min(65536, Math.max(512, Math.floor(remaining / 1032)));
+        const end = Math.min(bytes.byteLength, offset + sliceBytes);
+        controller.enqueue(bytes.subarray(offset, end));
+        offset = end;
+      },
+      cancel() { aborted = true; }
+    });
+    const reader = source.pipeThrough(new DecompressionStream("deflate-raw")).getReader();
     const parts = [];
-    let total = 0;
     try {
       for (;;) {
         const {value, done} = await reader.read();
@@ -91,7 +114,7 @@ globalThis.WaffleDeflateRaw = (() => {
         if (value && value.byteLength) {
           total += value.byteLength;
           if (total > maxOut) {
-            aborted.flag = true;
+            aborted = true;
             await reader.cancel().catch(() => { /* silent: best-effort-cleanup */ });
             throw Error("Decompressed payload exceeds limit.");
           }
@@ -99,7 +122,7 @@ globalThis.WaffleDeflateRaw = (() => {
         }
       }
     } finally {
-      aborted.flag = true;
+      aborted = true;
       reader.releaseLock();
     }
     return concat(parts, total);
@@ -109,14 +132,15 @@ globalThis.WaffleDeflateRaw = (() => {
     const bytes = asBytes(input);
     const level = opts.level ?? (bytes.byteLength >= 256 * 1024 ? 1 : 6);
     const sliceBytes = Number.isSafeInteger(opts.sliceBytes) && opts.sliceBytes > 0 ? opts.sliceBytes : FALLBACK_SLICE;
-    const def = new G.WaffleZipDeflate({level, chunkSize: Math.min(sliceBytes, 64 * 1024)});
+    const chunkSize = Math.max(1024, Math.min(bytes.byteLength, sliceBytes, 64 * 1024));
+    const def = new G.WaffleZipDeflate({level, chunkSize});
     const parts = [];
     let total = 0, lastYield = now();
     for (let offset = 0; offset < bytes.byteLength; offset += sliceBytes) {
       const chunk = def.append(bytes.subarray(offset, Math.min(bytes.byteLength, offset + sliceBytes)));
       if (chunk && chunk.byteLength) { parts.push(chunk); total += chunk.byteLength; }
       if (offset + sliceBytes < bytes.byteLength && now() - lastYield > YIELD_MS) {
-        await new Promise(r => setTimeout(r, 0));
+        await yieldTurn();
         lastYield = now();
       }
     }
@@ -128,20 +152,19 @@ globalThis.WaffleDeflateRaw = (() => {
   async function decompressFallback(input, opts = {}) {
     const bytes = asBytes(input);
     const maxOut = checkMaxOut(opts.maxOut);
-    return G.WaffleZip.inflate(bytes, null, maxOut, true);
+    return inflateBounded(bytes, maxOut);
   }
 
   async function compress(input, opts = {}) {
     const bytes = asBytes(input);
     if (opts.forceFallback === true || !hasNative()) return compressFallback(bytes, opts);
-    const sliceBytes = Number.isSafeInteger(opts.sliceBytes) && opts.sliceBytes > 0 ? opts.sliceBytes : COMPRESS_SLICE;
-    return compressNative(bytes, sliceBytes);
+    return compressNative(bytes);
   }
 
   async function decompress(input, opts = {}) {
     const bytes = asBytes(input);
     const maxOut = checkMaxOut(opts.maxOut);
-    if (opts.forceFallback === true || !hasNative()) return decompressFallback(bytes, {maxOut});
+    if (opts.forceFallback === true || !hasNative() || bytes.byteLength <= SMALL_DECOMPRESS_BYTES) return inflateBounded(bytes, maxOut);
     return decompressNative(bytes, maxOut);
   }
 

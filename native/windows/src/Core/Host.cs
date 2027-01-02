@@ -436,10 +436,9 @@ namespace Waffle.Windows
         static int? ProtoParam(Dictionary<string, object> request)
         {
             if (!request.TryGetValue("proto", out var raw) || raw == null) return null;
-            if (!(raw is double v) || double.IsNaN(v) || double.IsInfinity(v) || v != Math.Floor(v) || v < 0 || v > 99)
+            if (!(raw is double v) || double.IsNaN(v) || double.IsInfinity(v) || v != Math.Floor(v) || v < int.MinValue || v > int.MaxValue)
                 throw new HostError("Invalid protocol version.");
-            int n = (int)v;
-            return n == 0 ? (int?)null : n;
+            return (int)v;
         }
         void FinishBridgeConnect<T>(int id, int generation, Task<T> task, Func<T, int> socketId, Func<T, object> reply,
             Action<int, bool> close, Action<int> run, string fallbackError, string cancelError)

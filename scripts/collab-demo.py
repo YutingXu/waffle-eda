@@ -963,16 +963,16 @@ def shared_versions(cdp, url):
 
 
 def shared_large_reconnect(cdp):
-    # Nine 1 MB project fields force several ordinary operation batches and transport pages.
-    cdp.run(0, """const h=WaffleNavHost,hp=h.project();h.edit(()=>{for(let i=0;i<9;i++)hp['historyTest'+i]='x'.repeat(1000000);});
+    # Eighteen 1 MB project fields exceed v6's 16 MiB direct limit and force ordinary operation batches and transport pages.
+    cdp.run(0, """const h=WaffleNavHost,hp=h.project();h.edit(()=>{for(let i=0;i<18;i++)hp['historyTest'+i]='x'.repeat(1000000);});
       WaffleCollabLive.flush();window.testLargeVersion=await (await WaffleLazy.need('WaffleHistoryPanel')).checkpoint();return true;""")
-    wait(cdp, 1, "WaffleNavHost.project().historyTest8?.length===1000000", "large shared version", 45)
-    cdp.run(0, """const h=WaffleNavHost;h.edit(()=>{for(let i=0;i<9;i++)delete h.project()['historyTest'+i];});WaffleCollabLive.flush();return true;""")
+    wait(cdp, 1, "WaffleNavHost.project().historyTest17?.length===1000000", "large shared version", 45)
+    cdp.run(0, """const h=WaffleNavHost;h.edit(()=>{for(let i=0;i<18;i++)delete h.project()['historyTest'+i];});WaffleCollabLive.flush();return true;""")
     wait(cdp, 1, "WaffleNavHost.project().historyTest0===undefined", "large fields removed")
     cdp.run(0, """const s=WaffleCollabLive.session(), send=s.t.send;
       window.testResumeVersion=()=>{s.t.send=send;};window.testDroppedPages=0;
-      s.t.send=(kind,b)=>{if(kind==='ops'&&b.page>0){testDroppedPages++;return Promise.resolve();}
-        return send(kind,b);};
+      s.t.send=(kind,b,...rest)=>{if(kind==='ops'&&b.page>0){testDroppedPages++;return Promise.resolve();}
+        return send(kind,b,...rest);};
       const review=await WaffleCollabLive.prepareRestore({id:testLargeVersion.id,snapshot:testLargeVersion});
       await review.apply();return true;""")
     wait(cdp, 1, "WaffleCollabLive.session()?.incomingVersions?.size && !WaffleCollabLive.session().restoreHold", "interrupted restore transfer", 40)
@@ -986,12 +986,12 @@ def shared_large_reconnect(cdp):
       const {touched}=s.r.receive({ops});s.applying=true;try{h.derive(()=>s.r.patch(h.project(),touched));}finally{s.applying=false;}
       s.r.trim();testResumeVersion();return true;""")
     cdp.run(1, """const s=WaffleCollabLive.session();await s.t.send('hello',{name:'Bob',has:true,vv:s.r.vv(),personalUndo:2,sharedRestore:'guest',joinRound:++s.joinRound});return true;""")
-    wait(cdp, 1, "WaffleNavHost.project().historyTest8?.length===1000000 && WaffleNavHost.project().historyCounter===4199", "paged snapshot catch-up", 55)
-    check(cdp.run(1, """const p=WaffleNavHost.project();return Array.from({length:9},(_,i)=>p['historyTest'+i]?.length===1000000).every(Boolean) &&
+    wait(cdp, 1, "WaffleNavHost.project().historyTest17?.length===1000000 && WaffleNavHost.project().historyCounter===4199", "paged snapshot catch-up", 55)
+    check(cdp.run(1, """const p=WaffleNavHost.project();return Array.from({length:18},(_,i)=>p['historyTest'+i]?.length===1000000).every(Boolean) &&
       testHasVia('local-after-transfer-loss') && WaffleCollabLive.session().r.canUndo();"""),
           "snapshot catch-up installs the whole large restore and preserves the guest's newer edit and personal Undo")
     cdp.run(0, """const s=WaffleCollabLive.session(),send=s.t.send;window.testLegacyCatchup=0;
-      s.t.send=(kind,b)=>{if(kind==='snapshot'||kind==='ops')testLegacyCatchup++;return send(kind,b);};return true;""")
+      s.t.send=(kind,b,...rest)=>{if(kind==='snapshot'||kind==='ops')testLegacyCatchup++;return send(kind,b,...rest);};return true;""")
     cdp.run(1, "const s=WaffleCollabLive.session();await s.t.send('hello',{name:'Bob',has:true,vv:{}});return true;")
     wait(cdp, 0, "WaffleCollabLive.peers().some(p=>p.rejoinNotice)", "older participant needs to rejoin")
     check(cdp.run(0, "return testLegacyCatchup===0;"), "an older editor gets a rejoin notice when its history is too far behind")

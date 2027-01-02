@@ -285,7 +285,6 @@ final class LanRelay {
     func start(room: String, salt: String, name: String, advertise: Bool = true, loopbackOnly: Bool = false,
                includeTailscale: Bool = true, allowCidrs: [String] = [], blockCidrs: [String] = [], host: String? = nil,
                proto: Int? = nil, completion: @escaping (Result<[String: Any], Error>) -> Void) {
-        _ = stop()
         guard Self.isHex64(room) else { completion(.failure(LanError("Not a session id."))); return }
         guard (16...64).contains(salt.unicodeScalars.count) else { completion(.failure(LanError("Not a session salt."))); return }
         let normalizedProto: Int?
@@ -318,6 +317,7 @@ final class LanRelay {
         let ordered = orderedLan + orderedTailscale
         let cfg = StartConfig(ordered: ordered, orderedLan: orderedLan, tailscaleSet: Set(orderedTailscale),
                               primary: primary, advertise: advertise, loopbackOnly: loopbackOnly, serviceName: serviceName)
+        _ = stop()
         queue.async { [weak self] in
             guard let self else { completion(.failure(LanError("Sharing on the local network was cancelled."))); return }
             self.finishStart(.failure(LanError("Sharing on the local network was cancelled.")))

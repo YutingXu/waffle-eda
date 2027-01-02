@@ -82,6 +82,8 @@ async function pairing(browser, port, relayUrl, label) {
     throw Error("Share not visible: " + JSON.stringify(info));
   });
   await pairByCode(A, B, {relayUrl, label, checkField: true}); assert.equal(await docIds(B), await docIds(A), label + ": Bob has Alice's project");
+  assert.equal(await A.evaluate(() => WaffleCollabLive.session().t.protocol), 6, label + ": Alice uses protocol 6");
+  assert.equal(await B.evaluate(() => WaffleCollabLive.session().t.protocol), 6, label + ": Bob uses protocol 6");
   assert.ok(await autosaved(B, (await docIds(B)).split(",")[0]), label + ": Bob's copy autosaved"); await addVia(A, {id: "paired-via", kind: "via", x: 5, y: 5, diameter: .8});
   const viaSeen = await hasItem(B, "paired-via", 8000).then(() => true, () => false);
   if (viaSeen) {
@@ -223,16 +225,11 @@ async function hostSockets(ctx, state) {
   await ctx.exposeBinding("testLanPost", ({page}, text) => {
     const m = JSON.parse(text), ws = sockets.get(m.socket); if (!ws) return;
     if (m.action === "lanSend") {
-      if (m.binary === true) {
-        const bytes = Buffer.from(m.data, "base64");
-        ws.send(bytes);
-        const drain = () => emit(page, {type: "lanSocket", socket: m.socket, event: "drain", bytes: bytes.byteLength});
-        if (state.held) state.held.push(drain); else drain();
-      } else {
-        ws.send(m.data);
-        const drain = () => emit(page, {type: "lanSocket", socket: m.socket, event: "drain", bytes: m.data.length});
-        if (state.held) state.held.push(drain); else drain();
-      }
+      const payload = m.binary === true ? Buffer.from(m.data, "base64") : m.data;
+      const bytes = m.binary === true ? payload.byteLength : payload.length;
+      ws.send(payload);
+      const drain = () => emit(page, {type: "lanSocket", socket: m.socket, event: "drain", bytes});
+      if (state.held) state.held.push(drain); else drain();
     } else if (m.action === "lanClose") { sockets.delete(m.socket); ws.close(); }
   });
 }
@@ -268,6 +265,8 @@ async function sameNetwork(browser, port, viaHost = false) {
   if (await B.evaluate(() => /Mac/i.test(navigator.platform))) await networkExplanation(B).getByRole("button", {name: "Continue"}).click();
   await dialog(B).getByRole("button", {name: /^Board review — 127\.0\.0\.1:/}).click(); await dialog(B).getByLabel("Session code").fill(code.toLowerCase().replace(/-/g, ""));
   await shoot(B, "collab-lan-join"); await dialog(B).getByLabel("Session code").press("Enter"); await B.waitForFunction(() => WaffleCollabLive.session()?.r, null, {timeout: 30000});
+  assert.equal(await A.evaluate(() => WaffleCollabLive.session().t.protocol), 6, "sameNetwork: Alice uses protocol 6");
+  assert.equal(await B.evaluate(() => WaffleCollabLive.session().t.protocol), 6, "sameNetwork: Bob uses protocol 6");
   assert.deepEqual([await docIds(B), await B.evaluate(() => WaffleCollabLive.session().host)], [await docIds(A), state.host]); await C.click("#collab-share");
   await dialog(C).locator("textarea").first().fill("127.0.0.1:" + state.started.port); assert.match(await dialog(C).locator(".ui-prop-help[aria-live]").textContent(), /An address/);
   await dialog(C).getByLabel("Session code").fill("AAAA-BBBB-CCCC-DDDD"); await dialog(C).getByRole("button", {name: "Join session"}).click();

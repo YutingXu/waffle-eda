@@ -3843,10 +3843,10 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             }
             var proto: Int? = nil
             if let rawProto = request["proto"], !(rawProto is NSNull) {
-                guard let parsed = Self.exactInt(rawProto), parsed == 0 || (1...99).contains(parsed) else {
+                guard let parsed = Self.exactInt(rawProto) else {
                     reply(id, error: "Invalid protocol version."); return
                 }
-                if parsed != 0 { proto = parsed }
+                proto = parsed
             }
             lan.start(room: request["room"] as? String ?? "",
                       salt: request["salt"] as? String ?? "",

@@ -76,7 +76,7 @@ interface WaffleHostAPI {
   collabLockRemove?(grant: string, key: string): Promise<{removed: boolean; owner?: boolean}>;
   // Same-network sessions (native/macos/LanRelay.swift, native/linux/lan_relay.py); false in the Windows app.
   lanAvailable?: boolean;
-  lanStart?(room: string, salt: string, name: string, options?: {includeTailscale?: boolean; allowCidrs?: string[]; blockCidrs?: string[]; host?: string; proto?: number}): Promise<{port: number; addresses: string[]; primary?: string | null; tailscale?: string[]; networks?: {address: string; kind?: string; iface?: string}[]; advertised: boolean; name: string}>;
+  lanStart?(room: string, salt: string, name: string, options?: {includeTailscale?: boolean; allowCidrs?: string[]; blockCidrs?: string[]; host?: string; proto?: number | null}): Promise<{port: number; addresses: string[]; primary?: string | null; tailscale?: string[]; networks?: {address: string; kind?: string; iface?: string}[]; advertised: boolean; name: string}>;
   lanSocket?(options?: {includeTailscale?: boolean; allowCidrs?: string[]; blockCidrs?: string[]}): Promise<typeof WebSocket>;
   sshAvailable?: boolean;
   sshSocket?(): Promise<typeof WebSocket>;
@@ -921,7 +921,10 @@ declare var WaffleAutorouterJobs: WaffleGen<"WaffleAutorouterJobs">; // app/auto
 declare var WaffleAutorouterV2: WaffleGen<"WaffleAutorouterV2">; // app/autorouter-v2.js
 declare var WaffleAutorouterWorker: WaffleGen<"WaffleAutorouterWorker">; // app/autorouter-worker.js
 declare var WaffleAutosave: WaffleGen<"WaffleAutosave">; // app/autosave.js
-declare var WaffleBase64: WaffleGen<"WaffleBase64">; // app/base64.js
+declare var WaffleBase64: WaffleGen<"WaffleBase64"> & {
+  encodeUrl(input: Uint8Array | ArrayBuffer): string;
+  decodeUrl(text: string, opts?: Record<string, any>): Uint8Array<ArrayBuffer>;
+}; // app/shared/encoding-crypto/base64.js
 declare var WaffleBlame: WaffleGen<"WaffleBlame">; // app/blame.js
 declare var WaffleBlocks: WaffleGen<"WaffleBlocks">; // app/blocks.js
 declare var WaffleBoardShape: WaffleGen<"WaffleBoardShape"> & Partial<WaffleGen<"WaffleBoardShapeAuthoring">>; // app/board-shape-core.js
@@ -976,7 +979,39 @@ declare var WaffleCollabLock: WaffleGen<"WaffleCollabLock">; // app/collab-lock.
 declare var WaffleCollabObjectMotion: WaffleGen<"WaffleCollabObjectMotion">; // app/collab-object-motion.js
 declare var WaffleCollabPair: WaffleGen<"WaffleCollabPair">; // app/collab-pair.js
 declare var WaffleCollabPresence: WaffleGen<"WaffleCollabPresence">; // app/collab-presence.js
-declare var WaffleCollabTransport: WaffleGen<"WaffleCollabTransport">; // app/collab-transport.js
+declare var WaffleCollabTransport: Omit<WaffleGen<"WaffleCollabTransport">, "resolveSuite" | "constants"> & {
+  resolveSuite(opts: {suite?: string | null; protocol?: number | null} | null | undefined, fallback?: string): string;
+  readonly constants: {
+    readonly ITERATIONS: number;
+    readonly MAX_BODY: number;
+    readonly CHUNK: number;
+    readonly MAX_CHUNKS: number;
+    readonly RATE: {window: number; messages: number; bytes: number; penalty: number};
+    readonly KEEPALIVE: number;
+    readonly BEAT: number;
+    readonly PROBE: number;
+    readonly DIAL_WAIT: number;
+    readonly BARRIER_WAIT: number;
+    readonly PROTOCOL: number;
+    readonly PQ_PROTOCOL: number;
+    readonly PQ_SUITE: string;
+    readonly LEGACY_SUITE: string;
+    readonly PEER_ID: RegExp;
+    readonly SALT_RE: RegExp;
+    readonly UPGRADE_MESSAGE: string;
+    readonly MIN_MANUAL_KEY: number;
+    readonly BIN_MAGIC: number;
+    readonly BIN_CHUNK: number;
+    readonly MAX_BIN_CHUNKS: number;
+    readonly MAX_BIN_TRANSFER_BYTES: number;
+    readonly MAX_RAW_FRAME: number;
+    readonly KIND_ID: Readonly<Record<string, number>>;
+    readonly PAYLOAD_TYPES: Readonly<{JSON: number; BINARY: number; CHUNK: number}>;
+    readonly LANES: Readonly<{CONTROL: number; INTERACTIVE: number; TRANSIENT: number; BULK: number}>;
+    readonly FLAGS: Readonly<{BROADCAST: number; UNICAST_LIST: number; HAS_SENDER: number; COMPRESSED: number}>;
+    [k: string]: any;
+  };
+}; // app/packages/collab-ui/collab-transport.js
 declare var WaffleCollision3D: WaffleGen<"WaffleCollision3D">; // app/packages/view3d/collision-3d.js
 declare var WaffleCommandBar: WaffleGen<"WaffleCommandBar">; // app/command-bar.js
 declare var WaffleCommandsHeadless: WaffleGen<"WaffleCommandsHeadless">; // app/commands-headless.js
@@ -1262,6 +1297,11 @@ declare var WaffleDRCBodiesLive: WaffleGen<"WaffleDRCBodiesLive">; // app/packag
 declare var WaffleFindingTable: WaffleGen<"WaffleFindingTable">; // app/packages/drc/finding-table.js
 declare var WaffleNetTies: WaffleGen<"WaffleNetTies">; // app/net-ties.js
 /** Vendored @noble/post-quantum, @noble/curves and @noble/hashes bundle (app/shared/encoding-crypto/vendor/noble.js). */
+interface WaffleShake256Xof {
+  update(data: Uint8Array): this;
+  digest(): Uint8Array;
+  xof(n: number): Uint8Array;
+}
 declare var WaffleNoble: {
   ml_dsa65: {
     keygen(seed?: Uint8Array): {publicKey: Uint8Array; secretKey: Uint8Array};
@@ -1280,7 +1320,7 @@ declare var WaffleNoble: {
   };
   p256: any;
   shake256: ((data: Uint8Array, opts?: {dkLen?: number}) => Uint8Array) & {
-    create(opts?: {dkLen?: number}): {update(data: Uint8Array): any; digest(): Uint8Array; xof(n: number): Uint8Array};
+    create(opts?: {dkLen?: number}): WaffleShake256Xof;
   };
 };
 declare var WaffleNotebook: WaffleGen<"WaffleNotebook">; // app/notebook.js

@@ -138,8 +138,8 @@ def parse_lan_proto(value):
 def lan_info(lan):
     """Build the pre-join LAN info message, omitting optional proto when unset."""
     info = {"t": "info", "v": VERSION, "salt": lan.get("salt"), "name": lan.get("name"), "host": lan.get("host")}
-    proto = parse_lan_proto(lan.get("proto"))
-    if proto is not None:
+    proto = lan.get("proto")
+    if proto:
         info["proto"] = proto
     return info
 
@@ -704,8 +704,13 @@ class Relay:
         # and the room's owner is the first joiner with an owner token for as long as it is shared (the
         # host's own window), not whoever joins first after everyone left. The macOS and Windows
         # listeners (LanRelay.swift, LanRelay.cs) do the same; native/tests/lan_relay.py checks all three.
-        if isinstance(lan, dict) and "proto" in lan:
-            parse_lan_proto(lan.get("proto"))
+        if isinstance(lan, dict):
+            lan = dict(lan)
+            proto = parse_lan_proto(lan.get("proto"))
+            if proto is None:
+                lan.pop("proto", None)
+            else:
+                lan["proto"] = proto
         self.lan = lan
         lan_allow = (lan.get("allow_cidrs") if "allow_cidrs" in lan else lan.get("allowCidrs")) if isinstance(lan, dict) else None
         lan_block = (lan.get("block_cidrs") if "block_cidrs" in lan else lan.get("blockCidrs")) if isinstance(lan, dict) else None

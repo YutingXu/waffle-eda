@@ -67,6 +67,34 @@ globalThis.WaffleBase64 = (() => {
     return out;
   }
 
+  /** @param {Uint8Array | ArrayBuffer} input */
+  function encodeUrl(input) {
+    return encode(input).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  /** @param {string} text @param {{canonical?: boolean}} [opts] */
+  function decodeUrl(text, opts) {
+    if (typeof text !== "string") throw new TypeError("Invalid base64url.");
+    const canonical = opts?.canonical === true, len = text.length;
+    if (len % 4 === 1) throw Error("Invalid base64url.");
+    if (canonical) {
+      if (!/^[A-Za-z0-9-_]*$/.test(text)) throw Error("Invalid base64url.");
+    } else {
+      if (!/^[A-Za-z0-9-_]*={0,2}$/.test(text)) throw Error("Invalid base64url.");
+      if (len > 0 && text.charCodeAt(len - 1) === 61 && len % 4 !== 0) throw Error("Invalid base64url.");
+    }
+    if (len === 0) return new Uint8Array(0);
+    const std = text.replace(/-/g, "+").replace(/_/g, "/");
+    if (canonical) {
+      const rem = len & 3;
+      if (rem === 2 || rem === 3) {
+        const last = decodeTable()[std.charCodeAt(len - 1)];
+        if (last < 0 || (last & (rem === 2 ? 15 : 3)) !== 0) throw Error("Invalid base64url.");
+      }
+    }
+    return decode(std);
+  }
+
   function pngDataUri(uri, {maxLength = 1000000, maxSide = 512, minEncodedLength = 32} = {}) {
     const prefix = "data:image/png;base64,";
     if (typeof uri !== "string" || uri.length > maxLength || !uri.startsWith(prefix)) return null;
@@ -87,6 +115,6 @@ globalThis.WaffleBase64 = (() => {
   // without building its text (callers must not write to it).
   const codes = Uint8Array.from(B64, ch => ch.charCodeAt(0));
 
-  return Object.freeze({encode, decode, pngDataUri, codes});
+  return Object.freeze({encode, decode, encodeUrl, decodeUrl, pngDataUri, codes});
 })();
 if (typeof module === "object" && module.exports) module.exports = globalThis.WaffleBase64;

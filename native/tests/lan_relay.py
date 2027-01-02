@@ -893,7 +893,7 @@ def linux_driver(room, salt):
     """The Linux listener's driver (the driver contract above)."""
     apply_limits(R.Limits)
     raw_proto = os.environ.get("WAFFLE_LAN_PROTO")
-    proto = int(raw_proto) if raw_proto is not None else None
+    proto = int(raw_proto) if raw_proto else None
     lan = L.LanRelay(addresses=[], advertise=False)   # loopback only in the test
     assert not lan.running
     started = lan.start(room, salt, NAME, proto=proto)
@@ -1019,6 +1019,13 @@ def linux_unit():
     started = lan.start(room_for(b"lan")[0], "S" * 22, NAME)
     try:
         assert sorted({s.getsockname()[0] for s in lan.server.sockets}) == ["127.0.0.1"]
+        # Regression: an invalid start() (e.g. proto=100) must not stop an already-running listener.
+        try:
+            lan.start(room_for(b"lan")[0], "S" * 22, "Broken", proto=100)
+            raise AssertionError("expected ValueError for bad proto on running relay")
+        except ValueError as e:
+            assert str(e) == "Invalid protocol version.", e
+        assert lan.running and listening(started["port"]), "invalid start() must not stop a running Linux LAN relay"
     finally:
         lan.stop()
     assert not listening(started["port"])
@@ -1303,6 +1310,12 @@ for badProto in [-1, 100] {
 let first = LanRelay(), second = LanRelay()
 first.start(room: a[1], salt: a[2], name: "First", advertise: false, loopbackOnly: true) { r in
     guard case .success(let one) = r else { print("ERROR first \(r)"); fflush(stdout); exit(1) }
+    var restartErr: String?
+    first.start(room: a[1], salt: a[2], name: "Broken", advertise: false, loopbackOnly: true, proto: 100) { bad in
+        if case .failure(let e) = bad { restartErr = e.localizedDescription }
+    }
+    precondition(restartErr == "Invalid protocol version.", "invalid restart rejected: \(String(describing: restartErr))")
+    precondition(first.setHost("still-alive")["ok"] as? Bool == true, "invalid start() must not stop a running LAN listener")
     second.start(room: a[1], salt: a[2], name: "Second  window", advertise: false, loopbackOnly: true) { r2 in
         switch r2 {
         case .success(let two): print("PORTS \(one["port"]!) \(two["port"]!) \(two["name"]!)"); fflush(stdout)
@@ -1325,6 +1338,11 @@ async def macos_unit(tmp, room, salt):
         one, two = int(line[1]), int(line[2])
         assert two not in (0, one, L.PORT), ("a different, free port", line)
         assert " ".join(line[3:]) == "Second window", line
+        c1 = await Client.open(one)
+        await c1.send({"t": "info"})
+        facts1 = await c1.expect("info")
+        assert facts1["salt"] == salt and facts1["name"] == "First" and facts1["host"] == "still-alive", facts1
+        c1.close()
         c = await Client.open(two)
         await c.send({"t": "info"})
         facts = await c.expect("info")

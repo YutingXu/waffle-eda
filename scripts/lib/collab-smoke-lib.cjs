@@ -38,6 +38,35 @@ function parseMdns(args, defaultMode = "off") {
   return {mdns: defaultMode};
 }
 
+function defaultExpectPath(mode) {
+  return mode === "relay" ? "relay" : mode === "turn" ? "turn" : "webrtc";
+}
+
+function parseCommonOptions(args, defaults = {}) {
+  const hostToken = opt(args, "host-token", process.env.WAFFLE_HOST_TOKEN || process.env.ATRIUM_HOST_TOKEN || "") || undefined;
+  const defaultRounds = defaults.rounds ?? 20;
+  const rounds = Math.max(1, Number(opt(args, "rounds", String(defaultRounds))) || defaultRounds);
+  const payloadBytesArg = opt(args, "payload-bytes", null);
+  const payloadBytes = payloadBytesArg === null
+    ? (defaults.payloadBytes ?? 0)
+    : (/^\d+$/.test(String(payloadBytesArg).trim()) ? Number(payloadBytesArg) : NaN);
+  const iceFilter = opt(args, "ice-filter", "") || null;
+  const {suite, error: suiteError} = parseSuite(args);
+  const browserKind = opt(args, "browser", "chromium");
+  const defaultTimeout = defaults.timeoutMs ?? 15000;
+  const timeoutMs = Math.max(2000, Number(opt(args, "timeout-ms", String(defaultTimeout))) || defaultTimeout);
+  const {mdns, error: mdnsError} = parseMdns(args, defaults.mdns ?? "off");
+  const asJSON = args.includes("--json");
+
+  let error = null;
+  if (iceFilter && !["udp", "tcp", "tls"].includes(iceFilter)) error = "--ice-filter must be udp, tcp, or tls";
+  else if (suiteError) error = suiteError;
+  else if (!["chromium", "webkit"].includes(browserKind)) error = "--browser must be chromium or webkit";
+  else if (!Number.isSafeInteger(payloadBytes) || payloadBytes < 0 || payloadBytes > 7 * 1024 * 1024) error = "--payload-bytes must be between 0 and 7340032";
+  else if (mdnsError) error = mdnsError;
+  return {hostToken, rounds, payloadBytes, iceFilter, suite, browserKind, mdns, timeoutMs, asJSON, error};
+}
+
 function expectedPaths(expectPath) {
   return expectPath === "relay" ? ["relay"]
     : expectPath === "turn" ? ["turn"]
@@ -131,15 +160,15 @@ function serve() {
     ["/collab-transport.js", path.join(APP, "packages/collab-ui/collab-transport.js")],
     ["/collab-crypto-pq.js", path.join(APP, "packages/collab-ui/collab-crypto-pq.js")]
   ];
-  const fileMap = new Map(scripts);
+  const fileMap = new Map(scripts.map(([u, f]) => [u, fs.readFileSync(f)]));
   const page = "<!doctype html><meta charset=utf-8><title>Waffle collab smoke</title>" +
     scripts.map(([u]) => `<script src=${u}></script>`).join("") +
     "<script src=/smoke-helpers.js></script>";
   const helpersSrc = '"use strict";\nglobalThis.__smokeCollectRtcStats = ' + collectRtcStats.toString() + ";\n";
   const server = http.createServer((req, res) => {
     if (req.url === "/") { res.writeHead(200, {"content-type": "text/html"}); res.end(page); return; }
-    const file = fileMap.get(req.url);
-    if (file) { res.writeHead(200, {"content-type": "text/javascript"}); res.end(fs.readFileSync(file)); return; }
+    const body = fileMap.get(req.url);
+    if (body) { res.writeHead(200, {"content-type": "text/javascript"}); res.end(body); return; }
     if (req.url === "/smoke-helpers.js") { res.writeHead(200, {"content-type": "text/javascript"}); res.end(helpersSrc); return; }
     res.writeHead(404); res.end();
   });
@@ -594,7 +623,8 @@ function gradePeerResult(run, {role, mode, expectPath, rounds, payloadBytes, ice
 }
 
 module.exports = {
-  DEFAULT_SUITE, VALID_SUITES, opt, parseSuite, parseMdns, expectedPaths, playwright, chromePath,
+  DEFAULT_SUITE, VALID_SUITES, opt, parseSuite, parseMdns, defaultExpectPath, parseCommonOptions,
+  expectedPaths, playwright, chromePath,
   collectRtcStats, serve, launchBrowser, closePeerPage,
   CONNECT_PEER, RUN_PEER, gradePeerResult
 };
