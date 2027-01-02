@@ -1082,7 +1082,7 @@ declare var WaffleFlexTransfer: WaffleGen<"WaffleFlexTransfer">; // app/packages
 declare var WaffleFolderCopperWorkerSource: WaffleGen<"WaffleFolderCopperWorkerSource">; // app/folder-copper-worker-source.js
 declare var WaffleFolderDrafts: WaffleGen<"WaffleFolderDrafts">; // app/folder-drafts.js
 declare var WaffleFolderProject: WaffleGen<"WaffleFolderProject">; // app/folder-project.js
-declare var WaffleFolderProjectEngine: WaffleGen<"WaffleFolderProjectEngine">; // app/shell/project-io-staging/folder-project-engine.js
+declare var WaffleFolderProjectEngine: WaffleGen<"WaffleFolderProjectEngine">; // app/kernel/format2/folder-project-engine.js
 declare var WaffleFolderProjectUI: WaffleGen<"WaffleFolderProjectUI">; // app/folder-project-ui.js
 declare var WaffleFolderProjectWorkerSource: WaffleGen<"WaffleFolderProjectWorkerSource">; // app/folder-project-worker-source.js
 declare var WaffleFolderWorkerModules: WaffleGen<"WaffleFolderWorkerModules">; // app/folder-worker-modules.js

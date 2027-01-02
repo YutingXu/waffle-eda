@@ -331,6 +331,36 @@ require("../support/async-suite.cjs")(async () => {
     deq([archived.version, archived.files.get(mp)], [oracle.sha256, gz.get(mp)]);
     const bad = gz.get(mp).slice(); bad[bad.length - 8] ^= 1; gz.set(mp, bad);
     await rejectsAll([[() => E.create().run({op: "closure", record: rec, full: true, read: rf, readBatch: rb}), /CRC32/], [arch, /CRC32/]]);
+    gz.set(mp, WaffleFormat2Models.encode(root.models[0].raw));
+    // Injected loadModelCodec callback (on demand) and exact missing-codec error when absent.
+    const realModels = globalThis.WaffleFormat2Models, mRef = root.models[0].ref, mBytes = gz.get(mp), rawModel = root.models[0].raw;
+    await withGlobals({WaffleFormat2Models: undefined}, async () => {
+      const noCodec = /The native 3D model codec is unavailable\./;
+      const bare = E.create(), nullCb = E.create({loadModelCodec: () => null});
+      await rejectsAll([
+        [() => bare.run({op: "convert", project, manifest: "Print.waffle"}), noCodec],
+        [() => bare.run({op: "readModel", modelRef: mRef, read: rf}), noCodec],
+        [() => bare.run({op: "draftBinary", record: {path: mp, bytes: mBytes}, asset: {kind: "model", sha256: mRef.sha256, byteLength: mRef.byteLength}}), noCodec],
+        [() => bare.run({op: "closure", record: rec, full: true, read: rf, readBatch: rb}), noCodec],
+        [() => bare.run({op: "archiveSaved", record: rec, read: rf, readBatch: rb, strictModels: true}), noCodec],
+        [() => nullCb.run({op: "readModel", modelRef: mRef, read: rf}), noCodec],
+      ]);
+      const seen = [], injected = E.create({loadModelCodec: encode => (seen.push(encode), realModels)});
+      const opened = await injected.run({op: "manifest", record: rec});
+      const sheetRef = opened.members.find(r => r.id === "sheet");
+      await injected.run({op: "owner", record: rf(sheetRef.path), ref: sheetRef});
+      deq(seen, []);
+      deq([...(await injected.run({op: "readModel", modelRef: mRef, read: rf})).bytes], [...rawModel]);
+      deq(seen, [false]);
+      const draftBin = await injected.run({op: "draftBinary", record: {path: mp, bytes: mBytes}, asset: {kind: "model", sha256: mRef.sha256, byteLength: mRef.byteLength}});
+      deq([...E.bytesOf({data: draftBin})], [...rawModel]);
+      deq(seen, [false, false]);
+      const closed = await injected.run({op: "closure", record: rec, full: true, read: rf, readBatch: rb});
+      deq(closed.sha256, oracle.sha256);
+      deq(seen, [false, false, false]);
+      await injected.run({op: "convert", project: {...project, revisions: undefined}, manifest: "Print.waffle"});
+      deq(seen, [false, false, false, true]);
+    });
   }
   { // Accelerated async digests + proveModels + fallback + abort
     const sp = M.manifest(root.manifest).members.find(r => r.id === "sheet").path, members = new Map(files), sh = M.parse(members.get(sp));
