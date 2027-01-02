@@ -4,7 +4,7 @@
 // net isolation vs shared power/toggled nets, row/col/grid layout on grid, frames,
 // ERC/connectivity/ECO compatibility, and model validation.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "placement", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms", "connectivity", "component-match", "channels", "wire-edit", "paste-plan", "edit-selection", "pcb-edit", "sch-author", "proposal", "commit", "headless-keeper", "sheet-followers"]) {
+for (const m of ["model", "parts", "placement", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms", "connectivity", "component-match", "channels", "wire-edit", "paste-plan", "edit-selection", "pcb-edit", "sch-author", "proposal", "commit", "headless-keeper", "sheet-followers", "frame-conversion"]) {
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 }
 
@@ -215,7 +215,8 @@ function makeChannelFixture() {
     schematicArtwork: {
       prepare() {},
       order: () => 0,
-      draw(_ctx, item) { ops.push("draw:" + item.kind); }
+      masked: () => "masked",
+      draw(_ctx, item, _doc, _defs, _scale, opts) { ops.push("draw:" + item.kind + ":" + opts.masked); }
     }
   };
   require(require("../support/app-source-paths.cjs").appFile("editor-motion.js"));
@@ -233,6 +234,7 @@ function makeChannelFixture() {
   const mockCtx = new Proxy({}, {get: (_t, prop) => prop === "measureText" ? () => ({width: 20}) : () => {}});
   r1.overlay(mockCtx, {scale: 4});
   assert.ok(ops.length > 0, "Phase 1 overlay painted flying schematic items");
+  assert.ok(ops.every(o => o.endsWith(":masked")), "it is told what a compile mask leaves out");
 
   // Advance clock through Phase 1 + Phase 2
   const count = stepFrames(30, 80);
@@ -245,6 +247,39 @@ function makeChannelFixture() {
   attr = "off";
   C.explode(sch, plan);
   assert.equal(C.exploding(), false, "motion=off skips explosion animation");
+}
+
+// 4b. A frame keeps a compile mask whose caption runs past it: moved, made a sheet or copied as a channel,
+// the masked part stays out of the BOM.
+{
+  const g = 2.54, setup = () => {
+    const p = WaffleParts.example(), sch = p.documents.find(d => d.kind === "schematic"), part = parts(sch)[0], defs = new Map(p.library.map(d => [d.id, d]));
+    Object.assign(part, {x: 27 * g, y: 19 * g, angle: 0});
+    const frame = S.make("frame", [10 * g, 10 * g], {w: 24 * g, h: 16 * g, text: "Supply"});
+    const mask = S.make("compilemask", [22 * g, 15 * g], {w: 10 * g, h: 8 * g, text: "Only fit this block for the 5 V version of the board, see the order notes"});
+    const live = {...structuredClone(part), id: A.id(), ref: "LIVE1", x: 15 * g, link: A.id()};
+    sch.items = [frame, part, live, mask];
+    return {p, sch, part, defs, frame, mask};
+  };
+  const bom = p => WaffleBOM.collect(p, {source: "schematic"}).parts.map(x => x.ref).sort();
+  {
+    const {p, sch, defs, frame, mask} = setup();
+    assert.deepEqual(bom(p), ["LIVE1"]);
+    assert.deepEqual(A.bounds(A.itemPoints(mask, null, "schematic")), S.frameBounds(mask), "a rectangle drawn around the mask selects it");
+    const move = WaffleEditSelection.translation(sch, defs, [frame]); move.apply(0, 6 * g); move.finish();
+    assert.equal(mask.y, 21 * g); assert.deepEqual(bom(p), ["LIVE1"]);
+  }
+  {
+    const {p, sch, frame, mask} = setup(), plan = WaffleFrameConversion.plan(p, sch.id, frame.id, {scope: "hierarchical"});
+    plan.apply(p);
+    assert.ok(plan.child.items.some(i => i.id === mask.id)); assert.deepEqual(bom(p), ["LIVE1"]);
+  }
+  {
+    const {p, sch, defs, frame} = setup(), plan = C.buildPlan(p, sch, defs, [frame.id], {count: 3, layout: "row"});
+    for (const group of plan.channelItemGroups) assert.equal(S.maskedIds({...sch, items: group.items}, defs).size, 1, "a copy not placed yet has its own mask");
+    C.applyPlan(p, sch, plan);
+    assert.equal(sch.items.filter(i => i.kind === "compilemask").length, 3); assert.equal(bom(p).length, 3); assert.ok(bom(p).every(r => r.includes("LIVE1")));
+  }
 }
 
 // 5. Smart PCB synchronization: per-channel clusters, PCB rooms, and Copy Room Formats
