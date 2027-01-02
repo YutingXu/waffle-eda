@@ -60,7 +60,14 @@ K: 6, hasBoard: false, anchors: [], removeDead: false, minArea: 0, minSize: 0});
   const armed = [], FLOOR = 2 * 1024 * 1024, MAX = 32 * 1024 * 1024, t = mkTask(200, 200), sq = {...t, shapes: t.shapes.slice(0, 1)};
   const boxes = Float64Array.from({length: 4 * 60000}, (_, k) => (k >> 2) % 3000 * 10 + (k & 2 ? 9 : 0));
   const nets = [Array.from({length: 40000}, (_, i) => [{kind: "pad", anchors: [{at: [i % 200, i / 200 | 0], id: i, label: "", key: "pad-key-" + i}]}])];
-  const calls = {pourSolve: e => clean(e.pourSolve(t)), gridPairs: e => e.gridPairs(boxes, 1000, 0).join(), airwires: e => JSON.stringify(e.airwires(nets, ["N"]))};
+  const kicadBytes = new TextEncoder().encode("(kicad_pcb (version 20240108) " +
+    Array.from({length: 12000}, (_, i) => `(segment (start ${i} 0) (end ${i} 1) (width 0.2) (layer "F.Cu") (net 1))`).join(" ") + ")");
+  const calls = {
+    pourSolve: e => clean(e.pourSolve(t)),
+    gridPairs: e => e.gridPairs(boxes, 1000, 0).join(),
+    airwires: e => JSON.stringify(e.airwires(nets, ["N"])),
+    kicadParse: e => { const r = e.kicadParse(kicadBytes, 3); return r._kPools.segsU32.length + ":" + r._kPools.segsF64.length; }
+  };
   let collected = false, unrefs = 0; const fire = () => { assert.equal(armed.length, 1); armed.pop().run(); };
   withGlobals({WeakRef: class { constructor(v) { this.value = v; } deref() { return collected ? undefined : this.value; } },
     clearTimeout: () => {}, setTimeout: (run, ms) => (armed.push({run, ms}), {unref() { unrefs++; }})}, () => {

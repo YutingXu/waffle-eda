@@ -80,6 +80,7 @@ for (const [list, a, b] of [[eager, "lazy.js", U + "workbench/editor.js"], [eage
   [eager, S + "geometry-graphics/geometry.js", K + "model/spatial.js"], [L.files("WaffleHistoryView"), commitGraph, P + "history-diff-merge/history-view.js"],
   [L.files("WaffleImportFormats"), P + "schematic-authoring/sch-curves.js", P + "import-export-kicad/import-kicad.js"],
   [L.files("WaffleImportFormats"), P + "import-export-kicad/kicad-copper.js", P + "import-export-kicad/import-kicad.js"],
+  [L.files("WaffleImportFormats"), P + "import-export-kicad/kicad-pcb-fast.js", P + "import-export-kicad/import-kicad.js"],
   [L.files("WaffleImportFormats"), P + "drc/rules.js", P + "import-export-kicad/import-kicad.js"],
   [L.files("WaffleImportFormats"), K + "format2/source-file.js", P + "import-export-eagle-easyeda/import-easyeda.js"],
   [L.files("WaffleKiCad"), P + "import-export-kicad/kicad-copper.js", P + "import-export-kicad/kicad-export.js"],
