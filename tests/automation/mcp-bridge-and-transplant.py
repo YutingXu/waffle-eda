@@ -1070,10 +1070,15 @@ class McpBridgeAndTransplantTests(unittest.TestCase):
         cutiepi_src = FIXTURES / "orcad/cutiepi/CutiePi_V2.3-20210409.DSN"
         cutiepi_dst = orcad_dir / "CutiePi_V2.3-20210409.DSN"
         shutil.copyfile(cutiepi_src, cutiepi_dst)
-        # Specctra ASCII .dsn, empty .dsn, and damaged CFB .dsn beside the real OrCAD .DSN
+        # Specctra ASCII .dsn, empty .dsn, damaged CFB .dsn, and companion Variants.lst beside the real OrCAD .DSN
         (orcad_dir / "specctra.dsn").write_text('(pcb "demo.dsn"\n  (parser (string_quote ")))\n', encoding="utf-8")
         (orcad_dir / "empty.dsn").write_bytes(b"")
         (orcad_dir / "damaged.dsn").write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 64)
+        variants_lst = orcad_dir / "Variants.lst"
+        variants_lst.write_text(
+            '(\r\n\t("Prod"\r\n\t\t(base C2485 C2502 D1)\r\n\t\t(R3096 VALUE="4.7k")\r\n\t)\r\n)\r\n',
+            encoding="utf-8",
+        )
 
         # Broken native Format 2.0 folder to verify atomic failure in native open_project
         broken_native = self.ws / "broken-native"
@@ -1089,6 +1094,7 @@ class McpBridgeAndTransplantTests(unittest.TestCase):
         self.assertTrue(foreign_design._is_orcad_dsn(cutiepi_dst))
         self.assertFalse(foreign_design._is_orcad_dsn(orcad_dir / "specctra.dsn"))
         self.assertFalse(foreign_design._is_orcad_dsn(orcad_dir / "empty.dsn"))
+        self.assertFalse(foreign_design.is_foreign_design(variants_lst))
         seen_flags = []
         real_open = os.open
         has_o_binary = hasattr(os, "O_BINARY")
@@ -1125,6 +1131,7 @@ class McpBridgeAndTransplantTests(unittest.TestCase):
         self.assertEqual(by_path["orcad/CutiePi_V2.3-20210409.DSN"]["kind"], "foreign")
         self.assertNotIn("orcad/specctra.dsn", by_path)
         self.assertNotIn("orcad/empty.dsn", by_path)
+        self.assertNotIn("orcad/Variants.lst", by_path)
 
         # 2. prompts/list mentions OrCAD in audit-foreign-board
         prompts = {p["name"]: p for p in client.request("prompts/list", {})["result"]["prompts"]}
@@ -1144,6 +1151,7 @@ class McpBridgeAndTransplantTests(unittest.TestCase):
             ("orcad/specctra.dsn", True),
             ("orcad/empty.dsn", True),
             ("orcad/damaged.dsn", False),
+            ("orcad/Variants.lst", False),
             ("broken-native/broken.waffle", False),
         ):
             with self.subTest(bad_open=bad_path):
@@ -1248,6 +1256,29 @@ class McpBridgeAndTransplantTests(unittest.TestCase):
         still_orcad = client.tool("list_workspace_projects")
         self.assertEqual(still_orcad["active_project"]["path"], str(cutiepi_dst))
         self.assertEqual(still_orcad["active_project"]["kind"], "foreign")
+
+        # 7. Open CutiePi with companion Variants.lst, save-as Format 2.0, and verify fidelity + persisted variant records
+        opened_lst = client.tool("open_project", {
+            "path": "orcad/CutiePi_V2.3-20210409.DSN",
+            "source_files": ["Variants.lst"],
+        })
+        self.assertEqual(opened_lst["kind"], "foreign")
+        self.assertEqual(opened_lst["format"], "foreign:orcad")
+        imp_var = client.tool("import_design", {
+            "paths": ["CutiePi_V2.3-20210409.DSN", "Variants.lst"],
+            "mode": "save-as",
+            "target_format": "2.0",
+            "destination": "CutiePi-variants",
+        })
+        av_row = next((r for r in imp_var["report"]["kinds"] if r["kind"] == "Assembly variant"), None)
+        self.assertIsNotNone(av_row, imp_var["report"]["kinds"])
+        self.assertGreaterEqual(av_row["kept"], 1, av_row)
+        saved_manifest = Path(imp_var["path"])
+        self.assertTrue(saved_manifest.is_file(), saved_manifest)
+        manifest_records = [json.loads(line) for line in saved_manifest.read_text(encoding="utf-8").splitlines() if line.strip()]
+        variant_records = [r for r in manifest_records if r.get("kind") == "variant"]
+        self.assertGreaterEqual(len(variant_records), 1, manifest_records)
+        self.assertIn("Prod", {r.get("value", {}).get("name") for r in variant_records})
 
 
 if __name__ == "__main__":

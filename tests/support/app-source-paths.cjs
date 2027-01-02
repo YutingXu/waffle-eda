@@ -13,7 +13,7 @@ const aliases = {
   "butter-ai.json": "shell/commands-keymap/descriptors/ai.json",
   "butter-datasheets.js": "packages/datasheets/datasheet-commands.js",
   "butter-datasheets.json": "shell/commands-keymap/descriptors/datasheets.json",
-  "butter-drop.js": "shell/commands-keymap/design-drop-service.js",
+  "butter-drop.js": "packages/automation/design-drop-service.js",
   "butter-drop.json": "shell/commands-keymap/descriptors/drop.json",
   "butter-editor.js": "shell/commands-keymap/editor-command-host.js",
   "butter-intel-ui.css": "shell/workbench/workspace-tools.css",

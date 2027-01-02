@@ -11,7 +11,7 @@ Sources (no browser):
 Optionally --runtime FILE merges the action list of `scripts/click-through.sh --json`.
 
 Each action is mapped by mcp/commands.py (COVERAGE) to one of:
-  command      run_command{command: ...}, a DOM-free implementation (app/shell/commands-keymap/commands-headless.js)
+  command      run_command{command: ...}, a DOM-free implementation (app/packages/automation/commands-headless.js)
   tool         an existing MCP tool (possibly reached through run_command aliases)
   interactive  interactive-only, with the justification and the headless path that covers it
 

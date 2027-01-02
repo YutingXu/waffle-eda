@@ -804,7 +804,7 @@ declare var WaffleDrawingTemplates: WaffleGen<"WaffleDrawingTemplates">; // app/
 declare var WaffleDrawingTitleBlockUI: WaffleGen<"WaffleDrawingTitleBlockUI">; // app/packages/drawings/drawing-titleblock-ui.js
 declare var WaffleDrawingUI: WaffleGen<"WaffleDrawingUI">; // app/packages/drawings/drawing-ui.js
 declare var WaffleDrop: WaffleGen<"WaffleDrop">; // app/drop-receiver.js
-declare var WaffleDropData: WaffleGen<"WaffleDropData">; // app/drop-data.js
+declare var WaffleDropData: WaffleGen<"WaffleDropData">; // app/packages/automation/drop-data.js
 declare var WaffleDropEditor: WaffleGen<"WaffleDropEditor">; // app/drop-editor.js
 declare var WaffleDropUI: WaffleGen<"WaffleDropUI">; // app/packages/editor-tools/drop-ui.js
 declare var WaffleEditSummary: WaffleGen<"WaffleEditSummary">; // app/kernel/transactions/edit-summary.js
@@ -848,6 +848,7 @@ declare var WaffleMultichannelUI: WaffleGen<"WaffleMultichannelUI">; // app/pack
 declare var WaffleODB: WaffleGen<"WaffleODB">; // app/odb.js
 declare var WaffleODBCard: WaffleGen<"WaffleODBCard">; // app/packages/fab-outputs/release-odb.js
 declare var WaffleODBData: WaffleGen<"WaffleODBData">; // app/odb-eda.js
+declare var WaffleOrcadCis: WaffleGen<"WaffleOrcadCis">; // app/packages/import-export-orcad/orcad-cis.js
 declare var WaffleOrderKeys: WaffleGen<"WaffleOrderKeys">; // app/shared/encoding-crypto/order-keys.js
 declare var WaffleOverlayScroll: WaffleGen<"WaffleOverlayScroll">; // app/shell/ui/overlay-scroll.js
 declare var WafflePackedBoard: WaffleGen<"WafflePackedBoard">; // app/kernel/model/packed-board.js
@@ -978,7 +979,7 @@ declare var WaffleCollabPresence: WaffleGen<"WaffleCollabPresence">; // app/coll
 declare var WaffleCollabTransport: WaffleGen<"WaffleCollabTransport">; // app/collab-transport.js
 declare var WaffleCollision3D: WaffleGen<"WaffleCollision3D">; // app/packages/view3d/collision-3d.js
 declare var WaffleCommandBar: WaffleGen<"WaffleCommandBar">; // app/command-bar.js
-declare var WaffleCommandsHeadless: WaffleGen<"WaffleCommandsHeadless">; // app/commands-headless.js
+declare var WaffleCommandsHeadless: WaffleGen<"WaffleCommandsHeadless">; // app/packages/automation/commands-headless.js
 declare var WaffleComponentClasses: WaffleGen<"WaffleComponentClasses">; // app/component-classes.js
 declare var WaffleComponentFamilies: WaffleGen<"WaffleComponentFamilies">; // app/component-families.js
 declare var WaffleComponentMatch: WaffleGen<"WaffleComponentMatch">; // app/component-match.js
@@ -1085,7 +1086,7 @@ declare var WaffleFlexTransfer: WaffleGen<"WaffleFlexTransfer">; // app/packages
 declare var WaffleFolderCopperWorkerSource: WaffleGen<"WaffleFolderCopperWorkerSource">; // app/folder-copper-worker-source.js
 declare var WaffleFolderDrafts: WaffleGen<"WaffleFolderDrafts">; // app/folder-drafts.js
 declare var WaffleFolderProject: WaffleGen<"WaffleFolderProject">; // app/folder-project.js
-declare var WaffleFolderProjectEngine: WaffleGen<"WaffleFolderProjectEngine">; // app/shell/project-io-staging/folder-project-engine.js
+declare var WaffleFolderProjectEngine: WaffleGen<"WaffleFolderProjectEngine">; // app/kernel/format2/folder-project-engine.js
 declare var WaffleFolderProjectUI: WaffleGen<"WaffleFolderProjectUI">; // app/folder-project-ui.js
 declare var WaffleFolderProjectWorkerSource: WaffleGen<"WaffleFolderProjectWorkerSource">; // app/folder-project-worker-source.js
 declare var WaffleFolderWorkerModules: WaffleGen<"WaffleFolderWorkerModules">; // app/folder-worker-modules.js
@@ -1267,7 +1268,7 @@ declare var WaffleNotebookNativeInput: WaffleGen<"WaffleNotebookNativeInput">; /
 declare var WaffleNotebookOutput: WaffleGen<"WaffleNotebookOutput">; // app/notebook-output.js
 declare var WaffleNumericFields: WaffleGen<"WaffleNumericFields">; // app/numeric-fields.js
 declare var WaffleNoteFields: WaffleGen<"WaffleNoteFields">; // app/note-fields.js
-declare var WaffleOutputJobs: WaffleGen<"WaffleOutputJobs">; // app/output-jobs.js
+declare var WaffleOutputJobs: WaffleGen<"WaffleOutputJobs">; // app/packages/release/output-jobs.js
 declare var WafflePalette: WaffleGen<"WafflePalette">; // app/palette.js
 declare var WafflePaletteActions: WaffleGen<"WafflePaletteActions">; // app/palette-actions.js
 declare var WafflePalettePersonal: WaffleGen<"WafflePalettePersonal">; // app/palette-personal.js
@@ -1339,11 +1340,11 @@ declare var WaffleQueryFields: WaffleGen<"WaffleQueryFields">; // app/query-fiel
 declare var WaffleQueryFieldUI: WaffleGen<"WaffleQueryFieldUI">; // app/query-field-ui.js
 declare var WaffleRecover: WaffleGen<"WaffleRecover">; // app/recover.js
 declare var WaffleRelated: WaffleGen<"WaffleRelated">; // app/related-parts.js
-declare var WaffleRelease: WaffleGen<"WaffleRelease">; // app/release.js
-declare var WaffleReleasePreview: WaffleGen<"WaffleReleasePreview">; // app/release-preview.js
-declare var WaffleReleaseUI: WaffleGen<"WaffleReleaseUI">; // app/release-ui.js
-declare var WaffleReleaseSession: WaffleGen<"WaffleReleaseSession">; // app/shell/project-io-staging/release-session.js
-declare var WaffleReleaseJobs: WaffleGen<"WaffleReleaseJobs">; // app/shell/project-io-staging/release-jobs.js
+declare var WaffleRelease: WaffleGen<"WaffleRelease">; // app/packages/release/release.js
+declare var WaffleReleasePreview: WaffleGen<"WaffleReleasePreview">; // app/packages/release/release-preview.js
+declare var WaffleReleaseUI: WaffleGen<"WaffleReleaseUI">; // app/packages/release/release-ui.js
+declare var WaffleReleaseSession: WaffleGen<"WaffleReleaseSession">; // app/packages/release/release-session.js
+declare var WaffleReleaseJobs: WaffleGen<"WaffleReleaseJobs">; // app/packages/release/release-jobs.js
 declare var WaffleDesignCopy: WaffleGen<"WaffleDesignCopy">; // app/shell/project-io-staging/design-copy.js
 declare var WaffleDesignSession: WaffleGen<"WaffleDesignSession">; // app/shell/project-io-staging/design-session.js
 declare var WaffleEngineCalls: WaffleGen<"WaffleEngineCalls">; // app/shell/extension-host/engine-calls.js

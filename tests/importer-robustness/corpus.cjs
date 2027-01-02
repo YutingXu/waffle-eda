@@ -7,7 +7,7 @@ const pidp = altium + "PiDP11IOExpander.";
 const formats = [
   "altium-schdoc", "altium-pcbdoc", "altium-schlib", "altium-pcblib", "altium-project",
   "kicad-board", "kicad-sheet", "kicad-project", "kicad-symbol", "kicad-footprint",
-  "eagle-board", "eagle-sheet", "easyeda-board", "easyeda-sheet", "easyeda-pro", "easyeda-epcb", "easyeda-esch", "easyeda-log-board", "easyeda-log-sheet", "orcad-design",
+  "eagle-board", "eagle-sheet", "easyeda-board", "easyeda-sheet", "easyeda-pro", "easyeda-epcb", "easyeda-esch", "easyeda-log-board", "easyeda-log-sheet", "orcad-design", "orcad-olb",
   "ipc2581", "gerber", "excellon", "step", "step-reference", "odb"
 ];
 const modes = ["original", "variation", "truncated", "missing"];
@@ -161,37 +161,74 @@ function build(format, mode, seed, round) {
     entries.set(inner, data);
     return [file("Demo.epro", WaffleZip.create(Array.from(entries, ([name, data]) => ({name, data})), {date: new Date(2000, 0, 1)}))];
   }
-  if (format === "orcad-design") {
+  if (format === "orcad-design" || format === "orcad-olb") {
     // Fixtures: CutiePi (github.com/cutiepi-io/cutiepi-board, BSD-3-Clause), BeeSafe
-    // (github.com/itsBelinda/ENG5220-2020-Team13, MIT), and Clay R6 (github.com/ah-cog/Clay, MIT);
+    // (github.com/itsBelinda/ENG5220-2020-Team13, MIT), Clay R6 (github.com/ah-cog/Clay, MIT),
+    // and Power (github.com/17doee/Orcad-Allegro-Library, MIT);
     // see tests/fixtures/orcad/*/LICENSE.txt and NOTICE.
-    const sets = [
-      {files: [["Demo.dsn", "orcad/cutiepi/CutiePi_V2.3-20210409.DSN"]], token: "10K", next: () => 11 + rand(89) + "K"},
-      {files: [["BEESAFE.DSN", "orcad/beesafe/BEESAFE.DSN"]], token: "100k", next: () => 101 + rand(899) + "k"},
-      {files: ["CLAYR6.DSN", "ESP8266EX.DSN", "PIEZO.DSN"].map(n => [n, "orcad/clay/" + n]), token: "10k", next: () => 11 + rand(89) + "k"}
+    const isOlb = format === "orcad-olb";
+    const sets = isOlb ? [
+      {files: [["SYMLIB.OLB", "orcad/clay/SYMLIB.OLB"]], stream: "Library", token: "1/4W", next: () => (2 + rand(8)) + "/4W"},
+      {files: [["GU-MICROPROCESSOR.OLB", "orcad/beesafe/GU-MICROPROCESSOR.OLB"]], stream: "Packages/MBED", token: "GU-DIP40-900", next: () => "GU-DIP40-" + (100 + rand(800))},
+      {files: [["POWER.OLB", "orcad/power/POWER.OLB"]], stream: "Symbols/GND_POWER", token: "GND_POWER", next: () => "GND_PWR" + (10 + rand(89))}
+    ] : [
+      {files: [["Demo.dsn", "orcad/cutiepi/CutiePi_V2.3-20210409.DSN"]], stream: "Library", token: "10K", next: () => 11 + rand(89) + "K"},
+      {files: [["BEESAFE.DSN", "orcad/beesafe/BEESAFE.DSN"]], stream: "Library", token: "100k", next: () => 101 + rand(899) + "k"},
+      {files: ["CLAYR6.DSN", "ESP8266EX.DSN", "PIEZO.DSN"].map(n => [n, "orcad/clay/" + n]), stream: "Library", token: "10k", next: () => 11 + rand(89) + "k"}
     ];
     const chosen = sets[round % sets.length], loaded = chosen.files.map(([name, rel]) => [name, bytes(rel)]);
-    if (mode === "original") return loaded.map(([name, data]) => file(name, data));
-    const pick = mode === "variation" ? 0 : rand(loaded.length);
-    if (mode === "truncated") return loaded.map(([name, data], i) => file(name, i === pick ? prefix(data, rand) : data));
+    const withVariantsLst = !isOlb && round % sets.length === 1;
+    // End directly at ')' so every strict prefix in truncated mode is guaranteed malformed or unrecognised.
+    const makeLst = val => Buffer.from(
+      '(\r\n\t("Base_Build"\r\n\t\t(base R14 U3 C4 R2 R5)\r\n\t)\r\n\t("Alt_Build"\r\n\t\t(base R14 U3 C4)\r\n\t\t(R2 VALUE="' + val + '")\r\n\t)\r\n)',
+      "utf8"
+    );
+    const malformedLst = () => {
+      const head = '(\r\n\t("Alt_Build"\r\n\t\t(base R14 U3 C4)\r\n';
+      const bad = [
+        head + '\t\t(R2 VALUE="4.7k)\r\n\t)\r\n)',
+        head + '\t\t(R2 VALUE "4.7k")\r\n\t)\r\n)',
+        head + '\t\t(R2 VALUE="4.7k")\r\n\t)',
+        head + '\t)\r\n) trailing'
+      ];
+      return Buffer.from(bad[rand(bad.length)], "utf8");
+    };
+    const lstTurn = withVariantsLst && Math.floor(round / sets.length) % 2 === 0;
+    if (mode === "original") {
+      const out = loaded.map(([name, data]) => file(name, data));
+      if (withVariantsLst) out.push(file("Variants.lst", makeLst("4.7k")));
+      return out;
+    }
+    const pick = mode === "variation" || isOlb ? 0 : rand(loaded.length);
+    if (mode === "truncated") {
+      if (lstTurn) return [...loaded.map(([name, data]) => file(name, data)), file("Variants.lst", prefix(makeLst("4.7k"), rand))];
+      const out = loaded.map(([name, data], i) => file(name, i === pick ? prefix(data, rand) : data));
+      if (withVariantsLst) out.push(file("Variants.lst", makeLst("4.7k")));
+      return out;
+    }
+    if (mode === "missing" && lstTurn) {
+      return [...loaded.map(([name, data]) => file(name, data)), file("Variants.lst", malformedLst())];
+    }
     const c = CFB.read(loaded[pick][1], {type: "buffer"});
     if (mode === "variation") {
-      replaceStream(c, "Library", b => {
+      replaceStream(c, chosen.stream, b => {
         const text = b.toString("latin1"), out = text.replaceAll(chosen.token, chosen.next());
         assert.notEqual(out, text, "structure-aware edit changed a field");
         return Buffer.from(out, "latin1");
       });
     } else {
-      // Rotate stream corruption across Library, Cache, Schematic, Pages/*, and Hierarchy/Hierarchy.
       const streams = c.FullPaths.filter((p, i) => c.FileIndex[i].type === 2).map(p => p.split("/").slice(1).join("/"));
-      const targets = [/^Library$/, /^Cache$/, /^Views\/[^/]+\/Schematic$/, /^Views\/[^/]+\/Pages\/[^/]+$/, /^Views\/[^/]+\/Hierarchy\/Hierarchy$/];
+      const targets = isOlb
+        ? [/^Library$/, /^(?:Packages\/[^/]+|Symbols\/(?!\$Types\$)[^/]+)$/]
+        : [/^Library$/, /^Cache$/, /^Views\/[^/]+\/Schematic$/, /^Views\/[^/]+\/Pages\/[^/]+$/, /^Views\/[^/]+\/Hierarchy\/Hierarchy$/];
       const matches = streams.filter(s => targets[round % targets.length].test(s));
       assert.ok(matches.length, "missing target stream for round " + round);
-      const target = matches[rand(matches.length)];
-      replaceStream(c, target, b => { if (rand(2)) return prefix(b, rand); b[rand(b.length)] ^= 1 + rand(255); return b; });
+      replaceStream(c, matches[rand(matches.length)], b => { if (rand(2)) return prefix(b, rand); b[rand(b.length)] ^= 1 + rand(255); return b; });
     }
     const mutated = Buffer.from(CFB.write(c, {type: "buffer"}));
-    return loaded.map(([name, data], i) => file(name, i === pick ? mutated : data));
+    const out = loaded.map(([name, data], i) => file(name, i === pick ? mutated : data));
+    if (withVariantsLst) out.push(file("Variants.lst", makeLst(mode === "variation" ? n + "k" : "4.7k")));
+    return out;
   }
   if (format === "step-reference") {
     const name = "kicad/Lab_Package.pretty/R_0603_Test.kicad_mod", source = bytes(name).toString();

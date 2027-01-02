@@ -132,7 +132,7 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
   const {appFile} = require("../support/app-source-paths.cjs");
   require(appFile("legacy-command-contract.js"));
   require(appFile("kernel/transactions/proposal.js"));require(appFile("kernel/transactions/commit.js"));require(appFile("headless-keeper.js"));
-  require(appFile("shell/commands-keymap/commands-headless.js"));
+  require(appFile("packages/automation/commands-headless.js"));
   const project = A.project("Find Similar");
   const doc = board(project);
   doc.items = [

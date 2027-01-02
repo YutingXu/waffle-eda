@@ -5,6 +5,13 @@ globalThis.WaffleSourceFile = (() => {
   const FREE = 0xffffffff, END = 0xfffffffe, FAT = 0xfffffffd, DIF = 0xfffffffc, SMALL = 64, CUTOFF = 4096;
   const SIG = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
   const invalid = m => { throw Error("Invalid compound file: " + m); }, normalize = p => String(p).replace(/^\/+/, "").toLowerCase();
+  const isCompound = input => {
+    const b = input instanceof Uint8Array ? input : input instanceof ArrayBuffer ? new Uint8Array(input, 0, Math.min(8, input.byteLength))
+      : ArrayBuffer.isView(input) ? new Uint8Array(input.buffer, input.byteOffset, Math.min(8, input.byteLength)) : null;
+    if (!b || b.length < 8) return false;
+    for (let i = 0; i < 8; i++) if (b[i] !== SIG[i]) return false;
+    return true;
+  };
   const bytesOf = v => v instanceof ArrayBuffer ? new Uint8Array(v)
     : ArrayBuffer.isView(v) && "BYTES_PER_ELEMENT" in v && v.BYTES_PER_ELEMENT === 1 ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength)
     : (() => { throw Error("Expected binary file contents."); })();
@@ -47,7 +54,7 @@ globalThis.WaffleSourceFile = (() => {
   function open(input) {
     const bytes = bytesOf(input), view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const u16 = at => view.getUint16(at, true), u32 = at => view.getUint32(at, true);
-    if (bytes.length < 512 || !SIG.every((b, i) => bytes[i] === b)) invalid("signature");
+    if (bytes.length < 512 || !isCompound(bytes)) invalid("signature");
     const ver = u16(26), size = 2 ** u16(30), words = size / 4, tailBytes = bytes.length % size;
     if (u16(28) !== 0xfffe || !(ver === 3 && size === 512 || ver === 4 && size === 4096) || u16(32) !== 6 || u32(56) !== CUTOFF) invalid("unsupported sector layout");
     if (bytes.length < size * 2) invalid("truncated sector");
@@ -118,5 +125,5 @@ globalThis.WaffleSourceFile = (() => {
     for (const p of source.paths({directoryOrder: true})) { if (lazyModels && /^(?:library\/)?models\/\d+$/i.test(p)) continue; const c = source.read(p, lazyModels); if (c.length) result.set(p.toLowerCase(), c); }
     return result;
   }
-  return {open, sha256: input => globalThis.WaffleSHA256.bytes(bytesOf(input)), readStreams};
+  return {open, isCompound, sha256: input => globalThis.WaffleSHA256.bytes(bytesOf(input)), readStreams};
 })();

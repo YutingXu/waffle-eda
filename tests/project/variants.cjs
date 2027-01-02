@@ -35,6 +35,39 @@ for (const names of [["MPN", "Manufacturer Part Number"], ["Manufacturer Part Nu
     assert.deepEqual([V.resolve(prj)[key("R1")].fitted, V.includer(prj)(fp), V.notFittedBoxes(prj, board, null, i => i === fp).length], [fitted, fitted, fitted ? 0 : 1]);
   }
 }
+// OrCAD ASSY_OPT / ASSEMBLY_OPTION base DNP detection, mayBeDnp fast-path, _NC stays fitted, variant {fitted: true} override
+{
+  const pp = A.partParameters, q = A.clone(base), [sheet, board] = q.documents, r1 = part(sheet, "R1"), r2 = part(sheet, "R2"), c1 = part(sheet, "C1");
+  r1.value = "10K_NC";
+  assert.deepEqual([pp.doNotPopulate(r1, r1.value), V.mayBeDnp(q), V.resolve(q, null)[key("R1")].fitted,
+    V.includer(V.apply(q, null))(part(V.apply(q, null).documents[1], "R1"))], [false, false, true, true]);
+  for (const val of ["", "STD"]) {
+    r1.parameters = {ASSY_OPT: val};
+    const ap = V.apply(q, null);
+    assert.deepEqual([pp.doNotPopulate(r1, r1.value), V.resolve(q, null)[key("R1")].fitted, pp.isDnp(part(ap.documents[0], "R1"))], [false, true, false]);
+  }
+  r1.parameters = {ASSY_OPT: "DNP"};
+  assert.equal(V.mayBeDnp(q), true);
+  r2.parameters = {ASSEMBLY_OPTION: "DNI"};
+  c1.parameters = {ASSY_OPT: "STD"};
+  const apBase = V.apply(q, null);
+  assert.deepEqual([pp.doNotPopulate(r1, r1.value), pp.doNotPopulate(r2, r2.value), pp.doNotPopulate(c1, c1.value),
+    pp.isDnp(part(apBase.documents[0], "R1")), pp.isDnp(part(apBase.documents[0], "R2")), pp.isDnp(part(apBase.documents[0], "C1")),
+    V.includer(apBase)(part(apBase.documents[1], "R1")), V.includer(apBase)(part(apBase.documents[1], "R2")), V.includer(apBase)(part(apBase.documents[1], "C1")),
+    V.notFittedBoxes(q, board, null).length], [true, true, false, true, true, false, false, false, true, 2]);
+  const full = V.create(q, {name: "Full"});
+  V.setParts(q, full.id, [key("R1")], {fitted: true});
+  assert.deepEqual(full.parts[key("R1")], {fitted: true});
+  const resFull = V.resolve(q, full.id)[key("R1")], apFull = V.apply(q, full.id);
+  assert.deepEqual([resFull.baseFitted, resFull.fitted, resFull.overridden, part(apFull.documents[0], "R1").dnp, part(apFull.documents[1], "R1").dnp,
+    pp.isDnp(part(apFull.documents[0], "R1")), V.includer(q, full.id)(part(board, "R1")),
+    B.collect(q, {variant: null}).dnp.some(e => e.ref === "R1"), B.collect(q, {variant: full.id}).dnp.some(e => e.ref === "R1")],
+    [false, true, true, false, false, false, true, true, false]);
+  // Definition-level ASSY_OPT also triggers mayBeDnp fast-path
+  const qDef = A.clone(base), defR = {...A.clone(qDef.library.find(d => d.id === part(qDef.documents[0], "R1").def)), id: "d-assy", parameters: {ASSY_OPT: "DNP"}};
+  qDef.library.push(defR); part(qDef.documents[0], "R1").def = defR.id;
+  assert.deepEqual([V.mayBeDnp(qDef), V.resolve(qDef, null)[key("R1")].fitted], [true, false]);
+}
 
 // Data model, validation, editing, resolve, base DNP, compare, rows, unlinked & multi-board isolation
 assert.deepEqual([V.list(base), V.current(base)], [[], null]); assert.throws(() => V.current(base, "Nope"), /no assembly variant called Nope/);
