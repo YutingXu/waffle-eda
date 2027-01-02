@@ -120,7 +120,7 @@ globalThis.WaffleCLIAdapters = (() => {
   const acpFrame = body => JSON.stringify({jsonrpc: "2.0", ...body}) + "\n";
   const buildAcpInit = (id = 1) => acpFrame({
     id, method: "initialize",
-    params: {protocolVersion: 1, clientInfo: {name: "waffle-eda", version: G.WaffleAbout?.VERSION || "0.8.10"}, clientCapabilities: {}}
+    params: {protocolVersion: 1, clientInfo: {name: "waffle-eda", version: G.WaffleAbout?.VERSION || "0.9.0"}, clientCapabilities: {}}
   });
   const buildAcpNewSession = ({id = 2, mcpCommand = "", mcpArgs = ["--mcp-stdio"], mcpEnv = {}, cwd = ""} = {}) => acpFrame({
     id, method: "session/new",

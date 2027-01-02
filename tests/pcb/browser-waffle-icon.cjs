@@ -59,7 +59,7 @@ module.exports = async function run(browser) {
     // The logo creator arms the same placement with its own message, also on the session's first paste, which loads the paste module.
     await page.evaluate(() => WaffleNavHost.act("logo"));
     const dialog = page.locator("dialog[open]").filter({hasText: "Logo creator"});
-    await dialog.locator('input[type="file"]').setInputFiles(path.join(__dirname, "../../app/brand/waffle-mark-butter.svg"));
+    await dialog.locator('input[type="file"]').setInputFiles(path.join(__dirname, "../../app/brand/waffle-mark-coconut.svg"));
     await dialog.getByRole("button", {name: "Place", exact: true}).click();
     await page.waitForFunction(() => /Click to place the logo \(\d+ regions?/.test(document.body.textContent));
     await page.keyboard.press("Escape");

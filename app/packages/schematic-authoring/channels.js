@@ -1947,6 +1947,7 @@ globalThis.WaffleSchChannels = (() => {
     const project = A()?.projectOf?.(doc);
     const opts = {
       ...(project ? {project} : null),
+      masked: art.masked?.(doc.items.includes(items[0]) ? doc : {...doc, items}, defs),   // Copies not placed yet stand with their own mask.
       scale,
       selected: false,
       selectedIds: null,

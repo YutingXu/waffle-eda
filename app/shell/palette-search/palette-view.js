@@ -316,6 +316,7 @@ globalThis.WafflePaletteView = (() => {
     }
     const opts = {
       ...(project !== undefined ? {project} : null),
+      masked: art.masked?.(doc, defs),
       selected: item?.id || null,
       highlight: target?.type === "net" ? target.net : null,
       wireHops: doc.kind === "schematic" && doc.hopOvers && globalThis.WaffleSchObjects?.hops ?

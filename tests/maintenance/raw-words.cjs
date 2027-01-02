@@ -37,7 +37,8 @@ const KEPT = {
 // How a text is written (docs/ui-library.md › Words): a label in sentence case, no run of capitals in a sentence, "and",
 // no "(s)", no hint in a caption, no "…" in a placeholder, and Close and Try again for the acts they name.
 // Names that keep their capital: other programs, people, fonts' and symbols' names, keys.
-const NAMES = new Set(("European KiCad Eagle Fusion Allegro Classic Pro Mac Windows Linux Tailscale Figma Claude Codex Excel Markdown Unicode Touchstone Specctra Octopart Nexar Raspberry Arduino Adafruit Pi " +
+// Butter is the command set whose IDs start with butter., also in releases with another name.
+const NAMES = new Set(("Butter European KiCad Eagle Fusion Allegro Classic Pro Mac Windows Linux Tailscale Figma Claude Codex Excel Markdown Unicode Touchstone Specctra Octopart Nexar Raspberry Arduino Adafruit Pi " +
   "Uno Feather Gbps Hammerstad Hausdorff Laplace Manhattan Morgan Dk Df Kf Zeven Rdc Vref Vinl Vinh Tj Rev " +
   "Backspace Delete Enter Tab Space Shift Alt Ctrl Mod Left Right Esc Untitled").split(" "));
 // Names that are data: a file, a rule set or a person's project holds them as they are, so a text quotes them so. They are

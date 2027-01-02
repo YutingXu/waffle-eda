@@ -366,11 +366,12 @@
         },
         "PCB.PDF": {
           "referencePages": 1,
-          "sections": {"composite": {"designators": null, "reason": "no extractable reference designators", "pageInkDifferencePct": {"1": 24.6}}}
+          "sections": {"composite": {"designators": null, "reason": "no extractable reference designators", "pageInkDifferencePct": {"1": 24.6}}},
+          "sourcePageViews": {"1": {"reason": "published page is a 3D model, with nothing in its flat drawing", "inkDifferencePct": null}}
         },
         "Schematic.PDF": {
           "referencePages": 1,
-          "sections": {"schematic": {"designators": {"reference": 23, "generated": 23, "missing": 0, "extra": 0}, "pageInkDifferencePct": {"1": 11.7}}}
+          "sections": {"schematic": {"designators": {"reference": 23, "generated": 23, "missing": 0, "extra": 0}, "pageInkDifferencePct": {"1": 11.8}}}
         },
         "Fabrication Drawing.PDF": {
           "referencePages": 1,
@@ -1893,8 +1894,8 @@
             "outputLayer": "G1",
             "referencePolarity": "unspecified",
             "referenceArcs": 0,
-            "xorMm2": 0.7775,
-            "missingMm2": 0.7775,
+            "xorMm2": 0.778125,
+            "missingMm2": 0.778125,
             "addedMm2": 0,
             "generatedDrawArcs": 0,
             "generatedRegionArcs": 374
@@ -2083,6 +2084,7 @@
           "Junction": {"kept": 521, "approximated": 0, "dropped": 0},
           "Line": {"kept": 743, "approximated": 0, "dropped": 0},
           "Net": {"kept": 405, "approximated": 0, "dropped": 0},
+          "Net colour": {"kept": 37, "approximated": 0, "dropped": 0},
           "Net identifier scope": {"kept": 1, "approximated": 0, "dropped": 0},
           "Net label": {"kept": 418, "approximated": 0, "dropped": 2},
           "No ERC marker": {"kept": 5, "approximated": 0, "dropped": 0},
@@ -2096,7 +2098,7 @@
           "Port": {"kept": 0, "approximated": 1177, "dropped": 0},
           "Power port": {"kept": 146, "approximated": 0, "dropped": 0},
           "Project member": {"kept": 12, "approximated": 0, "dropped": 5},
-          "Project settings": {"kept": 0, "approximated": 0, "dropped": 92},
+          "Project settings": {"kept": 0, "approximated": 0, "dropped": 91},
           "Rectangle": {"kept": 146, "approximated": 8, "dropped": 0, "notApplicable": 56},
           "Region": {"kept": 1, "approximated": 0, "dropped": 0},
           "Region contour": {"kept": 129, "approximated": 0, "dropped": 0},
@@ -2295,7 +2297,7 @@
         "pdfPages": 14
       },
       "gerbers": {
-        "gerberXorMm2": 228.1725,
+        "gerberXorMm2": 228.21,
         "measuredLayers": 16,
         "generatedWithoutReference": [],
         "generatedArcs": {"GBO": 5, "GD1": 1276, "GM13": 4, "GTO": 63},
@@ -2436,8 +2438,8 @@
             "outputLayer": "GTL",
             "referencePolarity": "unspecified",
             "referenceArcs": 0,
-            "xorMm2": 2.54875,
-            "missingMm2": 1.464375,
+            "xorMm2": 2.549375,
+            "missingMm2": 1.465,
             "addedMm2": 1.084375,
             "generatedDrawArcs": 0,
             "generatedRegionArcs": 0
@@ -2484,7 +2486,7 @@
           "sections": {
             "schematic": {
               "designators": {"reference": 271, "generated": 280, "missing": 0, "extra": 9},
-              "pageInkDifferencePct": {"1": 7.6, "2": 5.0, "3": 12.0, "4": 6.7, "5": 7.6, "6": 5.5, "7": 6.5, "8": 10.6, "9": 7.8, "10": 5.2, "11": 11.5}
+              "pageInkDifferencePct": {"1": 7.5, "2": 5.0, "3": 12.2, "4": 6.3, "5": 7.4, "6": 5.6, "7": 6.5, "8": 10.6, "9": 7.8, "10": 5.2, "11": 11.6}
             },
             "composite": {"designators": null, "reason": "no extractable reference designators", "pageInkDifferencePct": {"12": 17.0}}
           }

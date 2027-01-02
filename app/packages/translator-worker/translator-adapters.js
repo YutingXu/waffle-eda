@@ -41,10 +41,10 @@ globalThis.WaffleTranslatorAdapters = (() => {
       add: (...args) => fidelity.add(...args), note: s => fidelity.note(s),
       decide(kind,source,resolve) { decisions.push({kind,source,resolve}); },
       confirm(key) { confirmed.add(key); },
-      // object: what the record became, or a list of them.
-      track(kind,status,source,object,reason) {
+      // object: what one source record became, or (when grouped is true) one object per source record sharing `source`.
+      track(kind,status,source,object,reason,grouped=false) {
         if (!object || typeof object !== "object") fidelity.add(kind,status,source,reason);
-        else pending.push({kind,status,source,object,reason});
+        else pending.push({kind,status,source,object,reason,grouped:!!grouped});
       },
       produced(documentKind,source,object) { outputs.push({documentKind,source,object}); },
       remap(first, next) { replacements.set(first,next); },
@@ -57,19 +57,30 @@ globalThis.WaffleTranslatorAdapters = (() => {
           fidelity.produced(r.documentKind,item.kind,r.source,item.id);
         }
         for (const r of pending) {
-          const objects = [].concat(r.object), invalid = objects.filter(o => rejected.has(o)).length;
-          fidelity.add(r.kind, r.status, r.source, r.reason, objects.length - invalid);
-          fidelity.add(r.kind, "dropped", r.source, "Invalid coordinates or sizes.", invalid);
+          const objects = (Array.isArray(r.object) ? r.object : [r.object]).filter(o => o && typeof o === "object");
+          const invalid = objects.filter(o => rejected.has(o)).length;
+          const dropReason = r.status === "dropped" && r.reason ? r.reason + " Invalid coordinates or sizes." : "Invalid coordinates or sizes.";
+          if (r.grouped) {
+            fidelity.add(r.kind, r.status, r.source, r.reason, objects.length - invalid);
+            fidelity.add(r.kind, "dropped", r.source, dropReason, invalid);
+          } else if (objects.length > 0 && invalid === objects.length) {
+            fidelity.add(r.kind, "dropped", r.source, dropReason);
+          } else if (invalid > 0) {
+            const note = "Some items had invalid coordinates or sizes and were skipped.";
+            fidelity.add(r.kind, r.status === "dropped" ? "dropped" : "approximated", r.source, r.reason ? r.reason + " " + note : note);
+          } else {
+            fidelity.add(r.kind, r.status, r.source, r.reason);
+          }
         }
       }
     };
   }
-  function scope(sink, f) {
+  function scope(sink, f, grouped = false) {
     const qualify = s => ({...s,file:s.file === f.name || s.file === WaffleImportFormats.baseName(f.name) || !s.file ? fileName(f) : s.file});
     return {
       add:(k,v,s,r,n) => sink.add(k,v,qualify(s),r,n),
       decide:(k,s,resolve) => sink.decide(k,qualify(s),resolve), confirm:key => sink.confirm(key),
-      track:(k,v,s,o,r) => sink.track(k,v,qualify(s),o,r),
+      track:(k,v,s,o,r,g) => sink.track(k,v,qualify(s),o,r,g ?? (grouped && Array.isArray(o))),
       produced:(d,s,o) => sink.produced(d,qualify(s),o), reject:o => sink.reject(o), note:s => sink.note(s)
     };
   }
@@ -257,8 +268,9 @@ globalThis.WaffleTranslatorAdapters = (() => {
     const entries = files.map(original), entry = new Map(files.map((f,i) => [f,entries[i]]));
     const provenance = {version:1,files:entries};
     const source = f => {
-      const reporter=scope(sink,f);
-      if(formats.get(f)==="easyeda")reporter.captureEasyEDA=omissions=>{const e=entry.get(f);e.easyeda={version:1,sha256:e.sha256,omissions};};
+      const format = formats.get(f);
+      const reporter = scope(sink, f, format === "kicad" || !format && /\.kicad_/i.test(f.name));
+      if (format === "easyeda") reporter.captureEasyEDA = omissions => { const e = entry.get(f); e.easyeda = {version:1,sha256:e.sha256,omissions}; };
       return reporter;
     };
     if (designs.filter(f=>/\.prjpcb$/i.test(f.name)).length > 1 || designs.filter(f=>/\.kicad_pro$/i.test(f.name)).length > 1)

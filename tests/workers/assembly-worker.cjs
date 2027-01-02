@@ -10,7 +10,7 @@ const N = require("../support/nested-demo.cjs");
 N.modules(true);
 for (const name of [
   "translator-worker-modules", "worker-source", "shell/prefs-theme-i18n/i18n",
-  "packages/translator-worker/import-sidecars", "shared/encoding-crypto/vendor/zipjs-deflate", "kernel/format2/format-2-models", "packages/mcad-dxf/mcad-step",
+  "kernel/format2/import-sidecars", "shared/encoding-crypto/vendor/zipjs-deflate", "kernel/format2/format-2-models", "packages/mcad-dxf/mcad-step",
   "packages/assemblies/assembly-jobs", "shell/loader-workers/worker-pool"
 ]) require(app + name + ".js");
 globalThis.WaffleDiagnostics = {performance: null};

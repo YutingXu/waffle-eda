@@ -28,7 +28,30 @@ MAX_COMPANIONS = 200
 MAX_MANIFEST_BYTES = 8 << 20
 MAX_SHEET_SCAN_BYTES = 64 << 20
 IMPORT_BYTES = 256 << 20
+MS_CFB_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 SKIP_DIRS = frozenset({".git", ".waffle", "node_modules", "__pycache__", ".venv", "venv"})
+
+
+def _is_orcad_dsn(path):
+    """True when a .dsn file starts with the 8-byte MS-CFB magic (excluding Specctra or empty .dsn files)."""
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return False
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return False
+        return os.read(fd, len(MS_CFB_MAGIC)) == MS_CFB_MAGIC
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
 
 
 def design_extensions():
@@ -442,6 +465,8 @@ def list_workspace_projects(roots, max_depth=4, max_items=200, max_entries=25000
             except (ValueError, OSError):
                 continue
             if real in seen or real in covered:
+                continue
+            if ext == ".dsn" and not _is_orcad_dsn(real):
                 continue
             seen.add(real)
             fmt = next((t["id"] for t in translator_table() if t.get("group") == "design" and ext in t["extensions"]), "foreign")
