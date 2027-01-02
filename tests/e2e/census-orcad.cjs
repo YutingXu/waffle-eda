@@ -123,28 +123,28 @@ function buildContext(entries, imported) {
   for (const k of report.modelObjects || []) for (const r of references(k)) if (items.has(r.id)) { const key = keyOf(r.file, r.object); if (!itemOf.has(key)) itemOf.set(key, []); itemOf.get(key).push(items.get(r.id)); }
   const perFile = (kind, pair) => { const out = new Map(); for (const e of by(kind)) { if (!out.has(e.extra.file)) out.set(e.extra.file, new Map()); out.get(e.extra.file).set(...pair(e)); } return out; };
   const fonts = perFile("Font", e => [e.extra.number, e.fields]), slots = perFile("Default font", e => [e.fields.slot, e.fields.font]);
-  const ctx = {entries, by, model, defs, rows, kindRows, itemOf, claimed: new Set(), names: new Map(), notes: model.importNotes || model.notes || [], ...hierarchy(by, libraryFiles)};
+  const ctx = {entries, by, model, defs, rows, kindRows, itemOf, claimed: new Set(), names: new Map(), surfaces: new Map(), pkgMeta: new Map(), notes: model.importNotes || model.notes || [], ...hierarchy(by, libraryFiles)};
   ctx.isLibraryFile = file => libraryFiles.has(file);
   const isPowerDef = d => d.category === "Power" && d.prefix === "PWR" && (!d.symbol?.pins?.length || d.symbol.pins.some(p => p.connectTo != null));
+  const libIndex = new Map(), putLib = (k, d) => { if (!libIndex.has(k)) libIndex.set(k, d); };
+  for (const d of model.library) {
+    const s = sourceOf(d), pk = isPowerDef(d) ? "power" : "package";
+    if (s && s.kind !== "orcad-olb") continue;
+    const fk = (s ? s.file : d.sourceName) ? fileKey(s ? s.file : d.sourceName) : "", name = String((s ? s.entry : d.name) || "").trim(), base = s ? 0 : 2;
+    for (const k of [pk, ""]) { putLib(keyOf(base, fk, k, name), d); putLib(keyOf(base + 1, fk, k, name.toUpperCase()), d); }
+  }
   ctx.libDef = (file, entryName, preferKind = null) => {
-    const fk = fileKey(file), want = String(entryName || "").trim(), wantUp = want.toUpperCase();
-    const kindOk = d => !preferKind ? true : preferKind === "power" ? isPowerDef(d) : !isPowerDef(d);
-    const findDef = (exact, bySource) => model.library.find(d => {
-      if (!kindOk(d)) return false;
-      const s = sourceOf(d);
-      if (bySource) {
-        if (s?.kind !== "orcad-olb" || s.file && fileKey(s.file) !== fk) return false;
-        const entry = String(s.entry || "").trim();
-        return exact ? entry === want : entry.toUpperCase() === wantUp;
-      }
-      if (s || d.sourceName && fileKey(d.sourceName) !== fk) return false;
-      const name = String(d.name || "").trim();
-      return exact ? name === want : name.toUpperCase() === wantUp;
-    });
-    return findDef(true, true) || findDef(false, true) || findDef(true, false) || findDef(false, false) || null;
+    const fk = fileKey(file), want = String(entryName || "").trim(), pk = !preferKind ? "" : preferKind === "power" ? "power" : "package";
+    for (const [tier, w] of [[0, want], [1, want.toUpperCase()], [2, want], [3, want.toUpperCase()]]) {
+      const hit = libIndex.get(keyOf(tier, fk, pk, w)) || libIndex.get(keyOf(tier, "", pk, w));
+      if (hit) return hit;
+    }
+    return null;
   };
-  ctx.pkgOf = e => ancestors(e).find(p => p.kind === "Packages")?.extra.kids.find(k => k.kind === "Packages/package") || null;
-  ctx.viewsOf = e => ancestors(e).find(p => p.kind === "Packages")?.extra.kids.filter(k => k.kind === "Packages/part view") || [];
+  const pkgStream = new Map(by("Packages").map(s => [s, {pkg: s.extra.kids.find(k => k.kind === "Packages/package") || null, views: s.extra.kids.filter(k => k.kind === "Packages/part view")}]));
+  const streamOf = e => { for (let p = e; p; p = p.extra.parent) if (p.kind === "Packages") return pkgStream.get(p); return null; };
+  ctx.pkgOf = e => streamOf(e)?.pkg || null;
+  ctx.viewsOf = e => streamOf(e)?.views || [];
   // The font that a text has: its own, or the design's for texts of its kind.
   ctx.fontOf = (e, index, slot) => fonts.get(e.extra.file).get(index || slots.get(e.extra.file).get(slot) || 1);
   ctx.row = (file, object) => rows.get(keyOf(file, object));
@@ -253,22 +253,22 @@ const cornerHeld = (paint, angle, rotation) => angleDiff(angle, rotation * 270) 
 const textSlot = e => e.kind.startsWith("Cache/title block") ? SLOT.title : SLOT.comment;
 // The shapes of `list` that are this drawing, at the place that `place` gives. Lines of one text are one shape each.
 function shapesOf(e, list, place, ctx, rotation = 0) {
-  const f = e.fields, at = (x, y) => mm(place([x, y])), paths = list.filter(s => s.points), drawing = e.extra.drawing;
-  const ring = pts => paths.find(s => s.closed && !s.ellipse && s.points.length === pts.length + 1 && pts.every((p, n) => closeP(s.points[n], p)));
-  const line = pts => paths.find(s => !s.closed && !s.ellipse && s.points.length === pts.length && pts.every((p, n) => closeP(s.points[n], p)));
+  const f = e.fields, at = (x, y) => mm(place([x, y])), free = s => !ctx.claimed.has(s), drawing = e.extra.drawing;
+  const ring = pts => list.find(s => free(s) && s.points && s.closed && !s.ellipse && s.points.length === pts.length + 1 && pts.every((p, n) => closeP(s.points[n], p)));
+  const line = pts => list.find(s => free(s) && s.points && !s.closed && !s.ellipse && s.points.length === pts.length && pts.every((p, n) => closeP(s.points[n], p)));
   const wrap = s => s ? [s] : null, a = at(f.x1, f.y1), b = at(f.x2, f.y2);
   if (drawing === "line") return wrap(line([a, b]));
   if (drawing === "rectangle") return wrap(ring([a, at(f.x2, f.y1), b, at(f.x1, f.y2)]));
   if (drawing === "polygon") return wrap(ring(f.points.map(p => at(...p))));
   if (drawing === "polyline") return wrap(line(f.points.map(p => at(...p))));
-  if (drawing === "bezier") return wrap(paths.find(s => s.bezier && closeP(s.points[0], at(...f.points[0])) && s.bezier.controlPoints.length === f.points.length &&
+  if (drawing === "bezier") return wrap(list.find(s => free(s) && s.points && s.bezier && closeP(s.points[0], at(...f.points[0])) && s.bezier.controlPoints.length === f.points.length &&
     s.bezier.controlPoints.every((p, n) => closeP([p[0] + s.points[0][0], p[1] + s.points[0][1]], at(...f.points[n])))));
   if (drawing === "ellipse" || drawing === "arc") {
     const c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], r = [Math.abs(b[0] - a[0]) / 2, Math.abs(b[1] - a[1]) / 2], on = p => close(Math.hypot((p[0] - c[0]) / r[0], (p[1] - c[1]) / r[1]), 1, 2e-3);
-    if (drawing === "ellipse") return wrap(paths.find(s => s.closed && s.ellipse && s.points.every(on) && ringMatch(s.points.map(p => p), [[c[0] + r[0], c[1]]])));
+    if (drawing === "ellipse") return wrap(list.find(s => free(s) && s.points && s.closed && s.ellipse && s.points.every(on) && ringMatch(s.points.map(p => p), [[c[0] + r[0], c[1]]])));
     // Its ends lie on the rays to the two points the file gives; it runs counterclockwise from the first.
     const ray = (x, y) => { const p = at(x, y); return Math.atan2((p[1] - c[1]) / r[1], (p[0] - c[0]) / r[0]) * 180 / Math.PI; }, angle = p => Math.atan2((p[1] - c[1]) / r[1], (p[0] - c[0]) / r[0]) * 180 / Math.PI;
-    return wrap(paths.find(s => !s.closed && s.ellipse && s.points.every(on) && angleDiff(angle(s.points[0]), ray(f.startX, f.startY)) < .1 && angleDiff(angle(s.points.at(-1)), ray(f.stopX, f.stopY)) < .1 && s.ellipse.sweep < 0));
+    return wrap(list.find(s => free(s) && s.points && !s.closed && s.ellipse && s.points.every(on) && angleDiff(angle(s.points[0]), ray(f.startX, f.startY)) < .1 && angleDiff(angle(s.points.at(-1)), ray(f.stopX, f.stopY)) < .1 && s.ellipse.sweep < 0));
   }
   if (drawing === "text") {
     const q = at(f.x, f.y), step = turn([0, Math.abs(ctx.fontOf(e, f.font, textSlot(e)).height) * UNIT], rotation * 270);
@@ -277,7 +277,7 @@ function shapesOf(e, list, place, ctx, rotation = 0) {
     for (const [n, t] of rows.entries()) {
       if (!t.trim()) continue;
       const want = [q[0] + step[0] * (n - base), q[1] + step[1] * (n - base)];
-      const hit = list.find(s => !used.has(s) && s.text === t && closeP([s.x, s.y], want));
+      const hit = list.find(s => free(s) && !used.has(s) && s.text === t && closeP([s.x, s.y], want));
       if (!hit) return null;
       used.add(hit); lines.push(hit);
     }
@@ -285,35 +285,37 @@ function shapesOf(e, list, place, ctx, rotation = 0) {
   }
   if (drawing === "picture") {
     const x = Math.min(a[0], b[0]), y = Math.min(a[1], b[1]), w = Math.abs(b[0] - a[0]), h = Math.abs(b[1] - a[1]);
-    return wrap(list.find(s => s.kind === "image" && closeP([s.x, s.y], [x, y]) && close(s.w, w) && close(s.h, h)));
+    return wrap(list.find(s => free(s) && s.kind === "image" && closeP([s.x, s.y], [x, y]) && close(s.w, w) && close(s.h, h)));
   }
   return null;
 }
+const viewKey = name => { const dot = name.lastIndexOf("."), cell = dot >= 0 ? name.slice(0, dot) : name; return {cell, cellUp: cell.toUpperCase(), isConvert: dot >= 0 && name.slice(dot).toLowerCase() === ".convert"}; };
 // Where the drawings of an entry are: each list is the symbol of one definition, or the drawings of a sheet.
 function surfaces(e, ctx) {
-  const definition = ctx.definition(e), graphic = ancestors(e).find(p => p.kind === "Page/graphic");
+  const graphic = ancestors(e).find(p => p.kind === "Page/graphic");
   if (graphic) return [{list: ctx.items(graphic), place: p => p, color: graphic.fields.color, rotation: graphic.fields.rotation, mirror: graphic.fields.mirror, user: graphic}];
-  if (definition.kind === "Cache/part view") return ctx.defsOf(definition).map(d => ({list: d.symbol.shapes, place: p => p, color: definition.fields.color, rotation: 0, mirror: 0}));
-  if (definition.kind === "Packages/part view") {
-    const pack = ctx.pkgOf(definition), devices = pack?.extra.devices || [];
-    const dot = definition.fields.name.lastIndexOf("."), cell = (dot >= 0 ? definition.fields.name.slice(0, dot) : definition.fields.name).toUpperCase();
-    const isConvert = dot >= 0 && definition.fields.name.slice(dot).toLowerCase() === ".convert";
-    return ctx.defsOf(definition).flatMap(d => {
+  const definition = ctx.definition(e);
+  if (ctx.surfaces.has(definition)) return ctx.surfaces.get(definition);
+  const plain = list => ({list, place: p => p, color: definition.fields.color, rotation: 0, mirror: 0});
+  let out;
+  if (definition.kind === "Cache/part view" || definition.kind === "Symbols/power symbol") out = ctx.defsOf(definition).map(d => plain(d.symbol.shapes));
+  else if (definition.kind === "Packages/part view") {
+    const devices = ctx.pkgOf(definition)?.extra.devices || [], {cellUp, isConvert} = viewKey(definition.fields.name);
+    out = ctx.defsOf(definition).flatMap(d => {
       const mode = s => !d.symbol.alternate || !!s.alt === isConvert;
-      if (devices.length > 1) {
-        return devices.map((dev, i) => dev.fields.cell.toUpperCase() === cell ? {list: d.symbol.shapes.filter(s => mode(s) && s.part === i + 1), place: p => p, color: definition.fields.color, rotation: 0, mirror: 0} : null).filter(Boolean);
-      }
-      return [{list: d.symbol.shapes.filter(mode), place: p => p, color: definition.fields.color, rotation: 0, mirror: 0}];
+      return devices.length > 1
+        ? devices.map((dev, i) => dev.fields.cell.toUpperCase() === cellUp ? plain(d.symbol.shapes.filter(s => mode(s) && s.part === i + 1)) : null).filter(Boolean)
+        : [plain(d.symbol.alternate ? d.symbol.shapes.filter(mode) : d.symbol.shapes)];
     });
-  }
-  if (definition.kind === "Symbols/power symbol") return ctx.defsOf(definition).map(d => ({list: d.symbol.shapes, place: p => p, color: definition.fields.color, rotation: 0, mirror: 0}));
-  return ctx.usersOf(definition).map(u => { const f = definition.fields, b = boxOf([turned([f.x1, f.y1], u.fields), turned([f.x2, f.y2], u.fields)]);
+  } else out = ctx.usersOf(definition).map(u => { const f = definition.fields, b = boxOf([turned([f.x1, f.y1], u.fields), turned([f.x2, f.y2], u.fields)]);
     return {list: ctx.items(u), place: p => { const q = turned(p, u.fields); return [q[0] + u.fields.x - b[0], q[1] + u.fields.y - b[1]]; }, color: DEFAULT, rotation: u.fields.rotation, mirror: u.fields.mirror, user: u}; });
+  ctx.surfaces.set(definition, out);
+  return out;
 }
 const offsetOf = e => ancestors(e).filter(p => p.extra.drawing === "group").reduce((at, p) => [at[0] + p.fields.x, at[1] + p.fields.y], [0, 0]);
 function findDrawing(e, ctx) {
   const shift = offsetOf(e), all = surfaces(e, ctx), list = [], bySurface = [];
-  for (const s of all) { const found = shapesOf(e, s.list.filter(i => !ctx.claimed.has(i)), ([x, y]) => s.place([x + shift[0], y + shift[1]]), ctx, s.rotation); if (!found) return {missing: "not drawn at its place"}; for (const i of found) ctx.claimed.add(i); list.push(...found); bySurface.push({surface: s, items: found}); }
+  for (const s of all) { const found = shapesOf(e, s.list, ([x, y]) => s.place([x + shift[0], y + shift[1]]), ctx, s.rotation); if (!found) return {missing: "not drawn at its place"}; for (const i of found) ctx.claimed.add(i); list.push(...found); bySurface.push({surface: s, items: found}); }
   return all.length ? {...all[0], list, surfaces: all, bySurface} : null;
 }
 const every = (t, test) => { for (const s of t.list) { const r = test(s, s.schPaint || {}); if (!r.held) return r; } return HELD; };
@@ -445,9 +447,13 @@ const PLACED_PROPERTY = {
 };
 const VIEW_PROPERTY = {
   find: (e, ctx) => {
-    const defs = ctx.defsOf(e.extra.parent), {name} = e.fields, value = e.fields.value.trim(), users = ctx.usersOf(e.extra.parent);
+    const defs = ctx.defsOf(e.extra.parent), {name} = e.fields, value = e.fields.value.trim(), lib = ctx.isLibraryFile(e.extra.file);
+    if (lib && !defs.length) return {missing: "no library part"};
+    const up = name.toUpperCase(), users = lib ? null : ctx.usersOf(e.extra.parent);
     // A part's own footprint stands in place of the library's.
-    const has = d => name === FOOTPRINT ? d.footprintName === value || users.filter(u => ctx.defOf(u) === d).every(u => ctx.shows(u).props.has(name)) : d.parameters[name] === value;
+    const has = d => lib
+      ? (up === FOOTPRINT.toUpperCase() ? d.footprintName === value : up === "VALUE" ? d.value === value : d.parameters?.[name] === value)
+      : (name === FOOTPRINT ? d.footprintName === value || users.filter(u => ctx.defOf(u) === d).every(u => ctx.shows(u).props.has(name)) : d.parameters[name] === value);
     return defs.every(has) ? {defs} : {missing: "not a parameter of the library part"};
   }, fields: {name: held, value: held}
 };
@@ -460,52 +466,55 @@ function joined(view, device, at, devices) {
   const group = devices.length < 2 && ignored(at) && (view.extra.props.get("PACK_SHORT") || "").toUpperCase().split(/[()]+/).map(g => g.split(",").map(s => s.trim())).find(g => named(at) && g.includes(named(at)));
   return group && view.extra.pins.find((p, n) => p?.kind.endsWith("/pin") && !ignored(n + 1) && group.includes(named(n + 1))) || null;
 }
-const isSharedNumber = (devices, number) => !!number && devices.filter(dev => dev.extra.pins.some(sp => sp.fields.number === number && !sp.fields.ignored)).length > 1;
+function pkgMeta(pack, ctx) {
+  if (ctx.pkgMeta.has(pack)) return ctx.pkgMeta.get(pack);
+  const sharedNumbers = new Set(), seen = new Set(), devices = pack.extra.devices || [];
+  if (devices.length > 1) for (const dev of devices) {
+    const own = new Set();
+    for (const {fields: f} of dev.extra.pins) if (f.number && !f.ignored && !own.has(f.number)) { own.add(f.number); if (seen.has(f.number)) sharedNumbers.add(f.number); else seen.add(f.number); }
+  }
+  const renames = new Map(), reason = ctx.rowKind(pack.extra.file, "Package", pack.fields.name)?.reason || "";
+  for (const m of reason.matchAll(/Duplicate pin number (.+?) was renamed to ([^.\s]+)\./g)) (renames.get(m[1]) || renames.set(m[1], []).get(m[1])).push(m[2]);
+  const meta = {sharedNumbers, renames};
+  ctx.pkgMeta.set(pack, meta);
+  return meta;
+}
 function renamedPinNumbers(pack, view, d, at, number, ctx) {
-  if (!number || !d) return null;
-  const earlier = d.extra.pins.slice(0, at - 1).filter((sp, j) => sp.fields.number === number && !sp.fields.ignored && (!view || view.extra.pins[j]?.kind.endsWith("/pin"))).length;
-  if (!earlier) return null;
-  const reason = ctx.rowKind(view ? view.extra.file : pack.extra.file, "Package", pack.fields.name)?.reason || "";
-  const escaped = number.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return {earlier, names: [...reason.matchAll(new RegExp("Duplicate pin number " + escaped + " was renamed to ([^.\\s]+)\\.", "g"))].map(m => m[1])};
+  const names = number && d && pack && pkgMeta(pack, ctx).renames.get(number);
+  if (!names) return null;
+  let earlier = 0;
+  for (let j = 0; j < at - 1; j++) if (d.extra.pins[j]?.fields.number === number && !d.extra.pins[j].fields.ignored && (!view || view.extra.pins[j]?.kind.endsWith("/pin"))) earlier++;
+  return earlier ? {earlier, names} : null;
 }
 // The sections of the packages that draw a view, and the definitions they became: {def, number, part}.
 function pinsOf(e, ctx) {
-  const view = ctx.definition(e), dot = view.fields.name.lastIndexOf("."), cell = dot >= 0 ? view.fields.name.slice(0, dot) : view.fields.name, at = e.extra.position, out = [];
-  if (view.kind === "Packages/part view") {
-    const pack = ctx.pkgOf(view), def = ctx.defsOf(view)[0];
-    if (!def) return out;
-    const isConvert = dot >= 0 && view.fields.name.slice(dot).toLowerCase() === ".convert", devices = pack?.extra.devices || [];
+  const view = ctx.definition(e), lib = view.kind === "Packages/part view", {cell, cellUp, isConvert} = viewKey(view.fields.name), at = e.extra.position, out = [];
+  const targets = lib ? (ctx.defsOf(view)[0] ? [{pack: ctx.pkgOf(view), def: ctx.defsOf(view)[0], user: null}] : [])
+    : ctx.usersOf(view).map(user => ({pack: ctx.packageOf(user), def: ctx.defOf(user), user})).filter(t => t.def);
+  for (const {pack, def, user} of targets) {
+    const devices = pack?.extra.devices || [], meta = lib && pack ? pkgMeta(pack, ctx) : null;
     (devices.length ? devices : [null]).forEach((d, n) => {
-      if (d && d.fields.cell.toUpperCase() !== cell.toUpperCase()) return;
-      const slot = d?.extra.pins[at - 1]?.fields; if (slot?.ignored && !joined(view, d, at, devices)) return;
-      const number = slot?.number, shared = isSharedNumber(devices, number), renamed = renamedPinNumbers(pack, view, d, at, number, ctx);
-      const modeOk = p => !def.symbol.alternate || !!p.alt === isConvert;
-      const partOk = p => devices.length < 2 ? true : shared ? p.part === n + 1 || p.part == null : p.part === n + 1;
+      if (d && (lib ? d.fields.cell.toUpperCase() !== cellUp : d.fields.cell !== cell)) return;
+      const slot = d?.extra.pins[at - 1]?.fields, joinedPin = slot?.ignored ? joined(view, d, at, devices) : null;
+      if (slot?.ignored && !joinedPin) return;
+      const number = !lib && devices.length < 2 && ctx.shows(user).numbers.get(at) || slot?.number;
+      const shared = meta ? meta.sharedNumbers.has(number) : false, renamed = lib ? renamedPinNumbers(pack, view, d, at, number, ctx) : null;
+      const modeOk = p => !lib || !def.symbol.alternate || !!p.alt === isConvert, partOk = p => devices.length < 2 ? true : shared ? p.part === n + 1 || p.part == null : p.part === n + 1;
       const pin = renamed
         ? def.symbol.pins.find(p => modeOk(p) && partOk(p) && renamed.names.includes(p.number) && (isShown(e) ? closeP([p.x, p.y], mm([e.fields.hotX, e.fields.hotY])) : plainName(p.name || "") === plainName(e.fields.name)))
           || (renamed.names[renamed.earlier - 1] ? def.symbol.pins.find(p => modeOk(p) && partOk(p) && p.number === renamed.names[renamed.earlier - 1]) : null)
         : def.symbol.pins.find(p => modeOk(p) && (!number || p.number === number) && partOk(p) && (number || plainName(p.name || "") === plainName(e.fields.name)));
-      out.push({def, pin, slot, user: null, joined: slot?.ignored && joined(view, d, at, devices)});
-    });
-    return out;
-  }
-  for (const user of ctx.usersOf(view)) {
-    const pack = ctx.packageOf(user), def = ctx.defOf(user); if (!def) continue;
-    const devices = pack?.extra.devices || [];
-    (devices.length ? devices : [null]).forEach((d, n) => {
-      if (d && d.fields.cell !== cell) return;
-      const slot = d?.extra.pins[at - 1]?.fields; if (slot?.ignored && !joined(view, d, at, devices)) return;
-      const number = devices.length < 2 && ctx.shows(user).numbers.get(at) || slot?.number, pin = def.symbol.pins.find(p => (!number || p.number === number) && (devices.length < 2 || p.part === n + 1) && (number || plainName(p.name || "") === plainName(e.fields.name)));
-      out.push({def, pin, slot, user, joined: slot?.ignored && joined(view, d, at, devices)});
+      out.push({def, pin, slot, user, joined: joinedPin});
     });
   }
   return out;
 }
 const eachPin = test => (v, e, ctx, t) => { if (t.pins.some(p => p.joined)) return outside("The package leaves this pin out of the drawing. It is compared as a pin of the net it is on."); for (const p of t.pins) { const r = test(v, p.pin, e, p); if (r !== true) return lost(typeof r === "string" ? r : "the pin has " + JSON.stringify(p.pin).slice(0, 120)); } return HELD; };
 const isShown = e => !!(e.fields.shape & PIN.shown);
-const tip = axis => eachPin((v, pin, e) => !isShown(e) || close([pin.x, pin.y][axis], v * UNIT) || "the pin ends at " + [pin.x, pin.y]);
-const inner = eachPin((v, pin, e) => !isShown(e) || close(pin.length, Math.hypot(e.fields.startX - e.fields.hotX, e.fields.startY - e.fields.hotY) * UNIT) || "the pin is " + pin.length + " long");
+const pinTip = (axis, pin, v) => close([pin.x, pin.y][axis], v * UNIT) || "the pin ends at " + [pin.x, pin.y];
+const pinLen = (pin, e) => close(pin.length || 0, Math.hypot(e.fields.startX - e.fields.hotX, e.fields.startY - e.fields.hotY) * UNIT) || "the pin is " + pin.length + " long";
+const tip = axis => eachPin((v, pin, e) => !isShown(e) || pinTip(axis, pin, v));
+const inner = eachPin((v, pin, e) => !isShown(e) || pinLen(pin, e));
 const BUS_PIN = /bus pins are drawn as pins of one net/;
 const VIEW_PIN = {
   find: (e, ctx) => { const pins = pinsOf(e, ctx); const astray = p => !p.pin || p.joined && !(p.pin.hidden && p.pin.name === e.fields.name && closeP([p.pin.x, p.pin.y], mm([p.joined.fields.hotX, p.joined.fields.hotY])));
@@ -750,98 +759,70 @@ function inside(v, e, ctx) { return ctx.by("Schematic").some(s => v && s.extra.f
 
 // ------------------------------------------------------------------ definitions
 const SYMBOL_COLOUR = /colour of its symbol is not kept/;
+const defFind = what => (e, ctx) => { const defs = ctx.defsOf(e); return defs.length ? {defs} : ctx.isLibraryFile(e.extra.file) ? {missing: "no library part for " + what + e.fields.name} : null; };
+const cleanPfx = s => (s || "").trim().replace(/\?+$/, "");
 const VIEW = {
-  find: (e, ctx) => { const defs = ctx.defsOf(e); return defs.length ? {defs} : null; },
+  find: defFind("view "),
   fields: {
-    name: held, color: usual(DEFAULT), prefix: (v, e, ctx, t) => t.defs.every(d => !v || d.prefix === v || ctx.by("Cache/package").some(p => p.extra.file === e.extra.file && p.fields.prefix === d.prefix)) ? HELD : lost("the prefix is " + t.defs[0].prefix),
-    value: (v, e, ctx, t) => !v || t.defs.every(d => d.value === v) ? HELD : lost("the value is " + t.defs[0].value), contentsView: inside,
-    flags: (v, e, ctx, t) => t.defs.every(d => d.symbol.pins.every(p => p.hidden || (v & 1 || p.hideName) && (!(v & 4) || p.hideNumber))) ? v & 2 || !(v & 1) || !upright(e) ? HELD : lost("names along upright pins") : lost("pin names or numbers are shown")
+    name: held, color: usual(DEFAULT), contentsView: inside,
+    prefix: (v, e, ctx, t) => {
+      const ok = ctx.isLibraryFile(e.extra.file) ? (d => !v.trim() || d.prefix === cleanPfx(v) || cleanPfx(ctx.pkgOf(e)?.fields.prefix) === d.prefix)
+        : (d => !v || d.prefix === v || ctx.by("Cache/package").some(p => p.extra.file === e.extra.file && p.fields.prefix === d.prefix));
+      return t.defs.every(ok) ? HELD : lost("the prefix is " + t.defs[0].prefix);
+    },
+    value: (v, e, ctx, t) => { const val = ctx.isLibraryFile(e.extra.file) ? (v || "").trim() : v; return !val || t.defs.every(d => d.value === val) ? HELD : lost("the value is " + t.defs[0].value); },
+    flags: (v, e, ctx, t) => {
+      let pins = t.defs.flatMap(d => d.symbol.pins);
+      if (ctx.isLibraryFile(e.extra.file)) {
+        const {cellUp, isConvert} = viewKey(e.fields.name), devices = ctx.pkgOf(e)?.extra.devices || [];
+        const parts = devices.length > 1 ? new Set(devices.map((dev, i) => dev.fields.cell.toUpperCase() === cellUp ? i + 1 : 0).filter(Boolean)) : null;
+        const partNums = parts ? new Set(devices.flatMap((dev, i) => parts.has(i + 1) ? dev.extra.pins.filter(sp => !sp.fields.ignored).map(sp => sp.fields.number) : [])) : null;
+        pins = t.defs.flatMap(d => d.symbol.pins.filter(p => (!d.symbol.alternate || !!p.alt === isConvert) && (!parts || parts.has(p.part) || p.part == null && partNums.has(p.number))));
+      }
+      return pins.every(p => p.hidden || (v & 1 || p.hideName) && (!(v & 4) || p.hideNumber)) ? (v & 2 || !(v & 1) || !upright(e) ? HELD : lost("names along upright pins")) : lost("pin names or numbers are shown");
+    }
   },
   outside: {library: SOURCE, contentsLibrary: SOURCE, id: IDENTITY, x1: EXTENT, y1: EXTENT, x2: EXTENT, y2: EXTENT, unknownFlags: UNKNOWN}, told: {flags: /names of its upright pins are turned/, color: SYMBOL_COLOUR}
 };
 const upright = e => e.extra.pins.some(p => p && isShown(p) && p.fields.startX === p.fields.hotX && p.fields.startY !== p.fields.hotY);
+const PART_CELL = {
+  find: defFind("cell "),
+  fields: {name: held, views: (v, e, ctx, t) => v.every(n => /\.normal$/i.test(n) || /\.convert$/i.test(n) && (ctx.isLibraryFile(e.extra.file) && v.length === 1 || t.defs.length > 0 && t.defs.every(d => d.symbol?.alternate))) ? HELD : lost("another view of the part")},
+  outside: {library: SOURCE, id: IDENTITY}, told: {views: /Only the view that the sheet draws/}
+};
 const PACKAGE = {
-  find: VIEW.find,
-  fields: {name: (v, e, ctx, t) => t.defs.every(d => d.name === v) ? HELD : lost("called " + t.defs[0].name), prefix: (v, e, ctx, t) => t.defs.every(d => d.prefix === v) ? HELD : lost("the prefix is " + t.defs[0].prefix), pcbLibrary: usual(""),
+  find: defFind(""),
+  fields: {
+    name: (v, e, ctx, t) => t.defs.every(d => d.name === v) ? HELD : lost("called " + t.defs[0].name), pcbLibrary: usual(""),
+    prefix: (v, e, ctx, t) => t.defs.every(ctx.isLibraryFile(e.extra.file) ? (d => !v.trim() || d.prefix === cleanPfx(v)) : (d => d.prefix === v)) ? HELD : lost("the prefix is " + t.defs[0].prefix),
     // A part's own footprint, or that of its symbol, stands in place of the package's.
-    footprint: (v, e, ctx, t) => !v || t.defs.every(d => d.footprintName === v || ctx.usersOf(e).filter(u => ctx.defOf(u) === d).every(u => ctx.shows(u).props.has(FOOTPRINT) || ctx.symbolOf(u)?.extra.props.get(FOOTPRINT)?.trim())) ? HELD : lost("the footprint is " + t.defs[0].footprintName)},
+    footprint: (v, e, ctx, t) => !v || t.defs.every(d => d.footprintName === v || (ctx.isLibraryFile(e.extra.file)
+      ? ctx.viewsOf(e).some(vw => vw.extra.props.get(FOOTPRINT)?.trim() === d.footprintName)
+      : ctx.usersOf(e).filter(u => ctx.defOf(u) === d).every(u => ctx.shows(u).props.has(FOOTPRINT) || ctx.symbolOf(u)?.extra.props.get(FOOTPRINT)?.trim())))
+      ? HELD : lost("the footprint is " + t.defs[0].footprintName)
+  },
   outside: {library: SOURCE, id: IDENTITY}
 };
 const SECTION = {
-  find: (e, ctx) => { const defs = ctx.defsOf(e.extra.parent), sections = e.extra.parent.extra.devices.length; return !defs.length ? null : defs.every(d => sections < 2 || d.symbol.parts === sections) ? {defs} : {missing: "another number of units"}; },
+  find: (e, ctx) => { const defs = ctx.defsOf(e.extra.parent), n = e.extra.parent.extra.devices.length; return !defs.length ? (ctx.isLibraryFile(e.extra.file) ? {missing: "no library part"} : null) : defs.every(d => n < 2 || d.symbol.parts === n) ? {defs} : {missing: "another number of units"}; },
   fields: {cell: held, unit: (v, e) => v === "" || v === String.fromCharCode(65 + e.extra.index) ? HELD : lost("Waffle calls it by a letter")}, told: {unit: /units are called A, B, C/}
 };
 const SECTION_PIN = {
   find: (e, ctx) => {
-    const section = e.extra.parent, pack = section.extra.parent, defs = ctx.defsOf(pack), part = pack.extra.devices.length > 1 ? section.extra.index + 1 : undefined, f = e.fields;
-    const view = ctx.symbolOf(pack, section.fields.cell + ".Normal"), pins = defs.map(d => d.symbol.pins.find(p => p.number === f.number && p.part === part));
-    if (!defs.length) return null;
+    const section = e.extra.parent, pack = section.extra.parent, defs = ctx.defsOf(pack), lib = ctx.isLibraryFile(e.extra.file);
+    const part = pack.extra.devices.length > 1 ? section.extra.index + 1 : undefined, f = e.fields;
+    if (!defs.length) return lib ? {missing: "no library part"} : null;
+    const cellUp = section.fields.cell.toUpperCase(), views = lib ? ctx.viewsOf(pack) : null;
+    const view = lib ? views.find(v => v.fields.name.toUpperCase() === cellUp + ".NORMAL") || views.find(v => v.fields.name.toUpperCase().startsWith(cellUp + ".")) : ctx.symbolOf(pack, section.fields.cell + ".Normal");
     if (view && !view.extra.pins[e.extra.position - 1]) return {pins: [], empty: true};
-    return f.ignored && !(view && joined(view, section, e.extra.position, pack.extra.devices)) ? pins.some(Boolean) ? {missing: "an ignored pin is there"} : {pins: []} : pins.every(Boolean) || !f.number ? {pins} : {missing: "no pin " + f.number};
-  },
-  fields: {number: held, ignored: held, group: (v, e, ctx, t) => t.pins.every(p => (p?.swapGroup || "") === (v && v !== 127 ? String(v) : "")) ? HELD : lost("another swap group")}
-};
-// Symbol library (.OLB) definitions: Packages/* and Symbols/power symbol compare directly against model.library.
-const LIB_VIEW = {
-  find: (e, ctx) => { const defs = ctx.defsOf(e); return defs.length ? {defs} : {missing: "no library part for view " + e.fields.name}; },
-  fields: {
-    name: held, color: usual(DEFAULT),
-    prefix: (v, e, ctx, t) => {
-      const clean = v.trim().replace(/\?+$/, ""), pkgPrefix = (ctx.pkgOf(e)?.fields.prefix || "").trim().replace(/\?+$/, "");
-      return t.defs.every(d => !v.trim() || d.prefix === clean || pkgPrefix && d.prefix === pkgPrefix) ? HELD : lost("the prefix is " + t.defs[0].prefix);
-    },
-    value: (v, e, ctx, t) => !v?.trim() || t.defs.every(d => d.value === v.trim()) ? HELD : lost("the value is " + t.defs[0].value),
-    contentsView: inside,
-    flags: (v, e, ctx, t) => {
-      const dot = e.fields.name.lastIndexOf("."), cellUp = (dot >= 0 ? e.fields.name.slice(0, dot) : e.fields.name).toUpperCase();
-      const isConvert = dot >= 0 && e.fields.name.slice(dot).toLowerCase() === ".convert", devices = ctx.pkgOf(e)?.extra.devices || [];
-      const parts = devices.length > 1 ? new Set(devices.map((dev, i) => dev.fields.cell.toUpperCase() === cellUp ? i + 1 : 0).filter(Boolean)) : null;
-      const partOk = p => !parts || parts.has(p.part) || p.part == null && devices.some((dev, i) => parts.has(i + 1) && dev.extra.pins.some(sp => sp.fields.number === p.number && !sp.fields.ignored));
-      const pins = t.defs.flatMap(d => d.symbol.pins.filter(p => (!d.symbol.alternate || !!p.alt === isConvert) && partOk(p)));
-      return pins.every(p => p.hidden || (v & 1 || p.hideName) && (!(v & 4) || p.hideNumber)) ? (v & 2 || !(v & 1) || !upright(e) ? HELD : lost("names along upright pins")) : lost("pin names or numbers are shown");
-    }
-  },
-  outside: {library: SOURCE, contentsLibrary: SOURCE, x1: EXTENT, y1: EXTENT, x2: EXTENT, y2: EXTENT, unknownFlags: UNKNOWN},
-  told: {flags: /names of its upright pins are turned/, color: SYMBOL_COLOUR}
-};
-const LIB_VIEW_PROPERTY = {
-  find: (e, ctx) => {
-    const defs = ctx.defsOf(e.extra.parent), {name} = e.fields, value = e.fields.value.trim();
-    if (!defs.length) return {missing: "no library part"};
-    const has = d => name.toUpperCase() === FOOTPRINT.toUpperCase() ? d.footprintName === value : name.toUpperCase() === "VALUE" ? d.value === value : d.parameters?.[name] === value;
-    return defs.every(has) ? {defs} : {missing: "not a parameter of the library part"};
-  },
-  fields: {name: held, value: held}
-};
-const LIB_PACKAGE = {
-  find: (e, ctx) => { const defs = ctx.defsOf(e); return defs.length ? {defs} : {missing: "no library part for " + e.fields.name}; },
-  fields: {
-    name: (v, e, ctx, t) => t.defs.every(d => d.name === v) ? HELD : lost("called " + t.defs[0].name),
-    prefix: (v, e, ctx, t) => { const clean = v.trim().replace(/\?+$/, ""); return t.defs.every(d => !v.trim() || d.prefix === clean) ? HELD : lost("the prefix is " + t.defs[0].prefix); },
-    pcbLibrary: usual(""),
-    footprint: (v, e, ctx, t) => !v || t.defs.every(d => d.footprintName === v || ctx.viewsOf(e).some(vw => vw.extra.props.get(FOOTPRINT)?.trim() === d.footprintName)) ? HELD : lost("the footprint is " + t.defs[0].footprintName)
-  },
-  outside: {library: SOURCE}
-};
-const LIB_SECTION = {
-  find: (e, ctx) => { const defs = ctx.defsOf(e.extra.parent), sections = e.extra.parent.extra.devices.length; return !defs.length ? {missing: "no library part"} : defs.every(d => sections < 2 || d.symbol.parts === sections) ? {defs} : {missing: "another number of units"}; },
-  fields: SECTION.fields, told: SECTION.told
-};
-const LIB_SECTION_PIN = {
-  find: (e, ctx) => {
-    const section = e.extra.parent, pack = section.extra.parent, defs = ctx.defsOf(pack), part = pack.extra.devices.length > 1 ? section.extra.index + 1 : undefined, f = e.fields;
-    if (!defs.length) return {missing: "no library part"};
-    const views = ctx.viewsOf(pack), cellUp = section.fields.cell.toUpperCase();
-    const view = views.find(v => v.fields.name.toUpperCase() === cellUp + ".NORMAL") || views.find(v => v.fields.name.toUpperCase().startsWith(cellUp + "."));
-    if (view && !view.extra.pins[e.extra.position - 1]) return {pins: [], empty: true};
-    const shared = isSharedNumber(pack.extra.devices, f.number), renamed = renamedPinNumbers(pack, view, section, e.extra.position, f.number, ctx);
+    const shared = lib && pkgMeta(pack, ctx).sharedNumbers.has(f.number), renamed = lib ? renamedPinNumbers(pack, view, section, e.extra.position, f.number, ctx) : null;
     const partOk = p => part == null ? true : shared ? p.part === part || p.part == null : p.part === part;
     const pins = defs.map(d => renamed
       ? (renamed.names[renamed.earlier - 1] && d.symbol.pins.find(p => p.number === renamed.names[renamed.earlier - 1] && partOk(p))) || d.symbol.pins.find(p => renamed.names.includes(p.number) && partOk(p))
-      : d.symbol.pins.find(p => p.number === f.number && partOk(p)));
+      : d.symbol.pins.find(p => p.number === f.number && (lib ? partOk(p) : p.part === part)));
     return f.ignored && !(view && joined(view, section, e.extra.position, pack.extra.devices)) ? pins.some(Boolean) ? {missing: "an ignored pin is there"} : {pins: []} : pins.every(Boolean) || !f.number ? {pins} : {missing: "no pin " + f.number};
   },
-  fields: SECTION_PIN.fields
+  fields: {number: held, ignored: held, group: (v, e, ctx, t) => t.pins.every(p => (p?.swapGroup || "") === (v && v !== 127 ? String(v) : "")) ? HELD : lost("another swap group")}
 };
 const POWER_SYMBOL = {
   find: (e, ctx) => { const def = ctx.libDef(e.extra.file, e.fields.name, "power"); return def ? {def} : {missing: "no library power symbol for " + e.fields.name}; },
@@ -849,24 +830,16 @@ const POWER_SYMBOL = {
   outside: {library: SOURCE, x1: EXTENT, y1: EXTENT, x2: EXTENT, y2: EXTENT}, told: {color: SYMBOL_COLOUR}
 };
 const POWER_SYMBOL_PIN = {
-  find: (e, ctx) => {
-    const sym = e.extra.parent, def = ctx.libDef(sym.extra.file, sym.fields.name, "power");
-    if (!def) return {missing: "no library power symbol"};
-    const pin = def.symbol?.pins?.find(p => p.number === String(e.extra.position));
-    return pin ? {def, pin} : {missing: "no pin on power symbol " + sym.fields.name};
-  },
+  find: (e, ctx) => { const sym = e.extra.parent, def = ctx.libDef(sym.extra.file, sym.fields.name, "power"), pin = def?.symbol?.pins?.find(p => p.number === String(e.extra.position)); return !def ? {missing: "no library power symbol"} : pin ? {def, pin, pins: [{pin}]} : {missing: "no pin on power symbol " + sym.fields.name}; },
   fields: {
     name: (v, e, ctx, t) => plainName(t.pin.connectTo || "") === plainName(e.extra.parent.fields.name) && plainName(t.pin.name || "") === plainName(v || e.extra.parent.fields.name)
       ? HELD : lost("pin connectTo=" + JSON.stringify(t.pin.connectTo) + " name=" + JSON.stringify(t.pin.name)),
-    bus: v => v ? lost("it is one net") : HELD,
-    hotX: (v, e, ctx, t) => close(t.pin.x, v * UNIT) ? HELD : lost("the pin ends at " + [t.pin.x, t.pin.y]),
-    hotY: (v, e, ctx, t) => close(t.pin.y, v * UNIT) ? HELD : lost("the pin ends at " + [t.pin.x, t.pin.y]),
-    startX: (v, e, ctx, t) => close(t.pin.length || 0, Math.hypot(e.fields.startX - e.fields.hotX, e.fields.startY - e.fields.hotY) * UNIT) ? HELD : lost("the pin is " + t.pin.length + " long"),
-    startY: (v, e, ctx, t) => close(t.pin.length || 0, Math.hypot(e.fields.startX - e.fields.hotX, e.fields.startY - e.fields.hotY) * UNIT) ? HELD : lost("the pin is " + t.pin.length + " long"),
-    shape: (v, e, ctx, t) => (v & ~(1 | PIN.clock | PIN.dot | PIN.shown | PIN.global)) ? lost("a pin shape that is not known: " + v) : !!t.pin.clock === !!(v & PIN.clock) && !!t.pin.inverted === !!(v & PIN.dot) ? HELD : lost("pin clock/inverted differs"),
-    type: (v, e, ctx, t) => t.pin.electrical === 7 ? HELD : lost("electrical is " + t.pin.electrical)
+    bus: VIEW_PIN.fields.bus, hotX: eachPin((v, pin) => pinTip(0, pin, v)), hotY: eachPin((v, pin) => pinTip(1, pin, v)),
+    startX: eachPin((v, pin, e) => pinLen(pin, e)), startY: eachPin((v, pin, e) => pinLen(pin, e)),
+    shape: eachPin((v, pin) => (v & ~(1 | PIN.clock | PIN.dot | PIN.shown | PIN.global)) ? "a pin shape that is not known: " + v : !!pin.clock === !!(v & PIN.clock) && !!pin.inverted === !!(v & PIN.dot) || "pin clock/inverted differs"),
+    type: eachPin((v, pin) => pin.electrical === 7 || "electrical is " + pin.electrical)
   },
-  outside: {unknownWord: UNKNOWN, unknownA: UNKNOWN, unknownB: UNKNOWN, unknownC: UNKNOWN, typeEcho: FRAME}, told: {bus: BUS_PIN}
+  outside: VIEW_PIN.outside, told: VIEW_PIN.told
 };
 
 // ------------------------------------------------------------------ pages
@@ -1174,7 +1147,7 @@ const RULES = {
   "Cache/part view/pin/property": PIN_PROPERTY, "Page/part/pin/property": PIN_PROPERTY,
   "Cache/part view/empty pin": {outsideKind: "A place without a pin."},
   "Cache/part view/display": {outsideKind: "Where a new part starts with its texts. Each placed part has its own."},
-  "Cache/part cell": {find: VIEW.find, fields: {name: held, views: (v, e, ctx) => v.every(n => n.endsWith(".Normal") || n.endsWith(".Convert") && ctx.defsOf(e).length > 0 && ctx.defsOf(e).every(d => d.symbol?.alternate)) ? HELD : lost("another view of the part")}, outside: {library: SOURCE, id: IDENTITY}, told: {views: /Only the view that the sheet draws/}},
+  "Cache/part cell": PART_CELL,
   "Cache/package": PACKAGE, "Cache/package/section": SECTION, "Cache/package/section/pin": SECTION_PIN,
   "Cache/title block symbol": {find: (e, ctx) => ctx.usersOf(e).some(u => ctx.items(u).length) ? {} : {missing: "nothing is drawn"}, fields: {name: held, color: usual(DEFAULT)}, told: {color: SYMBOL_COLOUR}, outside: VIEW.outside},
   "Cache/title block symbol/property": {outsideKind: "What a new title block starts with. Each title block has its own."},
@@ -1187,13 +1160,13 @@ const RULES = {
         : t.def.prefix === t.target.prefix && t.def.footprintName === t.target.footprintName && t.def.symbol?.pins.length === t.target.symbol?.pins.length && t.def.symbol?.shapes.length === t.target.symbol?.shapes.length ? HELD : lost("alias " + e.fields.alias + " differs from target " + v)
     }
   },
-  "Packages/part view": LIB_VIEW, "Packages/part view/property": LIB_VIEW_PROPERTY, "Packages/part view/pin": VIEW_PIN, "Packages/part view/pin/display": PIN_DISPLAY,
+  "Packages/part view": VIEW, "Packages/part view/property": VIEW_PROPERTY, "Packages/part view/pin": VIEW_PIN, "Packages/part view/pin/display": PIN_DISPLAY,
   "Packages/part view/pin/property": PIN_PROPERTY, "Packages/part view/empty pin": {outsideKind: "A place without a pin."},
   "Packages/part view/display": {outsideKind: "Where a new part starts with its texts. Each placed part has its own."},
-  "Packages/part cell": {find: (e, ctx) => { const defs = ctx.defsOf(e); return defs.length ? {defs} : {missing: "no library part for cell " + e.fields.name}; }, fields: {name: held, views: (v, e, ctx, t) => v.every(n => /\.normal$/i.test(n) || /\.convert$/i.test(n) && (v.length === 1 || t.defs.every(d => d.symbol?.alternate))) ? HELD : lost("another view of the part")}, outside: {library: SOURCE}, told: {views: /Only the view that the sheet draws/}},
-  "Packages/package": LIB_PACKAGE, "Packages/package/property": LIB_VIEW_PROPERTY, "Packages/package/section": LIB_SECTION, "Packages/package/section/pin": LIB_SECTION_PIN,
+  "Packages/part cell": PART_CELL,
+  "Packages/package": PACKAGE, "Packages/package/property": VIEW_PROPERTY, "Packages/package/section": SECTION, "Packages/package/section/pin": SECTION_PIN,
   "Symbols/power symbol": POWER_SYMBOL, "Symbols/power symbol/pin": POWER_SYMBOL_PIN, "Symbols/power symbol/pin/display": PIN_DISPLAY,
-  "Symbols/power symbol/pin/property": PIN_PROPERTY, "Symbols/power symbol/property": LIB_VIEW_PROPERTY,
+  "Symbols/power symbol/pin/property": PIN_PROPERTY, "Symbols/power symbol/property": VIEW_PROPERTY,
   "Symbols/power symbol/empty pin": {outsideKind: "A place without a pin."},
   "Symbols/power symbol/display": {outsideKind: "Where a new power symbol starts with its name. Each placed power symbol has its own."}
 };
@@ -1255,8 +1228,7 @@ function outsideOf(e, ctx) {
 // A pin that the package ignores and joins to no other is not there.
 function leftOut(e, ctx) {
   if (e.kind === "Packages/part view/pin") {
-    const view = e.extra.parent, pack = ctx.pkgOf(view), devices = pack?.extra.devices || [];
-    const dot = view.fields.name.lastIndexOf("."), cellUp = (dot >= 0 ? view.fields.name.slice(0, dot) : view.fields.name).toUpperCase();
+    const view = e.extra.parent, devices = ctx.pkgOf(view)?.extra.devices || [], {cellUp} = viewKey(view.fields.name);
     const matching = devices.filter(d => d.fields.cell.toUpperCase() === cellUp);
     return matching.length && matching.every(d => !!d.extra.pins[e.extra.position - 1]?.fields.ignored && !joined(view, d, e.extra.position, devices))
       ? "The package has no such pin: it is marked as ignored." : null;
@@ -1271,30 +1243,29 @@ const NON_POWER_REPORT_KIND = {"Symbols/port symbol": "Port symbol", "Symbols/of
 // approximation answers for a whole entry only where its reason names it.
 function reportOf(ctx, e, field) {
   if (outsideOf(e, ctx)) return null;
+  let raw;
   if (ctx.isLibraryFile(e.extra.file)) {
     const {file} = e.extra, pkg = ctx.pkgOf(e), def = ctx.definition(e);
-    const raw = e.kind === "Text" ? ctx.rowKind(file, "Text", "Texts")
+    const row = e.kind === "Text" ? ctx.rowKind(file, "Text", "Texts")
       : e.kind === "Part alias" ? ctx.rowKind(file, "Part alias", e.fields.alias)
       : pkg ? ctx.rowKind(file, "Package", pkg.fields.name)
       : def?.kind === "Symbols/power symbol" ? ctx.rowKind(file, "Power symbol", def.fields.name)
       : def ? ctx.rowKind(file, NON_POWER_REPORT_KIND[def.kind] || "Library symbol", def.fields.name) || ctx.rowKind(file, "Library symbol", def.fields.name)
       : null;
-    if (!raw) return null;
-    if (raw.status === "dropped" || raw.status === "notApplicable") return {status: "dropped", reason: raw.reason};
-    const told = toldOf(ruleOf(e.kind), e, field);
-    if (raw.status !== "approximated" || !raw.reason) return field !== null ? {status: "kept", reason: ""} : null;
-    return field !== null || told?.test(raw.reason) ? {status: "approximated", reason: raw.reason} : null;
+    raw = [row];
+  } else {
+    // What is inside a block whose sheets are not there is lost with them.
+    const block = ancestors(e).slice(1).find(p => ctx.objectOf.get(p)?.kind === "Page/block"), why = block && ctx.rows.get(ctx.names.get(ctx.objectOf.get(block)))?.reason;
+    if (why && UNLINKED.test(why) && !ctx.objectOf.has(e) && !ancestors(e).some(p => p.kind.startsWith("Occurrences/part/") && p.extra.parent === block)) return {status: "dropped", reason: why};
+    const owner = ctx.owner(e), definition = ctx.definition(e), {file} = e.extra, page = ancestors(e).at(-1), unused = ctx.schematicOf.get(page) || page, net = ancestors(e).find(p => /^Occurrences\/(net|port)$/.test(p.kind));
+    const word = e.kind === "Text" ? "Texts" : e.kind === "CIS data" ? "CIS" : net ? (net.kind.endsWith("net") ? "Net " : "Port ") + net.fields.name : unused.kind === "Schematic" && !ctx.reached.has(unused) ? unused.fields.name : null;
+    raw = e.kind === "CIS/BOM variant" || e.kind === "CIS/group" ? [ctx.rowKind(file, "Assembly variant", e.fields.name)]
+      : word ? [ctx.row(file, word)] : (owner ? [owner] : definition ? ctx.usersOf(definition) : []).map(o => ctx.rows.get(ctx.names.get(o)));
   }
-  // What is inside a block whose sheets are not there is lost with them.
-  const block = ancestors(e).slice(1).find(p => ctx.objectOf.get(p)?.kind === "Page/block"), why = block && ctx.rows.get(ctx.names.get(ctx.objectOf.get(block)))?.reason;
-  if (why && UNLINKED.test(why) && !ctx.objectOf.has(e) && !ancestors(e).some(p => p.kind.startsWith("Occurrences/part/") && p.extra.parent === block)) return {status: "dropped", reason: why};
-  const owner = ctx.owner(e), definition = ctx.definition(e), {file} = e.extra, page = ancestors(e).at(-1), unused = ctx.schematicOf.get(page) || page, net = ancestors(e).find(p => /^Occurrences\/(net|port)$/.test(p.kind));
-  const word = e.kind === "Text" ? "Texts" : net ? (net.kind.endsWith("net") ? "Net " : "Port ") + net.fields.name : unused.kind === "Schematic" && !ctx.reached.has(unused) ? unused.fields.name : null;
-  const raw = e.kind === "CIS/BOM variant" || e.kind === "CIS/group" ? [ctx.rowKind(file, "Assembly variant", e.fields.name)]
-    : word ? [ctx.row(file, word)] : (owner ? [owner] : definition ? ctx.usersOf(definition) : []).map(o => ctx.rows.get(ctx.names.get(o)));
   if (!raw.length || raw.some(r => !r)) return null;
-  if (raw.every(r => r.status === "dropped")) return {status: "dropped", reason: raw[0].reason};
-  const active = raw.filter(r => r.status !== "dropped"), told = toldOf(ruleOf(e.kind), e, field);
+  const isDrop = r => r.status === "dropped" || r.status === "notApplicable";
+  if (raw.every(isDrop)) return {status: "dropped", reason: raw[0].reason};
+  const active = raw.filter(r => !isDrop(r)), told = toldOf(ruleOf(e.kind), e, field);
   if (active.some(r => r.status !== "approximated" || !r.reason)) return field !== null ? {status: "kept", reason: ""} : null;
   if (active.length === 1) return field !== null || told?.test(active[0].reason) ? {status: "approximated", reason: active[0].reason} : null;
   return told && active.every(r => told.test(r.reason)) ? {status: "approximated", reason: active[0].reason} : field !== null ? {status: "kept", reason: ""} : null;

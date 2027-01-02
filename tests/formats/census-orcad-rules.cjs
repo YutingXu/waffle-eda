@@ -2,7 +2,7 @@
 // The OrCAD census rules (tests/e2e/census-orcad.cjs) can fail. Each case changes one thing of the imported model, or takes
 // a loss out of the Import Report, and names the row that must turn from accounted for to lost.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-const root = path.join(__dirname, "../.."), clone = v => JSON.parse(JSON.stringify(v));
+const root = path.join(__dirname, "../.."), clone = typeof structuredClone === "function" ? structuredClone : v => JSON.parse(JSON.stringify(v));
 require("../e2e/modules.cjs").load(root);
 const C = require("../e2e/census-orcad.cjs"), {uncovered} = require("../e2e/census.cjs");
 
@@ -118,13 +118,12 @@ const CASES = [
   ["Packages/package", m => { m.library.shift(); }, "orcad-clay-olb"],
   ["Packages/package.name", m => { m.library[0].name = "OTHER"; }, "orcad-clay-olb"],
   ["Packages/package.prefix", m => { m.library.find(d => d.prefix).prefix = "ZZ"; }, "orcad-clay-olb"],
-  ["Packages/part view/pin", m => { for (const p of pins(m)) p.number += "x"; }, "orcad-clay-olb"],
+  [["Packages/part view/pin", "Packages/package/section/pin"], m => { for (const p of pins(m)) p.number += "x"; }, "orcad-clay-olb"],
   ["Packages/part view/pin.name", m => { pins(m)[0].name += "x"; }, "orcad-clay-olb"],
   ["Packages/part view/pin.type", m => { pins(m)[0].electrical = 9; }, "orcad-clay-olb"],
   ["Packages/part view/pin.startX", m => { for (const p of pins(m)) p.length += 1; }, "orcad-clay-olb"],
   ["Packages/part view/line", m => { for (const s of shapes(m)) if (!s.closed && s.points) s.points[0][0] += .5; }, "orcad-clay-olb"],
   ["Packages/part view/property", m => { delete m.library.find(d => d.parameters?.WATTS).parameters.WATTS; }, "orcad-clay-olb"],
-  ["Packages/package/section/pin", m => { for (const p of pins(m)) p.number += "x"; }, "orcad-clay-olb"],
   ["Packages/package.footprint", m => { m.library.find(d => d.footprintName).footprintName = "OTHER"; }, "orcad-beesafe-olb"],
   ["Packages/part cell.views", m => { for (const d of m.library) delete d.symbol.alternate; }, "orcad-beesafe-olb"],
   ["Packages/part view/text", m => { for (const s of shapes(m)) if (s.text) s.text += "x"; }, "orcad-beesafe-olb"],
@@ -141,7 +140,8 @@ function silence(imported, reason) { for (const k of imported.report.kinds) for 
 for (const [row, change, id = "orcad-beesafe"] of CASES) {
   const imported = clone(boards[id].imported);
   change(imported.model, imported);
-  assert.ok(failing({...boards[id], imported}).includes(row), row + " fails after " + change);
+  const failed = failing({...boards[id], imported});
+  for (const r of Array.isArray(row) ? row : [row]) assert.ok(failed.includes(r), r + " fails after " + change);
 }
 // The fixtures have few placements that say something else than their page, so here are some, for the app and for the census:
 // in the tree of the top design, a part of one block has a value, a property and pin numbers of its own, while a part with the
@@ -441,7 +441,7 @@ for (const mirror of [0, 1]) for (const turns of [0, 1, 2, 3]) {
 
 // Library (.OLB) aliases and non-power Symbols/* (notApplicable): must fail when missing or unreported.
 {
-  const {entries, imported} = boards["orcad-clay-olb"], design = entries.find(e => e.kind === "Design");
+  const {entries, imported} = boards["orcad-beesafe-olb"], design = entries.find(e => e.kind === "Design");
   const targetPkg = entries.find(e => e.kind === "Packages/package").fields.name;
   const aliasEntry = {kind: "Part alias", id: "Part alias#syn", fields: {alias: "SYN_ALIAS", package: targetPkg}, extra: {file: design.extra.file, parent: design, kids: []}};
   assert.ok(failing({entries: [...entries, aliasEntry], imported}).includes("Part alias"), "missing OLB alias fails Part alias");
@@ -481,7 +481,7 @@ for (const mirror of [0, 1]) for (const turns of [0, 1, 2, 3]) {
 
 // Strict multi-section .OLB part tagging: body shapes and section-specific pins require exact part tags, while shared pins may omit part.
 {
-  const {entries, imported} = boards["orcad-clay-olb"], file = entries.find(e => e.kind === "Design").extra.file;
+  const {entries, imported} = boards["orcad-power-olb"], file = entries.find(e => e.kind === "Design").extra.file;
   const extraEntries = [];
   const add = (kind, parent, fields, extra = {}) => {
     const e = {kind, id: kind + "#ms" + extraEntries.length, fields, extra: {file, parent, kids: [], props: new Map(), ...extra}};

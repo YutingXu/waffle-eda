@@ -556,6 +556,14 @@ class HeadlessToolTests(HeadlessFixture):
     def proposals(self):
         return sorted(self.dir.glob("*.waffle-ai"))
 
+    def _use_library_cache(self, name="cache"):
+        cache = self.dir / name
+        old = {k: os.environ.get(k) for k in ("ATRIUM_LIBRARY_CACHE", "ATRIUM_LIBRARY_FOLDERS")}
+        os.environ["ATRIUM_LIBRARY_CACHE"] = str(cache)
+        os.environ.pop("ATRIUM_LIBRARY_FOLDERS", None)
+        self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v) for k, v in old.items()])
+        return cache
+
     def test_revision_suggests_the_checked_release(self):
         self.start("--allow-write")
         args = {"job": "JLCPCB order", "variants": "base", "notes": "Archive",
@@ -988,14 +996,9 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(revision(self.path), self.digest)
 
     def test_library_sources_and_import(self):
-        import shutil
         fixtures = Path(__file__).resolve().parents[1] / "fixtures" / "kicad"
         shutil.copytree(fixtures, self.dir / "lib")
-        cache = self.dir / "cache"
-        old = {k: os.environ.get(k) for k in ("ATRIUM_LIBRARY_CACHE", "ATRIUM_LIBRARY_FOLDERS")}
-        os.environ["ATRIUM_LIBRARY_CACHE"] = str(cache)
-        os.environ.pop("ATRIUM_LIBRARY_FOLDERS", None)
-        self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v) for k, v in old.items()])
+        cache = self._use_library_cache("cache")
         self.start()
         first = self.tool("library_sources", {"folders": ["lib"], "query": "OPA"}, timeout=60)
         folder = first["folders"][0]
@@ -1077,11 +1080,7 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertFalse(foreign_design.is_foreign_design(olb_path))
         listed_ws = foreign_design.list_workspace_projects([self.dir.resolve()])
         self.assertFalse(any(p["path"].lower().endswith(".olb") for p in listed_ws), listed_ws)
-        cache = self.dir / "olb-cache"
-        old = {k: os.environ.get(k) for k in ("ATRIUM_LIBRARY_CACHE", "ATRIUM_LIBRARY_FOLDERS")}
-        os.environ["ATRIUM_LIBRARY_CACHE"] = str(cache)
-        os.environ.pop("ATRIUM_LIBRARY_FOLDERS", None)
-        self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v) for k, v in old.items()])
+        self._use_library_cache("olb-cache")
         self.start("--allow-write")
         first = self.tool("library_sources", {"folders": ["orcad-lib"]}, timeout=60)
         folder = first["folders"][0]
