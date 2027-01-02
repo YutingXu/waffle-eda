@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/kernel/runtime/project-session.js");
 require("../../app/packages/schematic-authoring/sch-objects.js");
-require("../../app/shell/palette-search/palette-actions.js");
+require("../../app/packages/editor-tools/palette-actions.js");
 const actions = globalThis.WafflePaletteActions;
 
 async function main() {
@@ -102,6 +102,94 @@ async function main() {
     change(sheet);
     await run();
     assert.deepEqual(effects.splice(0), id === "class" ? ["select","class"] : ["library","reveal"]);
+  }
+  // Async provider inversion checks: toolGroup loads via forAction("insert-palette") and library placement
+  // falls back to host.placeDef when no provider is registered, or delegates to provider.placeLibrary.
+  {
+    require("../../app/shell/workbench/nav-common.js");
+    require("../../app/shell/palette-search/search-index.js");
+    delete globalThis.WafflePalette;
+    require("../../app/shell/palette-search/palette.js");
+    const P = globalThis.WafflePalette;
+    const prevActions = globalThis.WafflePaletteActions;
+    delete globalThis.WafflePaletteActions;
+    const libDef = {id: "inv-r", name: "InvResistor", symbol: {pins: []}};
+    const invProj = {documents: [sheet], library: [libDef]};
+    const invDefs = new Map([[libDef.id, libDef]]);
+    const placedFallback = [], placedByProvider = [], loadedMods = [];
+    let actionModules = null, rendered = [], shownActions = null;
+    const fakeInput = {value: "", addEventListener() {}, setSelectionRange() {}, focus() {}};
+    const attrs = new Set();
+    const fakeDialog = {
+      open: true, dataset: {mode: "search"}, paletteRequest: null,
+      hasAttribute: a => attrs.has(a),
+      toggleAttribute(a, on) { if (on) attrs.add(a); else attrs.delete(a); },
+      removeAttribute(a) { attrs.delete(a); },
+      querySelector: s => s === "[role=combobox]" ? fakeInput : null,
+      querySelectorAll: () => [],
+      addEventListener() {}, close() { this.open = false; }
+    };
+    const invHost = {
+      project: () => invProj, defs: () => invDefs, currentId: () => sheet.id, doc: () => sheet, units: () => "mm",
+      placeDef(d) { placedFallback.push(d.id); },
+      on() {}, onEdit() {}, selectDocument() {}, select() {}, zoomTo() {}, info() {}, setHighlight() {}, act() {}, canvas() { return null; }
+    };
+    globalThis.WafflePaletteView = {
+      resultTitle: e => e.label,
+      create: () => ({open() {}, close() {}, clearCache() {}, results(list) { rendered = list.slice(); }, select() {}, actions(_i, list) { shownActions = list; return true; }})
+    };
+    globalThis.WafflePaletteWords = {};
+    globalThis.WaffleWidgetCatalogue = {};
+    globalThis.requestAnimationFrame = () => 0;
+    globalThis.cancelAnimationFrame = () => {};
+    globalThis.WaffleIdle = {afterFrame() {}, idle: () => 0, cancel() {}};
+    globalThis.WaffleLazy = {
+      modules: () => [],
+      forAction: a => a === "insert-palette" ? actionModules : null,
+      need: async names => { loadedMods.push(names); return null; }
+    };
+    P.attach(invHost);
+    P.readyIndex();
+    assert.deepEqual(await P.toolGroup(["Notes"]), [], "toolGroup returns [] cleanly when insert provider is absent");
+    assert.deepEqual(loadedMods, [], "toolGroup does not request any module when forAction('insert-palette') is null");
+
+    fakeDialog.open = true; fakeInput.value = "InvResistor";
+    const req1 = {docId: sheet.id, selection: [], source: "test"};
+    fakeDialog.paletteRequest = req1;
+    P.resume(fakeDialog, req1);
+    const libRow = rendered.find(e => e.key === "lib:" + libDef.id);
+    assert.ok(libRow, "library item found without palette-actions");
+    assert.equal(P.actions(rendered.indexOf(libRow)), true);
+    assert.ok(shownActions.every(a => a.id !== "custom-act"), "no provider actions when absent");
+    await libRow.run({context: P.context()});
+    assert.deepEqual(placedFallback, [libDef.id], "library placement falls back to host.placeDef when no provider implements placeLibrary");
+    P.close(false);
+
+    actionModules = ["WaffleInsertProviderStub"];
+    globalThis.WaffleInsertProviderStub = {};
+    const off = P.registerProvider("test-insert", {
+      entries: () => [{key: "insert:stub-note", kind: "insert", group: "Notes", label: "Stub note", run: () => "ok"}],
+      placeLibrary: d => { placedByProvider.push(d.id); return "via-provider"; },
+      actions: () => [{id: "custom-act", label: "Custom provider action", run() {}}]
+    });
+    loadedMods.length = 0;
+    const rows = await P.toolGroup(["Notes"]);
+    assert.deepEqual(loadedMods, [["WaffleInsertProviderStub"]], "toolGroup loads via forAction('insert-palette')");
+    assert.deepEqual(rows.map(r => r.id), ["insert:stub-note"]);
+
+    fakeDialog.open = true; fakeInput.value = "InvResistor";
+    const req2 = {docId: sheet.id, selection: [], source: "test"};
+    fakeDialog.paletteRequest = req2;
+    P.resume(fakeDialog, req2);
+    const libRow2 = rendered.find(e => e.key === "lib:" + libDef.id);
+    P.actions(rendered.indexOf(libRow2));
+    assert.ok(shownActions.some(a => a.id === "custom-act"), "actionList includes registered provider actions");
+    assert.equal(await libRow2.run({context: P.context()}), "via-provider");
+    assert.deepEqual(placedByProvider, [libDef.id], "library placement delegates to registered provider placeLibrary");
+    P.close(false);
+    off();
+    delete globalThis.WaffleInsertProviderStub;
+    globalThis.WafflePaletteActions = prevActions;
   }
   console.log("PASS notebook palette source/permission gates, cold discovery, frozen placement, stale cancellation and calculation composer");
 }

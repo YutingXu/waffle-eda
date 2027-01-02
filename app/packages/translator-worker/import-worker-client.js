@@ -22,7 +22,7 @@ globalThis.WaffleImport = (() => {
   // Text on a board is lettered, and copper round it signed, by the editor's Single "\" negation preference.
   /** @param {string} kind @param {any} payload @param {{signal?: AbortSignal, onProgress?: (detail:any) => void}} [options] @param {(job:any) => any} [input] */
   async function run(kind, payload, {signal, onProgress} = {}, input = job => job) {
-    return ask(kind, input({negation: globalThis.WaffleSchAppearance?.singleNegation(), ...payload}), {signal, progress: onProgress});
+    return ask(kind, input({negation: globalThis.WaffleSchAppearance?.singleNegation(), ...payload}), {signal, progress: onProgress, operation: payload.operation});
   }
   function filePayload(files) {
     const limits = globalThis.WaffleTranslatorRegistry?.limits || {files: 500, fileBytes: 256 * 1048576, totalBytes: 1024 * 1048576};

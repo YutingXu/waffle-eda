@@ -1113,7 +1113,7 @@ DOCUMENT_NAME_READS = {
     # Did this document's name change since it was read or drawn?
     "app/kernel/model/signals.js": ("hit.items === sheet.items && hit.name === sheet.name",),
     "app/shell/palette-search/search-index.js": ("ds.name !== d.name + SEP + d.kind",),
-    "app/shell/navigation/navigator-panel.js": ("c.doc !== d || c.name !== d.name",),
+    "app/packages/editor-tools/navigator-panel.js": ("c.doc !== d || c.name !== d.name",),
     "app/shell/workbench/workbench.js": ("if(label.textContent!==doc.name)",),
     # Sheets that are not documents: a drawing's own and a spreadsheet's.
     "app/packages/drawings/drawing.js": ("D.sheets.find(s => s.id === ref || s.name === ref)",),

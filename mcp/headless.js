@@ -1419,7 +1419,7 @@ globalThis.WaffleHeadless = (() => {
     const calculations = notebook && globalThis.WaffleCalculationRecords?.forOutput(p);
     const notebookProjection = notebook ? {purpose:"print",print:true,assets:new Map(),calculationRecords:calculations?.sheet(doc) || new Map(),
       widgetViews:globalThis.WaffleSheetWidgets?.views(p,doc,{defs,purpose:"print",calculation:calculations?.lookup})} : {};
-    const nets = doc.kind === "schematic" && p.netColors && need("WaffleNetsPanel", "shell/navigation/nets-panel.js");
+    const nets = doc.kind === "schematic" && p.netColors && need("WaffleNetsPanel", "packages/connectivity/nets-panel.js");
     const wireColors = nets ? nets.wireColors(nets.wireNets(WaffleHierarchy.compile(p, {defs}), doc.id), p.netColors) : undefined;
     view.render(doc, defs, {project: p, wireColors, ...notebookProjection, grid: false, origin: false, hidden, showUnrouted: a.airwires !== false, selectedIds: new Set(a.highlight || []),
       overlay: nf.length ? [(ctx, o) => V.paint(ctx, nf, o.scale, doc.kind)] : undefined});
