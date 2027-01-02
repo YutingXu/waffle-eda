@@ -113,7 +113,28 @@ const CASES = [
   ["Cache/part view/pin/display.font", (m, i) => silence(i, /Waffle's own places/)],
   ["Cache/part view/pin/property", (m, i) => silence(i, /properties of its pins/), "orcad-cutiepi"],
   ["Page/part/extension 2", (m, i) => silence(i, /mark on its designator/), "orcad-cutiepi"],
-  ["Text", (m, i) => silence(i, /alphabet/), "orcad-cutiepi"]
+  ["Text", (m, i) => silence(i, /alphabet/), "orcad-cutiepi"],
+  // Symbol library (.OLB) census rules: packages, views, pins, shapes, parameters, alternates, and power symbols.
+  ["Packages/package", m => { m.library.shift(); }, "orcad-clay-olb"],
+  ["Packages/package.name", m => { m.library[0].name = "OTHER"; }, "orcad-clay-olb"],
+  ["Packages/package.prefix", m => { m.library.find(d => d.prefix).prefix = "ZZ"; }, "orcad-clay-olb"],
+  ["Packages/part view/pin", m => { for (const p of pins(m)) p.number += "x"; }, "orcad-clay-olb"],
+  ["Packages/part view/pin.name", m => { pins(m)[0].name += "x"; }, "orcad-clay-olb"],
+  ["Packages/part view/pin.type", m => { pins(m)[0].electrical = 9; }, "orcad-clay-olb"],
+  ["Packages/part view/pin.startX", m => { for (const p of pins(m)) p.length += 1; }, "orcad-clay-olb"],
+  ["Packages/part view/line", m => { for (const s of shapes(m)) if (!s.closed && s.points) s.points[0][0] += .5; }, "orcad-clay-olb"],
+  ["Packages/part view/property", m => { delete m.library.find(d => d.parameters?.WATTS).parameters.WATTS; }, "orcad-clay-olb"],
+  ["Packages/package/section/pin", m => { for (const p of pins(m)) p.number += "x"; }, "orcad-clay-olb"],
+  ["Packages/package.footprint", m => { m.library.find(d => d.footprintName).footprintName = "OTHER"; }, "orcad-beesafe-olb"],
+  ["Packages/part cell.views", m => { for (const d of m.library) delete d.symbol.alternate; }, "orcad-beesafe-olb"],
+  ["Packages/part view/text", m => { for (const s of shapes(m)) if (s.text) s.text += "x"; }, "orcad-beesafe-olb"],
+  ["Packages/part view/pin/display.font", (m, i) => silence(i, /Waffle's own places/), "orcad-beesafe-olb"],
+  ["Symbols/power symbol", m => { m.library.shift(); }, "orcad-power-olb"],
+  ["Symbols/power symbol.name", m => { m.library[0].name = "OTHER"; }, "orcad-power-olb"],
+  ["Symbols/power symbol/line", m => { for (const s of shapes(m)) if (s.points) s.points[0][0] += .5; }, "orcad-power-olb"],
+  ["Symbols/power symbol/pin.hotX", m => { for (const p of pins(m)) p.x += .5; }, "orcad-power-olb"],
+  ["Symbols/power symbol/pin.name", m => { for (const p of pins(m)) p.connectTo = "OTHER"; }, "orcad-power-olb"],
+  ["Symbols/power symbol/pin.type", m => { for (const p of pins(m)) p.electrical = 4; }, "orcad-power-olb"]
 ];
 function silence(imported, reason) { for (const k of imported.report.kinds) for (const r of k.references || []) if (reason.test(r.reason)) { r.status = "kept"; delete r.reason; } }
 for (const [row, change, id = "orcad-beesafe"] of CASES) {
@@ -415,6 +436,29 @@ for (const mirror of [0, 1]) for (const turns of [0, 1, 2, 3]) {
   const badAlign = clone(board.imported), txt = items(badAlign.model, "label").find(i => i.text === "Line A");
   txt.schPaint.align = mirror ? "left" : "right";
   assert.ok(failing({entries: board.entries, imported: badAlign}).includes("Cache/title block symbol/text.font"), "wrong align fails Cache/title block symbol/text.font for mirror=" + mirror + " turns=" + turns);
+}
+
+// Library (.OLB) aliases and non-power Symbols/* (notApplicable): must fail when missing or unreported.
+{
+  const {entries, imported} = boards["orcad-clay-olb"], design = entries.find(e => e.kind === "Design");
+  const targetPkg = entries.find(e => e.kind === "Packages/package").fields.name;
+  const aliasEntry = {kind: "Part alias", id: "Part alias#syn", fields: {alias: "SYN_ALIAS", package: targetPkg}, extra: {file: design.extra.file, parent: design, kids: []}};
+  assert.ok(failing({entries: [...entries, aliasEntry], imported}).includes("Part alias"), "missing OLB alias fails Part alias");
+  const withAlias = clone(imported), baseDef = withAlias.model.library.find(d => d.name === targetPkg);
+  const aliasDef = {...clone(baseDef), id: "syn-alias-id", name: "SYN_ALIAS"};
+  withAlias.model.library.push(aliasDef);
+  (withAlias.provenance.fields ||= []).push({type: "library", id: aliasDef.id, values: {source: {kind: "orcad-olb", file: design.extra.file, entry: "SYN_ALIAS"}}});
+  assert.deepEqual(failing({entries: [...entries, aliasEntry], imported: withAlias}), [], "imported OLB alias passes census");
+  aliasDef.prefix = "ZZ";
+  assert.ok(failing({entries: [...entries, aliasEntry], imported: withAlias}).includes("Part alias.package"), "mismatched OLB alias fails Part alias.package");
+
+  const portSym = {kind: "Symbols/port symbol", id: "Symbols/port symbol#syn", fields: {name: "SYN_PORT", library: "", color: 48, x1: 0, y1: 0, x2: 10, y2: 10}, extra: {file: design.extra.file, parent: null, kids: []}};
+  const portLine = {kind: "Symbols/port symbol/line", id: "Symbols/port symbol/line#syn", fields: {x1: 0, y1: 0, x2: 10, y2: 0, style: 0, width: 0}, extra: {file: design.extra.file, parent: portSym, kids: [], drawing: "line"}};
+  portSym.extra.kids.push(portLine);
+  assert.ok(failing({entries: [...entries, portSym, portLine], imported}).includes("Symbols/port symbol"), "unreported non-power OLB symbol fails census");
+  const withPort = clone(imported);
+  withPort.report.kinds.push({kind: "Port symbol", status: "notApplicable", reason: "Port symbols are not library parts.", references: [{source: {file: design.extra.file, object: "SYN_PORT"}, status: "notApplicable", reason: "Port symbols are not library parts."}]});
+  assert.deepEqual(failing({entries: [...entries, portSym, portLine], imported: withPort}), [], "notApplicable non-power OLB symbol passes census");
 }
 
 // A record that the reader finds and no rule knows is not passed over.

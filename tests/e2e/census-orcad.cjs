@@ -1,13 +1,15 @@
 "use strict";
-// Census of OrCAD Capture designs (.DSN): every stream, record and field of the file (orcad-reader.cjs), and where the
-// imported model has it. See census.cjs for the contract.
+// Census of OrCAD Capture designs (.DSN) and symbol libraries (.OLB): every stream, record and field of the file
+// (orcad-reader.cjs), and where the imported model has it. See census.cjs for the contract.
 //
 // A placed object is found by the number its record carries, which the Import Report names, and then compared where it is
 // drawn. The census works out places, colours and fonts itself from what the format descriptions say (orcad-reader.cjs).
-// The Cache holds the definitions that the pages draw. A definition is compared through the parts that use it. Bytes that
-// nobody can explain are fields whose names begin with "unknown"; their reason says so, and the rows count them.
+// The Cache holds the definitions that the pages draw. A definition is compared through the parts that use it. In a symbol
+// library (.OLB), Packages/* and Symbols/* are the primary definitions and are compared directly against model.library.
+// Bytes that nobody can explain are fields whose names begin with "unknown"; their reason says so, and the rows count them.
 // Fixtures: BeeSafe (github.com/itsBelinda/ENG5220-2020-Team13, MIT), CutiePi (github.com/cutiepi-io/cutiepi-board,
-// BSD-3-Clause), and Clay R6 (github.com/ah-cog/Clay, MIT); see tests/fixtures/orcad/*/LICENSE.txt and NOTICE.
+// BSD-3-Clause), Clay R6 (github.com/ah-cog/Clay, MIT), and Power (github.com/17doee/Orcad-Allegro-Library, MIT);
+// see tests/fixtures/orcad/*/LICENSE.txt and NOTICE.
 const {readDesign} = require("./orcad-reader.cjs"), {references} = require("./census-report.cjs");
 const {close, closeP, angleDiff, turn, placeWaffle, HELD, lost, outside, same, ringMatch, accountRows} = require("./census-shared.cjs");
 
@@ -17,7 +19,13 @@ const FIXTURES = [
   {id: "orcad-cutiepi", files: ["tests/fixtures/orcad/cutiepi/CutiePi_V2.3-20210409.DSN"]},
   // A design whose blocks are designs of their own: all of them, the top one without the others, and one of the others alone.
   clay("orcad-clay", "CLAYR6", "12RGB_IS31FL3236", "ESP8266EX", "I2C_SUPPORT", "LM3658_BATTERY_CHARGER", "MK64FN1M0VLL12", "MPU9250", "NRF24L01P", "PIEZO", "TPS61201"),
-  clay("orcad-clay-top", "CLAYR6"), clay("orcad-clay-block", "ESP8266EX")
+  clay("orcad-clay-top", "CLAYR6"), clay("orcad-clay-block", "ESP8266EX"),
+  // Symbol libraries (.OLB): Clay R6 SYMLIB.OLB (github.com/ah-cog/Clay, commit 31a84237, MIT),
+  // BeeSafe GU-MICROPROCESSOR.OLB (github.com/itsBelinda/ENG5220-2020-Team13, commit 91da5e6f, MIT),
+  // and Power POWER.OLB (github.com/17doee/Orcad-Allegro-Library, commit 3a4f336b, MIT).
+  {id: "orcad-clay-olb", files: ["tests/fixtures/orcad/clay/SYMLIB.OLB"]},
+  {id: "orcad-beesafe-olb", files: ["tests/fixtures/orcad/beesafe/GU-MICROPROCESSOR.OLB"]},
+  {id: "orcad-power-olb", files: ["tests/fixtures/orcad/power/POWER.OLB"]}
 ];
 const census = files => files.flatMap(f => readDesign(f.bytes, f.name));
 
@@ -57,8 +65,12 @@ const fileKey = name => name.split(/[\\/]/).pop().toUpperCase(), stem = name => 
 
 // What the designs lead to: the sheets that blocks place, and what Capture shows for each object. The design at the top
 // says that for the designs below it, whose own word counts only when they are opened alone.
-function hierarchy(by) {
-  const files = new Map(by("Design").map(d => [fileKey(d.extra.file), {design: d, schematics: new Map()}])), pagesOf = new Map(), schematicOf = new Map();
+function hierarchy(by, libraryFiles) {
+  const designs = by("Design").filter(d => !libraryFiles.has(d.extra.file));
+  if (!designs.length) {
+    return {pagesOf: new Map(), schematicOf: new Map(), targetOf: () => null, reached: new Set(), placements: new Map(), objectOf: new Map(), spoken: new Set(), places: new Map(), placeOf: new Map(), isRoot: () => false, isLower: () => false};
+  }
+  const files = new Map(designs.map(d => [fileKey(d.extra.file), {design: d, schematics: new Map()}])), pagesOf = new Map(), schematicOf = new Map();
   for (const s of by("Schematic")) { files.get(fileKey(s.extra.file)).schematics.set(s.fields.name.toUpperCase(), s); pagesOf.set(s, by("Page").filter(p => p.extra.file === s.extra.file && p.extra.folder === s.extra.folder)); }
   for (const [s, pages] of pagesOf) for (const p of pages) schematicOf.set(p, s);
   const rootOf = f => f.schematics.get(f.design.fields.root.toUpperCase()), treeOf = f => by("Occurrences").find(o => o.extra.file === f.design.extra.file && o.extra.folder === rootOf(f).extra.folder);
@@ -91,15 +103,31 @@ function hierarchy(by) {
 }
 
 function buildContext(entries, imported) {
-  const {model, report} = imported, defs = new Map(model.library.map(d => [d.id, d])), kinds = new Map();
+  const {model, report} = imported, prov = imported.provenance || {}, defs = new Map(model.library.map(d => [d.id, d])), kinds = new Map();
   for (const e of entries) { if (!kinds.has(e.kind)) kinds.set(e.kind, []); kinds.get(e.kind).push(e); }
   const by = kind => kinds.get(kind) || [], keyOf = (...names) => names.join("\0"), rows = new Map(), itemOf = new Map();
+  const libraryFiles = new Set(by("Design").filter(d => d.extra.kind === "library" || d.fields.introduction?.startsWith("OrCAD Windows Library")).map(d => d.extra.file));
+  const libSource = new Map((prov.fields || []).filter(f => f.type === "library").map(f => [f.id, f.values?.source]));
+  const sourceOf = d => libSource.get(d.id) || d.source || null;
   const items = new Map(model.documents.flatMap(d => d.items.map(i => [i.id, i]))), docs = new Map(model.documents.flatMap(d => d.items.map(i => [i, d])));
-  for (const k of report.kinds) for (const r of references(k)) rows.set(keyOf(r.file, r.object), {status: r.status || k.status, reason: r.reason || k.reason || ""});
+  for (const k of report.kinds) for (const r of references(k)) {
+    const key = keyOf(r.file, r.object), status = r.status || k.status, reason = r.reason || k.reason || "", prev = rows.get(key);
+    if (!prev || status === "dropped" || status === "notApplicable") rows.set(key, {status, reason});
+    else if (status === "approximated") rows.set(key, {status, reason: prev.status === "approximated" && prev.reason ? prev.reason + " " + reason : reason});
+  }
   for (const k of report.modelObjects || []) for (const r of references(k)) if (items.has(r.id)) { const key = keyOf(r.file, r.object); if (!itemOf.has(key)) itemOf.set(key, []); itemOf.get(key).push(items.get(r.id)); }
   const perFile = (kind, pair) => { const out = new Map(); for (const e of by(kind)) { if (!out.has(e.extra.file)) out.set(e.extra.file, new Map()); out.get(e.extra.file).set(...pair(e)); } return out; };
   const fonts = perFile("Font", e => [e.extra.number, e.fields]), slots = perFile("Default font", e => [e.fields.slot, e.fields.font]);
-  const ctx = {entries, by, model, defs, rows, itemOf, claimed: new Set(), names: new Map(), notes: model.importNotes || model.notes || [], ...hierarchy(by)};
+  const ctx = {entries, by, model, defs, rows, itemOf, claimed: new Set(), names: new Map(), notes: model.importNotes || model.notes || [], ...hierarchy(by, libraryFiles)};
+  ctx.isLibraryFile = file => libraryFiles.has(file);
+  ctx.libDef = (file, entryName) => {
+    const fk = fileKey(file);
+    return model.library.find(d => { const s = sourceOf(d); return s?.kind === "orcad-olb" && (!s.file || fileKey(s.file) === fk) && s.entry === entryName; })
+      || model.library.find(d => !sourceOf(d) && d.name === entryName && (!d.sourceName || fileKey(d.sourceName) === fk))
+      || null;
+  };
+  ctx.pkgOf = e => ancestors(e).find(p => p.kind === "Packages")?.extra.kids.find(k => k.kind === "Packages/package") || null;
+  ctx.viewsOf = e => ancestors(e).find(p => p.kind === "Packages")?.extra.kids.filter(k => k.kind === "Packages/part view") || [];
   // The font that a text has: its own, or the design's for texts of its kind.
   ctx.fontOf = (e, index, slot) => fonts.get(e.extra.file).get(index || slots.get(e.extra.file).get(slot) || 1);
   ctx.row = (file, object) => rows.get(keyOf(file, object));
@@ -150,18 +178,25 @@ function buildContext(entries, imported) {
   const symbols = new Map(entries.filter(e => /^Cache\/[^/]* (view|symbol)$/.test(e.kind)).map(e => [keyOf(e.extra.file, e.fields.library, e.fields.name), e]));
   ctx.symbolOf = (e, name = e.fields.symbol) => symbols.get(keyOf(e.extra.file, e.fields.library, name));
   ctx.owner = e => ancestors(e).map(p => ctx.objectOf.get(p) || p).find(p => ctx.names.has(p)) || null;
-  ctx.definition = e => ancestors(e).find(p => /^Cache\/[^/]+$/.test(p.kind)) || null;
+  ctx.definition = e => ancestors(e).find(p => ctx.isLibraryFile(p.extra.file) ? /^(?:Packages|Symbols)\/[^/]+$/.test(p.kind) : /^Cache\/[^/]+$/.test(p.kind)) || null;
   ctx.items = e => itemOf.get(ctx.names.get(e)) || [];
   // A sheet is the one that has what the page's records became.
   const sheets = new Map(), sheetOf = page => docs.get(page.extra.kids.flatMap(ctx.items)[0]) || model.documents.find(d => d.name === page.fields.name && d.sourceName === page.extra.file);
   ctx.docOf = e => { const page = ancestors(e).find(p => p.kind === "Page"); if (!sheets.has(page)) sheets.set(page, sheetOf(page)); return sheets.get(page); };
   ctx.item = e => ctx.items(e).find(i => i.kind === ITEM[e.kind]) || null;
   ctx.defOf = part => defs.get(ctx.item(part)?.def);
-  // The library definitions that a definition of the Cache became.
-  ctx.defsOf = definition => [...new Set(ctx.usersOf(definition).map(ctx.defOf).filter(Boolean))];
+  // The library definitions that a definition of the Cache or a library (.OLB) stream became.
+  ctx.defsOf = definition => {
+    if (ctx.isLibraryFile(definition.extra.file)) {
+      if (definition.kind.startsWith("Packages/")) { const pkg = ctx.pkgOf(definition), d = pkg && ctx.libDef(definition.extra.file, pkg.fields.name); return d ? [d] : []; }
+      if (definition.kind === "Symbols/power symbol") { const d = ctx.libDef(definition.extra.file, definition.fields.name); return d ? [d] : []; }
+      return [];
+    }
+    return [...new Set(ctx.usersOf(definition).map(ctx.defOf).filter(Boolean))];
+  };
   // The sheet of a page in one placement of it, by the blocks above it, and the designator that a part has there.
   const blockOf = new Map(by("Page/block").map(b => [ctx.item(b)?.id, b])), opened = new Map(), keyOfPlace = (path, doc) => path.map(b => by("Page/block").indexOf(b)).join() + "\0" + doc?.id;
-  for (const i of WaffleHierarchy.instances({documents: model.documents}).instances) { const path = []; for (let p = i; p.parent; p = p.parent) if (blockOf.has(p.symbol.id)) path.unshift(blockOf.get(p.symbol.id)); opened.set(keyOfPlace(path, i.doc), i); }
+  for (const i of model.documents.length ? WaffleHierarchy.instances({documents: model.documents}).instances : []) { const path = []; for (let p = i; p.parent; p = p.parent) if (blockOf.has(p.symbol.id)) path.unshift(blockOf.get(p.symbol.id)); opened.set(keyOfPlace(path, i.doc), i); }
   ctx.instance = (place, e) => opened.get(keyOfPlace(place.path, ctx.docOf(e)));
   ctx.refAt = (place, e) => { const item = ctx.item(e), i = ctx.instance(place, e); return i ? item?.instanceRefs?.[i.id] ?? item?.ref : null; };
   // An occurrence without a designator has the one that its page says.
@@ -171,6 +206,7 @@ function buildContext(entries, imported) {
 }
 // The nets that Waffle sees: "sheet placement \0 part id \0 number" -> net
 function netsOf(model) {
+  if (!model.documents.length) return new Map();
   const {nets} = WaffleHierarchy.compile(Object.assign(Waffle.project("census", []), {documents: model.documents, library: model.library}), {scope: model.documents[0].netScope, defs: new Map(model.library.map(d => [d.id, d]))});
   return new Map(nets.flatMap(net => net.pins.map(p => [[p.instance, p.part.id, p.pin.number].join("\0"), net])));
 }
@@ -240,6 +276,19 @@ function surfaces(e, ctx) {
   const definition = ctx.definition(e), graphic = ancestors(e).find(p => p.kind === "Page/graphic");
   if (graphic) return [{list: ctx.items(graphic), place: p => p, color: graphic.fields.color, rotation: graphic.fields.rotation, mirror: graphic.fields.mirror, user: graphic}];
   if (definition.kind === "Cache/part view") return ctx.defsOf(definition).map(d => ({list: d.symbol.shapes, place: p => p, color: definition.fields.color, rotation: 0, mirror: 0}));
+  if (definition.kind === "Packages/part view") {
+    const pack = ctx.pkgOf(definition), devices = pack?.extra.devices || [];
+    const dot = definition.fields.name.lastIndexOf("."), cell = (dot >= 0 ? definition.fields.name.slice(0, dot) : definition.fields.name).toUpperCase();
+    const isConvert = dot >= 0 && definition.fields.name.slice(dot).toLowerCase() === ".convert";
+    return ctx.defsOf(definition).flatMap(d => {
+      const mode = s => !d.symbol.alternate || !!s.alt === isConvert;
+      if (devices.length > 1) {
+        return devices.map((dev, i) => dev.fields.cell.toUpperCase() === cell ? {list: d.symbol.shapes.filter(s => mode(s) && (s.part === i + 1 || s.part == null)), place: p => p, color: definition.fields.color, rotation: 0, mirror: 0} : null).filter(Boolean);
+      }
+      return [{list: d.symbol.shapes.filter(mode), place: p => p, color: definition.fields.color, rotation: 0, mirror: 0}];
+    });
+  }
+  if (definition.kind === "Symbols/power symbol") return ctx.defsOf(definition).map(d => ({list: d.symbol.shapes, place: p => p, color: definition.fields.color, rotation: 0, mirror: 0}));
   return ctx.usersOf(definition).map(u => { const f = definition.fields, b = boxOf([turned([f.x1, f.y1], u.fields), turned([f.x2, f.y2], u.fields)]);
     return {list: ctx.items(u), place: p => { const q = turned(p, u.fields); return [q[0] + u.fields.x - b[0], q[1] + u.fields.y - b[1]]; }, color: DEFAULT, rotation: u.fields.rotation, mirror: u.fields.mirror, user: u}; });
 }
@@ -395,7 +444,20 @@ function joined(view, device, at, devices) {
 }
 // The sections of the packages that draw a view, and the definitions they became: {def, number, part}.
 function pinsOf(e, ctx) {
-  const view = ctx.definition(e), cell = view.fields.name.slice(0, view.fields.name.lastIndexOf(".")), at = e.extra.position, out = [];
+  const view = ctx.definition(e), dot = view.fields.name.lastIndexOf("."), cell = dot >= 0 ? view.fields.name.slice(0, dot) : view.fields.name, at = e.extra.position, out = [];
+  if (view.kind === "Packages/part view") {
+    const pack = ctx.pkgOf(view), def = ctx.defsOf(view)[0];
+    if (!def) return out;
+    const isConvert = dot >= 0 && view.fields.name.slice(dot).toLowerCase() === ".convert", devices = pack?.extra.devices || [];
+    (devices.length ? devices : [null]).forEach((d, n) => {
+      if (d && d.fields.cell.toUpperCase() !== cell.toUpperCase()) return;
+      const slot = d?.extra.pins[at - 1]?.fields; if (slot?.ignored && !joined(view, d, at, devices)) return;
+      const number = slot?.number;
+      const pin = def.symbol.pins.find(p => (!def.symbol.alternate || !!p.alt === isConvert) && (!number || p.number === number) && (devices.length < 2 || p.part === n + 1 || p.part == null) && (number || plainName(p.name || "") === plainName(e.fields.name)));
+      out.push({def, pin, slot, user: null, joined: slot?.ignored && joined(view, d, at, devices)});
+    });
+    return out;
+  }
   for (const user of ctx.usersOf(view)) {
     const pack = ctx.packageOf(user), def = ctx.defOf(user); if (!def) continue;
     const devices = pack?.extra.devices || [];
@@ -415,7 +477,7 @@ const inner = eachPin((v, pin, e) => !isShown(e) || close(pin.length, Math.hypot
 const BUS_PIN = /bus pins are drawn as pins of one net/;
 const VIEW_PIN = {
   find: (e, ctx) => { const pins = pinsOf(e, ctx); const astray = p => !p.pin || p.joined && !(p.pin.hidden && p.pin.name === e.fields.name && closeP([p.pin.x, p.pin.y], mm([p.joined.fields.hotX, p.joined.fields.hotY])));
-    return !pins.length ? null : pins.some(astray) ? {missing: "no pin with its number"} : {pins}; },
+    return !pins.length ? (ctx.isLibraryFile(e.extra.file) ? {missing: "no library part"} : null) : pins.some(astray) ? {missing: "no pin with its number"} : {pins}; },
   fields: {
     name: (v, e, ctx, t) => eachPin((v, pin, e, p) => ["Name", "Number"].find(text => hidden(e, p, ctx, text) !== hides(pin, text)) ? "its name or number is hidden where Capture shows it, or the other way round" : plainName(pin.name || "") === plainName(v))(v, e, ctx, t),
     bus: v => v ? lost("it is one net") : HELD, hotX: tip(0), hotY: tip(1), startX: inner, startY: inner,
@@ -431,15 +493,15 @@ const hides = (pin, name) => name === "Name" ? !!pin.hideName : name === "Number
 // Whether Capture shows the name or the number of a pin: its symbol says it for all, and the pin for itself. The pin on the page
 // goes first, but not where several units share one definition.
 function hidden(e, {user}, ctx, name) {
-  const own = ctx.packageOf(user)?.extra.devices.length > 1 ? [] : user.extra.pins.find(q => q?.fields.ordinal === e.extra.position)?.extra.kids.filter(k => k.kind === "Page/part/pin/display") || [];
-  const said = (own.length ? own : e.extra.kids.filter(k => k.kind === "Cache/part view/pin/display")).some(k => k.fields.name === name && !k.fields.mode), {flags} = e.extra.parent.fields;
+  const own = !user || ctx.packageOf(user)?.extra.devices.length > 1 ? [] : user.extra.pins.find(q => q?.fields.ordinal === e.extra.position)?.extra.kids.filter(k => k.kind === "Page/part/pin/display") || [];
+  const said = (own.length ? own : e.extra.kids.filter(k => k.kind.endsWith("/pin/display"))).some(k => k.fields.name === name && !k.fields.mode), {flags} = e.extra.parent.fields;
   return said || (name === "Name" ? !(flags & 1) : !!(flags & 4));
 }
 const PIN_DISPLAY = {
   // A placed pin that says something else than its symbol stands in place of it.
   find: (e, ctx) => {
     const owner = e.extra.parent, {name, mode} = e.fields;
-    const pins = owner.kind === "Page/part/pin" ? [placedPin(owner, ctx)] : pinsOf(owner, ctx).filter(p => !p.user.extra.pins.find(q => q?.fields.ordinal === owner.extra.position)?.extra.kids.some(k => k.kind === "Page/part/pin/display")).map(p => p.pin);
+    const pins = owner.kind === "Page/part/pin" ? [placedPin(owner, ctx)] : pinsOf(owner, ctx).filter(p => !p.user || !p.user.extra.pins.find(q => q?.fields.ordinal === owner.extra.position)?.extra.kids.some(k => k.kind === "Page/part/pin/display")).map(p => p.pin);
     if (mode && !/^(Name|Number)$/.test(name)) return {missing: "a pin has no texts but its name and number"};
     return mode || pins.every(p => p && hides(p, name)) ? {pins} : {missing: "the pin's " + name.toLowerCase() + " is shown"};
   },
@@ -685,6 +747,82 @@ const SECTION_PIN = {
   },
   fields: {number: held, ignored: held, group: (v, e, ctx, t) => t.pins.every(p => (p?.swapGroup || "") === (v && v !== 127 ? String(v) : "")) ? HELD : lost("another swap group")}
 };
+// Symbol library (.OLB) definitions: Packages/* and Symbols/power symbol compare directly against model.library.
+const LIB_VIEW = {
+  find: (e, ctx) => { const defs = ctx.defsOf(e); return defs.length ? {defs} : {missing: "no library part for view " + e.fields.name}; },
+  fields: {
+    name: held, color: usual(DEFAULT),
+    prefix: (v, e, ctx, t) => t.defs.every(d => !v || d.prefix === v || ctx.pkgOf(e)?.fields.prefix === d.prefix) ? HELD : lost("the prefix is " + t.defs[0].prefix),
+    value: (v, e, ctx, t) => !v?.trim() || t.defs.every(d => d.value === v.trim()) ? HELD : lost("the value is " + t.defs[0].value),
+    contentsView: inside,
+    flags: (v, e, ctx, t) => {
+      const isConvert = /\.convert$/i.test(e.fields.name), pins = t.defs.flatMap(d => d.symbol.pins.filter(p => !d.symbol.alternate || !!p.alt === isConvert));
+      return pins.every(p => p.hidden || (v & 1 || p.hideName) && (!(v & 4) || p.hideNumber)) ? (v & 2 || !(v & 1) || !upright(e) ? HELD : lost("names along upright pins")) : lost("pin names or numbers are shown");
+    }
+  },
+  outside: {library: SOURCE, contentsLibrary: SOURCE, x1: EXTENT, y1: EXTENT, x2: EXTENT, y2: EXTENT, unknownFlags: UNKNOWN},
+  told: {flags: /names of its upright pins are turned/, color: SYMBOL_COLOUR}
+};
+const LIB_VIEW_PROPERTY = {
+  find: (e, ctx) => {
+    const defs = ctx.defsOf(e.extra.parent), {name} = e.fields, value = e.fields.value.trim();
+    if (!defs.length) return {missing: "no library part"};
+    const has = d => name.toUpperCase() === FOOTPRINT.toUpperCase() ? d.footprintName === value : name.toUpperCase() === "VALUE" ? d.value === value : d.parameters?.[name] === value;
+    return defs.every(has) ? {defs} : {missing: "not a parameter of the library part"};
+  },
+  fields: {name: held, value: held}
+};
+const LIB_PACKAGE = {
+  find: (e, ctx) => { const defs = ctx.defsOf(e); return defs.length ? {defs} : {missing: "no library part for " + e.fields.name}; },
+  fields: {
+    name: (v, e, ctx, t) => t.defs.every(d => d.name === v) ? HELD : lost("called " + t.defs[0].name),
+    prefix: (v, e, ctx, t) => t.defs.every(d => !v || d.prefix === v) ? HELD : lost("the prefix is " + t.defs[0].prefix),
+    pcbLibrary: usual(""),
+    footprint: (v, e, ctx, t) => !v || t.defs.every(d => d.footprintName === v || ctx.viewsOf(e).some(vw => vw.extra.props.get(FOOTPRINT)?.trim() === d.footprintName)) ? HELD : lost("the footprint is " + t.defs[0].footprintName)
+  },
+  outside: {library: SOURCE}
+};
+const LIB_SECTION = {
+  find: (e, ctx) => { const defs = ctx.defsOf(e.extra.parent), sections = e.extra.parent.extra.devices.length; return !defs.length ? {missing: "no library part"} : defs.every(d => sections < 2 || d.symbol.parts === sections) ? {defs} : {missing: "another number of units"}; },
+  fields: SECTION.fields, told: SECTION.told
+};
+const LIB_SECTION_PIN = {
+  find: (e, ctx) => {
+    const section = e.extra.parent, pack = section.extra.parent, defs = ctx.defsOf(pack), part = pack.extra.devices.length > 1 ? section.extra.index + 1 : undefined, f = e.fields;
+    if (!defs.length) return {missing: "no library part"};
+    const views = ctx.viewsOf(pack), cellUp = section.fields.cell.toUpperCase();
+    const view = views.find(v => v.fields.name.toUpperCase() === cellUp + ".NORMAL") || views.find(v => v.fields.name.toUpperCase().startsWith(cellUp + "."));
+    if (view && !view.extra.pins[e.extra.position - 1]) return {pins: [], empty: true};
+    const pins = defs.map(d => d.symbol.pins.find(p => p.number === f.number && (part == null || p.part === part || p.part == null)));
+    return f.ignored && !(view && joined(view, section, e.extra.position, pack.extra.devices)) ? pins.some(Boolean) ? {missing: "an ignored pin is there"} : {pins: []} : pins.every(Boolean) || !f.number ? {pins} : {missing: "no pin " + f.number};
+  },
+  fields: SECTION_PIN.fields
+};
+const POWER_SYMBOL = {
+  find: (e, ctx) => { const def = ctx.libDef(e.extra.file, e.fields.name); return def ? {def} : {missing: "no library power symbol for " + e.fields.name}; },
+  fields: {name: (v, e, ctx, t) => same(v, t.def.name, "the power symbol name"), color: usual(DEFAULT)},
+  outside: {library: SOURCE, x1: EXTENT, y1: EXTENT, x2: EXTENT, y2: EXTENT}, told: {color: SYMBOL_COLOUR}
+};
+const POWER_SYMBOL_PIN = {
+  find: (e, ctx) => {
+    const sym = e.extra.parent, def = ctx.libDef(sym.extra.file, sym.fields.name);
+    if (!def) return {missing: "no library power symbol"};
+    const pin = def.symbol?.pins?.[e.extra.position - 1] || def.symbol?.pins?.[0];
+    return pin ? {def, pin} : {missing: "no pin on power symbol " + sym.fields.name};
+  },
+  fields: {
+    name: (v, e, ctx, t) => plainName(t.pin.connectTo || "") === plainName(e.extra.parent.fields.name) && (!v || plainName(t.pin.name || "") === plainName(v) || plainName(t.pin.name || "") === plainName(e.extra.parent.fields.name))
+      ? HELD : lost("pin connectTo=" + JSON.stringify(t.pin.connectTo) + " name=" + JSON.stringify(t.pin.name)),
+    bus: v => v ? lost("it is one net") : HELD,
+    hotX: (v, e, ctx, t) => close(t.pin.x, v * UNIT) ? HELD : lost("the pin ends at " + [t.pin.x, t.pin.y]),
+    hotY: (v, e, ctx, t) => close(t.pin.y, v * UNIT) ? HELD : lost("the pin ends at " + [t.pin.x, t.pin.y]),
+    startX: (v, e, ctx, t) => close(t.pin.length || 0, Math.hypot(e.fields.startX - e.fields.hotX, e.fields.startY - e.fields.hotY) * UNIT) ? HELD : lost("the pin is " + t.pin.length + " long"),
+    startY: (v, e, ctx, t) => close(t.pin.length || 0, Math.hypot(e.fields.startX - e.fields.hotX, e.fields.startY - e.fields.hotY) * UNIT) ? HELD : lost("the pin is " + t.pin.length + " long"),
+    shape: (v, e, ctx, t) => (v & ~(1 | PIN.clock | PIN.dot | PIN.shown | PIN.global)) ? lost("a pin shape that is not known: " + v) : !!t.pin.clock === !!(v & PIN.clock) && !!t.pin.inverted === !!(v & PIN.dot) ? HELD : lost("pin clock/inverted differs"),
+    type: (v, e, ctx, t) => t.pin.electrical === 7 ? HELD : lost("electrical is " + t.pin.electrical)
+  },
+  outside: {unknownWord: UNKNOWN, unknownA: UNKNOWN, unknownB: UNKNOWN, unknownC: UNKNOWN, typeEcho: FRAME}, told: {bus: BUS_PIN}
+};
 
 // ------------------------------------------------------------------ pages
 const ZONES = /zones around its border/, BORDER = /own border lines, grid/;
@@ -735,7 +873,7 @@ const DEFAULT_FONT = {outside: {slot: CHECKED}, fields: {font: (v, e) => USED_SL
   find: () => ({})};
 const allDrawn = (s, ctx) => ctx.pagesOf.get(s).length === s.extra.pages.length && ctx.pagesOf.get(s).every(p => ctx.docOf(p));
 const DESIGN = {find: () => ({}), fields: {root: (v, e, ctx) => ctx.by("Schematic").some(s => s.extra.file === e.extra.file && s.fields.name.toUpperCase() === v.toUpperCase() && allDrawn(s, ctx)) ? HELD : lost("its pages are not there"), reserved, reservedSuffix: reserved},
-  outside: {introduction: "Says that the file is a design.", major: "The version of the file's format.", minor: "The version of the file's format.", created: DATE, modified: DATE, highestOccurrence: COUNTER,
+  outside: {introduction: "Says whether the file is a design or a library.", major: "The version of the file's format.", minor: "The version of the file's format.", created: DATE, modified: DATE, highestOccurrence: COUNTER,
     defaultDrawnPrimitive: "What a new symbol starts with.", defaultPlacedPrimitive: "What a new symbol starts with."}};
 // Capture lists the pages by their names, whatever their place in the file.
 const inOrder = (s, ctx) => { const at = [...ctx.pagesOf.get(s)].sort((a, b) => a.fields.name.localeCompare(b.fields.name, "en", {numeric: true, sensitivity: "base"})).map(p => ctx.model.documents.indexOf(ctx.docOf(p))); return at.every((n, i) => !i || n > at[i - 1]); };
@@ -788,11 +926,27 @@ const RULES = {
   "Cache/package": PACKAGE, "Cache/package/section": SECTION, "Cache/package/section/pin": SECTION_PIN,
   "Cache/title block symbol": {find: (e, ctx) => ctx.usersOf(e).some(u => ctx.items(u).length) ? {} : {missing: "nothing is drawn"}, fields: {name: held, color: usual(DEFAULT)}, told: {color: SYMBOL_COLOUR}, outside: VIEW.outside},
   "Cache/title block symbol/property": {outsideKind: "What a new title block starts with. Each title block has its own."},
-  "Cache/title block symbol/display": {outsideKind: "Where a new title block starts with its texts. Each title block has its own."}
+  "Cache/title block symbol/display": {outsideKind: "Where a new title block starts with its texts. Each title block has its own."},
+  "Part alias": {
+    find: (e, ctx) => { const def = ctx.libDef(e.extra.file, e.fields.alias); return def ? {def, target: ctx.libDef(e.extra.file, e.fields.package)} : {missing: "no library part for alias " + e.fields.alias}; },
+    fields: {
+      alias: (v, e, ctx, t) => same(v, t.def.name, "the alias name"),
+      package: (v, e, ctx, t) => !t.target ? lost("target package " + v + " is not in the library")
+        : t.def.prefix === t.target.prefix && t.def.footprintName === t.target.footprintName && t.def.symbol?.pins.length === t.target.symbol?.pins.length && t.def.symbol?.shapes.length === t.target.symbol?.shapes.length ? HELD : lost("alias " + e.fields.alias + " differs from target " + v)
+    }
+  },
+  "Packages/part view": LIB_VIEW, "Packages/part view/property": LIB_VIEW_PROPERTY, "Packages/part view/pin": VIEW_PIN, "Packages/part view/pin/display": PIN_DISPLAY,
+  "Packages/part view/pin/property": PIN_PROPERTY, "Packages/part view/empty pin": {outsideKind: "A place without a pin."},
+  "Packages/part view/display": {outsideKind: "Where a new part starts with its texts. Each placed part has its own."},
+  "Packages/part cell": {find: (e, ctx) => { const defs = ctx.defsOf(e); return defs.length ? {defs} : {missing: "no library part for cell " + e.fields.name}; }, fields: {name: held, views: (v, e, ctx, t) => v.every(n => /\.normal$/i.test(n) || /\.convert$/i.test(n) && t.defs.every(d => d.symbol?.alternate)) ? HELD : lost("another view of the part")}, outside: {library: SOURCE}, told: {views: /Only the view that the sheet draws|view/i}},
+  "Packages/package": LIB_PACKAGE, "Packages/package/property": LIB_VIEW_PROPERTY, "Packages/package/section": LIB_SECTION, "Packages/package/section/pin": LIB_SECTION_PIN,
+  "Symbols/power symbol": POWER_SYMBOL, "Symbols/power symbol/pin": POWER_SYMBOL_PIN, "Symbols/power symbol/property": LIB_VIEW_PROPERTY,
+  "Symbols/power symbol/empty pin": {outsideKind: "A place without a pin."},
+  "Symbols/power symbol/display": {outsideKind: "Where a new power symbol starts with its name. Each placed power symbol has its own."}
 };
 // The Cache lists a name with nothing behind it; the other streams of libraries, lists and counters.
 const OUTSIDE = {
-  "Cache/name without a definition": "A name with nothing behind it.", "Default page": "What a new page starts with. Each page has its own settings.", "Part field": "What Capture's list of parts calls its columns.", "Part alias": "Another name to find a library part by.",
+  "Cache/name without a definition": "A name with nothing behind it.", "Default page": "What a new page starts with. Each page has its own settings.", "Part field": "What Capture's list of parts calls its columns.",
   "Schematic/next number": COUNTER, "Occurrences/part/pin": "The number of a pin. What stands in place of the page's is one of its properties.", "Occurrences/title block": IDENTITY, "Occurrences/off-page connector": IDENTITY,
   "Design properties": "The list of the design's properties, each read by itself."
 };
@@ -802,7 +956,10 @@ function ruleOf(kind) {
   const last = kind.split("/").at(-1);
   if (SYMBOL_OF_WAFFLE.test(kind)) return {toldKind: OWN, told: () => OWN};
   if (CONNECTOR_PROPERTY.test(kind)) return {toldKind: /Its properties are not kept/, told: () => /Its properties are not kept/};
-  if (/^(Page\/graphic\/object|Cache\/(part view|title block symbol))\//.test(kind)) return last === "text" ? TEXT : last === "picture" ? PICTURE : last === "group" ? {find: () => ({}), fields: {x: held, y: held}, outside: {name: IDENTITY}} : last in {rectangle: 1, line: 1, arc: 1, ellipse: 1, polygon: 1, polyline: 1, bezier: 1} ? DRAWING : {};
+  if (/^(Page\/graphic\/object|(?:Cache|Packages)\/part view|Cache\/title block symbol|Symbols\/power symbol)\//.test(kind)) {
+    if (last === "extension 6" && kind.endsWith("/text/extension 6")) return {outsideKind: "The anchor handle Capture keeps for editing the text; the text's box and top-left corner are already compared."};
+    return last === "text" ? TEXT : last === "picture" ? PICTURE : last === "group" ? {find: () => ({}), fields: {x: held, y: held}, outside: {name: IDENTITY}} : last in {rectangle: 1, line: 1, arc: 1, ellipse: 1, polygon: 1, polyline: 1, bezier: 1} ? DRAWING : {};
+  }
   return {};
 }
 function outsideOf(e, ctx) {
@@ -811,18 +968,28 @@ function outsideOf(e, ctx) {
   if (/^Occurrences\/(part|title block|off-page connector)\/property$/.test(e.kind) && e.fields.name.startsWith("BiasValue ")) return "A result of a simulation, which PSpice writes again.";
   if (e.kind === "CIS data") return e.fields.unknownBytes.length <= 16 ? UNKNOWN : null;
   if (e.kind === "Text") return e.extra.used && /[^\0-\x7f]/.test(e.fields.text) && (ctx.written ||= JSON.stringify([ctx.model.documents, ctx.model.library])).includes(JSON.stringify(e.fields.text.trim()).slice(1, -1)) ? null : e.extra.used ? "A text that a record names by its number. It is compared there." : "No record of the file names this text.";
-  if (/^(Packages|Symbols)(\/[^$]|$)/.test(e.kind)) return COPY;
+  if (e.kind === "Part alias" && !ctx.isLibraryFile(e.extra.file)) return "Another name to find a library part by.";
+  if (!ctx.isLibraryFile(e.extra.file) && /^(Packages|Symbols)(\/[^$]|$)/.test(e.kind)) return COPY;
+  if (ctx.isLibraryFile(e.extra.file) && e.kind === "Packages") return "The stream of one library package, whose cell, views and package records are each checked.";
   if (/ Directory(\/|$)|\$Types\$$/.test(e.kind)) return LISTING;
   if (e.kind === "AdminData" || e.kind === "HSObjects") return Object.values(e.fields).every(v => v === 0) || e.kind === "AdminData" ? UNKNOWN : null;
   if (e.kind === "Font" && !ctx.texts.includes(e.fields)) return "No text uses this row.";
-  if (e.kind === "Cache/part view/pin" || e.kind === "Page/part/pin") { const why = leftOut(e, ctx); if (why) return why; }
+  if (e.kind === "Cache/part view/pin" || e.kind === "Packages/part view/pin" || e.kind === "Page/part/pin") { const why = leftOut(e, ctx); if (why) return why; }
+  if (e.kind === "Packages/part view/pin/display") { const why = leftOut(e.extra.parent, ctx); if (why) return why; }
   const definition = ctx.definition(e);
-  if (definition && !ctx.usersOf(definition).length) return UNUSED;
+  if (definition && !ctx.isLibraryFile(e.extra.file) && !ctx.usersOf(definition).length) return UNUSED;
   if (e.kind.endsWith("/property") && !/^Occurrences/.test(e.kind) && e.fields.value !== undefined && !nonempty(e)) return e.kind === "Page/part/property" && libraryValue(e, ctx) ? null : EMPTY;
   return null;
 }
 // A pin that the package ignores and joins to no other is not there.
 function leftOut(e, ctx) {
+  if (e.kind === "Packages/part view/pin") {
+    const view = e.extra.parent, pack = ctx.pkgOf(view), devices = pack?.extra.devices || [];
+    const dot = view.fields.name.lastIndexOf("."), cellUp = (dot >= 0 ? view.fields.name.slice(0, dot) : view.fields.name).toUpperCase();
+    const matching = devices.filter(d => d.fields.cell.toUpperCase() === cellUp);
+    return matching.length && matching.every(d => !!d.extra.pins[e.extra.position - 1]?.fields.ignored && !joined(view, d, e.extra.position, devices))
+      ? "The package has no such pin: it is marked as ignored." : null;
+  }
   const uses = e.kind === "Page/part/pin" ? [[e.extra.parent, e.fields.ordinal]] : ctx.usersOf(ctx.definition(e)).map(u => [u, e.extra.position]);
   const gone = ([part, at]) => { const devices = ctx.packageOf(part)?.extra.devices || [], d = devices[ctx.shows(part).section], view = d && ctx.symbolOf(part, d.fields.cell + ".Normal"); return !!d?.extra.pins[at - 1]?.fields.ignored && !(view && joined(view, d, at, devices)); };
   return uses.length && uses.every(gone) ? "The package has no such pin: it is marked as ignored." : null;
@@ -832,6 +999,19 @@ const toldOf = (spec, e, field) => field === null ? spec.toldKind : typeof spec.
 // approximation answers for a whole entry only where its reason names it.
 function reportOf(ctx, e, field) {
   if (outsideOf(e, ctx)) return null;
+  if (ctx.isLibraryFile(e.extra.file)) {
+    const {file} = e.extra, pkg = ctx.pkgOf(e), def = ctx.definition(e);
+    const raw = e.kind === "Text" ? ctx.row(file, "Texts")
+      : e.kind === "Part alias" ? ctx.row(file, e.fields.alias)
+      : pkg ? ctx.row(file, pkg.fields.name) || ctx.row(file, "Part " + pkg.fields.name) || ctx.row(file, "Package " + pkg.fields.name) || ctx.row(file, "Symbol " + pkg.fields.name)
+      : def ? ctx.row(file, def.fields.name) || ctx.row(file, "Power symbol " + def.fields.name) || ctx.row(file, "Symbol " + def.fields.name)
+      : null;
+    if (!raw) return null;
+    if (raw.status === "dropped" || raw.status === "notApplicable") return {status: "dropped", reason: raw.reason};
+    const told = toldOf(ruleOf(e.kind), e, field);
+    if (raw.status !== "approximated" || !raw.reason) return field !== null ? {status: "kept", reason: ""} : null;
+    return field !== null || told?.test(raw.reason) ? {status: "approximated", reason: raw.reason} : null;
+  }
   // What is inside a block whose sheets are not there is lost with them.
   const block = ancestors(e).slice(1).find(p => ctx.objectOf.get(p)?.kind === "Page/block"), why = block && ctx.rows.get(ctx.names.get(ctx.objectOf.get(block)))?.reason;
   if (why && UNLINKED.test(why) && !ctx.objectOf.has(e) && !ancestors(e).some(p => p.kind.startsWith("Occurrences/part/") && p.extra.parent === block)) return {status: "dropped", reason: why};
@@ -849,7 +1029,8 @@ const slotOf = e => /\/label$/.test(e.kind) ? SLOT.label : e.extra.drawing === "
 function account(entries, imported) {
   const ctx = buildContext(entries, imported);
   // The row of the font list that each text on a page or in a used symbol has.
-  ctx.texts = entries.filter(e => e.fields.font !== undefined && e.kind !== "Default font" && e.fields.mode !== 0 && !/^(Packages|Symbols)/.test(e.kind) && (!ctx.definition(e) || ctx.usersOf(ctx.definition(e)).length))
+  ctx.texts = entries.filter(e => e.fields.font !== undefined && e.kind !== "Default font" && e.fields.mode !== 0
+    && (ctx.isLibraryFile(e.extra.file) ? e.extra.drawing === "text" : !/^(Packages|Symbols)/.test(e.kind) && (!ctx.definition(e) || ctx.usersOf(ctx.definition(e)).length)))
     .map(e => ctx.fontOf(e, e.fields.font, slotOf(e)));
   return accountRows(entries, ctx, {ruleOf, outside: OUTSIDE, outsideOf: e => outsideOf(e, ctx), reportOf: (e, field) => reportOf(ctx, e, field), parentReportOf: () => null, notesOf: () => ctx.notes});
 }
