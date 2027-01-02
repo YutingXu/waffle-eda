@@ -905,9 +905,11 @@ const cisVariantEntry = (parts, hit) => hit.instKey && Object.hasOwn(parts, hit.
   : Object.hasOwn(parts, hit.baseKey) ? parts[hit.baseKey] : null;
 function cisBaseProps(partEntry, o, ctx) {
   const props = new Map();
-  const put = (k, v) => {
+  const put = (k, v, clear = false) => {
     const ku = String(k || "").trim().toUpperCase(), s = String(v ?? "").trim();
-    if (ku && s) props.set(ku, s);
+    if (!ku) return;
+    if (s) props.set(ku, s);
+    else if (clear) props.delete(ku);
   };
   const pack = ctx.packageOf(partEntry);
   if (pack?.fields.footprint) put("PCB Footprint", pack.fields.footprint);
@@ -915,8 +917,43 @@ function cisBaseProps(partEntry, o, ctx) {
   if (sym?.extra.props) for (const [k, v] of sym.extra.props) put(k, v);
   if (partEntry.fields.value) put("Value", partEntry.fields.value);
   for (const [k, v] of partEntry.extra.props || []) put(k, v);
-  for (const [k, v] of o.extra.props || []) put(k, v);
+  for (const [k, v] of o.extra.props || []) put(k, v, true);
   return props;
+}
+function cisPropMap(keys = [], vals = []) {
+  const props = new Map();
+  for (let i = 0; i < keys.length; i++) {
+    const k = String(keys[i] || "").trim();
+    if (!k) continue;
+    const v = String(vals[i] ?? "");
+    if (v.trim().toUpperCase() === "UNDEFINED") continue;
+    props.set(k, v);
+  }
+  return props;
+}
+function cisDiffAlt(altProps, baseProps) {
+  let altValue, hasFootprint = false;
+  const altParams = new Map();
+  for (const [rawKey, rawVal] of altProps) {
+    const k = String(rawKey || "").trim();
+    if (!k) continue;
+    const ku = k.toUpperCase();
+    if (CIS_REF_KEYS.has(ku)) continue;
+    const val = String(rawVal ?? ""), trimmed = val.trim();
+    const baseVal = baseProps.get(ku) ?? (CIS_FOOTPRINT_KEYS.has(ku) ? baseProps.get("PCB FOOTPRINT") : undefined);
+    if (baseVal !== undefined && trimmed === baseVal) continue;
+    if (ku === "VALUE") {
+      if (trimmed) altValue = trimmed;
+      continue;
+    }
+    if (CIS_FOOTPRINT_KEYS.has(ku)) {
+      if (trimmed) hasFootprint = true;
+      continue;
+    }
+    if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+    altParams.set(k, val);
+  }
+  return {altValue, hasFootprint, altParams};
 }
 function cisVariantKey(o, ctx) {
   const partEntry = ctx.objectOf.get(o);
@@ -951,15 +988,7 @@ function cisFileData(file, ctx) {
     let byOcc = updatesByGroupOcc.get(gUp);
     if (!byOcc) updatesByGroupOcc.set(gUp, byOcc = new Map());
     for (const rec of u.fields.updates || []) {
-      const props = new Map();
-      const keys = rec.keys || [], vals = rec.values || [];
-      for (let i = 0; i < keys.length; i++) {
-        const k = String(keys[i] || "").trim();
-        if (!k) continue;
-        const v = String(vals[i] ?? "");
-        if (v.trim().toUpperCase() === "UNDEFINED") continue;
-        props.set(k, v);
-      }
+      const props = cisPropMap(rec.keys, rec.values);
       if (props.size) byOcc.set(rec.occId, props);
     }
   }
@@ -971,17 +1000,7 @@ function cisFileData(file, ctx) {
       if (!list) schInfoByPartId.set(rec.partId, list = []);
       const groups = rec.groups || [], states = rec.states || [], propSets = rec.properties || [];
       for (let i = 0; i < groups.length; i++) {
-        const ps = propSets[i], props = new Map();
-        if (ps) {
-          const keys = ps.keys || [], vals = ps.values || [];
-          for (let j = 0; j < keys.length; j++) {
-            const k = String(keys[j] || "").trim();
-            if (!k) continue;
-            const v = String(vals[j] ?? "");
-            if (v.trim().toUpperCase() === "UNDEFINED") continue;
-            props.set(k, v);
-          }
-        }
+        const ps = propSets[i], props = ps ? cisPropMap(ps.keys, ps.values) : new Map();
         list.push({group: String(groups[i] || ""), state: String(states[i] ?? "").trim(), props});
       }
     }
@@ -1037,27 +1056,7 @@ const CIS_BOM_VARIANT = {
             if (info) altProps = info.props;
           }
           if (!altProps) continue;
-          let altValue, hasFootprint = false;
-          const altParams = new Map();
-          for (const [rawKey, rawVal] of altProps) {
-            const k = String(rawKey || "").trim();
-            if (!k) continue;
-            const ku = k.toUpperCase();
-            if (CIS_REF_KEYS.has(ku)) continue;
-            const val = String(rawVal ?? ""), trimmed = val.trim();
-            const baseVal = hit.baseProps.get(ku);
-            if (baseVal !== undefined && trimmed === baseVal) continue;
-            if (ku === "VALUE") {
-              if (trimmed) altValue = trimmed;
-              continue;
-            }
-            if (CIS_FOOTPRINT_KEYS.has(ku)) {
-              if (trimmed) hasFootprint = true;
-              continue;
-            }
-            if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
-            altParams.set(k, val);
-          }
+          const {altValue, hasFootprint, altParams} = cisDiffAlt(altProps, hit.baseProps);
           if (hasFootprint) approx.push({why: "footprint change on " + hit.ref + " not applied", told: new RegExp("Footprint change on .*" + escapeRe(hit.ref) + ".* is not applied", "i")});
           if (altValue !== undefined || altParams.size > 0) {
             decided.add(occKey);

@@ -102,11 +102,10 @@ globalThis.WaffleTranslatorRegistry = (() => {
         const b = bytes[i];
         if (b === 0 || (b < 32 && b !== 9 && b !== 10 && b !== 12 && b !== 13)) return null;
       }
-      const lst = new TextDecoder("utf-8").decode(bytes.subarray(0, len)).replace(/^\uFEFF/, "").trimStart();
-      return /^\(\s*\(\s*"[^"]+"/.test(lst) && (
-        /\(\s*base(?=\s|\))/i.test(lst) ||
-        /\(\s*(?:"[^"]+"|[^\s()"=]+)\s+(?:"[^"]+"|[^\s()"=]+)\s*=/.test(lst) ||
-        /^\(\s*\(\s*"[^"]+"\s*\)/.test(lst)
+      return /^\(\s*\(\s*"[^"]+"/.test(head) && (
+        /\(\s*base(?=\s|\))/i.test(head) ||
+        /\(\s*(?:"[^"]+"|[^\s()"=]+)\s+(?:"[^"]+"|[^\s()"=]+)\s*=/.test(head) ||
+        /^\(\s*\(\s*"[^"]+"\s*\)/.test(head)
       ) ? get("orcad") : null;
     }
     return named;

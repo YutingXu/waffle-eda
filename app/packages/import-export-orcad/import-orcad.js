@@ -1151,21 +1151,15 @@ globalThis.WaffleOrcadImport = (() => {
       list.sort((x, y) => x.lo - y.lo || y.hi - x.hi || x.order - y.order);
       let cur = null;
       const finish = g => {
-        const name = g.base + "[" + (g.desc ? g.hi + ".." + g.lo : g.lo + ".." + g.hi) + "]";
-        const entry = {name, io: g.io};
+        const name = g.base + "[" + (g.desc ? g.hi + ".." + g.lo : g.lo + ".." + g.hi) + "]", entry = {name, io: g.io};
         for (const t of g.texts) busGroupOf.set(t, entry);
         for (const m of WaffleSchSemantics.busMembers(name)) memberGroup.set(m.toUpperCase(), entry);
       };
       for (const r of list) {
         if (cur && r.lo <= cur.hi + 1 && Math.max(cur.hi, r.hi) - cur.lo <= 1023) {
-          cur.hi = Math.max(cur.hi, r.hi);
-          cur.io = mergeIo(cur.io, r.io);
-          cur.texts.push(r.text);
+          cur.hi = Math.max(cur.hi, r.hi); cur.io = mergeIo(cur.io, r.io); cur.texts.push(r.text);
           if (r.order < cur.firstOrder) { cur.firstOrder = r.order; cur.base = r.base; cur.desc = r.a >= r.b; }
-        } else {
-          if (cur) finish(cur);
-          cur = {base: r.base, lo: r.lo, hi: r.hi, desc: r.a >= r.b, firstOrder: r.order, io: r.io, texts: [r.text]};
-        }
+        } else { if (cur) finish(cur); cur = {base: r.base, lo: r.lo, hi: r.hi, desc: r.a >= r.b, firstOrder: r.order, io: r.io, texts: [r.text]}; }
       }
       if (cur) finish(cur);
     }
@@ -1213,10 +1207,7 @@ globalThis.WaffleOrcadImport = (() => {
   function annotate(tops) {
     const uses = new Map(), places = [], topFolders = [], docParts = new Map(), docOf = new Map(), folderOf = new Map(), linked = new Set();
     for (const cx of tops) {
-      const {design, tree} = cx, folders = [...reach(design.root)], records = new Map(), defsById = new Map();
-      for (const d of cx.defs || []) defsById.set(d.id, d);
-      for (const f of folders) for (const d of f.defs || []) defsById.set(d.id, d);
-      cx.defsById = defsById; cx.occIdToRef = new Map();
+      const {design, tree} = cx, folders = [...reach(design.root)], records = new Map();
       for (const f of folders) f.docs.forEach((d, n) => {
         const list = f.sheets[n].parts; docParts.set(d, list); folderOf.set(d, f);
         for (const q of list) { docOf.set(q, d); records.set(q.item, q); }
@@ -1242,10 +1233,7 @@ globalThis.WaffleOrcadImport = (() => {
       if (list.some(p => p.ref !== q.item.ref || (p.ref && !p.ref.includes("?"))))
         for (const {i, ref} of list) F().put(q.item.instanceRefs ||= {}, i.id, ref);
     }
-    for (const {cx, i, here} of places) for (const q of docParts.get(i.doc) || []) if (!q.block) {
-      const o = here.get(q.id);
-      if (o?.id != null) cx.occIdToRef.set(o.id, {ref: q.item.instanceRefs?.[i.id] || q.item.ref, partId: o.of, baseProps: C()?.buildBaseProps?.(q.item, cx.defsById?.get(q.item.def)) || null});
-    }
+    C()?.indexDesignOccs?.(tops, topFolders, places, docParts);
     const folderIds = new Map(), folderId = f => { if (!folderIds.has(f)) folderIds.set(f, folderIds.size); return folderIds.get(f); };
     function keyOf(f, q) {
       const doc = docOf.get(q), pack = (q.package || "").toUpperCase();
@@ -1283,22 +1271,21 @@ globalThis.WaffleOrcadImport = (() => {
     for (const folders of topFolders) linkFolders(folders);
   }
 
-  const NON_ASCII = /[^\0-\x7f]/, NON_ASCII_NOTE = "Letters beyond ASCII are read as Western European ones. Texts in another alphabet, such as Chinese, come out wrong.";
+  const NON_ASCII = /[^\0-\x7f]/, NON_ASCII_SKIP = new Set(["points", "start", "end", "direction", "bezier", "ellipse"]);
+  const NON_ASCII_NOTE = "Letters beyond ASCII are read as Western European ones. Texts in another alphabet, such as Chinese, come out wrong.";
   function hasNonAscii(root) {
     const stack = [root];
     while (stack.length) {
       const v = stack.pop();
-      if (typeof v === "string") { if (NON_ASCII.test(v)) return true; }
-      else if (Array.isArray(v)) {
-        if (v.length && typeof v[0] === "number") continue;
-        for (let i = 0; i < v.length; i++) { const x = v[i]; if (typeof x === "string") { if (NON_ASCII.test(x)) return true; } else if (x && typeof x === "object") stack.push(x); }
-      } else if (v && typeof v === "object") {
-        for (const k in v) {
-          if (k === "sourceName" || k === "src" || k === "source") continue;
-          const val = v[k];
-          if (NON_ASCII.test(k) || typeof val === "string" && NON_ASCII.test(val)) return true;
-          if (val && typeof val === "object" && k !== "points" && k !== "start" && k !== "end" && k !== "direction" && k !== "bezier" && k !== "ellipse") stack.push(val);
-        }
+      if (typeof v === "string") { if (NON_ASCII.test(v)) return true; continue; }
+      if (!v || typeof v !== "object") continue;
+      if (Array.isArray(v)) {
+        if (!v.length || typeof v[0] !== "number") for (let i = 0; i < v.length; i++) stack.push(v[i]);
+      } else for (const k in v) {
+        if (k === "sourceName" || k === "src" || k === "source") continue;
+        const val = v[k];
+        if (NON_ASCII.test(k) || typeof val === "string" && NON_ASCII.test(val)) return true;
+        if (val && typeof val === "object" && !NON_ASCII_SKIP.has(k)) stack.push(val);
       }
     }
     return false;
@@ -1306,14 +1293,9 @@ globalThis.WaffleOrcadImport = (() => {
   const hasNonAsciiDef = def => { for (const k in def) if (k !== "category" && k !== "sourceName" && k !== "source" && (NON_ASCII.test(k) || hasNonAscii(def[k]))) return true; return false; };
   function clonePlain(v) {
     if (!v || typeof v !== "object") return v;
-    if (Array.isArray(v)) {
-      if (v.length && typeof v[0] === "number") return v.slice();
-      const out = new Array(v.length);
-      for (let i = 0; i < v.length; i++) out[i] = clonePlain(v[i]);
-      return out;
-    }
+    if (Array.isArray(v)) return v.length && typeof v[0] === "number" ? v.slice() : v.map(clonePlain);
     const out = {};
-    for (const k in v) { const val = v[k]; if (val !== undefined && Object.hasOwn(v, k) && !badKey(k)) out[k] = clonePlain(val); }
+    for (const k in v) if (v[k] !== undefined && Object.hasOwn(v, k) && !badKey(k)) out[k] = clonePlain(v[k]);
     return out;
   }
   let nonPowerMap = null;
@@ -1325,9 +1307,7 @@ globalThis.WaffleOrcadImport = (() => {
     [R().BOOKMARK]: ["Bookmark symbol", "Bookmark symbols are schematic annotations, not component library symbols."],
     [R().PINSHAPE]: ["Pin shape", "Custom pin shape symbols are not imported into the component library."]
   })[type];
-
-  const designs = new WeakMap(), variantFiles = new WeakMap(); // what `link` needs of a result
-  const STANDALONE_LST = "Open Variants.lst together with its OrCAD .DSN schematic to import assembly variants.";
+  const designs = new WeakMap(); // what `link` needs of a result
   function drainLost(lost, name, notes, sink) {
     for (const [title, n] of lost) {
       notes.add(title === "CIS" ? "Unreadable CIS variant records left out" : title ? "Unreadable records left out on sheet " + title + ". Check its nets" : "Unreadable symbols left out", n);
@@ -1337,44 +1317,38 @@ globalThis.WaffleOrcadImport = (() => {
   }
   // Reads an OrCAD Capture symbol library (.OLB) into draft Waffle library definitions.
   function readLibrary(name, bytes, io = {}) {
-    const {fidelity: sink = null} = io;
-    const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), notes = F().notebook(), lost = new Map();
+    const {fidelity: sink = null} = io, raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), notes = F().notebook(), lost = new Map();
     const lib = R().openLibrary(raw, where => { const k = where || ""; lost.set(k, (lost.get(k) || 0) + 1); }, {lazy: true}), text = lib.text;
     const font = makeFont(lib.fonts, lib.slots), net = netNormalizer(new Map()), omit = what => notes.add(what + " omitted"), {propertiesOf} = makeProperties(text);
     const fileLabel = F().baseName(name), category = F().stem(name) || "Imported symbols", library = [], pkgByName = new Map(), taken = new Set(), nextNum = new Map();
-    const origDefs = sink ? [] : null, aliasNames = sink ? [] : null;
-    const sha256 = io.sha256 || globalThis.WaffleSourceFile?.sha256?.(raw) || null;
+    const origDefs = sink ? [] : null, aliasNames = sink ? [] : null, sha256 = io.sha256 || globalThis.WaffleSourceFile?.sha256?.(raw) || null;
     const sourceOf = entry => ({kind: "orcad-olb", file: fileLabel, ...(sha256 ? {sha256} : {}), entry: String(entry || "")});
     function uniqueName(base, tag = "") {
       let out = base, u = out.toUpperCase();
       if (taken.has(u)) {
         const tagged = tag && base + " (" + tag + ")";
-        if (tagged && !taken.has(tagged.toUpperCase())) { out = tagged; u = tagged.toUpperCase(); }
+        if (tagged && !taken.has(tagged.toUpperCase())) out = tagged;
         else {
           const pfx = tag ? base + " (" + tag + " " : base + " (", pk = pfx.toUpperCase();
           let n = nextNum.get(pk) || 2;
           while (taken.has((out = pfx + n + ")").toUpperCase())) n++;
-          nextNum.set(pk, n + 1); u = out.toUpperCase();
+          nextNum.set(pk, n + 1);
         }
+        u = out.toUpperCase();
       }
       taken.add(u); return out;
     }
-    const trackDef = (kind, status, objName, def, reason) => {
-      const ref = {file: name, object: objName};
-      if (def && sink?.track) sink.track(kind, status, ref, def, reason); else sink?.add?.(kind, status, ref, reason);
-    };
+    const trackDef = (kind, status, objName, def, reason) => { const ref = {file: name, object: objName}; if (def && sink?.track) sink.track(kind, status, ref, def, reason); else sink?.add?.(kind, status, ref, reason); };
     lib.eachPackage(pkgEntry => {
       F().spend(1);
       const pack = pkgEntry.package, rawName = String(pack.name || "").trim() || String(pkgEntry.streamName || "").trim() || "Package";
-      const rawDevices = clampDevices(pack, {unit: "", cell: rawName, pins: []}, rawName, notes);
-      const primaryViews = [], altViews = [], missingViews = [];
+      const rawDevices = clampDevices(pack, {unit: "", cell: rawName, pins: []}, rawName, notes), primaryViews = [], altViews = [], missingViews = [];
       let hasPrimary = false, hasAlt = false, libPrefix = "", libValue = "";
       for (const d of rawDevices) {
         const base = (d.cell || rawName || "").trim(), up = base.toUpperCase();
         const norm = pkgEntry.symbols.get(up + ".NORMAL") || pkgEntry.symbols.get(up) || null, conv = pkgEntry.symbols.get(up + ".CONVERT") || null, pri = norm || conv;
         primaryViews.push(pri); altViews.push(conv || norm);
-        if (pri) { hasPrimary = true; libPrefix ||= pri.prefix || ""; libValue ||= (pri.value || "").trim(); }
-        else missingViews.push(base || "(unnamed)");
+        if (pri) { hasPrimary = true; libPrefix ||= pri.prefix || ""; libValue ||= (pri.value || "").trim(); } else missingViews.push(base || "(unnamed)");
         if (norm && conv) hasAlt = true;
       }
       if (!hasPrimary) { notes.add("Packages without symbol views omitted: " + rawName); sink?.add?.("Package", "dropped", {file: name, object: rawName}, "Its symbol views are missing from the library."); return; }
@@ -1394,18 +1368,12 @@ globalThis.WaffleOrcadImport = (() => {
       const aliasName = String(rawAlias || "").trim(), targetName = String(rawTarget || "").trim();
       if (!aliasName) continue;
       F().spend(1);
-      const target = pkgByName.get(targetName.toUpperCase());
+      const target = pkgByName.get(targetName.toUpperCase()), aliasKey = aliasName.toUpperCase();
       if (!target) { notes.add("Part aliases whose target package is missing: " + aliasName + " (" + targetName + ")"); sink?.add?.("Part alias", "dropped", {file: name, object: aliasName}, "Its target package " + targetName + " is missing from the library."); continue; }
-      const aliasKey = aliasName.toUpperCase();
-      if (taken.has(aliasKey)) {
-        notes.add("Part aliases skipped because a definition with the same name already exists: " + aliasName);
-        sink?.add?.("Part alias", "dropped", {file: name, object: aliasName}, "A definition named " + aliasName + " already exists in the library."); continue;
-      }
+      if (taken.has(aliasKey)) { notes.add("Part aliases skipped because a definition with the same name already exists: " + aliasName); sink?.add?.("Part alias", "dropped", {file: name, object: aliasName}, "A definition named " + aliasName + " already exists in the library."); continue; }
       target.cost ??= 1 + target.def.symbol.pins.length + target.def.symbol.shapes.reduce((n, s) => n + (s.points?.length || 1), 0);
-      F().spend(target.cost);
-      taken.add(aliasKey);
-      const {source: _s, ...body} = target.def;
-      const cloned = Object.assign(clonePlain(body), {id: A.id(), name: aliasName, value: target.def.value === target.def.name ? aliasName : target.def.value, source: sourceOf(aliasName)});
+      F().spend(target.cost); taken.add(aliasKey);
+      const {source: _s, ...body} = target.def, cloned = Object.assign(clonePlain(body), {id: A.id(), name: aliasName, value: target.def.value === target.def.name ? aliasName : target.def.value, source: sourceOf(aliasName)});
       library.push(cloned); aliasNames?.push(aliasName);
       trackDef("Part alias", target.reason ? "approximated" : "kept", aliasName, cloned, target.reason);
     }
@@ -1445,12 +1413,8 @@ globalThis.WaffleOrcadImport = (() => {
     const {fidelity: sink = null, file = {name, bytes}, files = [file]} = io;
     const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     if (/\.lst$/i.test(name)) {
-      if (!C()?.isVariantsLst(raw)) throw Error("This is not an OrCAD Capture variant list (.lst).");
-      const notes = F().notebook(), parsed = C().parseVariantsLst(name, raw, {fidelity: sink, notes}), alone = !files.some(f => /\.dsn$/i.test(f.name));
-      if (alone) { notes.add(STANDALONE_LST); sink?.add("Assembly variant", "dropped", {file: name}, STANDALONE_LST); }
-      const result = {documents: [], library: [], notes: notes.list()};
-      if (!alone) variantFiles.set(result, {parsed, name, sink});
-      return result;
+      if (!C()) throw Error("This is not an OrCAD Capture variant list (.lst).");
+      return C().readVariantsLst(name, raw, files, sink);
     }
     if (/\.olb$/i.test(name) || (!/\.dsn$/i.test(name) && R().peekKind?.(raw) === "library")) return readLibrary(name, raw, io);
     let cx = opened(files).get(file);
@@ -1466,23 +1430,19 @@ globalThis.WaffleOrcadImport = (() => {
     for (const f of folders) for (const q of f.parts.values()) if (q.child) q.item.sheet = q.child.top.id;
     cx.defs = defs.list; for (const f of folders) f.defs = defs.list;
     let variants;
-    if (!cx.joined) {
-      annotate([cx]);
-      const {allRefs, baseDnpRefs} = C()?.collectRefsAndDnp?.(documents, cx.defsById) || {};
-      variants = C()?.fromDesign(design, cx.occIdToRef, allRefs, {fidelity: sink, file: name, notes, baseDnpRefs});
+    if (!cx.joined) { annotate([cx]); variants = C()?.readDesignVariants?.(cx, documents, {file: name, notes, fidelity: sink}); }
+    if (sink) {
+      const namedByKey = new Map();
+      for (const n of cx.named || []) {
+        const props = propertiesOf({placed: n});
+        if (!props.size) continue;
+        const key = n.kind + "\0" + n.name, entry = namedByKey.get(key) || (namedByKey.set(key, {kind: n.kind, name: n.name, names: new Map()}), namedByKey.get(key));
+        for (const [u, [k]] of props) if (!entry.names.has(u)) entry.names.set(u, k);
+      }
+      for (const {kind, name: objName, names} of namedByKey.values())
+        sink.add(kind, "approximated", {file: name, object: kind + " " + objName}, "Its properties are not kept: " + [...names.values()].join(", ") + ".");
+      if (hasNonAscii([documents, defs.list])) sink.add("Text", "approximated", {file: name, object: "Texts"}, NON_ASCII_NOTE);
     }
-    const namedByKey = new Map();
-    for (const n of cx.named || []) {
-      const props = propertiesOf({placed: n});
-      if (!props.size) continue;
-      const key = n.kind + "\0" + n.name;
-      let entry = namedByKey.get(key);
-      if (!entry) namedByKey.set(key, entry = {kind: n.kind, name: n.name, names: new Map()});
-      for (const [u, [k]] of props) if (!entry.names.has(u)) entry.names.set(u, k);
-    }
-    for (const {kind, name: objName, names} of namedByKey.values())
-      sink?.add(kind, "approximated", {file: name, object: kind + " " + objName}, "Its properties are not kept: " + [...names.values()].join(", ") + ".");
-    if (sink && hasNonAscii([documents, defs.list])) sink.add("Text", "approximated", {file: name, object: "Texts"}, NON_ASCII_NOTE);
     for (const f of design.folders.values()) if (!folders.has(f)) { notes.add("Schematics that the design does not use left out: " + f.name); sink?.add("Schematic", "dropped", {file: name, object: f.name}, "No block of the root schematic leads to it."); }
     drainLost(lost, name, notes, sink);
     if (design.version[0] > R().NEWEST) notes.add("This design has a newer file format (" + design.version.join(".") + ") than Waffle knows. Check its nets");
@@ -1496,8 +1456,7 @@ globalThis.WaffleOrcadImport = (() => {
     try {
       const known = results.map(r => designs.get(r.documents)).filter(Boolean), knownByDesign = new Map(known.map(d => [d.design, d]));
       const resultOf = new Map(results.map(r => [designs.get(r.documents)?.design, r])), below = new Set(), linked = [];
-      const awayBlocks = known.flatMap(d => [...allOf(d)].flatMap(f => [...f.parts.values()].filter(q => q.away)));
-      for (const q of awayBlocks) {
+      for (const q of known.flatMap(d => [...allOf(d)].flatMap(f => [...f.parts.values()].filter(q => q.away)))) {
         const {child} = q.away, other = knownByDesign.get(child.design);
         if (!other) continue;
         const title = F().stem(other.name);
@@ -1508,10 +1467,9 @@ globalThis.WaffleOrcadImport = (() => {
       for (const child of linked) reach(child, below);
       const tops = known.filter(d => !below.has(d.design.root)), recompute = !!(below.size || known.some(d => d.joined));
       if (recompute) annotate(tops);
-      const lsts = results.map(r => [r, variantFiles.get(r)]).filter(([, v]) => v);
-      C()?.linkVariants?.({tops, known, resultOf, lsts, recompute, reach, drainLost, standaloneMsg: STANDALONE_LST});
+      C()?.linkVariants?.({tops, known, resultOf, results, recompute, reach, drainLost});
     } finally {
-      for (const r of results) { if (r?.documents) designs.delete(r.documents); if (r) variantFiles.delete(r); }
+      for (const r of results) if (r?.documents) designs.delete(r.documents);
     }
   }
   return {read, readLibrary, link};

@@ -364,11 +364,7 @@ globalThis.WaffleImportFormats = (() => {
       throw Error(`Unrecognised .${e} file. Waffle reads Eagle 6+ XML designs.`);
     }
     if (e === "json" || /^(epro2?|esch2?|epcb2?|eprj[23]?)$/.test(e)) return Y || missing("EasyEDA");
-    if (e === "dsn" || e === "olb") return globalThis.WaffleOrcadImport || missing("OrCAD");
-    if (e === "lst") {
-      if (globalThis.WaffleOrcadCis?.isVariantsLst?.(bytes)) return globalThis.WaffleOrcadImport || missing("OrCAD");
-      throw Error("This is not an OrCAD Capture variant list (.lst).");
-    }
+    if (e === "dsn" || e === "olb" || e === "lst") return globalThis.WaffleOrcadImport || missing("OrCAD");
     throw Error("Unsupported file type ." + e + ".");
   }
   function read(name, bytes) {

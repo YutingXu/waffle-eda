@@ -1909,6 +1909,48 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
   }
 }
 
+// ------------------------------------------------------------ Shared binary stream encoders (synthetic .OLB & .DSN tests)
+const u8 = n => Buffer.from([n & 0xff]);
+const u16 = n => { const b = Buffer.alloc(2); b.writeUInt16LE(n, 0); return b; };
+const i16 = n => { const b = Buffer.alloc(2); b.writeInt16LE(n, 0); return b; };
+const u32 = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n >>> 0, 0); return b; };
+const i32 = n => { const b = Buffer.alloc(4); b.writeInt32LE(n, 0); return b; };
+const pstr = s => { const buf = Buffer.from(s, "latin1"); return Buffer.concat([u16(buf.length), buf, u8(0)]); };
+const frame = (type, n, body, pairs = []) => {
+  const preamble = Buffer.concat([u8(type), i16(pairs.length), ...pairs.flatMap(([k, v]) => [u32(k), u32(v)]), u32(0x395ce4ff), u32(0)]);
+  const prefixes = [];
+  for (let i = 0; i < n; i++) {
+    const len = n > 1 && i === n - 1 ? preamble.length : (n - 1 - i) * 9 + preamble.length + body.length;
+    prefixes.push(u8(type), u32(len), u32(0));
+  }
+  return Buffer.concat([...prefixes, preamble, body]);
+};
+const encRect = (x1, y1, x2, y2) => {
+  const body = Buffer.concat([i32(x1), i32(y1), i32(x2), i32(y2), u32(0), u32(0), u32(1), u32(0)]);
+  return Buffer.concat([u8(40), u8(0), u32(body.length), u32(0), body]);
+};
+const encPin = ({name, start, hot, shape = 0x20, type = 4, n = 1}) =>
+  frame(26, n, Buffer.concat([pstr(name), i32(start[0]), i32(start[1]), i32(hot[0]), i32(hot[1]), u16(shape), u16(0), u32(type), u32(0), u16(0)]));
+const encSymbol = ({type = WaffleOrcadRecords.VIEW, n = 1, name, box = [0, 0, 40, 40], pins = [], primitives = [encRect(0, 0, 40, 40)], prefix = "U", value = "", pairs = []}) => {
+  const base = Buffer.concat([
+    pstr(name), pstr(""), u32(48),
+    u16(primitives.length), ...primitives,
+    i16(box[0]), i16(box[1]), i16(box[2]), i16(box[3]),
+    u16(pins.length), ...pins.map(p => !p ? u8(0) : Buffer.isBuffer(p) ? p : encPin(p)),
+    u16(0) // displays
+  ]);
+  const tail = type === WaffleOrcadRecords.VIEW ? Buffer.concat([pstr(""), pstr(""), pstr(prefix), pstr(value), u16(1)]) : Buffer.alloc(0);
+  return frame(type, n, Buffer.concat([base, tail]), pairs);
+};
+const encDevice = ({unit = "A", cell, pins = [], n = 1}) => {
+  const pinBufs = pins.map(p => p === null ? i16(-1) : Buffer.concat([pstr(p.number), u8((p.ignored ? 0x80 : 0) | ((p.group ?? WaffleOrcadRecords.NO_GROUP) & 0x7f))]));
+  return frame(32, n, Buffer.concat([pstr(unit), pstr(cell), u16(pins.length), ...pinBufs]));
+};
+const encPackage = ({name, prefix = "U", footprint = "", devices = [], pairs = [], n = 1}) =>
+  frame(31, n, Buffer.concat([pstr(name), pstr(""), pstr(prefix), pstr(""), pstr(footprint), u16(devices.length), ...devices.map(d => Buffer.isBuffer(d) ? d : encDevice(d))]), pairs);
+const encPartCell = ({name, views = [], n = 1}) =>
+  frame(6, n, Buffer.concat([pstr(name), pstr(""), u16(views.length), ...views.map(pstr)]));
+
 // ------------------------------------------------------------ .OLB symbol library import (real fixtures + synthetic)
 {
   const readLib = (fileName, bytes, fidelity) => Waffle.withRevisionIds("a".repeat(64), () => WaffleOrcadImport.read(fileName, new Uint8Array(bytes), {fidelity}));
@@ -2005,42 +2047,6 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     const R = WaffleOrcadRecords;
     assert.equal(R.unescapeStreamName("A\x02B\x03C"), "A/B:C", "unescapeStreamName restores / and :");
 
-    const u8 = n => Buffer.from([n & 0xff]);
-    const u16 = n => { const b = Buffer.alloc(2); b.writeUInt16LE(n, 0); return b; };
-    const i16 = n => { const b = Buffer.alloc(2); b.writeInt16LE(n, 0); return b; };
-    const u32 = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n >>> 0, 0); return b; };
-    const i32 = n => { const b = Buffer.alloc(4); b.writeInt32LE(n, 0); return b; };
-    const str = s => { const buf = Buffer.from(s, "latin1"); return Buffer.concat([u16(buf.length), buf, u8(0)]); };
-    const frame = (type, body, pairs = []) => {
-      const pairBufs = pairs.map(([k, v]) => Buffer.concat([u32(k), u32(v)]));
-      const inner = Buffer.concat([u8(type), i16(pairs.length), ...pairBufs, u32(0x395ce4ff), u32(0), body]);
-      return Buffer.concat([u8(type), u32(inner.length), u32(0), inner]);
-    };
-    const encRect = (x1, y1, x2, y2) => {
-      const body = Buffer.concat([i32(x1), i32(y1), i32(x2), i32(y2), u32(0), u32(0), u32(1), u32(0)]);
-      return Buffer.concat([u8(40), u8(0), u32(body.length), u32(0), body]);
-    };
-    const encPin = ({name, start, hot, shape = 0x20, type = 4}) =>
-      frame(26, Buffer.concat([str(name), i32(start[0]), i32(start[1]), i32(hot[0]), i32(hot[1]), u16(shape), u16(0), u32(type), u32(0), u16(0)]));
-    const encSymbol = ({type = R.VIEW, name, pins = [], primitives = [encRect(0, 0, 40, 40)], value = "", pairs = []}) => {
-      const base = Buffer.concat([
-        str(name), str(""), u32(48),
-        u16(primitives.length), ...primitives,
-        i16(0), i16(0), i16(40), i16(40),
-        u16(pins.length), ...pins.map(p => p ? encPin(p) : u8(0)),
-        u16(0) // displays
-      ]);
-      const tail = type === R.VIEW ? Buffer.concat([str(""), str(""), str("U"), str(value), u16(1)]) : Buffer.alloc(0);
-      return frame(type, Buffer.concat([base, tail]), pairs);
-    };
-    const encDevice = ({unit = "A", cell, pins = []}) => {
-      const pinBufs = pins.map(p => p === null ? i16(-1) : Buffer.concat([str(p.number), u8((p.ignored ? 0x80 : 0) | ((p.group ?? R.NO_GROUP) & 0x7f))]));
-      return frame(32, Buffer.concat([str(unit), str(cell), u16(pins.length), ...pinBufs]));
-    };
-    const encPackage = ({name, prefix = "U", footprint = "", devices = [], pairs = []}) =>
-      frame(31, Buffer.concat([str(name), str(""), str(prefix), str(""), str(footprint), u16(devices.length), ...devices.map(encDevice)]), pairs);
-    const encPartCell = ({name, views = []}) =>
-      frame(6, Buffer.concat([str(name), str(""), u16(views.length), ...views.map(str)]));
     const encPkgStream = ({cells, pkg}) => Buffer.concat([
       u16(cells.length),
       ...cells.flatMap(({name, views}) => [encPartCell({name, views: views.map(v => v.name)}), u16(views.length), ...views.map(encSymbol)]),
@@ -2060,10 +2066,10 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
         u32(1000), Buffer.alloc(8),
         u16(1), // 0 fonts
         u16(0), Buffer.alloc(8),
-        ...Array.from({length: 8}, () => str("")),
+        ...Array.from({length: 8}, () => pstr("")),
         Buffer.alloc(156),
-        u32(strings.length), ...strings.map(str),
-        u16(aliases.length), ...aliases.flatMap(([a, t]) => [str(a), str(t)])
+        u32(strings.length), ...strings.map(pstr),
+        u16(aliases.length), ...aliases.flatMap(([a, t]) => [pstr(a), pstr(t)])
       ]);
     };
     const buildOlb = (libOpts = {}, extraStreams = {}) => {
@@ -2414,15 +2420,13 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
 // ------------------------------------------------------------------ CIS VariantStore, Variants.lst, and ASSY_OPT=DNP
 {
   const enc = new TextEncoder();
-  const u8 = n => Buffer.from([n & 0xff]);
-  const u16 = n => { const b = Buffer.alloc(2); b.writeUInt16LE(n, 0); return b; };
-  const i16 = n => { const b = Buffer.alloc(2); b.writeInt16LE(n, 0); return b; };
-  const u32 = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n >>> 0, 0); return b; };
-  const i32 = n => { const b = Buffer.alloc(4); b.writeInt32LE(n, 0); return b; };
-  const pstr = s => { const buf = Buffer.from(s, "latin1"); return Buffer.concat([u16(buf.length), buf, u8(0)]); };
   const lenPayload = s => { const buf = Buffer.from(s, "latin1"); return Buffer.concat([u32(buf.length), buf]); };
   const allPartsOf = m => m.documents.flatMap(d => d.items).filter(i => i.kind === "part");
   const partByRef = (m, ref) => allPartsOf(m).find(p => p.ref === ref);
+  const droppedCisCount = report => WaffleTranslatorRegistry
+    .referencePage(report, {kind: "Record", status: "dropped"}).items
+    .filter(r => r.source?.object === "CIS")
+    .reduce((sum, r) => sum + (r.count || 0), 0);
   const withStreams = (baseBytes, extra) => {
     const c = CFB.read(Buffer.from(baseBytes), {type: "buffer"});
     for (const [p, data] of Object.entries(extra)) CFB.utils.cfb_add(c, "/" + p, data);
@@ -2430,6 +2434,7 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
   };
   const beeBytes = new Uint8Array(fixture("beesafe", "BEESAFE.DSN"));
   const clayBytes = new Uint8Array(fixture("clay", "CLAYR6.DSN"));
+  let cleanBeePartCount;
 
   // 1. occ.id exposed on occurrences() nodes (BEESAFE.DSN & CLAYR6.DSN)
   {
@@ -2524,15 +2529,6 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
 
   // 3. Hierarchical repeated-block .DSN with per-occurrence occ.id CIS variant override (link@instId)
   {
-    const frameN = (type, n, body, pairs = []) => {
-      const preamble = Buffer.concat([u8(type), i16(pairs.length), ...pairs.flatMap(([k, v]) => [u32(k), u32(v)]), u32(0x395ce4ff), u32(0)]);
-      const prefixes = [];
-      for (let i = 0; i < n; i++) {
-        const len = i === n - 1 ? preamble.length : (n - 1 - i) * 9 + preamble.length + body.length;
-        prefixes.push(u8(type), u32(len), u32(0));
-      }
-      return Buffer.concat([...prefixes, preamble, body]);
-    };
     const bare1 = (type, body) => Buffer.concat([u8(type), u32(body.length), u32(0), body]);
     const pageSettingsBuf = () => {
       const b = Buffer.alloc(156);
@@ -2541,14 +2537,7 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
       b.writeUInt32LE(1, 0x80); b.writeUInt32LE(1, 0x84); b.writeUInt32LE(1, 0x90); b.writeUInt32LE(1, 0x94);
       return b;
     };
-    const encPinDef = (nm, start, hot) => frameN(26, 2, Buffer.concat([pstr(nm), i32(start[0]), i32(start[1]), i32(hot[0]), i32(hot[1]), u16(0x20), u16(0), u32(4), u32(0), u16(0)]));
-    const encViewSym = (nm, box, pins, prefix = "R", value = "") => frameN(24, 5, Buffer.concat([
-      pstr(nm), pstr(""), u32(48), u16(0),
-      i16(box[0]), i16(box[1]), i16(box[2]), i16(box[3]),
-      u16(pins.length), ...pins, u16(0),
-      pstr(""), pstr(""), pstr(prefix), pstr(value), u16(1)
-    ]));
-    const encPlacedBase = (type, n, {name: nm = 0, lib = 0, sym = "", id, box, at, symKind}, tail) => frameN(type, n, Buffer.concat([
+    const encPlacedBase = (type, n, {name: nm = 0, lib = 0, sym = "", id, box, at, symKind}, tail) => frame(type, n, Buffer.concat([
       u32(nm), u32(lib), pstr(sym), u32(id),
       i16(box[1]), i16(box[0]), i16(box[3]), i16(box[2]),
       i16(at[0]), i16(at[1]), u16(48), u8(type), u8(0),
@@ -2556,11 +2545,11 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     ]));
     const encPage = (nm, parts) => {
       const lists = Array.from({length: 14}, (_, i) => i === 5 ? Buffer.concat([u16(parts.length), ...parts]) : u16(0));
-      return frameN(10, 2, Buffer.concat([pstr(nm), pstr("A4"), pageSettingsBuf(), ...lists]));
+      return frame(10, 2, Buffer.concat([pstr(nm), pstr("A4"), pageSettingsBuf(), ...lists]));
     };
-    const encFolder = (nm, pages) => Buffer.concat([frameN(9, 1, Buffer.alloc(0)), pstr(nm), u32(300), u16(pages.length), ...pages.map(pstr), u16(0), u16(0), u32(0)]);
+    const encFolder = (nm, pages) => Buffer.concat([frame(9, 1, Buffer.alloc(0)), pstr(nm), u32(300), u16(pages.length), ...pages.map(pstr), u16(0), u16(0), u32(0)]);
     const encOccNode = ({id, obj, contents = "", ref = "", desig = 0, children = []}) => Buffer.concat([
-      frameN(67, 1, Buffer.alloc(0)), u32(id), u32(obj),
+      frame(67, 1, Buffer.alloc(0)), u32(id), u32(obj),
       bare1(67, Buffer.concat([pstr(contents), pstr(ref), u32(desig), u16(0), u16(0), u16(0), u32(0)])),
       u16(children.length), ...children
     ]);
@@ -2574,10 +2563,13 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
       pageSettingsBuf(), u32(strings.length), ...strings.map(pstr),
       u16(0), u32(0), u32(200), pstr("TOP")
     ]);
-    const resView = encViewSym("RES.Normal", [0, 0, 40, 20], [encPinDef("1", [40, 10], [60, 10]), encPinDef("2", [40, 20], [60, 20])], "R", "1k");
-    const resCell = frameN(6, 3, Buffer.concat([pstr("RES"), pstr(""), u16(1), pstr("RES.Normal")]));
-    const resDev = frameN(32, 2, Buffer.concat([pstr("A"), pstr("RES"), u16(2), pstr("1"), u8(0x7f), pstr("2"), u8(0x7f)]));
-    const resPkg = frameN(31, 3, Buffer.concat([pstr("RES"), pstr(""), pstr("R"), pstr(""), pstr("R0603"), u16(1), resDev]));
+    const resView = encSymbol({
+      n: 5, name: "RES.Normal", box: [0, 0, 40, 20], primitives: [], prefix: "R", value: "1k",
+      pins: [encPin({name: "1", start: [40, 10], hot: [60, 10], n: 2}), encPin({name: "2", start: [40, 20], hot: [60, 20], n: 2})]
+    });
+    const resCell = encPartCell({name: "RES", views: ["RES.Normal"], n: 3});
+    const resDev = encDevice({unit: "A", cell: "RES", pins: [{number: "1"}, {number: "2"}], n: 2});
+    const resPkg = encPackage({name: "RES", prefix: "R", footprint: "R0603", devices: [resDev], n: 3});
     const cacheStream = Buffer.concat([
       u16(0), u16(0),
       u16(1), pstr("RES.Normal"), u16(1), pstr(""), u32(1), u32(1), u16(24), resView,
@@ -2585,10 +2577,10 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
       u16(1), pstr("RES"), u16(1), pstr(""), u32(3), u32(3), u16(31), resPkg
     ]);
     const encBlock = (id, ref, at) => encPlacedBase(12, 3, {id, box: [at[0], at[1], at[0] + 60, at[1] + 40], at, symKind: 24}, Buffer.concat([
-      encViewSym("", [0, 0, 60, 40], [], "", ""),
+      encSymbol({n: 5, name: "", box: [0, 0, 60, 40], primitives: [], pins: [], prefix: "", value: ""}),
       pstr(ref), u32(3), u32(0), u32(3), u16(0), u16(0)
     ]));
-    const encPlacedPin = (ord, at) => frameN(16, 2, Buffer.concat([i16(ord), i16(at[0]), i16(at[1]), u32(0), u32(0), u16(0)]));
+    const encPlacedPin = (ord, at) => frame(16, 2, Buffer.concat([i16(ord), i16(at[0]), i16(at[1]), u32(0), u32(0), u16(0)]));
     const encPart = (id, ref, at) => encPlacedBase(13, 4, {name: 1, sym: "RES.Normal", id, box: [at[0], at[1], at[0] + 40, at[1] + 20], at, symKind: 24}, Buffer.concat([
       pstr(ref), u32(2), u32(0), u32(0), u16(0),
       u16(2), encPlacedPin(1, [at[0] + 60, at[1] + 10]), encPlacedPin(2, [at[0] + 60, at[1] + 20]),
@@ -2629,8 +2621,9 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     assert.equal(chVar.parts[rPart.link], undefined, "per-occurrence override does not mark base link DNP");
   }
 
-  // 4. Companion Variants.lst opened with .DSN (CRLF, tab indent, ="\r\n\t\t  wrap quirk, standalone ) line, (base ...),
-  //    alternate VALUE + PART_NUMBER + TOLERANCE, dropped PCB Footprint warning, and standalone Variants.lst warning)
+  // 4. Companion Variants.lst opened before .DSN ([.lst, .DSN] ordering, project name, fidelity attribution to Variants.lst,
+  //    CRLF, tab indent, ="\r\n\t\t  wrap quirk, standalone ) line, (base ...), alternate VALUE + COMMENT + PART_NUMBER +
+  //    TOLERANCE, dropped PCB Footprint warning, clean BEESAFE 0 dropped CIS count, and standalone Variants.lst warning)
   {
     const variantsLstText = [
       "(",
@@ -2644,7 +2637,7 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
       "\t\t(base",
       "\t\t\tR14 U3 C4",
       "\t\t)",
-      "\t\t(R2 VALUE=\"4.7k\" PART_NUMBER=\"",
+      "\t\t(R2 VALUE=\"4.7k\" COMMENT=\"Low noise\" PART_NUMBER=\"",
       "\t\t RC0402FR-074K7L\"",
       "\t\t TOLERANCE=\"1%\" \"PCB Footprint\"=\"R0603\"",
       "\t\t)",
@@ -2655,18 +2648,22 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     const lstBytes = enc.encode(variantsLstText);
 
     const imp = WaffleTranslators.import([
-      {name: "BEESAFE.DSN", bytes: beeBytes},
-      {name: "Variants.lst", bytes: lstBytes}
-    ], {name: "BEESAFE_LST"});
+      {name: "Variants.lst", bytes: lstBytes},
+      {name: "BEESAFE.DSN", bytes: beeBytes}
+    ]);
     const m = imp.model;
+    cleanBeePartCount = allPartsOf(m).length;
+    assert.equal(m.name, "BEESAFE", "[Variants.lst, BEESAFE.DSN] names the project BEESAFE, not Variants");
+    assert.equal(droppedCisCount(imp.report), 0, "clean BEESAFE.DSN has 0 dropped CIS records");
     const baseBuild = m.variants?.find(v => v.name === "Base_Build");
     const altBuild = m.variants?.find(v => v.name === "Alt_Build");
-    assert.ok(baseBuild && altBuild, "Variants.lst variants imported alongside .DSN");
+    assert.ok(baseBuild && altBuild, "Variants.lst variants imported when Variants.lst precedes .DSN");
 
     const r14 = partByRef(m, "R14"), r5 = partByRef(m, "R5"), r2 = partByRef(m, "R2");
     assert.equal(altBuild.parts[r5.link]?.fitted, false, "part omitted from (base ...) is fitted=false");
     assert.notEqual(altBuild.parts[r14.link]?.fitted, false, "part listed in (base ...) stays fitted");
-    assert.equal(altBuild.parts[r2.link]?.alternate?.value, "4.7k", "alternate VALUE imported");
+    assert.equal(altBuild.parts[r2.link]?.alternate?.value, "4.7k", "alternate VALUE imported and not clobbered by COMMENT");
+    assert.equal(altBuild.parts[r2.link]?.alternate?.params?.COMMENT, "Low noise", "COMMENT is preserved in alternate.params");
     assert.equal(altBuild.parts[r2.link]?.alternate?.params?.PART_NUMBER, "RC0402FR-074K7L", "wrapped =\"\\r\\n\\t\\t  PART_NUMBER unwrapped cleanly");
     assert.equal(altBuild.parts[r2.link]?.alternate?.params?.TOLERANCE, "1%", "alternate TOLERANCE imported");
     assert.equal(altBuild.parts[r2.link]?.alternate?.params?.["PCB Footprint"], undefined, "PCB Footprint change is not stored in variant params");
@@ -2675,8 +2672,13 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     assert.equal(partByRef(appliedAlt, "R5").dnp, true, "WaffleVariants.apply marks R5 DNP in Alt_Build");
     assert.notEqual(partByRef(appliedAlt, "R14").dnp, true, "WaffleVariants.apply keeps R14 fitted in Alt_Build");
     assert.equal(partByRef(appliedAlt, "R2").value, "4.7k", "WaffleVariants.apply updates R2 value");
+    assert.equal(partByRef(appliedAlt, "R2").parameters?.COMMENT, "Low noise", "WaffleVariants.apply updates R2 COMMENT");
     assert.equal(partByRef(appliedAlt, "R2").parameters?.PART_NUMBER, "RC0402FR-074K7L", "WaffleVariants.apply updates R2 PART_NUMBER");
     assert.equal(partByRef(appliedAlt, "R2").parameters?.TOLERANCE, "1%", "WaffleVariants.apply updates R2 TOLERANCE");
+
+    const avRefs = WaffleTranslatorRegistry.referencePage(imp.report, {kind: "Assembly variant"}).items;
+    assert.ok(avRefs.length >= 1, "Assembly variant fidelity rows emitted");
+    assert.ok(avRefs.every(r => r.source?.file === "Variants.lst"), "Assembly variant fidelity rows are attributed to Variants.lst");
 
     const fpWarnInReport = imp.report.kinds.some(k => (k.approximated || 0) > 0 && k.references?.some(r => /PCB Footprint|footprint/i.test(r.reason || "")));
     const fpWarnInNotes = [...(m.importNotes || []), ...(imp.report.notes || [])].some(n => /PCB Footprint|footprint/i.test(n));
@@ -2720,14 +2722,6 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
 
   // 6. Corrupt/truncated CIS streams (isolated, schematic still imports) and malformed Variants.lst error handling
   {
-    const cleanImp = WaffleTranslators.import([{name: "BEESAFE.DSN", bytes: beeBytes}], {name: "CLEAN"});
-    const cleanCount = allPartsOf(cleanImp.model).length;
-    const droppedCisCount = report => WaffleTranslatorRegistry
-      .referencePage(report, {kind: "Record", status: "dropped"}).items
-      .filter(r => r.source?.object === "CIS")
-      .reduce((sum, r) => sum + (r.count || 0), 0);
-    assert.equal(droppedCisCount(cleanImp.report), 0, "clean BEESAFE.DSN has 0 dropped CIS records");
-
     const corruptCisDsn = withStreams(beeBytes, {
       "CIS/VariantStore/VariantNames": Buffer.from([1, 2]),
       "CIS/VariantStore/BOM/BOMDataStream": Buffer.from([0xff, 0xff, 0xff, 0x7f]),
@@ -2738,7 +2732,7 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
       "Views/RaspberryPi_Hat/CISSchematic/SchematicInfoStorage/SARA-G3": Buffer.from([5, 0, 0, 0])
     });
     const corruptImp = WaffleTranslators.import([{name: "BEESAFE_CORRUPT_CIS.DSN", bytes: corruptCisDsn}], {name: "BEESAFE_CORRUPT_CIS"});
-    assert.equal(allPartsOf(corruptImp.model).length, cleanCount, "corrupt CIS streams are isolated and schematic still imports all parts");
+    assert.equal(allPartsOf(corruptImp.model).length, cleanBeePartCount, "corrupt CIS streams are isolated and schematic still imports all parts");
     assert.equal(corruptImp.model.variants?.length || 0, 0, "corrupt CIS streams produce 0 variants");
     assert.equal(droppedCisCount(corruptImp.report), 4, "all 4 corrupt CIS leaf streams report dropped Record object CIS with count 4");
     const corruptNotes = corruptImp.model.importNotes || [];
@@ -2777,29 +2771,7 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     assert.equal(WaffleBOM.collect(fullProj, {variant: "FullBuild"}).dnp.length, 0, "FullBuild BOM reports 0 DNP parts");
   }
 
-  // 8. Companion Variants.lst: VALUE + COMMENT preservation, and [.lst, .DSN] ordering (project name & fidelity attribution)
-  {
-    const commentLst = enc.encode('(\r\n\t("LowNoise"\r\n\t\t(base R14 U3 C4)\r\n\t\t(R2 VALUE="4.7k" COMMENT="Low noise")\r\n\t)\r\n)\r\n');
-    const lstFirstImp = WaffleTranslators.import([
-      {name: "Variants.lst", bytes: commentLst},
-      {name: "BEESAFE.DSN", bytes: beeBytes}
-    ]);
-    assert.equal(lstFirstImp.model.name, "BEESAFE", "[Variants.lst, BEESAFE.DSN] names the project BEESAFE, not Variants");
-    const lnVar = lstFirstImp.model.variants?.find(v => v.name === "LowNoise");
-    assert.ok(lnVar, "LowNoise variant imported when Variants.lst precedes .DSN");
-    const r2 = partByRef(lstFirstImp.model, "R2");
-    assert.ok(r2?.link, "R2 exists with link");
-    assert.equal(lnVar.parts[r2.link]?.alternate?.value, "4.7k", "COMMENT does not clobber VALUE in Variants.lst alternate");
-    assert.equal(lnVar.parts[r2.link]?.alternate?.params?.COMMENT, "Low noise", "COMMENT is preserved in alternate.params");
-    const appliedLn = WaffleVariants.apply(lstFirstImp.model, "LowNoise");
-    assert.equal(partByRef(appliedLn, "R2").value, "4.7k", "applied R2 keeps VALUE 4.7k");
-    assert.equal(partByRef(appliedLn, "R2").parameters?.COMMENT, "Low noise", "applied R2 keeps COMMENT Low noise");
-    const avRefs = WaffleTranslatorRegistry.referencePage(lstFirstImp.report, {kind: "Assembly variant"}).items;
-    assert.ok(avRefs.length >= 1, "Assembly variant fidelity rows emitted");
-    assert.ok(avRefs.every(r => r.source?.file === "Variants.lst"), "Assembly variant fidelity rows are attributed to Variants.lst");
-  }
-
-  // 9. Direct WaffleOrcadCis.fromDesign checks and isVariantsLst vs WaffleTranslatorRegistry.detect parity
+  // 8. Direct WaffleOrcadCis.fromDesign checks and isVariantsLst vs WaffleTranslatorRegistry.detect parity
   {
     const runCis = (cisData, occIdToRef, allRefs) => {
       const rows = [], notes = WaffleImportFormats.notebook();

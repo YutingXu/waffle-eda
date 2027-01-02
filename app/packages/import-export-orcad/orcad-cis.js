@@ -8,8 +8,19 @@ globalThis.WaffleOrcadCis = (() => {
   const UTF8_STRICT = new TextDecoder("utf-8", {fatal: true}), WINDOWS_1252 = new TextDecoder("windows-1252");
   const FOOTPRINT_KEYS = new Set(["PCB FOOTPRINT", "JEDEC_TYPE", "ALT_SYMBOLS", "FOOTPRINT"]);
   const REF_KEYS = new Set(["PART REFERENCE", "REFERENCE"]);
-  const badKey = k => k === "__proto__" || k === "constructor" || k === "prototype";
+  const STANDALONE_LST = "Open Variants.lst together with its OrCAD .DSN schematic to import assembly variants.";
+  const TOK_LP = Object.freeze({type: "(", value: "("}), TOK_RP = Object.freeze({type: ")", value: ")"}), TOK_EQ = Object.freeze({type: "=", value: "="});
+  const variantFiles = new WeakMap(), normalizedBase = new WeakSet();
+  const normUp = s => String(s || "").trim().toUpperCase();
+  const cleanKey = k => String(k || "").replace(/[\x00-\x1f\x7f]/g, "").trim();
+  const own = s => s.length > 12 ? (" " + s).slice(1) : s;
+  const badKey = k => globalThis.WaffleImportFormats.forbiddenKey(k);
   const spend = n => globalThis.WaffleImportFormats?.spend?.(n);
+
+  function warn(ctx, status, object, msg, note = msg) {
+    if (note) ctx?.notes?.add?.(note);
+    ctx?.fidelity?.add?.("Assembly variant", status, object !== undefined ? {file: ctx?.file || "", object} : {file: ctx?.file || ""}, msg);
+  }
 
   function toBytes(input) {
     if (input instanceof Uint8Array) return input;
@@ -44,7 +55,7 @@ globalThis.WaffleOrcadCis = (() => {
     const out = new Map();
     const put = (k, v) => {
       if (v == null || typeof v === "object") return;
-      const ku = String(k || "").trim().toUpperCase();
+      const ku = normUp(k);
       if (ku) out.set(ku, String(v).trim());
     };
     if (def?.parameters && typeof def.parameters === "object")
@@ -55,77 +66,89 @@ globalThis.WaffleOrcadCis = (() => {
     if (val != null) put("VALUE", val);
     const fp = item?.footprintName ?? def?.footprintName;
     if (fp != null && String(fp).trim()) put("PCB FOOTPRINT", fp);
+    normalizedBase.add(out);
     return out;
   }
+
+  function normalizeBaseProps(raw) {
+    if (!raw) return null;
+    if (raw instanceof Map && normalizedBase.has(raw)) return raw;
+    const entries = raw instanceof Map ? raw : typeof raw === "object" ? Object.entries(raw) : null;
+    if (!entries) return null;
+    const out = new Map();
+    for (const [k, v] of entries) {
+      const ku = normUp(k);
+      if (ku) out.set(ku, String(v ?? "").trim());
+    }
+    normalizedBase.add(out);
+    return out;
+  }
+
+  const lookupBaseProp = (baseProps, keyUp) => baseProps ? baseProps.get(keyUp) : undefined;
 
   function collectRefsAndDnp(docs, defs) {
     const defMap = defs instanceof Map ? defs : new Map((defs || []).map(d => [d.id, d]));
     const allRefs = new Set(), baseDnpRefs = new Set();
     const isDnp = globalThis.Waffle?.partParameters?.isDnp;
+    const addRef = (r, dnp) => {
+      const s = String(r || "").trim();
+      if (!s) return;
+      allRefs.add(s);
+      if (dnp) baseDnpRefs.add(s.toUpperCase());
+    };
     for (const d of docs || []) for (const i of d?.items || []) if (i.kind === "part") {
       const dnp = !!isDnp?.(i, defMap.get(i.def));
-      if (i.instanceRefs && Object.keys(i.instanceRefs).length) {
-        for (const r of Object.values(i.instanceRefs)) {
-          const s = String(r || "").trim();
-          if (!s) continue;
-          allRefs.add(s);
-          if (dnp) baseDnpRefs.add(s.toUpperCase());
-        }
-      } else if (i.ref) {
-        const s = String(i.ref).trim();
-        if (s) {
-          allRefs.add(s);
-          if (dnp) baseDnpRefs.add(s.toUpperCase());
-        }
+      let hadInst = false;
+      if (i.instanceRefs) {
+        for (const k in i.instanceRefs) if (Object.hasOwn(i.instanceRefs, k)) { hadInst = true; addRef(i.instanceRefs[k], dnp); }
       }
+      if (!hadInst && i.ref) addRef(i.ref, dnp);
     }
     return {allRefs, baseDnpRefs};
   }
 
-  function dedupeVariants(list, seenUp, {file = "", fidelity = null, notes = null} = {}) {
-    const out = [];
-    for (const v of list || []) {
-      const vName = String(v?.name || "").trim(), key = vName.toUpperCase();
-      if (!key) continue;
-      if (seenUp.has(key)) {
-        const msg = "Duplicate variant \"" + vName + "\"" + (file ? " in " + file : "") + " was skipped.";
-        notes?.add?.(msg);
-        fidelity?.add?.("Assembly variant", "dropped", {file, object: vName}, msg);
-        continue;
-      }
-      seenUp.add(key);
-      out.push(v);
+  function indexRefs(allRefs, baseDnpRefs) {
+    const refByUp = new Map(), baseDnpUp = new Set();
+    for (const r of allRefs || []) {
+      const s = String(r || "").trim(), u = s.toUpperCase();
+      if (u && !refByUp.has(u)) refByUp.set(u, s);
     }
+    for (const r of baseDnpRefs || []) {
+      const u = normUp(r);
+      if (u) baseDnpUp.add(u);
+    }
+    return {refByUp, baseDnpUp};
+  }
+
+  function takeVariant(seenUp, rawName, ctx) {
+    const vName = String(rawName || "").trim(), key = vName.toUpperCase();
+    if (!key) return null;
+    if (seenUp.has(key)) {
+      warn(ctx, "dropped", vName, "Duplicate variant \"" + vName + "\"" + (ctx?.file ? " in " + ctx.file : "") + " was skipped.");
+      return null;
+    }
+    seenUp.add(key);
+    return vName;
+  }
+
+  function dedupeVariants(list, seenUp, ctx = {}) {
+    const out = [];
+    for (const v of list || []) if (takeVariant(seenUp, v?.name, ctx)) out.push(v);
     return out;
   }
 
-  function lookupBaseProp(baseProps, keyUp) {
-    if (!baseProps) return undefined;
-    if (baseProps instanceof Map) {
-      if (baseProps.has(keyUp)) return String(baseProps.get(keyUp) ?? "").trim();
-      for (const [k, v] of baseProps) if (String(k).toUpperCase() === keyUp) return String(v ?? "").trim();
-      return undefined;
-    }
-    if (typeof baseProps === "object") {
-      for (const k of Object.keys(baseProps)) if (k.toUpperCase() === keyUp) return String(baseProps[k] ?? "").trim();
-    }
-    return undefined;
-  }
-
-  function extractAltProps(props, {ref, variant, file = "", baseProps = null, skipRefs = false, ignoreUndefined = false, fidelity = null, notes = null, skipFootprintWarn = false} = {}) {
+  function extractAltProps(props, {ref, variant, baseProps = null, ignoreUndefined = false, ctx = null, skipFootprintWarn = false} = {}) {
     let alternatePart, warnedFootprint = !!skipFootprintWarn;
     const params = [], seenParamUp = new Set();
     for (const [rawKey, rawVal] of props || []) {
-      const k = String(rawKey || "").replace(/[\x00-\x1f\x7f]/g, "").trim();
+      const k = cleanKey(rawKey);
       if (!k) continue;
       const ku = k.toUpperCase();
-      if (skipRefs && REF_KEYS.has(ku)) continue;
+      if (REF_KEYS.has(ku)) continue;
       const val = String(rawVal ?? "");
       if (ignoreUndefined && val.trim().toUpperCase() === "UNDEFINED") continue;
       if (badKey(k)) {
-        const msg = "Parameter " + k + " on " + ref + " in variant " + variant + " cannot be kept.";
-        notes?.add?.(msg);
-        fidelity?.add?.("Assembly variant", "approximated", {file, object: variant}, msg);
+        warn(ctx, "approximated", variant, "Parameter " + k + " on " + ref + " in variant " + variant + " cannot be kept.");
         continue;
       }
       if (baseProps) {
@@ -139,9 +162,7 @@ globalThis.WaffleOrcadCis = (() => {
       if (FOOTPRINT_KEYS.has(ku)) {
         if (val.trim() && !warnedFootprint) {
           warnedFootprint = true;
-          const msg = "Footprint change on " + ref + " is not applied because Waffle variants keep the board's copper.";
-          fidelity?.add?.("Assembly variant", "approximated", {file, object: variant}, msg);
-          notes?.add?.(msg);
+          warn(ctx, "approximated", variant, "Footprint change on " + ref + " is not applied because Waffle variants keep the board's copper.");
         }
         continue;
       }
@@ -153,9 +174,15 @@ globalThis.WaffleOrcadCis = (() => {
   }
 
   function sameAlt(a, b) {
-    if (a.alternatePart !== b.alternatePart || a.params.length !== b.params.length) return false;
+    if (a.alternatePart !== b.alternatePart) return false;
+    const al = a.params?.length || 0, bl = b.params?.length || 0;
+    if (al !== bl) return false;
+    if (!al) return true;
     const m = new Map(a.params.map(p => [p.name.toUpperCase(), p.value]));
-    for (const p of b.params) if (!m.has(p.name.toUpperCase()) || m.get(p.name.toUpperCase()) !== p.value) return false;
+    for (const p of b.params) {
+      const k = p.name.toUpperCase();
+      if (!m.has(k) || m.get(k) !== p.value) return false;
+    }
     return true;
   }
 
@@ -163,20 +190,19 @@ globalThis.WaffleOrcadCis = (() => {
     const byOcc = new Map();
     for (const u of updates || []) {
       if (!u?.props?.size) continue;
-      let bucket = byOcc.get(u.occId);
-      if (!bucket) byOcc.set(u.occId, bucket = {props: new Map(), keyByUp: new Map()});
+      let props = byOcc.get(u.occId);
+      if (!props) byOcc.set(u.occId, props = new Map());
       for (const [k, v] of u.props) {
-        const cleanK = String(k || "").replace(/[\x00-\x1f\x7f]/g, "").trim();
+        const cleanK = cleanKey(k);
         if (!cleanK) continue;
-        const ku = cleanK.toUpperCase(), canon = bucket.keyByUp.get(ku) || cleanK;
-        bucket.keyByUp.set(ku, canon);
-        bucket.props.set(canon, v);
+        const ku = cleanK.toUpperCase(), prev = props.get(ku);
+        props.set(ku, [prev ? prev[0] : cleanK, v]);
       }
     }
     return byOcc;
   }
 
-  function mergeSectionAlts(altStates, ref, bomName, file, fidelity, notes) {
+  function mergeSectionAlts(altStates, ref, bomName, ctx) {
     if (altStates.length === 1) return {alternatePart: altStates[0].alternatePart, params: altStates[0].params};
     let alternatePart, valConflict = false;
     const paramVals = new Map(), paramConflict = new Set();
@@ -193,8 +219,7 @@ globalThis.WaffleOrcadCis = (() => {
     }
     if (valConflict || paramConflict.size) {
       const msg = "Multi-section component " + ref + " has conflicting alternate properties across sections; conflicting fields were omitted.";
-      fidelity?.add?.("Assembly variant", "approximated", {file, object: bomName}, msg);
-      notes?.add?.("Assembly variant \"" + bomName + "\": " + msg);
+      warn(ctx, "approximated", bomName, msg, "Assembly variant \"" + bomName + "\": " + msg);
     }
     const params = [];
     for (const [ku, p] of paramVals) if (!paramConflict.has(ku)) params.push(p);
@@ -209,7 +234,7 @@ globalThis.WaffleOrcadCis = (() => {
         const rawRef = String(entry?.ref || "").trim();
         if (!rawRef) continue;
         const refUp = rawRef.toUpperCase(), ref = refByUp.get(refUp) || rawRef;
-        const rec = {occId, ref, refUp, partId: entry.partId, baseProps: entry.baseProps || null};
+        const rec = {occId, ref, refUp, partId: entry.partId, item: entry.item, def: entry.def, baseProps: entry.baseProps};
         occIndex.set(occId, rec);
         let list = occsByRef.get(refUp);
         if (!list) occsByRef.set(refUp, list = []);
@@ -221,32 +246,40 @@ globalThis.WaffleOrcadCis = (() => {
     return {occIndex, occsByRef, partIdCount};
   }
 
-  function resolvePresentAlt(entry, gUp, bomName, file, updatesByOcc, pageInfos, partIdCount, fidelity, notes) {
-    const upd = updatesByOcc.get(entry.occId)?.props || null;
-    let res = {alternatePart: undefined, params: [], warnedFootprint: false};
-    if (upd) {
-      res = extractAltProps(upd, {
-        ref: entry.ref, variant: bomName, file, baseProps: entry.baseProps, skipRefs: true, ignoreUndefined: true, fidelity, notes
-      });
-    }
-    if (res.alternatePart === undefined && !res.params.length && entry.partId !== undefined && partIdCount.get(entry.partId) === 1) {
-      const infos = pageInfos?.get?.(entry.partId);
-      const info = infos?.find(p => {
-        if (String(p.group || "").trim().toUpperCase() !== gUp || !p.props?.size) return false;
+  function resolvePresentAlt(entry, gUp, bomName, updatesByOcc, pageInfos, partIdCount, ctx) {
+    const upd = updatesByOcc.get(entry.occId) || null;
+    const findInfo = () => {
+      if (entry.partId === undefined || partIdCount.get(entry.partId) !== 1) return null;
+      return pageInfos?.get?.(entry.partId)?.find(p => {
+        if (normUp(p.group) !== gUp || !p.props?.size) return false;
         const st = String(p.state ?? "").trim();
         return st !== "1" && st !== "0" && !/^dnp$/i.test(st);
-      });
+      }) || null;
+    };
+    let info = null;
+    if (!upd) {
+      info = findInfo();
+      if (!info) return null;
+    }
+    const baseProps = entry.baseProps !== undefined
+      ? (entry.baseProps = normalizeBaseProps(entry.baseProps))
+      : (entry.baseProps = entry.item ? buildBaseProps(entry.item, entry.def) : null);
+    let res = upd
+      ? extractAltProps(upd.values(), {ref: entry.ref, variant: bomName, baseProps, ignoreUndefined: true, ctx})
+      : {alternatePart: undefined, params: [], warnedFootprint: false};
+    if (res.alternatePart === undefined && !res.params.length) {
+      if (upd) info = findInfo();
       if (info) {
         res = extractAltProps(info.props, {
-          ref: entry.ref, variant: bomName, file, baseProps: entry.baseProps, skipRefs: true, ignoreUndefined: true,
-          fidelity, notes, skipFootprintWarn: res.warnedFootprint
+          ref: entry.ref, variant: bomName, baseProps, ignoreUndefined: true,
+          ctx, skipFootprintWarn: res.warnedFootprint
         });
       }
     }
-    return res;
+    return res.alternatePart !== undefined || res.params.length ? res : null;
   }
 
-  function foldRefStates(touchedRefs, occsByRef, occState, baseDnpUp, bomName, file, fidelity, notes) {
+  function foldRefStates(touchedRefs, occsByRef, occState, baseDnpUp, bomName, ctx) {
     const variations = [], paramVariations = [];
     for (const refUp of touchedRefs) {
       const allOccs = occsByRef.get(refUp) || [];
@@ -267,11 +300,10 @@ globalThis.WaffleOrcadCis = (() => {
       }
       if (dnpCount > 0) {
         const msg = "Partial-section DNP on " + ref + " cannot mark only some gates not fitted; the part stays fitted.";
-        fidelity?.add?.("Assembly variant", "approximated", {file, object: bomName}, msg);
-        notes?.add?.("Assembly variant \"" + bomName + "\": " + msg);
+        warn(ctx, "approximated", bomName, msg, "Assembly variant \"" + bomName + "\": " + msg);
       }
       if (altStates.length) {
-        const {alternatePart, params} = mergeSectionAlts(altStates, ref, bomName, file, fidelity, notes);
+        const {alternatePart, params} = mergeSectionAlts(altStates, ref, bomName, ctx);
         if (alternatePart !== undefined || params.length) {
           variations.push({designator: ref, kind: 2, ...(alternatePart !== undefined ? {alternatePart} : {})});
           for (const p of params) paramVariations.push(p);
@@ -283,98 +315,84 @@ globalThis.WaffleOrcadCis = (() => {
     return {variations, paramVariations};
   }
 
+  function applyBomGroups(bom, bomName, groupByUp, mergedUpdates, cis, occIndex, partIdCount, ctx) {
+    const occState = new Map(), touchedRefs = new Set(), staleOccs = new Set();
+    const bomNote = msg => "Assembly variant \"" + bomName + "\": " + msg;
+    const assignOcc = (entry, next) => {
+      const prev = occState.get(entry.occId);
+      if (prev && (prev.state !== next.state || (prev.state === "alt" && !sameAlt(prev, next)))) {
+        const msg = "Component " + entry.ref + " has conflicting variant assignments in groups " + prev.group + " and " + next.group + "; using " + next.group + ".";
+        warn(ctx, "approximated", bomName, msg, bomNote(msg));
+      }
+      occState.set(entry.occId, next);
+      touchedRefs.add(entry.refUp);
+    };
+    for (const rawGroup of bom.groups || []) {
+      spend(1);
+      const gName = String(rawGroup || "").trim(), gUp = gName.toUpperCase();
+      if (!gUp || gUp === "COMMON") continue;
+      const group = groupByUp.get(gUp);
+      if (!group) {
+        const msg = "Its CIS group " + gName + " is missing from the design.";
+        warn(ctx, "approximated", bomName, msg, bomNote(msg));
+        continue;
+      }
+      if (group.subgroups?.length > 0)
+        warn(ctx, "approximated", bomName, "CIS subgroups in group " + group.name + " are not decoded: " + group.subgroups.join(", ") + ".");
+      for (const item of group.notPresent || []) {
+        spend(1);
+        const entry = occIndex.get(item.occId);
+        if (!entry) { staleOccs.add(item.occId); continue; }
+        assignOcc(entry, {state: "dnp", group: group.name});
+      }
+      if (!group.present?.length) continue;
+      let updatesByOcc = mergedUpdates.get(group);
+      if (!updatesByOcc) mergedUpdates.set(group, updatesByOcc = mergeUpdates(group.updates));
+      for (const item of group.present) {
+        spend(1);
+        const entry = occIndex.get(item.occId);
+        if (!entry) { staleOccs.add(item.occId); continue; }
+        const alt = resolvePresentAlt(entry, gUp, bomName, updatesByOcc, cis.pageInfos, partIdCount, ctx);
+        assignOcc(entry, alt ? {state: "alt", group: group.name, alternatePart: alt.alternatePart, params: alt.params} : {state: "fitted", group: group.name});
+      }
+    }
+    if (staleOccs.size > 0) {
+      ctx.notes?.add?.("Assembly variant \"" + bomName + "\" references " + staleOccs.size + " occurrence" +
+        (staleOccs.size === 1 ? "" : "s") + " not found in the schematic.");
+    }
+    return {occState, touchedRefs};
+  }
+
   function fromDesign(design, occIdToRef, allRefs, {fidelity = null, file = "", notes = null, baseDnpRefs = null} = {}) {
     const cis = design?.cis?.();
     if (!cis) return [];
-    const groupByUp = new Map();
+    const ctx = {file, fidelity, notes}, groupByUp = new Map();
     for (const g of cis.groups?.values?.() || []) {
-      const u = String(g.name || "").trim().toUpperCase();
+      const u = normUp(g.name);
       if (u && !groupByUp.has(u)) groupByUp.set(u, g);
     }
     const liveBoms = (cis.boms || []).filter(b => b?.name && String(b.name).trim());
     if (!liveBoms.length) {
       const nonEmpty = [...groupByUp.values()].filter(g => {
         const hasDnpOrSub = !!(g.notPresent?.length || g.subgroups?.length);
-        return String(g.name || "").trim().toUpperCase() === "COMMON" ? hasDnpOrSub : hasDnpOrSub || !!g.present?.length;
+        return normUp(g.name) === "COMMON" ? hasDnpOrSub : hasDnpOrSub || !!g.present?.length;
       });
       if (nonEmpty.length) {
         notes?.add?.("CIS variant groups without a BOM variant were not imported: " + nonEmpty.map(g => g.name).join(", "));
         for (const g of nonEmpty)
-          fidelity?.add?.("Assembly variant", "dropped", {file, object: g.name}, "This CIS group is not referenced by any BOM variant in the design.");
+          warn(ctx, "dropped", g.name, "This CIS group is not referenced by any BOM variant in the design.", null);
       }
       return [];
     }
-    const refByUp = new Map(), baseDnpUp = new Set();
-    for (const r of allRefs || []) {
-      const s = String(r || "").trim();
-      if (s && !refByUp.has(s.toUpperCase())) refByUp.set(s.toUpperCase(), s);
-    }
-    for (const r of baseDnpRefs || []) {
-      const u = String(r || "").trim().toUpperCase();
-      if (u) baseDnpUp.add(u);
-    }
+    const {refByUp, baseDnpUp} = indexRefs(allRefs, baseDnpRefs);
     const {occIndex, occsByRef, partIdCount} = indexOccs(occIdToRef, refByUp);
-    const variants = [], seenBoms = new Set();
-
+    const variants = [], seenBoms = new Set(), mergedUpdates = new Map();
     for (const bom of liveBoms) {
       spend(1);
-      const bomName = String(bom.name).trim(), bomKey = bomName.toUpperCase();
-      if (seenBoms.has(bomKey)) {
-        const msg = "Duplicate BOM variant \"" + bomName + "\" was skipped.";
-        notes?.add?.(msg);
-        fidelity?.add?.("Assembly variant", "dropped", {file, object: bomName}, msg);
-        continue;
-      }
-      seenBoms.add(bomKey);
-      const occState = new Map(), touchedRefs = new Set(), staleOccs = new Set();
-      const assignOcc = (entry, next) => {
-        const prev = occState.get(entry.occId);
-        if (prev && (prev.state !== next.state || (prev.state === "alt" && !sameAlt(prev, next)))) {
-          const msg = "Component " + entry.ref + " has conflicting variant assignments in groups " + prev.group + " and " + next.group + "; using " + next.group + ".";
-          fidelity?.add?.("Assembly variant", "approximated", {file, object: bomName}, msg);
-          notes?.add?.("Assembly variant \"" + bomName + "\": " + msg);
-        }
-        occState.set(entry.occId, next);
-        touchedRefs.add(entry.refUp);
-      };
-      for (const rawGroup of bom.groups || []) {
-        spend(1);
-        const gName = String(rawGroup || "").trim(), gUp = gName.toUpperCase();
-        if (!gUp || gUp === "COMMON") continue;
-        const group = groupByUp.get(gUp);
-        if (!group) {
-          const msg = "Its CIS group " + gName + " is missing from the design.";
-          fidelity?.add?.("Assembly variant", "approximated", {file, object: bomName}, msg);
-          notes?.add?.("Assembly variant \"" + bomName + "\": " + msg);
-          continue;
-        }
-        if (group.subgroups?.length > 0) {
-          const msg = "CIS subgroups in group " + group.name + " are not decoded: " + group.subgroups.join(", ") + ".";
-          fidelity?.add?.("Assembly variant", "approximated", {file, object: bomName}, msg);
-          notes?.add?.(msg);
-        }
-        for (const item of group.notPresent || []) {
-          spend(1);
-          const entry = occIndex.get(item.occId);
-          if (!entry) { staleOccs.add(item.occId); continue; }
-          assignOcc(entry, {state: "dnp", group: group.name, alternatePart: undefined, params: []});
-        }
-        const updatesByOcc = mergeUpdates(group.updates);
-        for (const item of group.present || []) {
-          spend(1);
-          const entry = occIndex.get(item.occId);
-          if (!entry) { staleOccs.add(item.occId); continue; }
-          const {alternatePart, params} = resolvePresentAlt(entry, gUp, bomName, file, updatesByOcc, cis.pageInfos, partIdCount, fidelity, notes);
-          assignOcc(entry, alternatePart !== undefined || params.length
-            ? {state: "alt", group: group.name, alternatePart, params}
-            : {state: "fitted", group: group.name, alternatePart: undefined, params: []});
-        }
-      }
-      if (staleOccs.size > 0) {
-        notes?.add?.("Assembly variant \"" + bomName + "\" references " + staleOccs.size + " occurrence" +
-          (staleOccs.size === 1 ? "" : "s") + " not found in the schematic.");
-      }
-      const {variations, paramVariations} = foldRefStates(touchedRefs, occsByRef, occState, baseDnpUp, bomName, file, fidelity, notes);
+      const bomName = takeVariant(seenBoms, bom.name, ctx);
+      if (!bomName) continue;
+      const {occState, touchedRefs} = applyBomGroups(bom, bomName, groupByUp, mergedUpdates, cis, occIndex, partIdCount, ctx);
+      const {variations, paramVariations} = foldRefStates(touchedRefs, occsByRef, occState, baseDnpUp, bomName, ctx);
       variants.push({name: bomName, commentAsValue: false, variations, paramVariations});
     }
     return variants;
@@ -384,43 +402,71 @@ globalThis.WaffleOrcadCis = (() => {
     return Error("This Variants.lst file is malformed: " + why + ".");
   }
 
-  function tokenizeVariantsLst(text) {
-    const tokens = [], len = text.length;
-    let i = 0;
-    while (i < len) {
-      const ch = text[i];
-      if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n" || ch === "\f") { i++; continue; }
-      spend(1);
-      if (ch === "(" || ch === ")" || ch === "=") { tokens.push({type: ch, value: ch}); i++; continue; }
-      if (ch === "\"") {
-        i++;
-        let buf = "", closed = false;
-        while (i < len) {
-          const c = text[i];
-          if (c === "\"") { i++; closed = true; break; }
-          if (c === "\\" && i + 1 < len && (text[i + 1] === "\"" || text[i + 1] === "\\")) {
-            buf += text[i + 1]; i += 2; continue;
-          }
-          if (c === "\r" || c === "\n") {
-            while (i < len && (text[i] === " " || text[i] === "\t" || text[i] === "\r" || text[i] === "\n")) i++;
-            if (buf.length && !/\s$/.test(buf) && i < len && text[i] !== "\"") buf += " ";
-            continue;
-          }
-          buf += c; i++;
-        }
-        if (!closed) throw malformed("unterminated quoted string");
-        tokens.push({type: "str", value: buf});
-        continue;
-      }
-      const start = i;
+  function createLstScanner(text) {
+    const len = text.length;
+    let i = 0, nextTok = null;
+    function scan() {
       while (i < len) {
-        const c = text[i];
-        if (c === " " || c === "\t" || c === "\r" || c === "\n" || c === "\f" || c === "(" || c === ")" || c === "=" || c === "\"") break;
-        i++;
+        const c = text.charCodeAt(i);
+        if (c === 32 || c === 9 || c === 13 || c === 10 || c === 12) { i++; continue; }
+        spend(1);
+        if (c === 40) { i++; return TOK_LP; }
+        if (c === 41) { i++; return TOK_RP; }
+        if (c === 61) { i++; return TOK_EQ; }
+        if (c === 34) {
+          const start = ++i;
+          while (i < len) {
+            const q = text.charCodeAt(i);
+            if (q === 34) { const val = own(text.slice(start, i)); i++; return {type: "str", value: val}; }
+            if (q === 92 || q === 13 || q === 10) break;
+            i++;
+          }
+          if (i >= len) throw malformed("unterminated quoted string");
+          let buf = text.slice(start, i), closed = false;
+          while (i < len) {
+            const seg = i;
+            while (i < len) {
+              const q = text.charCodeAt(i);
+              if (q === 34 || q === 92 || q === 13 || q === 10) break;
+              i++;
+            }
+            if (i > seg) buf += text.slice(seg, i);
+            if (i >= len) break;
+            const q = text.charCodeAt(i);
+            if (q === 34) { i++; closed = true; break; }
+            if (q === 92) {
+              const nx = i + 1 < len ? text.charCodeAt(i + 1) : 0;
+              if (nx === 34 || nx === 92) { buf += text[i + 1]; i += 2; }
+              else { buf += "\\"; i++; }
+              continue;
+            }
+            while (i < len) {
+              const w = text.charCodeAt(i);
+              if (w === 32 || w === 9 || w === 13 || w === 10) i++; else break;
+            }
+            if (buf.length && !/\s$/.test(buf) && i < len && text.charCodeAt(i) !== 34) buf += " ";
+          }
+          if (!closed) throw malformed("unterminated quoted string");
+          return {type: "str", value: own(buf)};
+        }
+        const start = i;
+        while (i < len) {
+          const a = text.charCodeAt(i);
+          if (a === 32 || a === 9 || a === 13 || a === 10 || a === 12 || a === 40 || a === 41 || a === 61 || a === 34) break;
+          i++;
+        }
+        return {type: "atom", value: own(text.slice(start, i))};
       }
-      tokens.push({type: "atom", value: text.slice(start, i)});
+      return null;
     }
-    return tokens;
+    const peek = () => (nextTok ??= scan());
+    const next = () => { const t = nextTok ?? scan(); nextTok = null; return t; };
+    const expect = type => {
+      const t = next();
+      if (!t || t.type !== type) throw malformed("expected '" + type + "'");
+      return t;
+    };
+    return {peek, next, expect};
   }
 
   function parseVariantsLst(name, bytes, {fidelity = null, notes = null} = {}) {
@@ -431,118 +477,78 @@ globalThis.WaffleOrcadCis = (() => {
       if (!raw) throw malformed("expected file bytes");
       text = decodeText(raw).replace(/^\uFEFF/, "");
     }
-    const tokens = tokenizeVariantsLst(text);
-    let pos = 0;
-    const peek = () => tokens[pos];
-    const next = () => tokens[pos++];
-    const expect = type => {
-      const tok = next();
-      if (!tok || tok.type !== type) throw malformed("expected '" + type + "'");
-      return tok;
-    };
-
-    if (!tokens.length || peek().type !== "(") throw malformed("expected opening '('");
-    next(); // outer '('
-
+    const ctx = {file: name || "Variants.lst", fidelity, notes}, sc = createLstScanner(text);
+    if (sc.peek()?.type !== "(") throw malformed("expected opening '('");
+    sc.next();
     const variants = [], seenVariants = new Set();
-    while (pos < tokens.length && peek().type !== ")") {
-      spend(1);
-      if (peek().type !== "(") throw malformed("expected a variant entry");
-      next(); // variant '('
-      const nameTok = next();
+    while (sc.peek() && sc.peek().type !== ")") {
+      if (sc.peek().type !== "(") throw malformed("expected a variant entry");
+      sc.next();
+      const nameTok = sc.next();
       if (!nameTok || (nameTok.type !== "str" && nameTok.type !== "atom")) throw malformed("variant is missing a name");
       const vName = nameTok.value.trim();
       if (!vName) throw malformed("variant has an empty name");
-      const base = new Set(), baseSeen = new Set(), alternates = new Map(), altKeyByUp = new Map(), altPropKeys = new Map();
-
-      while (pos < tokens.length && peek().type !== ")") {
-        spend(1);
-        if (peek().type !== "(") throw malformed("expected a clause list inside variant " + vName);
-        next(); // clause '('
-        const headTok = next();
+      const base = new Set(), baseSeen = new Set(), alternates = new Map(), altByUp = new Map();
+      while (sc.peek() && sc.peek().type !== ")") {
+        if (sc.peek().type !== "(") throw malformed("expected a clause list inside variant " + vName);
+        sc.next();
+        const headTok = sc.next();
         if (!headTok || (headTok.type !== "atom" && headTok.type !== "str")) throw malformed("empty clause inside variant " + vName);
         const head = headTok.value.trim();
         if (!head) throw malformed("empty clause head inside variant " + vName);
-
         if (headTok.type === "atom" && head.toLowerCase() === "base") {
-          while (pos < tokens.length && peek().type !== ")") {
-            spend(1);
-            const rTok = next();
+          while (sc.peek() && sc.peek().type !== ")") {
+            const rTok = sc.next();
             if (rTok.type !== "atom" && rTok.type !== "str") throw malformed("unexpected token in (base ...) of variant " + vName);
-            const ref = rTok.value.trim();
-            if (!ref) continue;
-            const u = ref.toUpperCase();
-            if (!baseSeen.has(u)) { baseSeen.add(u); base.add(ref); }
+            const ref = rTok.value.trim(), u = ref.toUpperCase();
+            if (u && !baseSeen.has(u)) { baseSeen.add(u); base.add(ref); }
           }
         } else {
           const refUp = head.toUpperCase();
-          let canonRef = altKeyByUp.get(refUp);
-          if (!canonRef) {
-            canonRef = head;
-            altKeyByUp.set(refUp, canonRef);
-            alternates.set(canonRef, new Map());
-            altPropKeys.set(canonRef, new Map());
+          let slot = altByUp.get(refUp);
+          if (!slot) {
+            const props = new Map();
+            alternates.set(head, props);
+            altByUp.set(refUp, slot = {props, keys: new Map()});
           }
-          const props = alternates.get(canonRef), propKeyByUp = altPropKeys.get(canonRef);
-          while (pos < tokens.length && peek().type !== ")") {
-            spend(1);
-            const kTok = next();
+          while (sc.peek() && sc.peek().type !== ")") {
+            const kTok = sc.next();
             if (kTok.type !== "atom" && kTok.type !== "str") throw malformed("expected property name in " + head);
-            const eq = next();
+            const eq = sc.next();
             if (!eq || eq.type !== "=") throw malformed("expected '=' after " + kTok.value + " in " + head);
-            const vTok = next();
+            const vTok = sc.next();
             if (!vTok || (vTok.type !== "str" && vTok.type !== "atom")) throw malformed("expected value for " + kTok.value + " in " + head);
             const pk = kTok.value.trim();
             if (!pk) continue;
-            const pku = pk.toUpperCase(), canonKey = propKeyByUp.get(pku) || pk;
-            propKeyByUp.set(pku, canonKey);
-            props.set(canonKey, vTok.value);
+            const pku = pk.toUpperCase(), canonKey = slot.keys.get(pku) || pk;
+            slot.keys.set(pku, canonKey);
+            slot.props.set(canonKey, vTok.value);
           }
         }
-        expect(")"); // close clause
+        sc.expect(")");
       }
-      expect(")"); // close variant
-
-      const vKey = vName.toUpperCase();
-      if (seenVariants.has(vKey)) {
-        const msg = "Duplicate variant \"" + vName + "\" in " + (name || "Variants.lst") + " was skipped.";
-        notes?.add?.(msg);
-        fidelity?.add?.("Assembly variant", "dropped", {file: name || "Variants.lst", object: vName}, msg);
-      } else {
-        seenVariants.add(vKey);
-        variants.push({name: vName, base, alternates});
-      }
+      sc.expect(")");
+      if (takeVariant(seenVariants, vName, ctx)) variants.push({name: vName, base, alternates});
     }
-    if (pos >= tokens.length || peek().type !== ")") throw malformed("unbalanced parentheses");
-    next(); // outer ')'
-    if (pos < tokens.length) throw malformed("unexpected trailing content after closing ')'");
+    if (sc.peek()?.type !== ")") throw malformed("unbalanced parentheses");
+    sc.next();
+    if (sc.peek()) throw malformed("unexpected trailing content after closing ')'");
     return {file: name, variants};
   }
 
   function resolveVariantsLst(parsed, allRefs, {fidelity = null, notes = null, baseDnpRefs = null} = {}) {
-    const file = parsed?.file || "Variants.lst";
-    const refByUp = new Map(), baseDnpUp = new Set();
-    for (const r of allRefs || []) {
-      const s = String(r || "").trim();
-      if (s && !refByUp.has(s.toUpperCase())) refByUp.set(s.toUpperCase(), s);
-    }
-    for (const r of baseDnpRefs || []) {
-      const u = String(r || "").trim().toUpperCase();
-      if (u) baseDnpUp.add(u);
-    }
+    const ctx = {file: parsed?.file || "Variants.lst", fidelity, notes};
+    const {refByUp, baseDnpUp} = indexRefs(allRefs, baseDnpRefs);
     const variants = [];
     for (const v of parsed?.variants || []) {
       spend(1);
-      const fittedUp = new Set(), altUp = new Set();
+      const seenUp = new Set();
       const altVariations = [], fittedBaseDnp = [], unmatchedBase = [], paramVariations = [];
       for (const [rawRef, props] of v.alternates || []) {
         spend(1);
         const u = rawRef.toUpperCase(), ref = refByUp.get(u) || rawRef;
-        altUp.add(u);
-        if (refByUp.has(u)) fittedUp.add(u);
-        const {alternatePart, params} = extractAltProps(props, {
-          ref, variant: v.name, file, baseProps: null, skipRefs: true, fidelity, notes
-        });
+        seenUp.add(u);
+        const {alternatePart, params} = extractAltProps(props, {ref, variant: v.name, baseProps: null, ctx});
         if (alternatePart !== undefined || params.length) {
           altVariations.push({designator: ref, kind: 2, ...(alternatePart !== undefined ? {alternatePart} : {})});
           for (const p of params) paramVariations.push(p);
@@ -553,16 +559,16 @@ globalThis.WaffleOrcadCis = (() => {
       for (const rawRef of v.base || []) {
         spend(1);
         const u = rawRef.toUpperCase();
+        if (seenUp.has(u)) continue;
+        seenUp.add(u);
         if (refByUp.has(u)) {
-          const fresh = !fittedUp.has(u);
-          fittedUp.add(u);
-          if (fresh && baseDnpUp.has(u) && !altUp.has(u)) fittedBaseDnp.push({designator: refByUp.get(u), kind: 0});
-        } else if (!altUp.has(u)) {
+          if (baseDnpUp.has(u)) fittedBaseDnp.push({designator: refByUp.get(u), kind: 0});
+        } else {
           unmatchedBase.push({designator: rawRef, kind: 0});
         }
       }
       const variations = [];
-      for (const [u, ref] of refByUp) if (!fittedUp.has(u)) variations.push({designator: ref, kind: 1});
+      for (const [u, ref] of refByUp) if (!seenUp.has(u)) variations.push({designator: ref, kind: 1});
       for (const entry of fittedBaseDnp) variations.push(entry);
       for (const entry of altVariations) variations.push(entry);
       for (const entry of unmatchedBase) variations.push(entry);
@@ -571,41 +577,81 @@ globalThis.WaffleOrcadCis = (() => {
     return variants;
   }
 
-  function linkVariants({tops, known, resultOf, lsts, recompute, reach, drainLost, standaloneMsg}) {
-    const F = globalThis.WaffleImportFormats, seen = new Set();
-    if (recompute) {
-      for (const cx of tops) {
-        const tr = resultOf.get(cx.design), vNotes = F.notebook(), docs = [...reach(cx.design.root)].flatMap(f => f.docs || []);
-        const {allRefs, baseDnpRefs} = collectRefsAndDnp(docs, cx.defsById);
-        delete tr.variants;
-        const vs = dedupeVariants(fromDesign(cx.design, cx.occIdToRef, allRefs, {fidelity: cx.sink, file: cx.name, notes: vNotes, baseDnpRefs}), seen, {file: cx.name, fidelity: cx.sink, notes: vNotes});
-        drainLost(cx.lost, cx.name, vNotes, cx.sink);
-        if (vs.length) tr.variants = vs;
-        for (const n of vNotes.list()) tr.notes.push(n);
-      }
-    } else {
-      for (const cx of tops) {
-        const tr = resultOf.get(cx.design);
-        if (!tr?.variants?.length) continue;
-        const vNotes = F.notebook(), vs = dedupeVariants(tr.variants, seen, {file: cx.name, fidelity: cx.sink, notes: vNotes});
-        if (vs.length) tr.variants = vs; else delete tr.variants;
-        for (const n of vNotes.list()) tr.notes.push(n);
-      }
-    }
-    if (!lsts.length) return;
-    if (!known.length) {
-      for (const [r, {name, sink}] of lsts) { r.notes.push(standaloneMsg); sink?.add("Assembly variant", "dropped", {file: name}, standaloneMsg); }
-      return;
-    }
-    const allDocs = known.flatMap(d => resultOf.get(d.design)?.documents || []);
-    const allDefs = new Map(known.flatMap(d => (d.defs || []).map(def => [def.id, def])));
-    const {allRefs, baseDnpRefs} = collectRefsAndDnp(allDocs, allDefs);
-    for (const [r, {parsed, name, sink}] of lsts) {
-      const vNotes = F.notebook(), vs = dedupeVariants(resolveVariantsLst(parsed, allRefs, {fidelity: sink, notes: vNotes, baseDnpRefs}), seen, {file: name, fidelity: sink, notes: vNotes});
-      if (vs.length) r.variants = vs;
-      for (const n of vNotes.list()) r.notes.push(n);
+  function indexDesignOccs(tops, topFolders, places, docParts) {
+    let anyCis = false;
+    tops.forEach((cx, k) => {
+      if (cx.design?.hasCis === false) { cx.defsById = null; cx.occIdToRef = null; return; }
+      anyCis = true;
+      const defsById = new Map();
+      for (const d of cx.defs || []) defsById.set(d.id, d);
+      for (const f of topFolders[k]) for (const d of f.defs || []) defsById.set(d.id, d);
+      cx.defsById = defsById; cx.occIdToRef = new Map();
+    });
+    if (!anyCis) return;
+    for (const {cx, i, here} of places) if (cx.occIdToRef) for (const q of docParts.get(i.doc) || []) if (!q.block) {
+      const o = here.get(q.id);
+      if (o?.id != null) cx.occIdToRef.set(o.id, {ref: q.item.instanceRefs?.[i.id] || q.item.ref, partId: o.of, item: q.item, def: cx.defsById.get(q.item.def)});
     }
   }
 
-  return {isVariantsLst, fromDesign, parseVariantsLst, resolveVariantsLst, buildBaseProps, collectRefsAndDnp, dedupeVariants, linkVariants};
+  function readDesignVariants(cx, documents, {file = cx.name, notes = null, fidelity = null} = {}) {
+    if (cx.design?.hasCis === false) return [];
+    const {allRefs, baseDnpRefs} = collectRefsAndDnp(documents, cx.defsById);
+    return fromDesign(cx.design, cx.occIdToRef, allRefs, {fidelity, file, notes, baseDnpRefs});
+  }
+
+  function readVariantsLst(name, raw, files, sink) {
+    if (!isVariantsLst(raw)) throw Error("This is not an OrCAD Capture variant list (.lst).");
+    const notes = globalThis.WaffleImportFormats.notebook();
+    const parsed = parseVariantsLst(name, raw, {fidelity: sink, notes});
+    const alone = !files.some(f => /\.dsn$/i.test(f.name));
+    if (alone) warn({file: name, fidelity: sink, notes}, "dropped", undefined, STANDALONE_LST);
+    const result = {documents: [], library: [], notes: notes.list()};
+    if (!alone) variantFiles.set(result, {parsed, name, sink});
+    return result;
+  }
+
+  function linkVariants({tops, known, resultOf, results = [], lsts = null, recompute, reach, drainLost, standaloneMsg = STANDALONE_LST}) {
+    const F = globalThis.WaffleImportFormats, seen = new Set();
+    const lstEntries = lsts || results.map(r => [r, variantFiles.get(r)]).filter(([, v]) => v);
+    try {
+      if (recompute) {
+        for (const cx of tops) {
+          const tr = resultOf.get(cx.design);
+          delete tr.variants;
+          if (cx.design?.hasCis === false) continue;
+          const vNotes = F.notebook(), docs = [...reach(cx.design.root)].flatMap(f => f.docs || []);
+          const vs = dedupeVariants(readDesignVariants(cx, docs, {file: cx.name, notes: vNotes, fidelity: cx.sink}), seen, {file: cx.name, fidelity: cx.sink, notes: vNotes});
+          drainLost(cx.lost, cx.name, vNotes, cx.sink);
+          if (vs.length) tr.variants = vs;
+          for (const n of vNotes.list()) tr.notes.push(n);
+        }
+      } else {
+        for (const cx of tops) {
+          const tr = resultOf.get(cx.design);
+          if (!tr?.variants?.length) continue;
+          const vNotes = F.notebook(), vs = dedupeVariants(tr.variants, seen, {file: cx.name, fidelity: cx.sink, notes: vNotes});
+          if (vs.length) tr.variants = vs; else delete tr.variants;
+          for (const n of vNotes.list()) tr.notes.push(n);
+        }
+      }
+      if (!lstEntries.length) return;
+      if (!known.length) {
+        for (const [r, {name, sink}] of lstEntries) { r.notes.push(standaloneMsg); sink?.add("Assembly variant", "dropped", {file: name}, standaloneMsg); }
+        return;
+      }
+      const allDocs = known.flatMap(d => resultOf.get(d.design)?.documents || []);
+      const allDefs = new Map(known.flatMap(d => (d.defs || []).map(def => [def.id, def])));
+      const {allRefs, baseDnpRefs} = collectRefsAndDnp(allDocs, allDefs);
+      for (const [r, {parsed, name, sink}] of lstEntries) {
+        const vNotes = F.notebook(), vs = dedupeVariants(resolveVariantsLst(parsed, allRefs, {fidelity: sink, notes: vNotes, baseDnpRefs}), seen, {file: name, fidelity: sink, notes: vNotes});
+        if (vs.length) r.variants = vs;
+        for (const n of vNotes.list()) r.notes.push(n);
+      }
+    } finally {
+      for (const r of results) if (r) variantFiles.delete(r);
+    }
+  }
+
+  return {isVariantsLst, fromDesign, parseVariantsLst, resolveVariantsLst, buildBaseProps, collectRefsAndDnp, dedupeVariants, indexDesignOccs, readDesignVariants, readVariantsLst, linkVariants};
 })();

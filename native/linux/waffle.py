@@ -1336,7 +1336,8 @@ class ProjectOpen:
 
     def open(self, paths):
         check_open_selection(paths)
-        independent = any(Path(p).suffix.lower() not in (self.library_types | self.companion_types) for p in paths)
+        non_design = self.library_types | self.companion_types
+        independent = any(Path(p).suffix.lower() not in non_design for p in paths)
         if independent:
             selected = Path(paths[0]).resolve() if len(paths) == 1 else None
             if self.opening and same_project_target(self.opening_path, selected):

@@ -128,6 +128,13 @@ namespace Waffle.Windows
             return extensions;
         }
 
+        static void AddSubset(Dictionary<string, object> row, string key, List<string> extensions, HashSet<string> target)
+        {
+            if (!row.TryGetValue(key, out var list)) return;
+            var supported = Extensions(list);
+            if (supported != null) foreach (var ext in supported) if (extensions.Contains(ext)) target.Add(ext);
+        }
+
         public static TranslatorFiles Parse(string json)
         {
             var registry = new TranslatorFiles();
@@ -146,16 +153,8 @@ namespace Waffle.Windows
                 if (row.TryGetValue("id", out var translator) && Equals(translator, "legacy")) continue;
                 extensions.Remove("atrium");
                 registry.types.UnionWith(extensions);
-                if (row.TryGetValue("libraryExtensions", out var list))
-                {
-                    var supported = Extensions(list);
-                    if (supported != null) foreach (var ext in supported) if (extensions.Contains(ext)) registry.libraries.Add(ext);
-                }
-                if (row.TryGetValue("companionExtensions", out var companionList))
-                {
-                    var supported = Extensions(companionList);
-                    if (supported != null) foreach (var ext in supported) if (extensions.Contains(ext)) registry.companions.Add(ext);
-                }
+                AddSubset(row, "libraryExtensions", extensions, registry.libraries);
+                AddSubset(row, "companionExtensions", extensions, registry.companions);
             }
             return registry;
         }
@@ -169,6 +168,7 @@ namespace Waffle.Windows
         }
         internal bool Library(string ext) => libraries.Contains(ext);
         internal bool Companion(string ext) => companions.Contains(ext);
+        internal bool OpensDesign(string ext) => !libraries.Contains(ext) && !companions.Contains(ext);
 
         internal List<string> OpenTypes(object requested)
         {

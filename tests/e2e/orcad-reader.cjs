@@ -293,7 +293,6 @@ function readDesign(bytes, file) {
 
   // ---------------------------------------------------------------- CIS variant store
   const unescapeStream = s => s.replaceAll("\x02", "/").replaceAll("\x03", ":");
-  const unescapePath = s => s.split("/").map(unescapeStream).join("/");
   function cisUint(s, c, why) {
     if (!/^\d+$/.test(s)) c.fail(why);
     const n = Number(s);
@@ -307,19 +306,24 @@ function readDesign(bytes, file) {
     out.push(buf.subarray(start));
     return out;
   }
-  function cisF9List(c) {
+  function cisPayload(c) {
     const raw = c.raw(c.get("u32"));
-    if (!raw.length || raw.length === 1 && raw[0] === 0xfb) return [];
-    const parts = splitBytes(raw, 0xf9).map(b => text1252.decode(b));
+    return !raw.length || raw.length === 1 && raw[0] === 0xfb ? null : raw;
+  }
+  const splitText = (buf, sep) => splitBytes(buf, sep).map(b => text1252.decode(b));
+  function cisF9List(c) {
+    const raw = cisPayload(c);
+    if (!raw) return [];
+    const parts = splitText(raw, 0xf9);
     if (parts.length > 1 && parts.at(-1) === "") parts.pop();
     const count = cisUint(parts[0], c, "malformed CIS 0xF9 list");
     if (parts.length !== count + 1) c.fail("malformed CIS 0xF9 list");
     return parts.slice(1);
   }
   function cisGroupList(c) {
-    const raw = c.raw(c.get("u32"));
-    if (!raw.length || raw.length === 1 && raw[0] === 0xfb) return [];
-    const tokens = splitBytes(raw, 0xb0).map(b => text1252.decode(b));
+    const raw = cisPayload(c);
+    if (!raw) return [];
+    const tokens = splitText(raw, 0xb0);
     if (tokens.length === 1 && tokens[0] === "0") return [];
     const groups = [];
     let i = 0;
@@ -335,9 +339,9 @@ function readDesign(bytes, file) {
     return groups;
   }
   function cisGroup(c) {
-    const raw = c.raw(c.get("u32"));
-    if (!raw.length || raw.length === 1 && raw[0] === 0xfb) return {hasUpdate: 0, section0: [], section1: []};
-    const tokens = splitBytes(raw, 0xb0).map(b => text1252.decode(b));
+    const raw = cisPayload(c);
+    if (!raw) return {hasUpdate: 0, section0: [], section1: []};
+    const tokens = splitText(raw, 0xb0);
     if (tokens[0] !== "0" && tokens[0] !== "1") c.fail("CIS group invalid update flag: " + tokens[0]);
     const hasUpdate = Number(tokens[0]);
     const sections = [[], []];
@@ -357,8 +361,8 @@ function readDesign(bytes, file) {
     return {hasUpdate, section0: sections[0], section1: sections[1]};
   }
   function cisGroupUpdates(c) {
-    const raw = c.raw(c.get("u32"));
-    if (!raw.length || raw.length === 1 && raw[0] === 0xfb) return [];
+    const raw = cisPayload(c);
+    if (!raw) return [];
     const out = [];
     for (const chunk of splitBytes(raw, 0x7e)) {
       if (!chunk.length) continue;
@@ -367,8 +371,7 @@ function readDesign(bytes, file) {
       const occId = cisUint(text1252.decode(chunk.subarray(0, b0)), c, "CIS group update occId not numeric");
       const rest = chunk.subarray(b0 + 1), c0 = rest.indexOf(0xc0);
       if (c0 < 0) c.fail("CIS group update missing 0xC0 separator");
-      const keys = splitBytes(rest.subarray(0, c0), 0x5e).map(b => text1252.decode(b));
-      const values = splitBytes(rest.subarray(c0 + 1), 0x5e).map(b => text1252.decode(b));
+      const keys = splitText(rest.subarray(0, c0), 0x5e), values = splitText(rest.subarray(c0 + 1), 0x5e);
       if (keys.length && keys.at(-1) === "" && values.length && values.at(-1) === "") { keys.pop(); values.pop(); }
       out.push({occId, keys, values});
     }
@@ -417,11 +420,10 @@ function readDesign(bytes, file) {
       return add("CIS/BOM variant", null, {name: unescapeStream(dir), groups: cisF9List(c)}, {stream: c.name});
     }],
     [/^CIS\/VariantStore\/Groups\/GroupsDataStream$/, c => add("CIS/group list", null, {groups: cisGroupList(c)}, {stream: c.name})],
-    [/^CIS\/VariantStore\/Groups\/(.+?)(?:\/UpdateStorage)?\/UpdateStorageGroupDataStream$/, (c, dir) => add("CIS/group update", null, {group: unescapePath(dir), updates: cisGroupUpdates(c)}, {stream: c.name})],
+    [/^CIS\/VariantStore\/Groups\/(.+?)(?:\/UpdateStorage)?\/UpdateStorageGroupDataStream$/, (c, dir) => add("CIS/group update", null, {group: unescapeStream(dir), updates: cisGroupUpdates(c)}, {stream: c.name})],
     [/^CIS\/VariantStore\/Groups\/(.+)\/([^/]+)$/, (c, dir, leaf) => {
-      const segs = dir.split("/");
-      if (segs.at(-1).toLowerCase() !== leaf.toLowerCase()) c.fail("unknown CIS group stream " + leaf);
-      return add("CIS/group", null, {name: segs.map(unescapeStream).join("/"), ...cisGroup(c)}, {stream: c.name});
+      if (dir.slice(dir.lastIndexOf("/") + 1).toLowerCase() !== leaf.toLowerCase()) c.fail("unknown CIS group stream " + leaf);
+      return add("CIS/group", null, {name: unescapeStream(dir), ...cisGroup(c)}, {stream: c.name});
     }],
     [/^CIS\/CISSchematicStore\/CISSchematicStream$/, c => add("CIS/schematic store", null, {schematics: c.list("u32", () => c.get("str"))}, {stream: c.name})],
     [/^NetBundleMapData$/, c => { const e = add("Net bundles", null, {version: c.get("u16"), count: c.get("u16")}); if (e.fields.count) c.fail("net bundles are not read by the census"); }]

@@ -299,15 +299,7 @@ globalThis.WaffleImport = (() => {
     if (manifest?.drillPlots?.length) after.sourceDrillPlots = manifest.drillPlots;
     if (manifest?.parameters && !Array.isArray(after.parameters)) after.parameters = {...manifest.parameters, ...(after.parameters || {})}; /* PrjPcb parameters (gerber-parity-2) */
     const links = L.reconcile(after, docs, manifest?.netScope, manifest?.netColors);
-    const variantSources = [
-      ...(manifest?.variants?.length ? [[manifest, files[manifestIndex]]] : []),
-      ...all.map((r, i) => r.variants?.length ? [r, files[i]] : null).filter(Boolean)
-    ];
-    const variantNotes = [];
-    for (const [src, file] of variantSources) {
-      const applied = L.applyVariants?.(after, src, undefined, file?.path || file?.name);
-      if (applied?.notes?.length) variantNotes.push(...applied.notes);
-    }
+    const variantNotes = L.applyImportVariants?.(after, manifest, files[manifestIndex], all, files)?.notes || [];
     // Altium's per-sheet component classes that equal the classes Waffle generates from the linked sheets.
     const settled = (L.settleComponentClasses(after, docs) || []).map(({board, note}) => (board.sourceName || board.name) + " — " + note);
     if (own && !after.documents.some(d => d.kind === "pcb")) after.documents.push(L.placeholder("pcb", "Board layout"));
