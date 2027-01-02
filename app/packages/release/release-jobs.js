@@ -1,6 +1,6 @@
 "use strict";
 if (!globalThis.WaffleJobs && typeof require === "function") require("../../kernel/jobs/jobs.js");
-if (!globalThis.WaffleDesignCopy && typeof require === "function") require("./design-copy.js");
+if (!globalThis.WaffleDesignCopy && typeof require === "function") require("../../shell/project-io-staging/design-copy.js");
 // A release as background jobs (WaffleJobs). Each work is the function that an agent's release calls directly
 // (release.js), run in a worker on a copy of the open design (design-copy.js), so the editor and an agent make the same release.
 globalThis.WaffleReleaseJobs = (() => {

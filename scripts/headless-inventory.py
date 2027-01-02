@@ -11,7 +11,7 @@ Sources (no browser):
 Optionally --runtime FILE merges the action list of `scripts/click-through.sh --json`.
 
 Each action is mapped by mcp/commands.py (COVERAGE) to one of:
-  command      run_command{command: ...}, a DOM-free implementation (app/shell/commands-keymap/commands-headless.js)
+  command      run_command{command: ...}, a DOM-free implementation (app/packages/automation/commands-headless.js)
   tool         an existing MCP tool (possibly reached through run_command aliases)
   interactive  interactive-only, with the justification and the headless path that covers it
 
@@ -44,7 +44,7 @@ LABELS_PY = ROOT / "mcp" / "action_labels.py"
 NON_EDITOR_DIRS = {"fab-presets", "locales", "node_modules", "notebook-fonts", "pdfjs", "presets", "vendor"}
 EXTENSION_ASSETS = {("extensions", "bundled.js"), ("extensions", "manifests.js"), ("extensions", "packages")}
 NON_EDITOR_SCRIPTS = {
-    "command-catalog.js", "commands-headless.js", "legacy-command-contract.js", "engine-core.js", "engine-mvp.js", "engine-simd128.js",
+    "butter-catalog.js", "commands-headless.js", "legacy-command-contract.js", "engine-core.js", "engine-mvp.js", "engine-simd128.js",
     "extension-template.js", "getting-started-guide.js", "search-data.js", "translator-table.js",
     "translator-worker-modules.js", "worker-source.js",
 }

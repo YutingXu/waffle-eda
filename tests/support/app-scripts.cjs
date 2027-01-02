@@ -553,7 +553,7 @@ function closure() {
   }
   // editor-command-host.js (WaffleButterEditor) registers each Butter feature's editor handler from the
   // generated catalogue and loads it after the feature's editor modules.
-  const HOST = "shell/commands-keymap/editor-command-host.js", catalogue = source("shell/commands-keymap/command-catalog.js");
+  const HOST = "shell/commands-keymap/editor-command-host.js", catalogue = source("butter-catalog.js");
   for (const [feature, d] of Object.entries(JSON.parse(catalogue.slice(catalogue.indexOf("{"), catalogue.lastIndexOf("}") + 1)))) {
     if (!d.editorHandler) continue;
     L.register("WaffleButterFeature_" + feature, {scripts: [d.editorHandler], deps: ["WaffleButterEditor", ...(d.modules?.editor || []).filter(registered)]});
@@ -684,12 +684,12 @@ function offPage() {
   return offPageModel = out;
 }
 
-// offPage() plus every other app path that mcp/*.py or a worker entry script names, for tests/core/headless-code.cjs.
+// offPage() plus every other app path that mcp/*.py, a worker entry script, or a tracked worker manifest names, for tests/core/headless-code.cjs.
 // silent-fallbacks.cjs keeps offPage(), whose scripts it leaves out: these run in the page as well.
 function headlessScripts() {
   const {files, source} = appScripts(), known = new Set(files), out = new Map(offPage()), mcp = path.join(app, "../mcp");
   const texts = [...fs.readdirSync(mcp).filter(n => n.endsWith(".py")).sort().map(n => ["mcp/" + n, String(fs.readFileSync(path.join(mcp, n), "utf8"))]),
-    ...files.filter(f => /-worker\.js$/.test(f)).map(f => [f, source(f)])];
+    ...files.filter(f => /-worker\.js$/.test(f) || f !== "translator-worker-modules.js" && /-worker-modules\.js$/.test(f)).map(f => [f, source(f)])];
   for (const [where, text] of texts) for (const [, stem] of text.matchAll(/["']((?:shared|kernel|shell|packages)\/[\w./-]+?)(?:\.js)?["']/g))
     if (known.has(stem + ".js") && !out.has(stem + ".js")) out.set(stem + ".js", where);
   return out;

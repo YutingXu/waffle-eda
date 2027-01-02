@@ -3180,14 +3180,14 @@ function checkNativeActionButtons() {
   const root = path.join(__dirname, "../..");
   const retired = [
     "app/packages/pdn/pdn-view.js", "app/packages/thermal/thermal-view.js", "app/packages/si/si.js", "app/packages/stress/stress.js",
-    "app/shell/project-io-staging/release-ui.js", "app/packages/fab-outputs/fab-profiles-ui.js", "app/packages/pcb-stackup/stackup-ui.js"
+    "app/packages/release/release-ui.js", "app/packages/fab-outputs/fab-profiles-ui.js", "app/packages/pcb-stackup/stackup-ui.js"
   ];
   for (const file of retired) {
     const source = fs.readFileSync(path.join(root, file), "utf8");
     assert.equal(/\bfunction button\s*\(/.test(source), false, file + " restored a local button factory");
     assert.equal(source.includes("WaffleUI.nativeButton"), true, file);
   }
-  assert.match(fs.readFileSync(path.join(root, "app/shell/project-io-staging/release-ui.js"), "utf8"), /ariaLabel: title/);
+  assert.match(fs.readFileSync(path.join(root, "app/packages/release/release-ui.js"), "utf8"), /ariaLabel: title/);
   assert.match(fs.readFileSync(path.join(root, "app/packages/pcb-stackup/stackup-ui.js"), "utf8"), /ariaLabel: title/);
   const css = fs.readFileSync(path.join(root, "app/shell/ui/controls.css"), "utf8");
   assert.match(css, /\.ui-button\[data-variant=primary\][\s\S]{0,500}?--ui-button-fill:var\(--primary\)/);

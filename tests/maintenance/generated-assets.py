@@ -58,7 +58,7 @@ def check_folder_worker():
     packaged = run_path(str(ROOT / "scripts/bundle-worker.py"))["FOLDER_WORKER"]
     loaded = {(name, script) for name in (*packaged, "shell/loader-workers/folder-project-worker.js")
               for line in (ROOT / "app" / name).read_text(encoding="utf-8").splitlines() if "require(" not in line
-              for script in re.findall(r'"\.\./\.\./([a-z0-9/_.-]+\.js)"', line)}
+              for script in re.findall(r'"(?:\.\./\.\./|(?=(?:shared|kernel|shell|packages)/))([a-z0-9/_.-]+\.js)"', line)}
     # The copper scripts bring this list with them.
     lost = {(name, script) for name, script in loaded if script not in (*packaged, "translator-worker-modules.js")}
     assert not lost, f"FOLDER_WORKER leaves out scripts that its modules load: {sorted(lost)}"

@@ -151,5 +151,61 @@ async function shapeBeforeItsStyle() {
   });
   assert.equal(calls.length, 3, "a settled UI still opens synchronously");
   console.log("PASS Board Shape dialog and inspector wait for their shared startup stylesheet");
+
+  // Lazy-registered workflow actions (such as output-jobs): wait while CSS/deps are still pending,
+  // and forward document kind to WaffleLazy.forAction(action, kind).
+  const opened = [], lazyRetried = [], notices = [];
+  let releaseSheet = null, openedAfterReleaseRetry = null;
+  fullContext.WaffleLazy.register("WaffleOutputJobs", {
+    scripts: ["packages/release/output-jobs.js"],
+    css: ["packages/release/output-jobs.css"]
+  }, ["output-jobs"]);
+  const outputApi = {open: ctx => { opened.push(["output-jobs", ctx]); }};
+  fullContext.document = {
+    createElement: () => ({}),
+    head: {append(node) {
+      if (node.href === "packages/release/output-jobs.css") { releaseSheet = node; return; }
+      if (node.src === "packages/release/output-jobs.js") fullContext.WaffleOutputJobs = outputApi;
+      node.onload();
+    }}
+  };
+  const loadRelease = fullContext.WaffleLazy.need("WaffleOutputJobs");
+  assert.equal(fullContext.WaffleOutputJobs, outputApi);
+  assert.ok(releaseSheet && fullContext.WaffleLazy.pending("WaffleOutputJobs"));
+  assert.equal(fullContext.WaffleLazy.has("WaffleOutputJobs"), false, "pending CSS keeps WaffleLazy.has false");
+  const retryRelease = name => {
+    const L = fullContext.WaffleLazy;
+    if (!name || !L || L.has(name) || !L.modules().includes(name)) return false;
+    lazyRetried.push(name);
+    openedAfterReleaseRetry = L.need(name).then(() => fullContext.WaffleEditorWorkflows.open("output-jobs", {
+      selectBoard: () => true, kind: "pcb", retry: () => false, context: () => ({from: "retry"}), info: msg => { throw Error(msg); }
+    }));
+    return true;
+  };
+  fullContext.WaffleEditorWorkflows.open("output-jobs", {
+    selectBoard: () => true, kind: "pcb", retry: retryRelease, context: () => ({from: "early"}), info: msg => { throw Error(msg); }
+  });
+  assert.deepEqual(opened, [], "lazy workflow does not call open() while its stylesheet is still in flight");
+  assert.deepEqual(lazyRetried, ["WaffleOutputJobs"], "lazy workflow falls through to retry while pending");
+  releaseSheet.onload();
+  await loadRelease;
+  await openedAfterReleaseRetry;
+  assert.deepEqual(opened, [["output-jobs", {from: "retry"}]], "lazy workflow opens once settled");
+
+  // Kind-scoped lazy action (find-similar is registered for schematic only in app/lazy.js).
+  fullContext.WaffleUIKit = {};
+  fullContext.WaffleFindSimilarDialog = {};
+  fullContext.WaffleSchSimilar = {open: ctx => { opened.push(["find-similar", ctx]); }};
+  assert.equal(fullContext.WaffleLazy.has("WaffleSchSimilar"), true);
+  fullContext.WaffleEditorWorkflows.open("find-similar", {
+    selectBoard: () => true, kind: "pcb", retry: () => false, context: () => ({from: "pcb"}), info: msg => notices.push(msg)
+  });
+  assert.equal(opened.length, 1, "kind-scoped lazy action does not open for another document kind");
+  assert.equal(notices.length, 1);
+  fullContext.WaffleEditorWorkflows.open("find-similar", {
+    selectBoard: () => true, kind: "schematic", retry: () => false, context: () => ({from: "schematic"}), info: msg => { throw Error(msg); }
+  });
+  assert.deepEqual(opened[1], ["find-similar", {from: "schematic"}], "kind-scoped lazy action opens when kind matches");
+  console.log("PASS lazy workflow fallback waits for pending stylesheets and forwards document kind");
 }
 require("../support/async-suite.cjs")(shapeBeforeItsStyle);

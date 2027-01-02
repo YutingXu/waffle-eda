@@ -119,8 +119,8 @@ require("../support/async-suite.cjs")(async () => {
   let failNext = null, variantSheet, failedStyle;
   const failRetry = async (mod, src, n = 2) => { failNext = src; await assert.rejects(L.need(mod), {part: src, message: "Part of Waffle did not load. Try again, or restart Waffle."}); await ticks(n); };
   const probes = {}; // a script that reads this global as it runs, and defines its own whether it is there or not
-  const motionProviders = new Set([...pref(U, "ui/surface-motion.js", "workbench/editor-motion.js", "commands-keymap/command-broker.js", "commands-keymap/command-catalog.js"),
-    P + "editor-tools/motion-service.js"]);
+  const motionProviders = new Set([...pref(U, "ui/surface-motion.js", "workbench/editor-motion.js", "commands-keymap/command-broker.js"),
+    "butter-catalog.js", P + "editor-tools/motion-service.js"]);
   const translator = L.files("WaffleTranslatorClient").filter(f => f.startsWith(P + "translator-worker/import-worker-client") || f.endsWith("translator-jobs.js"));
   for (const f of allFiles) if (f.endsWith(".js") && f !== "engine-core.js") { const s = read(f), found = [...s.matchAll(pubRe(s))].map(m => m[1]); if (found.length) defines[f] = found[0]; }
   const attach = node => {
