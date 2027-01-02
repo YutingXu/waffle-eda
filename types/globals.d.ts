@@ -1237,15 +1237,15 @@ declare var WaffleGeometryReceipts: {
     owner: import("../app/kernel/geometry/resolved-geometry").Owner): import("../app/kernel/geometry/resolved-geometry").Bounds | null;
 } | undefined;
 declare var WaffleNavigator: WaffleGen<"WaffleNavigator">; // app/navigator.js
-declare var WaffleNavigatorPanel: WaffleGen<"WaffleNavigatorPanel">; // app/navigator-panel.js
+declare var WaffleNavigatorPanel: WaffleGen<"WaffleNavigatorPanel">; // app/packages/editor-tools/navigator-panel.js
 declare var WaffleNativeMemberUI: WaffleGen<"WaffleNativeMemberUI">; // app/native-member-ui.js
 declare var WaffleNetIntent: WaffleGen<"WaffleNetIntent">; // app/net-intent.js
 declare var WaffleNetIntentIndex: WaffleGen<"WaffleNetIntentIndex">; // app/net-intent-index.js
 declare var WaffleNetlist: WaffleGen<"WaffleNetlist">; // app/netlist.js
 declare var WaffleNetlistText: WaffleGen<"WaffleNetlistText">;
 declare var WaffleNetlistView: WaffleGen<"WaffleNetlistView">;
-declare var WaffleNetsPanel: WaffleGen<"WaffleNetsPanel">; // app/nets-panel.js
-declare var WaffleNetsTable: WaffleGen<"WaffleNetsTable">; // app/nets-table.js
+declare var WaffleNetsPanel: WaffleGen<"WaffleNetsPanel">; // app/packages/connectivity/nets-panel.js
+declare var WaffleNetsTable: WaffleGen<"WaffleNetsTable">; // app/packages/connectivity/nets-table.js
 declare var WaffleBodyModels: WaffleGen<"WaffleBodyModels">; // app/kernel/model/body-models.js
 declare var WaffleDRCBodies: WaffleGen<"WaffleDRCBodies">; // app/packages/drc/drc-bodies.js
 declare var WaffleDRCBodiesLive: WaffleGen<"WaffleDRCBodiesLive">; // app/packages/drc/drc-bodies-live.js
@@ -1266,7 +1266,7 @@ declare var WaffleNumericFields: WaffleGen<"WaffleNumericFields">; // app/numeri
 declare var WaffleNoteFields: WaffleGen<"WaffleNoteFields">; // app/note-fields.js
 declare var WaffleOutputJobs: WaffleGen<"WaffleOutputJobs">; // app/packages/release/output-jobs.js
 declare var WafflePalette: WaffleGen<"WafflePalette">; // app/palette.js
-declare var WafflePaletteActions: WaffleGen<"WafflePaletteActions">; // app/palette-actions.js
+declare var WafflePaletteActions: WaffleGen<"WafflePaletteActions">; // app/packages/editor-tools/palette-actions.js
 declare var WafflePalettePersonal: WaffleGen<"WafflePalettePersonal">; // app/palette-personal.js
 declare var WafflePaletteView: WaffleGen<"WafflePaletteView">; // app/palette-view.js
 declare var WafflePaletteWords: WaffleGen<"WafflePaletteWords">; // app/palette-words.js
@@ -1411,7 +1411,7 @@ declare var WaffleSearchIndex: WaffleGen<"WaffleSearchIndex">; // app/search-ind
 declare var WaffleSelectionClipboard: WaffleGen<"WaffleSelectionClipboard">; // app/selection-clipboard.js
 declare var WaffleSelectionMemory: WaffleGen<"WaffleSelectionMemory">; // app/selection-memory.js
 declare var WaffleSexpr: WaffleGen<"WaffleSexpr">; // app/sexpr.js
-declare var WaffleSheetColours: WaffleGen<"WaffleSheetColours">; // app/shell/navigation/sheet-colours.js
+declare var WaffleSheetColours: WaffleGen<"WaffleSheetColours">; // app/packages/connectivity/sheet-colours.js
 declare var WaffleSheetConnections: WaffleGen<"WaffleSheetConnections">; // app/sheet-connections.js
 declare var WaffleSheetInspector: WaffleGen<"WaffleSheetInspector">; // app/sheet-inspector.js
 declare var WaffleSheetOverview: WaffleGen<"WaffleSheetOverview">; // app/sheet-overview.js

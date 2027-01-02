@@ -155,8 +155,7 @@ globalThis.WafflePalette = (() => {
     L?.register?.("WafflePaletteWords", {scripts:["shell/palette-search/palette-words.js"]});
     L?.register?.("WaffleSearchData", {scripts:["search-data.js"]});
     L?.register?.("WaffleSearchIndex", {scripts:["shell/palette-search/search-index.js"]});
-    L?.register?.("WafflePaletteView", {scripts:["shell/palette-search/palette-view.js"], css:["shell/palette-search/search.css"], deps:["WaffleBase64"]});
-    L?.register?.("WafflePaletteActions", {scripts:["packages/library/generic-parts.js","shell/palette-search/palette-actions.js"]});
+    L?.register?.("WafflePaletteView", {scripts:["shell/palette-search/palette-view.js"], css:["shell/palette-search/search.css"], deps:["WaffleBase64", "WafflePalette"]});
   } catch {}
   // ------------------------------------------------------------------ search
   // entries: [{key, label, detail, hint, kind, run, keywords?, hay?, lower?}] — hay/lower/kw are filled lazily.
@@ -583,23 +582,43 @@ globalThis.WafflePalette = (() => {
     }));
     IX.setGroup("provider:" + id, withAliases(list));
   }
+  function insertProviderModules(docKind) {
+    const L = globalThis.WaffleLazy;
+    return L.forAction?.("insert-palette", docKind) || [];
+  }
+  function providerSurface(target) {
+    for (const p of providers.values()) {
+      const found = p.surface?.(target);
+      if (found) return found;
+    }
+    return null;
+  }
+  function providerContext(host, context) {
+    let extra = null;
+    for (const p of providers.values()) {
+      const patch = p.context?.(host, context);
+      if (patch && typeof patch === "object") extra = extra ? {...extra, ...patch} : patch;
+    }
+    return extra;
+  }
   function snapshot(raw) {
-    const A = globalThis.WafflePaletteActions, surface = raw.surface || A?.surface?.(raw.target);
+    const surface = raw.surface || providerSurface(raw.target);
     const d = host.doc(), v = host.view?.(), c = host.canvas?.();
     const point = raw.point || surface?.point?.() || v?.screenToWorld?.([(c?.clientWidth || 0)/2, (c?.clientHeight || 0)/2]) || [0,0];
     const selection = Object.freeze([...(raw.selection || [])]);
     const context = {host, surface, enhanced:true, instanceId:raw.instanceId, docId:raw.docId || host.currentId(), kind:surface?.kind || d.kind,
       point:Object.freeze([...point]), pointerType:raw.pointerType, selection, selectedKind:selection.length ? d.items?.find(i => i.id === selection[0])?.kind : null,
       tool:raw.tool, mode:!dialog ? "insert" : dialog.dataset.mode === "command" && !commandScope() ? "search" : dialog.dataset.mode, source:raw.source || raw.entrance};
-    return Object.freeze({...context,...A?.context?.(host, context)});
+    return Object.freeze({...context,...providerContext(host, context)});
   }
   // The insert rows of these groups, for a flyout the notebook provides to the Active Bar
   // (WaffleWidgetCatalogue.toolGroups): the "/" palette's own rows and runs, with the palette's
   // request at the point Insert at pointer uses from the keyboard (the canvas centre). A promise: the
-  // providers that list those rows (palette-actions.js) load first.
+  // insert providers registered for the palette load first.
   async function toolGroup(groups) {
     if (!host?.doc?.()) return [];
-    await globalThis.WaffleLazy.need("WafflePaletteActions");
+    const needed = insertProviderModules(host.doc().kind);
+    if (needed.length) await globalThis.WaffleLazy.need(needed);
     if (!host?.doc?.()) return [];
     const context = snapshot({pointerType:"keyboard", source:"active-bar"}), out = [];
     for (const p of providers.values()) {
@@ -844,7 +863,8 @@ globalThis.WafflePalette = (() => {
         const def = await definition(rec);
         if (!def || req.signal?.aborted || req.context.docId !== host.currentId()) return;
         if (!isPlaceableDef(def)) { host.info(obsoleteMsg(def)); return; }
-        return globalThis.WafflePaletteActions?.placeLibrary ? WafflePaletteActions.placeLibrary(def,{...req,library:rec.library}) : placeLibrary(def.id);
+        const placer = [...providers.values()].find(p => typeof p.placeLibrary === "function");
+        return placer ? placer.placeLibrary(def,{...req,library:rec.library}) : placeLibrary(def.id);
       };
     } else {
       e.run = () => gotoObject(rec.target);
@@ -1413,8 +1433,8 @@ globalThis.WafflePalette = (() => {
       const verb = section(e) === "Insert" ? "palette.insert_item" : e.kind === "command" ? "palette.run_item" : "palette.open_item";
       list.push({id:"primary",label:t(verb,{name:label}),hint:"Enter",keepOpen:true,run:() => run(i)});
     }
-    list.push(...globalThis.WafflePaletteActions?.actions?.(e,req) || [],
-      ...e.actions || [], ...globalThis.WafflePalettePersonal?.actions?.(e,req) || []);
+    for (const p of providers.values()) if (p.actions) list.push(...(p.actions(e,req) || []));
+    list.push(...e.actions || [], ...globalThis.WafflePalettePersonal?.actions?.(e,req) || []);
     const rec = e.kind === "library" && IX?.get(e.key);
     if (rec?.def) list.push({id:"show-in-library-tab",label:t("palette.open_library_tab"),hint:"Mod+L",run:() => libraryTab(rec)});
     if (e.options?.length) list.push({id:"options",label:t("palette.edit_options"),keepOpen:true,run:() => options(i)});
@@ -1615,7 +1635,7 @@ globalThis.WafflePalette = (() => {
     const L = globalThis.WaffleLazy;
     const modules = L.modules();
     calculationAvailable = !!globalThis.WaffleCalculations || modules.includes("WaffleCalculations");
-    const needed = ["WaffleSearchIndex","WafflePaletteWords","WaffleWidgetCatalogue","WafflePaletteActions"];
+    const needed = ["WaffleSearchIndex","WafflePaletteWords","WaffleWidgetCatalogue",...insertProviderModules(host?.doc?.()?.kind)];
     if (calculationAvailable && modules.includes("WaffleCalculationIntent")) needed.push("WaffleCalculationIntent");
     needed.push("WafflePaletteView");
     // A cold, empty Insert view can show its local choices before loading

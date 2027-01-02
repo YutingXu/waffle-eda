@@ -349,7 +349,7 @@
    "count": 4,
    "why": "A sheet's rows, edited in place; a board's go through replace()."
   },
-  "shell/navigation/navigator-panel.js": {
+  "packages/editor-tools/navigator-panel.js": {
    "count": 3,
    "why": "Net members and list rows, not a board's rows."
   },

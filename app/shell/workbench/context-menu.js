@@ -11,7 +11,7 @@
 //
 // Every entry names an action id, the same one the menus, palette and keymap use, so the menu
 // shows the key hint and scripts/reachability.py can list it. A few net and DRC actions are
-// registered here (highlight-net, net-properties, drc-fix,
+// registered here (highlight-net, drc-fix,
 // drc-explain, drc-ignore, drc-waive); the rest dispatch through the editor (host.act).
 // Repour runs repour-selected (polygon-pour.js) on the pour under the pointer, which the
 // trigger has selected.
@@ -1004,11 +1004,6 @@ globalThis.WaffleContextMenu = (() => {
     const rest = XP().netsOf(host.doc(), host.defs(), host.selection()).filter(other => other !== n).join(", ");
     host.info(!on ? tx("Net highlight cleared.") : rest ? t("ctx.net_highlight_one", {net:n, rest}) : t("ctx.net_highlight", {net:n}));
   }
-  function netProperties(host) {
-    const n = netNow(host);
-    const N = globalThis.WaffleNetsPanel;
-    if (N?.reveal) N.reveal(n); else host.act("nets-panel");
-  }
   async function drcFix(host) {
     const v = markerNow(host); if (!v) {host.info("Right-click a DRC marker to fix it."); return;}
     const current = canvasTarget(host);
@@ -1062,7 +1057,6 @@ globalThis.WaffleContextMenu = (() => {
   function attach(host) {
     host.registerAction("drc-waive", () => drcWaive(host));
     host.registerAction("highlight-net", () => highlightNet(host));
-    host.registerAction("net-properties", () => netProperties(host));
     host.registerAction("drc-fix", () => drcFix(host));
     host.registerAction("drc-explain", () => drcExplain(host));
     host.registerAction("drc-ignore", () => drcIgnore(host));

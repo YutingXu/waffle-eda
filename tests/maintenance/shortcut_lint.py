@@ -74,7 +74,7 @@ OWN_TEXT = {
     "app/packages/pcb-editing/component-classes-ui.js": (1, "the + button"),
     "app/packages/review/review-annotate.js": (2, "Annotate mode's own keys"),
     "app/packages/view3d/view3d-edit.js": (2, "Snap face's own keys"),
-    "app/shell/navigation/nets-table.js": (2, "the nets list's own keys"),
+    "app/packages/connectivity/nets-table.js": (2, "the nets list's own keys"),
     "app/shell/palette-search/palette-view.js": (2, "the palette's own keys"),
     "app/shell/prefs-theme-i18n/prefs-routing.js": (1, "the name of a preference about Space"),
 }

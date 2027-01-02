@@ -536,7 +536,7 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
     select() {}, zoomTo() {}, info() {}, setHighlight() {}, act() {}, canvas() { return null; }
   };
   const prevView = globalThis.WafflePaletteView, prevLazy = globalThis.WaffleLazy;
-  const prevActions = globalThis.WafflePaletteActions, prevCat = globalThis.WaffleWidgetCatalogue;
+  const prevCat = globalThis.WaffleWidgetCatalogue;
   const prevHost = globalThis.WaffleHost, prevPersonal = globalThis.WafflePalettePersonal;
   const prevAutosave = globalThis.WaffleAutosave;
   const prevPrefs = globalThis.WafflePrefs, prevRAF = globalThis.requestAnimationFrame, prevCAF = globalThis.cancelAnimationFrame;
@@ -577,7 +577,6 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
     create: () => ({open() {}, close() {}, clearCache() {}, results(list) { rendered = list.slice(); }, select() {}})
   };
   globalThis.WaffleLazy = {modules: () => [], need: async () => null};
-  globalThis.WafflePaletteActions = {entries: builtinEntriesFn};
   globalThis.WaffleWidgetCatalogue = {};
   globalThis.WaffleHost = {recentFiles: () => recentFiles};
   globalThis.WaffleAutosave = {recent: () => autosaveFiles, fmtTime: () => "now", fmtSize: () => "1 KB", openRecent: async () => {}};
@@ -760,12 +759,52 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
     assert.equal(rendered[0]?.key, pick.key, "remembered command invalidates usage cache immediately");
     P.close(false);
 
+    // 12. Provider inversion & leave-out: palette works with no WafflePaletteActions global
+    // and delegates surface, context and actions through registered providers.
+    delete globalThis.WafflePaletteActions;
+    const savedForAction = globalThis.WaffleLazy.forAction;
+    let shownActions = null, actionModules = null;
+    const prevResultTitle = globalThis.WafflePaletteView.resultTitle;
+    globalThis.WafflePaletteView.resultTitle = e => e.label;
+    globalThis.WaffleLazy.forAction = a => a === "insert-palette" ? actionModules : null;
+    // Ensure a library entry is present and leave-out (no insert provider) still opens & searches.
+    const libDef = p.library.find(d => d.symbol && d.footprint);
+    assert.ok(libDef, "fixture has a library part");
+    P.readyIndex();
+    openMode("", libDef.name);
+    const libRow = rendered.find(e => e.key === "lib:" + libDef.id);
+    assert.ok(libRow, "library item appears when palette-actions is absent");
+    P.close(false);
+
+    const fakeSurface = {kind: "symbol", point: () => [3, 4], commands: () => [], objects: () => []};
+    actionModules = ["WaffleInsertProviderStub"];
+    globalThis.WaffleInsertProviderStub = {};
+    const offHooks = P.registerProvider("test-hooks", {
+      surface: target => target === "surface-target" ? fakeSurface : null,
+      context: () => ({dangling: true, customFlag: 42}),
+      entries: () => [{key: "insert:stub-note", kind: "insert", group: "Notes", label: "Stub note", run: () => "ran-stub"}],
+      actions: () => [{id: "custom-act", label: "Custom provider action", run() {}}]
+    });
+    fakeDialog.open = true; fakeInput.value = "";
+    fakeDialog.dataset.mode = "search"; fakeDialog.toggleAttribute("data-palette-commands", false);
+    const reqSurf = {docId: curId, selection: [], target: "surface-target", source: "test"};
+    fakeDialog.paletteRequest = reqSurf;
+    P.resume(fakeDialog, reqSurf);
+    assert.equal(P.context().surface, fakeSurface, "snapshot resolves surface through registered provider");
+    assert.equal(P.context().customFlag, 42, "snapshot merges context from registered provider");
+    P.close(false);
+    offHooks();
+    delete globalThis.WaffleInsertProviderStub;
+    globalThis.WaffleLazy.forAction = savedForAction;
+    if (prevResultTitle !== undefined) globalThis.WafflePaletteView.resultTitle = prevResultTitle;
+    else delete globalThis.WafflePaletteView.resultTitle;
+    void shownActions;
+
     ix.setGroup = origSetGroup;
   } finally {
     for (const off of unreg) off?.();
     if (prevView !== undefined) globalThis.WafflePaletteView = prevView; else delete globalThis.WafflePaletteView;
     if (prevLazy !== undefined) globalThis.WaffleLazy = prevLazy; else delete globalThis.WaffleLazy;
-    if (prevActions !== undefined) globalThis.WafflePaletteActions = prevActions; else delete globalThis.WafflePaletteActions;
     if (prevCat !== undefined) globalThis.WaffleWidgetCatalogue = prevCat; else delete globalThis.WaffleWidgetCatalogue;
     if (prevHost !== undefined) globalThis.WaffleHost = prevHost; else delete globalThis.WaffleHost;
     if (prevAutosave !== undefined) globalThis.WaffleAutosave = prevAutosave; else delete globalThis.WaffleAutosave;
