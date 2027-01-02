@@ -1355,7 +1355,7 @@ async function refillFaultDisplay() {
     try {
       // 1. Mixed board (current pour + ownerless artwork + stale pour whose live refill fails):
       //    fast path without fault, partial display on fault (active, parked, and print views),
-      //    dormant-failure preservation (WaffleFollow.KEEP), recovery via refill, zero-commit Undo
+      //    a dormant failure beside a refill that ends well, recovery via refill, zero-commit Undo
       //    invalidating secondary views, targeted PP.repour, and direct PP.repourOne/apply().
       {
         const {project, doc, artwork} = makeBoard("FaultMixed", [
@@ -1422,12 +1422,16 @@ async function refillFaultDisplay() {
         WaffleVariants.remove(project, vFault.id);
 
         // Partial edit touching only pourB while pourA remains dormant in failures(doc):
-        // pourB refills cleanly, but WaffleFollow.KEEP preserves pourA's fault.
+        // pourB refills cleanly and that refill ran to its end, so the whole-refill fault is over. pourA has a
+        // failure of its own: its copper stays out of every view and of the outputs.
         delete globalThis.WaffleLazy;
         H.edit(() => { doc.items.push(via(id(), 32, 12, "SIG")); });
         await settle();
         assert.ok(PP.failures(doc).pourA, "pourA remains failed while untouched");
-        assert.ok(WaffleFollow.fault("refill", doc), "partial refill of another pour does not falsely clear refill fault");
+        assert.equal(WaffleFollow.fault("refill", doc), null, "a refill that ran to its end clears the whole-refill fault");
+        assert.ok(WaffleCopper.unverified(doc.pcbDrawing)?.includes("pourA"), "pourA stays unverified");
+        assert.deepEqual(PP.outputCopper(doc, defs, {project, solve: false}).pending, ["pourA"], "outputs do not take the copper of pourA");
+        for (const [name, v] of [["active", activeView], ["parked", parkedView]]) assert.deepEqual(v.render(project), {fills: 2, state: "partial"}, name + " view still hides pourA");
         assert.equal(PP.displayState(doc, defs), "partial", "displayState remains partial while pourA is still failed");
         assert.ok(!PP.displayPours(doc, defs).some(r => r.polygon === "pourA"), "displayPours continues hiding still-failed pourA");
         assert.ok(PP.displayPours(doc, defs).some(r => r.polygon === "pourB"), "displayPours shows newly refilled pourB");
@@ -1487,7 +1491,7 @@ async function refillFaultDisplay() {
       }
 
       // 2. Per-pour failures(doc) WITHOUT WaffleFollow.fault("refill", doc) hides failed pour in live mode
-      //    and causes tileRun() to return early before publishing tile patches.
+      //    alone: the others are drawn, during an edit and a drag too, and their tiles follow it.
       {
         const {project, doc} = makeBoard("PerPourFailure", [
           {id: "pourA", net: "GND", box: [2, 2, 18, 22], pourIndex: 0},
@@ -1517,12 +1521,74 @@ async function refillFaultDisplay() {
         assert.equal(PP.displayState(doc, defs), "partial", "hasRefillFault drops out of live fast path for per-pour failures");
         assert.ok(!PP.displayPours(doc, defs).some(r => r.polygon === "pourA"), "per-pour failed pourA is hidden in live mode");
         assert.ok(PP.displayPours(doc, defs).some(r => r.polygon === "pourB"), "healthy pourB stays visible in live mode");
-        assert.equal(PP.tiles.dragVisible(doc), false, "dragVisible is false when per-pour failure exists");
-        // Attempting a tile diff exits early on hasRefillFault without creating tile patches.
-        doc.items.push(via(id(), 11, 10, "SIG"));
-        PP.tiles.schedule();
+        const shown = () => PP.displayPours(doc, defs, {project}), ids = () => [...new Set(shown().map(r => r.polygon))];
+        const watch = async what => { do { assert.deepEqual(ids(), ["pourB"], what); assert.equal(PP.displayState(doc, defs), "partial", what); await wait(1); } while (!settled()); };
+        const moved = via(id(), 32, 12, "SIG");
+        H.edit(() => { doc.items.push(moved); });
+        await watch("an edit under pourB keeps it on view until its refill lands");
+        await until(() => PP.tiles.state, "tile sessions beside a failed pour");
+        H.setDrag({kind: "move", before: {}}, [moved.id]);
+        for (let k = 0; k < 3; k++) {
+          assert.equal(PP.tiles.dragVisible(doc), true, "the canvas keeps the pours while an object is dragged");
+          moved.x += .5; doc.items[0].x += .1; PP.tiles.schedule([moved.id, doc.items[0].id]);
+          await watch("an object dragged under both pours");
+        }
+        assert.deepEqual(shown().filter(r => r.patch).map(r => r.polygon), ["pourB"], "the tiles of pourB follow the drag, and pourA shows none");
+        H.setDrag(null); H.edit(() => {}); await settle();
+        assert.deepEqual(ids(), ["pourA", "pourB"], "its own edit fills pourA again");
+        PP.live.reset();
+      }
+
+      // 2a. A pour that waits for a failed one stays hidden when the failed one alone is filled again.
+      {
+        const {project, doc} = makeBoard("WaitingPour", [
+          {id: "firstP", net: "GND", box: [2, 2, 24, 22], pourIndex: 0},
+          {id: "waiting", net: "VCC", box: [10, 2, 34, 22], pourIndex: 1},
+          {id: "late", net: "SIG", box: [36, 2, 43, 22], pourIndex: 2},
+        ], false);
+        const H = editor(project, defs), core = PP._internal.core, {solve} = core, shown = () => [...new Set(PP.displayPours(doc, defs, {project}).map(r => r.polygon))];
+        globalThis.WaffleNavHost = H;
+        PP.live.reset(); PP.live.setMode("live");
+        WaffleFollowHost.attach(H); PP.live.attach(H);
         await settle();
-        assert.equal(PP.tiles.patches.size, 0, "tileRun exits early on per-pour failure without publishing patches");
+        let failing = true;
+        core.solve = task => { if (failing) { failing = false; throw Error("no copper"); } return solve(task); };
+        try { H.edit(() => { doc.items.push(via(id(), 14, 12, "SIG")); PP.apply(doc, defs, {project}); }); } finally { core.solve = solve; }
+        assert.deepEqual([Object.keys(PP.failures(doc)), WaffleCopper.unverified(doc.pcbDrawing), shown()], [["firstP"], ["firstP", "waiting"], ["late"]]);
+        // An edit that makes another pour wait for the failed one: it is not drawn from then on, nor during the next edit.
+        H.edit(() => { doc.items.find(i => i.id === "late").points = rect(20, 2, 43, 22); });
+        await settle();
+        assert.deepEqual([Object.keys(PP.failures(doc)), shown()], [["firstP"], []], "the pour that now waits is not drawn");
+        H.edit(() => { doc.items.push(via(id(), 40, 26, "SIG")); });
+        assert.deepEqual(shown(), [], "nor while a refill that cannot fill it is on its way");
+        await settle();
+        H.edit(() => PP.apply(doc, defs, {project, only: ["firstP"]}));
+        assert.deepEqual([PP.failures(doc), WaffleCopper.unverified(doc.pcbDrawing), shown()], [{}, ["waiting", "late"], ["firstP"]], "the waiting pours are not filled yet, so they are not drawn");
+        await settle();
+        assert.deepEqual([WaffleCopper.unverified(doc.pcbDrawing) ?? [], shown()], [[], ["firstP", "waiting", "late"]]);
+        PP.live.reset();
+      }
+
+      // 2c. A whole refill that fails before it could mark what it was to fill: stale copper is hidden all the same.
+      {
+        const {project, doc} = makeBoard("UnmarkedFault", [
+          {id: "pourA", net: "GND", box: [2, 2, 18, 22], pourIndex: 0},
+          {id: "pourB", net: "VCC", box: [22, 2, 42, 22], pourIndex: 1},
+        ], false);
+        const H = editor(project, defs), {derive} = H, shown = () => PP.displayPours(doc, defs, {project}).map(r => r.polygon);
+        globalThis.WaffleNavHost = H;
+        PP.live.reset(); PP.live.setMode("live");
+        WaffleFollowHost.attach(H); PP.live.attach(H);
+        await settle();
+        H.derive = () => { throw Error("no mark is written"); };
+        globalThis.WaffleLazy = {engine: () => () => Promise.reject(Error("no engine"))};
+        H.edit(() => { doc.items.push(via(id(), 10, 12, "SIG")); });
+        await until(() => !!WaffleFollow.fault("refill", doc) && !PP.live.busy, "the refill fails");
+        H.derive = derive; delete globalThis.WaffleLazy;
+        assert.deepEqual([WaffleCopper.unverified(doc.pcbDrawing) ?? [], shown()], [[], ["pourB"]]);
+        H.setDrag({kind: "move", before: {}}, []);
+        assert.deepEqual(shown(), ["pourB"], "a drag signs nothing and shows the same");
+        H.setDrag(null);
         PP.live.reset();
       }
 
@@ -1739,7 +1805,9 @@ async function refillFaultDisplay() {
           assert.equal(PP.displayState(doc, defs), "stale", "displayState reports stale when all pours failed");
           assert.deepEqual(PP.displayPours(doc, defs), [], "displayPours returns [] when all pours are stale after a refill fault");
           assert.ok(!PP.displayPours(doc).some(r => r.patch), "displayPours shows no tile patches while refill is faulted");
-          assert.equal(PP.tiles.dragVisible(doc), false, "dragVisible is false while refill is faulted");
+          H.setDrag({kind: "move", before: {}}, []);
+          assert.deepEqual(PP.displayPours(doc, defs), [], "nor does a drag bring them back");
+          H.setDrag(null);
           assert.equal(PP.verifying(doc, defs), false, "verifying is false when all pours failed");
           assert.ok(faultRedraws > 0, "host without invalidateDocument receives redraw after refill fault");
           assert.deepEqual(parkedView.render(project), {fills: 0, state: "stale"}, "uninvalidated canvas paints 0 fills when all pours failed");

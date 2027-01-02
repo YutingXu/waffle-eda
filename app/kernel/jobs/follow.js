@@ -2,8 +2,7 @@
 // Post-edit work scheduler (app/kernel/jobs/follow.js): pure state machine driven by follow-host.
 globalThis.WaffleFollow = (() => {
   const RANKS = Object.freeze({base: 0, view: 1, derive: 2, check: 3, idle: 4}), NAMES = Object.keys(RANKS), IDLE = RANKS.idle;
-  // KEEP: task finished without clearing an existing fault (and skips done()).
-  const WAIT = Object.freeze({wait: true}), KEEP = Object.freeze({keep: true}), AGAIN = Symbol("again"), call = (fn, ...a) => fn(...a), now = () => globalThis.performance?.now?.() ?? Date.now();
+  const WAIT = Object.freeze({wait: true}), AGAIN = Symbol("again"), call = (fn, ...a) => fn(...a), now = () => globalThis.performance?.now?.() ?? Date.now();
   const NONE = {next() {}, dispatch() {}, timer() {}, untimer() {}, wait() {}, follow() {}, dragging: () => null, sparing: () => false, unrecorded: () => false, record() {}, span: () => null, carry: fn => fn, report() {}};
   const clients = new Map(), staged = new Map(), newest = new Map(), holds = new Set(), timers = new Map(), answers = new Map();
   const stats = {runs: 0, slices: 0, abandoned: 0, kept: 0, last: {}};
@@ -66,8 +65,7 @@ globalThis.WaffleFollow = (() => {
   const ask = (c, d, o) => attempt(c, d, () => { if (c.due(d, o)) queue(c, d, rankFor(c, d), o); });
   function finish(task, value) {
     const {c, d} = task; if (value?.[AGAIN]) { drop(c, task.key); planClient(c, {...value[AGAIN], follows: true}); return; }
-    const kept = value == null || value === KEEP;
-    end(task, kept ? "old" : "done"); if (!kept) { task.span?.ready(); c.done?.(d, value); }
+    end(task, value == null ? "old" : "done"); if (value != null) { task.span?.ready(); c.done?.(d, value); }
     task.span?.end("completed"); if (c.owes && !task.o.heavy) later(c, task.o, c.docs?.() || []); if (task.over && !c.tasks.has(task.key)) ask(c, d, {});
   }
   function slice(job, deadline) {
@@ -134,7 +132,7 @@ globalThis.WaffleFollow = (() => {
   const left = () => { for (const c of clients.values()) stop(c); arrived(true); untimer(replacement); replacement = timer(0, () => { replacement = 0; planAll(); }); };
   const show = on => { if (on === seen) return; seen = on; if (!on) { repaint(); return; } for (const c of clients.values()) if (c.missed) { c.missed = false; planClient(c, {}); } arrange(); };
 
-  return Object.freeze({WAIT, KEEP, again: (o = {}) => ({[AGAIN]: o}), stage, hold, client, pending, state,
+  return Object.freeze({WAIT, again: (o = {}) => ({[AGAIN]: o}), stage, hold, client, pending, state,
     plan: (id, o = {}) => cause(planClient, known(id), {...o, follows: false}),
     queue: (id, d, rank = "idle", o) => { const c = known(id); rankOf(rank); attempt(c, d, () => queue(c, d, rank, o)); },
     stop: (id, d) => { const c = known(id); stop(c, d); c.moved?.(); arrange(); },

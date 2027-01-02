@@ -6,7 +6,7 @@
 // --against, to another tree's worker. Every message they answer is the same: each region's fields and run
 // keys, every run's bytes, the stamps and signatures. The rows are guarded (packed-mirror.cjs), and with the
 // short journal a row that left it and is still read fails the suite.
-// Run: node tests/workers/live-pour-packed.cjs [--quick] [--only <board>] [--against <tree>]   (--quick: no downloaded boards)
+// Run: node tests/workers/live-pour-packed.cjs [--quick] [--only <board>] [--rounds <n>] [--against <tree>]   (--quick: no downloaded boards)
 const assert = require("node:assert/strict");
 require("../support/follow.cjs").page({runs: true});
 const fs = require("node:fs"), path = require("node:path");
@@ -14,6 +14,7 @@ const oracle = require("../support/pour-oracle.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
 const {thread} = require("../support/packed-mirror.cjs");
 const app = path.join(__dirname, "../../app"), quick = process.argv.includes("--quick");
+const rounds = process.argv.includes("--rounds") ? +process.argv[process.argv.indexOf("--rounds") + 1] : 40; // (of faults, on the two boards with a measured rule)
 const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : null;
 const against = process.argv.includes("--against") ? path.resolve(process.argv[process.argv.indexOf("--against") + 1], "app") : null;
 for (const f of ["rooms", "dfa", "query-exchange", "undo-store", "finding-table", "sch-appearance", "vectorize", "live-pour-client", "diagnostics", "edit-selection", "edit-summary", "board-edit", "prefs"]) require(appFile(f + ".js"));
@@ -40,7 +41,9 @@ G.Worker = require("node:worker_threads").Worker;
 G.WaffleWorkerPool = {start: file => WaffleWorkerPool.script(file), script() {
   const w = thread(bootstrap, {workerData: app});
   const client = {postMessage(data) { sent.push(data.type === "cancel" ? data : structuredClone(data)); w.postMessage(data); if (data.type === "refill") { const then = asked; asked = null; then?.(); } }, terminate: () => w.terminate()};
-  w.on("message", data => { answers.push(data); client.onmessage?.({data}); });
+  // (The board takes the marks of a refill as they are, and Undo changes them in place.)
+  const kept = data => data.result?.unverified ? {...data, result: {...data.result, unverified: [...data.result.unverified]}} : data;
+  w.on("message", data => { answers.push(kept(data)); client.onmessage?.({data}); });
   w.on("error", e => client.onerror?.(e));
   return client;
 }};
@@ -164,9 +167,9 @@ async function session(name, project, steps) {
   if (!board.items.some(i => i.kind === "polygon" && !i.cutout)) board.items.push(P.make((board.outline?.length > 2 ? board.outline : rect(0, 0, 60, 40)).map(p => [...p]), {id: "gnd", net: "GND", layer: "Top"}));
   if (!board.pcbDrawing?.pourSignatures) P.apply(board, defs, {project, reuse: false});
   let revision = 0, fresh = 0;
-  let turn = 0, hand = null;
+  let turn = 0, hand = null, other = null; // (other: a document shown in place of the board)
   const listeners = new Set(), previous = [], future = [], emit = source => { revision++; for (const fn of listeners) fn({source}); };
-  const host = {project: () => project, doc: () => board, defs: () => defs, revision: () => revision, drag: () => hand, on(event, fn) { if (event === "change") listeners.add(fn); }, info() {},
+  const host = {project: () => project, doc: () => other ?? board, defs: () => defs, revision: () => revision, drag: () => hand, on(event, fn) { if (event === "change") listeners.add(fn); }, onEdit(fn) { listeners.add(fn); }, info() {},
     edit(fn) { U.checkpoint(previous, future, U.mark(project)); fn(); J.record(project); emit(); }, derive(fn) { fn(); J.record(project); emit("pours"); }};
   // A drag's pause, and what is solved ahead at it (WaffleAdaptive, WaffleAdaptiveSensors).
   let pause = null, ahead = null;
@@ -256,16 +259,135 @@ async function session(name, project, steps) {
     assert.equal((await P.settle(board, defs, {project})).state, "current", what); assert.equal(P.live.speculativeStats().hits, hits + !switched, name + (switched ? ": not taken at " : ": taken at ") + what); whole(what);
     edits.move(); assert.equal((await P.settle(board, defs, {project})).state, "current", what); whole("an edit after " + what);
   };
+  const drawn = () => P.tiles.displayPours(board, defs, {project}).filter(x => x.polygon != null);
+  // Once something failed, copper marked unverified is never drawn; any other pour that has copper is, until its refill
+  // lands too.
+  const seen = what => {
+    if (!WaffleFollow.fault("refill", board) && !Object.keys(P.failures(board)).length) return;
+    const marked = WaffleCopper.unverified(board.pcbDrawing) ?? [], shown = new Set(drawn().map(x => x.polygon));
+    for (const {id} of live()) if (board.pcbDrawing.pours.some(x => x.polygon === id))
+      assert.equal(shown.has(id), !marked.includes(id), name + ", " + what + ": " + id + (shown.has(id) ? " is drawn and not verified" : " is verified and not drawn"));
+  };
+  const idle = async (what = "a refill") => { P.live.schedule(); do { seen(what); await new Promise(setImmediate); } while (P.live.busy || P.tiles.busy); seen(what + ", at rest"); };
+  // Whether a point is on the copper a list draws: a tile that is shown stands for what is stored under it.
+  const inside = (x, y, rings) => rings.reduce((on, ring) => P._internal.pointInRing(x, y, ring) === 1 ? !on : on, false);
+  const covers = (list, id, x, y) => {
+    const own = list.filter(q => q.polygon === id), patch = own.find(q => q.patch)?.patch, {grid: g} = patch ?? {};
+    const t = g && Math.floor(((y - g.oy) * g.S - g.gy0) / g.TS) * g.cols + Math.floor(((x - g.ox) * g.S - g.gx0) / g.TS);
+    return patch?.shown.has(t) ? inside(x, y, patch.tiles.get(t) ?? []) : own.some(q => !q.patch && inside(x, y, P.rings(q)));
+  };
+  // Round an object in the hand, and where it was, each pour that is drawn has the copper of a full repour of the board
+  // as it is now. (Not asked within .05 mm of an edge: the tiles and the whole pour round a curve each their own way.)
+  const follows = (what, spots) => {
+    const shown = drawn(), {full} = repoured(), wrong = [];
+    for (const {id} of live()) if (shown.some(q => q.polygon === id)) for (const [X, Y] of spots) for (let k = 0; k < 16; k++) {
+      const x = X + k % 4 * .3 - .45, y = Y + (k >> 2) * .3 - .45, truth = covers(full.pcbDrawing.pours, id, x, y);
+      if ([[.05, 0], [-.05, 0], [0, .05], [0, -.05]].some(([a, b]) => covers(full.pcbDrawing.pours, id, x + a, y + b) !== truth)) continue;
+      if (covers(shown, id, x, y) !== truth) wrong.push([id, +x.toFixed(2), +y.toFixed(2), truth]);
+    }
+    assert.deepEqual(wrong, [], name + ", " + what + ": the copper round the object in the hand");
+  };
+  // An object is dragged: the canvas keeps the pours, and those that are drawn follow it.
+  // (near: other places to look at; own: not the object's, as tiles built during a drag start from where it is by then.)
+  const dragged = async (what, item = one(["track", "via"]), near = [], own = true) => {
+    if (!drawn().length) return;
+    const spot = () => item.points ? item.points[0] : [item.x, item.y], from = [...spot()], was = structuredClone(item);
+    for (let k = 0; k < 400 && !P.tiles.state; k++) await new Promise(ok => setTimeout(ok, 5));
+    hand = {kind: "move", before: U.mark(project), items: [item], lastDelta: [1, 0]};
+    for (let k = 0; k < 3; k++) {
+      assert.ok(P.tiles.dragVisible(board), name + ", " + what + ": the canvas keeps the pours");
+      shift(item); P.tiles.schedule([item.id]); seen(what); while (P.tiles.busy) await new Promise(setImmediate); seen(what); follows(what, [...own ? [from, spot()] : [], ...near]);
+    }
+    const to = structuredClone(item); for (const k of Object.keys(item)) delete item[k]; Object.assign(item, was);
+    hand = null; host.edit(() => Object.assign(item, to));
+  };
+  // The refill of this edit fails as a whole: it gives no result, or (lost) its worker is gone.
+  const broken = async (edit, lost = false) => {
+    const {client} = P._internal.keptState().live, {refill} = client;
+    client.refill = async () => { client.refill = refill; throw Object.assign(Error("a real fault"), lost && {code: "service-failed"}); };
+    try { await edit(); await idle(); } finally { client.refill = refill; }
+  };
+  // What is drawn, and what outputs take, is the copper of a full repour of the board as it is, or it is left out.
+  const honest = what => {
+    const {full, result} = repoured(), none = new Set([...result.failed.map(f => f.id), ...result.blocked]), shown = drawn(), text = list => JSON.stringify(list);
+    const of = (list, id) => list.filter(x => x.polygon === id);
+    for (const id of new Set(shown.map(x => x.polygon))) if (live().some(p => p.id === id)) {
+      assert.ok(!none.has(id), name + ", " + what + ": " + id + " cannot be filled and is drawn");
+      assert.equal(text(of(shown, id)), text(of(full.pcbDrawing.pours, id)), name + ", " + what + ": the copper drawn for " + id);
+    }
+    // (which pours differ, not their copper)
+    const same = (list, at) => assert.deepEqual(live().map(p => p.id).filter(id => text(of(list, id)) !== text(of(full.pcbDrawing.pours, id))), [], name + ", " + what + ": " + at);
+    const quick = P.outputCopper(board, defs, {project, solve: false});
+    if (quick.state === "pending") assert.equal(quick.regions, null); else same(quick.regions, "the copper of the outputs, " + quick.state);
+    if (!none.size && quick.state === "pending") same(P.outputCopper(board, defs, {project}).regions, "the copper filled for the outputs");
+    if (quick.state === "current") assert.equal(shown.length, full.pcbDrawing.pours.filter(x => x.polygon != null).length, name + ", " + what + ": all of it is drawn");
+    return quick.state;
+  };
+  // This edit pours the whole board, the core fails once in it, at this solve, and the run goes on.
+  const fails = (calls, edit = () => shift(one(copper))) => {
+    const core = P._internal.core, {solve} = core; let result;
+    core.solve = task => { if (!calls--) throw Error("a fault of its own"); return solve(task); };
+    try { host.edit(() => { edit(); result = P.apply(board, defs, {project, reuse: false}); }); } finally { core.solve = solve; }
+    if (calls < 0) assert.ok(result.failed.some(f => f.reason.includes("a fault of its own")));
+  };
+  const repour = () => P.repour(board, defs, {project}, fn => host.edit(fn), () => {});
+  // However a pour that failed is drawn again, the first drag after it finds its copper as it is: the tiles leave it out
+  // while it is hidden, and lack what moved in the edit that failed.
+  const recovered = async where => {
+    const {id, ...home} = structuredClone(board.items.find(i => i.kind === "via" && i.net === "A"));
+    const undo = async (n = -1) => { await idle(); go(n); }, back = (away, home) => async () => { host.edit(away); await idle(); await home(); };
+    const ways = {
+      "an edit": () => host.edit(() => shift(row(id))), "Repour All": repour, "that pour filled alone": () => host.edit(() => P.apply(board, defs, {project, only: ["top"]})),
+      undo: () => undo(), "undo, redo and Repour All": async () => { await undo(); await undo(1); await idle(); await repour(); },
+      "shelving, back and Repour All": back(() => { row("top").shelved = true; }, async () => { host.edit(() => { delete row("top").shelved; }); await idle(); await repour(); }),
+      "deleting, and undo of it all": back(() => { board.items.splice(board.items.indexOf(row("top")), 1); }, async () => { await undo(); await undo(); }),
+      "Repour All with another document shown": async () => { other = {id: "other", kind: "schematic", items: []}; emit(); await repour(); other = null; emit(); }
+    };
+    if (!row("beside")) host.edit(() => board.items.push({...home, id: "beside", net: "BESIDE", y: home.y + .9}));
+    for (const way of Object.keys(ways)) for (const built of ["before the failure", "while it was hidden", "before the failure, at once"]) {
+      const what = "a drag after " + way + ", " + where + ", tiles built " + built, hidden = () => !drawn().some(x => x.polygon === "top"), spot = () => [row("beside").x, row("beside").y + .2], at = spot();
+      host.edit(() => Object.assign(row(id), home)); await idle(); await repour(); await idle(); fails(0, () => { row("beside").x += at[0] > home.x ? -.3 : .3; }); await idle(); assert.ok(hidden(), what + ": the pour failed");
+      if (built === "while it was hidden") { P.tiles.enable(false); P.tiles.enable(true); P.tiles.rebuild(); await idle(); assert.deepEqual(P.tiles.state.left, ["top"], what); }
+      await ways[way](); if (!built.endsWith("at once")) { await idle(); assert.ok(!hidden(), what + ": it is drawn"); } // (at once: before the refill of that edit)
+      await dragged(what, row(id), [at, spot()], !built.endsWith("at once")); await idle();
+    }
+  };
+  // Random edits between refills that fail as a whole, pours that fail alone, pours filled alone and a rule that cannot
+  // be asked. Nothing waits for the copper in between (P.settle), which would repour all.
+  const faulty = async rounds => {
+    const twin = board.items.filter(i => i.kind === "part")[2], {ref} = twin, seen = {}, pick = list => list[Math.floor(r() * list.length)];
+    const some = () => pick([edits.move, edits.several, edits.net, edits.add, edits.undo])();
+    const ways = {
+      edit: some, drag: () => dragged("a drag between faults"), broken: () => broken(edits.several), lost: () => broken(edits.several, true),
+      "rule off": () => host.edit(() => { twin.ref = "U1"; }), "rule on": () => host.edit(() => { twin.ref = ref; }),
+      "one fails": () => fails(Math.floor(r() * 4)),
+      "repour all, drag": async () => { await repour(); await idle(); await dragged("a drag after Repour All"); },
+      "one filled": () => {
+        const hidden = new Set(live().map(p => p.id)); for (const x of drawn()) hidden.delete(x.polygon);
+        const {id} = pick(live()); let filled; host.edit(() => { filled = P.apply(board, defs, {project, only: [id]}); });
+        const done = new Set(Object.entries(filled.stats.polygons).filter(([, p]) => !p.failed).map(([id]) => id));
+        for (const x of drawn()) assert.ok(!hidden.has(x.polygon) || done.has(x.polygon), name + ": " + x.polygon + " was hidden, was not filled and is drawn after " + id + " alone was");
+      }
+    };
+    for (let k = 0; k < rounds; k++) { const way = pick(Object.keys(ways)); await ways[way](); await idle(way); const state = way + ": " + honest("fault round " + k + ", " + way); seen[state] = (seen[state] || 0) + 1; }
+    host.edit(() => { twin.ref = ref; }); await idle();
+    assert.equal((await P.settle(board, defs, {project})).state, "current"); honest("the faults are over"); whole("the faults are over");
+    return seen;
+  };
   // While two parts have the name a rule is measured from, the worker says which rule stopped the pours and they keep
   // their copper; edits made meanwhile, more than a short journal keeps, are in the copper once the rule can be asked.
   const stopped = async round => {
     const twin = board.items.filter(i => i.kind === "part")[1 + round], {ref} = twin, before = JSON.stringify(board.pcbDrawing.pours), from = answers.length;
-    const refused = async () => { assert.equal((await P.settle(board, defs, {project})).state, "pending"); assert.equal(JSON.stringify(board.pcbDrawing.pours), before, name + ": they keep their copper"); };
-    host.edit(() => { twin.ref = "U1"; }); await refused();
+    // A refill failed as a whole before the rule did: that fault ends with the next refill that runs to its end.
+    await broken(() => edits.move()); assert.equal(P.stateOf(board, defs).failed, "a real fault");
+    const refused = async () => { assert.equal((await P.settle(board, defs, {project})).state, "pending"); const left = WaffleCopper.unverified(board.pcbDrawing), of = pours => JSON.stringify(pours.filter(x => left.includes(x.polygon))); assert.equal(of(board.pcbDrawing.pours), of(JSON.parse(before)), name + ": they keep their copper"); };
+    host.edit(() => { twin.ref = "U1"; }); await idle(); await refused(); assert.equal(P.stateOf(board, defs).failed, null, "the rule stops the pours, not the fault before it");
     const tried = answers.slice(from).filter(m => m.type === "result").map(m => m.result), failed = tried.find(r => r.ids.length)?.failed ?? [];
     assert.ok(failed.length > 1, name + ": the worker tried the pours"); assert.ok(failed.every(f => /^a design rule could not be applied \(Near U1.*Choose a unique object/.test(f.reason)), JSON.stringify(failed));
-    assert.deepEqual(Object.keys(P.failures(board)).sort(), live().map(p => p.id).filter(id => failed.some(f => f.id === id)).sort());
-    for (let k = 0; k < 4 + round; k++) { [edits.move, edits.several, edits.net][k % 3](); await refused(); }
+    // (a pour that now waits for a stopped one keeps the failure of its own last try)
+    assert.deepEqual(Object.entries(P.failures(board)).filter(([, f]) => f.reason !== "a real fault").map(([id]) => id).sort(), live().map(p => p.id).filter(id => failed.some(f => f.id === id)).sort());
+    for (let k = 0; k < 4 + round; k++) { [edits.move, edits.several, edits.net][k % 3](); await idle("an edit beside stopped pours"); await refused(); }
+    if (name === "edge") { assert.ok(drawn().some(x => x.polygon === "inner"), "the rule does not reach this pour"); await dragged("a drag beside stopped pours"); await idle(); }
     host.edit(() => { twin.ref = ref; });
     assert.equal((await P.settle(board, defs, {project})).state, "current"); assert.deepEqual(P.failures(board), {});
     assert.notEqual(JSON.stringify(board.pcbDrawing.pours), before); whole("asked again, round " + round);
@@ -292,8 +414,10 @@ async function session(name, project, steps) {
       for (const id of [anchor.id, "hole"]) assert.equal(await held(id, i => { i.x += 1.5; i.y += .5; }), 0);
       assert.ok(await held(board.items.filter(i => i.kind === "part")[1].id, i => { i.ref = "U1"; }));
       await stopped(k === 8 ? 1 : 0);
+      if (k === 8) { const seen = await faulty(rounds); if (process.argv.includes("--rounds")) console.log(seen); }
     }
   }
+  if (name === "edge") { await recovered("with workers"); P.live.useWorker(false); await recovered("in the page"); }
   P.live.reset(); delete G.WaffleAdaptive; G.WaffleKernelHost?.provide?.("adaptive", null); delete G.WaffleAdaptiveSensors; prefer(true);
   return {sent, answers, told, rows: board.items.length};
 }

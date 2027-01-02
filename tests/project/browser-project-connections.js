@@ -341,10 +341,13 @@ module.exports = async function projectConnections(browser) {
         const section = raced.locator("#inspector details" + kind).first();
         if (!await section.evaluate(n => n.open)) await section.locator(":scope > summary").click();
         await raced.waitForFunction(kind => document.querySelector("#inspector details" + kind + "[open]:not(.ui-detail-closing)"), kind);
-        await section.evaluate(n => n.querySelector("summary").addEventListener("click", () => setTimeout(() => {
-          window.closedSection = {node:n, fading:n.open && n.classList.contains("ui-detail-closing")};
+        // At the start of the fade, not after a delay: a busy machine could be past the fade by then.
+        await section.evaluate(n => new MutationObserver((_, seen) => {
+          if (!n.classList.contains("ui-detail-closing")) return;
+          seen.disconnect();
+          window.closedSection = {node:n, fading:n.open};
           WaffleNavHost.inspect();
-        }), {once:true}));
+        }).observe(n, {attributes:true, attributeFilter:["class"]}));
         await section.locator(":scope > summary").click();
         await raced.waitForFunction(kind => {
           const now = document.querySelector("#inspector details" + kind);
