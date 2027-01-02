@@ -273,8 +273,6 @@ const SMALLEST = " in the smallest window"; // names a leftover that only fitMin
 const BADGE_ROW = "a row's badges leave its title and detail little room: a row's own order of what gives way is still to be settled";
 const CUT_LEFTOVERS = {
   dialogs:[
-    ["Component library" + SMALLEST, ".ui-row-title", BADGE_ROW],
-    ["Component library" + SMALLEST, ".ui-row-detail", BADGE_ROW],
     ["Rules and constraints" + SMALLEST, ".ui-status-text", "between the docks the footer's status line gives way to its buttons"],
     ["Fab profiles · Sensor board", "td", "the rows' own tooltips (the rule, the source) hide the cut text"],
     ["Extensions", ".ui-row-title / Silkscreen Label Generator", "the unpacked extension's own tooltip hides the cut text"],

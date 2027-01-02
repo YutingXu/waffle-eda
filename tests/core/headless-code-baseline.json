@@ -151,7 +151,7 @@
   "packages/insights/net-intent-index.js|WaffleGroupLocal": 1,
   "packages/library/catalogue.js|WaffleNavCommon": 2,
   "packages/library/catalogue.js|WaffleUI": 1,
-  "packages/library/catalogue.js|WaffleUIKit": 7,
+  "packages/library/catalogue.js|WaffleUIKit": 6,
   "packages/library/catalogue.js|cancelAnimationFrame": 1,
   "packages/library/catalogue.js|document": 1,
   "packages/library/catalogue.js|requestAnimationFrame": 1,

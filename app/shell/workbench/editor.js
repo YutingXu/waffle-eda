@@ -2634,10 +2634,10 @@
   // there before the first of those still loading.
   function waitForAction(a,names,run){
     const asked=lazyWaiting.get(a);
-    if(asked?.current()){asked.focusMoved=watchFocus();return true;}
+    if(asked?.current()){asked.run=run;asked.focusMoved=watchFocus();return true;}
     const was=loadingStatus()?(routeArm||[...lazyWaiting.values()].at(-1))?.was:$("status")?.textContent;
     takeBack(a);
-    const L=globalThis.WaffleLazy,current=PS.capture(navHost,{document:true}),wait={order:replaying?.order??++commandsAsked,was,current,under:replaying?.under??modalDialog(),
+    const L=globalThis.WaffleLazy,current=PS.capture(navHost,{document:true}),wait={run,order:replaying?.order??++commandsAsked,was,current,under:replaying?.under??modalDialog(),
       held:replaying?.held??!!(drag?.before||drag?.sticky),focusMoved:watchFocus()};
     if(a==="view-3d"){
       const pane=activePane,board=doc();
@@ -2653,7 +2653,7 @@
       attachExtensions();
       if(!take())return;
       replaying=wait;wait.live=liveTool();
-      try{afterWait(wait.focusMoved,()=>run(a));}finally{replaying=null;}
+      try{afterWait(wait.focusMoved,()=>wait.run(a));}finally{replaying=null;}
       syncChecks();
     }),e=>{if(take())info(e.message);});
     return true;

@@ -116,7 +116,7 @@ globalThis.WaffleCatalogue = (() => {
     if (LIFE_ORDER.includes(s)) return s;
     return def?.source === "atrium-starter" || def?.builtin === true || /^(?:std|starter)-/.test(String(def?.id || "")) || /^(?:std|starter)-/.test(String(def?.catalogueId || "")) ? "released" : "draft";
   }
-  const FACETS = Object.freeze([["state", "Lifecycle"], ["value", "Value"], ["tolerance", "Tolerance"], ["voltage", "Voltage"], ["package", "Package"], ["maker", "Maker"], ["pins", "Pins"], ["mounting", "Mounting"]]);
+  const FACETS = Object.freeze([["state", "State"], ["value", "Value"], ["tolerance", "Tolerance"], ["voltage", "Voltage"], ["package", "Package"], ["maker", "Manufacturer"], ["pins", "Pins"], ["mounting", "Mounting"]]);
   // The category is counted and filtered as a facet is, and shown as a tree or a list of its own.
   const FACET_KEYS = ["category", ...FACETS.map(([key]) => key)];
   const makerOf = def => param(def, /^(manufacturer( ?\d)?|manufacturer name|mfr\.?|mfg|maker)$/i);
@@ -680,10 +680,12 @@ globalThis.WaffleCatalogue = (() => {
     for (const [kind, label] of [["schematic", "Symbol"], ["pcb", "Footprint"]]) {
       const c = el("canvas"), g = kind === "pcb" ? def.footprint : def.symbol;
       const caption = g ? (kind === "pcb" ? (o.rows ? label : def.footprint.name || label) : label + (def.symbol.parts > 1 ? " · " + def.symbol.parts + " gates" : "")) : "No " + label.toLowerCase();
-      const fig = el(o.rows ? "div" : "figure", null, o.rows ? "ui-cad-well" : null);
-      if (o.rows && kind === "schematic") fig.dataset.face = "paper";
+      const fig = el("figure"), well = o.rows ? el("div", null, "ui-cad-well") : fig;
+      if (o.rows && kind === "schematic") well.dataset.face = "paper";
       c.dataset.kind = kind;
-      fig.append(c, o.rows ? WaffleUIKit.overlayLabel(caption) : el("figcaption", caption));
+      well.append(c);
+      if (o.rows) fig.append(well);
+      fig.append(el("figcaption", caption));
       if (g) {
         c.setAttribute("role", "img"); c.setAttribute("aria-label", label + " of " + def.name); drawings.push([c, kind]);
       } else {
@@ -721,7 +723,8 @@ globalThis.WaffleCatalogue = (() => {
       const facts = [], add = (k, v) => { if (v !== "" && v != null) facts.push([k, String(v)]); };
       const f = r.f, seen = new Set(["value", "tolerance", "voltage", "package", "case", "lcsc #"]);
       if (o.rows) add("State", lifeLabel(r.state));
-      add("Value", f.value); add("Package", f.package); add("Mounting", f.mounting); add("Pins", f.pins); add("Tolerance", f.tolerance); add("Voltage", f.voltage);
+      if (!o.rows || f.value !== def.name) add("Value", f.value);
+      add("Package", f.package); add("Mounting", f.mounting); if (!o.rows || !pins?.length) add("Pins", f.pins); add("Tolerance", f.tolerance); add("Voltage", f.voltage);
       for (const [k, v] of Object.entries(def.parameters || {})) if (!seen.has(fold(k)) && typeof v !== "object" && String(v).trim()) add(k, v);
       if (o.rows) {
         const rows = el("div", null, "cat-pv-rows");

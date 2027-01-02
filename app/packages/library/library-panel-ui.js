@@ -310,30 +310,32 @@ globalThis.WaffleLibraryPanelUI = (() => {
     // mounted() runs before the first show, which can subscribe to folder and group changes through `panel`.
     return WaffleLibraryDockUI.mount(ctx, {...panelApi(), mounted: P => { panel = P; }});
   }
-  function groupUI(fn) {
+  // info: says what went wrong where it was asked for; the panel otherwise.
+  const panelInfo = text => panel?.ctx?.info?.(text);
+  function groupUI(fn, info = panelInfo) {
     const ready = globalThis.WaffleGroupLibraryUI ? Promise.resolve(globalThis.WaffleGroupLibraryUI) : globalThis.WaffleLazy?.need("WaffleGroupLibraryUI");
     ready?.then(u => {
       if (panel && !panel.groupSub) panel.groupSub = globalThis.WaffleGroupLocal.onChange((_id, _added, _from, installed) => { if (installed !== false) panel?.render?.(); });
       return fn(u);
-    }).catch(e => panel?.ctx?.info?.(e.message));
+    }).catch(e => info(e.message));
   }
   // Group libraries kept on this computer, restored when the dock or the Library tab first shows (fn: before restore).
-  function restoreGroups(fn) {
-    try { if (globalThis.localStorage?.getItem("atrium.group-library.v1")) groupUI(u => { fn?.(); return u.restore(); }); } catch { /* opened explicitly when storage is unavailable */ }
+  function restoreGroups(fn, info) {
+    try { if (globalThis.localStorage?.getItem("atrium.group-library.v1")) groupUI(u => { fn?.(); return u.restore(); }, info); } catch { /* opened explicitly when storage is unavailable */ }
   }
   // Folder libraries and KiCad import (library-sources.js, library-sources-ui.js): loaded on first use, or at
   // panel start when folders are registered (onlyIfUsed).
-  function folderUI(fn, onlyIfUsed = false) {
+  function folderUI(fn, onlyIfUsed = false, info = panelInfo) {
     if (onlyIfUsed) { let used = false; try { used = (globalThis.localStorage?.getItem("atrium.library-folders.v1") || "[]") !== "[]"; } catch { /* storage blocked */ } if (!used) return; }
     const go = () => {
       // Scans and removals re-render the panel (it defers while hidden).
       if (panel && !panel.folderSub) panel.folderSub = globalThis.WaffleLibrarySources.onChange((kind, id) =>
         kind === "progress" ? panel?.folderProgress?.(id) : panel?.render?.());
-      try { fn(globalThis.WaffleLibrarySourcesUI); } catch (e) { panel?.ctx?.info?.(e.message); }
+      try { fn(globalThis.WaffleLibrarySourcesUI); } catch (e) { info(e.message); }
     };
     if (globalThis.WaffleLibrarySourcesUI) go();
-    else if (globalThis.WaffleLazy) WaffleLazy.need("WaffleLibrarySourcesUI").then(go, e => panel?.ctx?.info?.(e.message));
-    else panel?.ctx?.info?.("Library folders are unavailable in this build.");
+    else if (globalThis.WaffleLazy) WaffleLazy.need("WaffleLibrarySourcesUI").then(go, e => info(e.message));
+    else info("Library folders are unavailable in this build.");
   }
   const count = (k, one, many = one + "s") => k + " " + (k === 1 ? one : many);
   // Older copies linked by provenance; none is retargeted unless ticked.

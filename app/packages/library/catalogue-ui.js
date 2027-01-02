@@ -8,7 +8,7 @@
 //      onPick(def) (a part of the project)}
 globalThis.WaffleCatalogueUI = (() => {
   const G = globalThis, KEY = "dialog", PAGE = 150, READS = 2;
-  const FILTERS = [["package", "Package"], ["maker", "Maker"], ["state", "State"], [["value", "tolerance", "voltage", "pins", "mounting"], "More"]];
+  const FILTERS = [["package", "Package"], ["maker", "Manufacturer"], ["state", "State"], [["value", "tolerance", "voltage", "pins", "mounting"], "More"]];
   const NOTED = new Set(["review", "deprecated", "obsolete"]); // the states a row names; the detail names every state
   const where = {project: null, source: "project"}; // the library last open, while the app runs
   const number = n => n.toLocaleString("en"), plural = n => G.WaffleI18n.plural(n, "part");
@@ -44,6 +44,7 @@ globalThis.WaffleCatalogueUI = (() => {
   function libraryTree(choose) {
     const K = G.WaffleUIKit, R = G.WaffleLibraryRows, C = G.WaffleCatalogue, node = K.list([], {role: "tree", label: "Libraries"});
     node.classList.add("ui-manager-side-list", "cat-side");
+    let chosen = null;
     node.addEventListener("keydown", e => {
       if (e.altKey || e.ctrlKey || e.metaKey) return;
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.target.click(); }
@@ -69,7 +70,9 @@ globalThis.WaffleCatalogueUI = (() => {
         }
       }
       node.replaceChildren(...rows);
-      if (focus) (rows.find(r => r.dataset.key === focus) || rows.find(r => !r.tabIndex))?.focus({preventScroll: true});
+      const now = rows.find(r => !r.tabIndex);
+      if (now && chosen !== now.dataset.key) { chosen = now.dataset.key; now.scrollIntoView({block: "nearest"}); }
+      if (focus) (rows.find(r => r.dataset.key === focus) || now)?.focus({preventScroll: true});
     }
     return {node, show};
   }
@@ -94,7 +97,7 @@ globalThis.WaffleCatalogueUI = (() => {
   // ---------------------------------------------------------------- pictures
   // Drawn when its row comes near the visible part of the list, and kept while the part stays as it is (its record).
   function rowPictures(column, read, info) {
-    const K = G.WaffleUIKit, wells = new WeakMap(), pictures = new WeakMap(), near = new Set();
+    const K = G.WaffleUIKit, wells = new WeakMap(), pictures = new WeakMap(), near = new Set(), failed = new Set();
     const sight = new IntersectionObserver(entries => {
       for (const {target, isIntersecting} of entries) if (isIntersecting) { near.add(target); draw(target); } else near.delete(target);
     }, {root: column, rootMargin: "160px"});
@@ -110,7 +113,7 @@ globalThis.WaffleCatalogueUI = (() => {
         // Its reference and value text would be specks at this size.
         G.WaffleCanvas.preview(canvas, f ? {...def, footprint: {...f, shapes: (f.shapes || []).filter(s => s.kind !== "text")}} : def, f ? "pcb" : "schematic");
       } catch (e) {
-        well.replaceChildren(K.dot("warning"));
+        well.replaceChildren(K.dot("warning")); failed.add(well);
         info(p.def.name + " could not be drawn: " + e.message);
       } finally { p.busy = false; }
     }
@@ -126,20 +129,39 @@ globalThis.WaffleCatalogueUI = (() => {
         sight.observe(well);
         return well;
       },
-      clear() { sight.disconnect(); near.clear(); }
+      clear() { sight.disconnect(); near.clear(); },
+      /** What could not be drawn is tried again when it is next in sight. */
+      retry() { for (const well of failed) well.replaceChildren(); failed.clear(); }
     };
   }
 
+  // ---------------------------------------------------------------- a part's row
+  /** variant: the package it is of a family's part; footprints: the rows are footprints to choose from. */
+  function partRow(def, variant, depth, {footprints, pictures, run}) {
+    const K = G.WaffleUIKit, el = K.el, record = G.WaffleCatalogue.record(def), life = G.WaffleLibraryRows.lifecycleInfo(def), meta = el("span", "ui-row-text cat-meta");
+    if (!variant && record.f.package) meta.append(el("span", "ui-row-detail", record.f.package));
+    if (NOTED.has(life.state)) { const s = el("span", "ui-row-detail cat-state", life.label); s.dataset.tone = life.tone; meta.append(s); }
+    const text = variant ? variant.description : footprints ? def.footprint.name : def.description || (record.f.value === def.name ? "" : record.f.value) || record.cat;
+    const b = K.row({title: variant?.label || def.name, detail: text, lead: pictures.of(def, record), meta, run});
+    b.classList.add("library-row"); b.dataset.def = def.id; b.dataset.cutTooltipHold = "";
+    b.setAttribute("role", "treeitem"); b.setAttribute("aria-level", String(depth + 1));
+    b.setAttribute("aria-selected", "false"); b.tabIndex = -1;
+    if (variant) b.querySelector(".ui-row-text").append(el("span", "visually-hidden", variant.context));
+    return b;
+  }
+
   // ---------------------------------------------------------------- keys
-  // ArrowDown from the search enters the rows, ArrowUp from the first returns, Enter in the search places the first
-  // match, Enter or Space on a row places it. Tab goes from the shown row to Place, then to the detail's controls.
+  // ArrowDown from the search enters the rows, ArrowUp from the first returns, Enter in the search places the chosen
+  // part, Enter or Space on a row places that one. Tab goes from the chosen row to Place, then to the detail's controls
+  // and on as usual; a Place reached as usual ends the round.
   // Returns the function that ends it.
   function dialogKeys(d, {search, list, detail, place, lit, defOf, pick}) {
     const R = G.WaffleLibraryRows, plain = e => !e.altKey && !e.ctrlKey && !e.metaKey;
+    let detour = false; // Place was reached from a row or from the detail
     const inDetail = () => [...detail.querySelectorAll("summary, button, a[href], input, select")].filter(n => !n.disabled && n.getClientRects().length);
     d.addEventListener("keydown", e => {
       if (e.defaultPrevented || !plain(e)) return;
-      const back = e.key === "Tab" && e.shiftKey, go = node => { e.preventDefault(); node.focus(); };
+      const back = e.key === "Tab" && e.shiftKey, go = node => { e.preventDefault(); node.focus(); detour = node === place.button; };
       if (back && e.target === place.button) { if (lit()) go(lit()); return; }
       if (back && e.target === inDetail()[0] && !place.button.disabled) { go(place.button); return; }
       const def = defOf(e.target), typing = e.target === search;
@@ -149,14 +171,13 @@ globalThis.WaffleCatalogueUI = (() => {
       if (!typing) { R.handleTreeKey(e, list, {onTopEscape: () => search.focus()}); return; }
       if (e.key !== "ArrowDown" && e.key !== "Enter") return;
       e.preventDefault();
-      const first = R.visibleRows(list)[0];
-      if (e.key === "Enter" && defOf(first) && !("packageChoice" in first.dataset)) pick(defOf(first)); else first?.focus();
+      if (e.key === "Enter" && lit()) pick(defOf(lit())); else R.visibleRows(list)[0]?.focus();
     });
     d.addEventListener("click", e => { if (e.target === d) d.querySelector(".ui-split-foot-end button")?.click(); }); // the backdrop: Cancel
     // Place ends the dialog, so its Tab is taken before the modal's own wrap (shell/ui/dialog.js, on the document).
     const win = d.ownerDocument.defaultView, placeTab = e => {
-      if (e.key !== "Tab" || e.shiftKey || !plain(e) || e.target !== place.button || !inDetail()[0]) return;
-      e.preventDefault(); inDetail()[0].focus();
+      if (!detour || e.key !== "Tab" || e.shiftKey || !plain(e) || e.target !== place.button || !inDetail()[0]) return;
+      e.preventDefault(); inDetail()[0].focus(); detour = false;
     };
     win.addEventListener("keydown", placeTab, true);
     return () => win.removeEventListener("keydown", placeTab, true);
@@ -172,7 +193,8 @@ globalThis.WaffleCatalogueUI = (() => {
       return from.search ? C.queryPrepared(defs, from.search, q, {...same, accept}) : C.query(defs.filter(accept), q, {...same, ids: new Set(defs.map(def => def.id))});
     };
     let sizes = new WeakMap();
-    return {find, membersOf, recount() { sizes = new WeakMap(); },
+    // The project changes under its own list; a library is another list once it has changed, or is told of (all).
+    return {find, membersOf, recount(all) { if (all) sizes = new WeakMap(); else sizes.delete(o.project().library); },
       size(source) {
         const defs = source ? source.defs : o.project().library;
         if (!sizes.has(defs)) sizes.set(defs, find(source, "", {}).items.length);
@@ -180,32 +202,49 @@ globalThis.WaffleCatalogueUI = (() => {
       }};
   }
 
+  // ---------------------------------------------------------------- the window's parts
+  function newMenu(o, getLib, families) {
+    return G.WaffleUIKit.menuButton("New", () => [{label: "New component…", run: o.newPart},
+      {label: "Manage families…", enabled: !getLib(), title: getLib() ? "Families belong to the project's own parts" : "", run: families},
+      {label: "Symbol wizard…", title: "Symbol from a datasheet pin table", run: () => o.act("symbol-wizard")},
+      {label: "IPC footprint wizard…", title: "IPC-7351B land patterns", run: () => o.act("footprint-wizard")}]);
+  }
+  function panes(side) {
+    const el = G.WaffleUIKit.el, notice = el("div", "cat-notice"), list = el("div", "cat-list");
+    const column = el("div", "cat-col"), detail = el("aside", "cat-col cat-preview");
+    list.setAttribute("role", "tree"); list.setAttribute("aria-label", "Parts");
+    detail.setAttribute("aria-live", "polite"); detail.setAttribute("aria-label", "Component preview");
+    const nav = el("aside", "ui-manager-side"), main = el("div", "ui-manager-main cat-main"), body = el("div", "ui-split-manager");
+    column.append(notice, list); nav.append(side); main.append(column, detail); body.append(nav, main);
+    return {notice, list, column, detail, body};
+  }
+
   function open(o) {
     const K = G.WaffleUIKit, el = K.el, C = G.WaffleCatalogue, R = G.WaffleLibraryRows, F = G.WaffleLibraryFacetsUI;
     const api = G.WaffleLibraryPanelUI.panelApi(), st = C.state(KEY), {find, membersOf, size, recount} = finder(o);
     let lib = null, libs = [], members, counts = {}, owner = null, closed = false;
     let shown = null, lit = null, grouped = false;
+    let extent = PAGE, lost = false; // how many rows are listed; whether the chosen part went with a change of its library
 
     const ctx = {currentProject: o.project, documentKind: () => o.target, edit: o.edit, placeDef: def => o.onPick(def),
       info: text => d.open ? d.update({status: text}) : o.info(text)};
     const actions = G.WaffleLibraryDockUI.createActions({getCtx: () => ctx, api, project: o.project, currentKind: () => o.target,
       getLib: () => lib, getLibs: () => libs, render: refresh,
-      guard: from => () => !closed && o.current() && lib === from});
-    const pick = def => actions.placeEntry(lib, def, o.target);
+      guard: from => () => !closed && here() && lib?.id === from?.id});
+    /** Whether the document it was opened for is still in front; the dialog goes with it. */
+    function here() {
+      if (o.current()) return true;
+      d.close(); o.info("Nothing was placed: another document is in front now.");
+      return false;
+    }
+    const pick = def => { if (here()) actions.placeEntry(lib, def, o.target); };
 
     const search = K.search({label: "Search component library", onInput: () => render()});
     const filters = filterMenus(st, () => counts, () => { render(); if (!document.activeElement?.closest("dialog")) search.input.focus(); });
-    const tree = libraryTree(choose), notice = el("div", "cat-notice");
-    const list = el("div", "ui-menu-picks cat-list"), column = el("div", "cat-col"), detail = el("aside", "cat-col cat-preview");
-    detail.setAttribute("aria-live", "polite"); detail.setAttribute("aria-label", "Component preview");
-    const nav = el("aside", "ui-manager-side"), main = el("div", "ui-manager-main cat-main"), body = el("div", "ui-split-manager");
-    column.append(notice, list); nav.append(tree.node); main.append(column, detail); body.append(nav, main);
+    const tree = libraryTree(choose), {notice, list, column, detail, body} = panes(tree.node);
     const place = {label: "Place", role: "primary", disabled: true, run: () => { if (shown) pick(shown); return false; }};
     const d = G.WaffleShell.dialog({title: "Component library", size: "large", height: 640, labelWidth: 96, className: "cat-dialog",
-      headActions: [K.menuButton("New", () => [{label: "New component…", run: o.newPart},
-        {label: "Manage families…", enabled: !lib, title: lib ? "Families belong to the project's own parts" : "", run: () => G.WaffleLibraryFamiliesUI.manage(ctx, {done: refresh})},
-        {label: "Symbol wizard…", title: "Symbol from a datasheet pin table", run: () => o.act("symbol-wizard")},
-        {label: "IPC footprint wizard…", title: "IPC-7351B land patterns", run: () => o.act("footprint-wizard")}])],
+      headActions: [newMenu(o, () => lib, () => G.WaffleLibraryFamiliesUI.manage(ctx, {done: refresh}))],
       toolbar: [search, ...filters.nodes], body: [body], status: " ",
       actions: [{label: "Cancel", role: "dismiss"}, place], initialFocus: search.input});
     const read = partReader(() => lib), pictures = rowPictures(column, read, ctx.info);
@@ -214,16 +253,19 @@ globalThis.WaffleCatalogueUI = (() => {
       if (source !== where.source) { where.source = source; filters.reset(); column.scrollTop = 0; }
       st.facets.category = new Map(key ? [[key, label]] : []);
       render();
-      if (lib?.unopened) api.folderUI(u => u.restore([lib.folder]));
+      if (lib?.unopened) api.folderUI(u => u.restore([lib.folder]), false, ctx.info);
     }
     function renderNotice() {
+      const held = notice.contains(document.activeElement); // Stop indexing, as its count goes up
       notice.replaceChildren();
-      if (lib?.kind === "folder") G.WaffleLibrarySourcesUI?.sourceNotice(notice, lib);
+      if (lib?.kind === "folder") G.WaffleLibrarySourcesUI?.sourceNotice(notice, lib, held);
       notice.hidden = !notice.children.length;
+      if (held && !notice.contains(document.activeElement)) search.input.focus();
     }
 
     function paint(def) {
       detail.replaceChildren();
+      if (!def && !list.querySelector(".ui-row")) return; // nothing to choose from
       C.preview(detail, def, {member: members?.get(def?.id), choosePackage: grouped, pins: true, rows: true, ...(def?.stub ? {draw() {}} : {})});
     }
     function show(def, row, choosePackage = false) {
@@ -244,54 +286,50 @@ globalThis.WaffleCatalogueUI = (() => {
         e => { if (wanted()) detail.prepend(K.notice({tone: "danger", text: e.message})); });
     }
     const byRow = new WeakMap();
-    function row(def, variant) {
-      const record = C.record(def), life = R.lifecycleInfo(def), meta = el("span", "ui-row-meta cat-meta");
-      if (!variant && record.f.package) meta.append(el("span", null, record.f.package));
-      if (NOTED.has(life.state)) { const s = el("span", "cat-state", life.label); s.dataset.tone = life.tone; meta.append(s); }
-      const text = variant ? variant.description : o.footprints ? def.footprint.name : def.description || (record.f.value === def.name ? "" : record.f.value) || record.cat;
-      const b = K.row({title: variant?.label || def.name, detail: text, lead: pictures.of(def, record), meta, run: () => { show(def, b); b.focus(); }});
-      b.classList.add("library-row"); b.dataset.def = def.id; b.dataset.cutTooltipHold = "";
-      b.setAttribute("aria-selected", "false"); b.tabIndex = -1;
-      if (variant) { b.dataset.packageChoice = ""; b.querySelector(".ui-row-text").append(el("span", "visually-hidden", variant.context)); }
+    function row(def, variant, depth = 0) {
+      const b = partRow(def, variant, depth, {footprints: o.footprints, pictures, run: () => { show(def, b); b.focus(); }});
       b.addEventListener("dblclick", () => pick(def));
       b.addEventListener("focus", () => show(def, b));
-      // Filtering can put a different row under a stationary pointer.
-      b.addEventListener("pointermove", e => { if (e.pointerType !== "touch") show(def, b); });
       byRow.set(b, def);
       return b;
     }
     const rowOf = id => id && [...list.querySelectorAll(".library-row")].find(r => r.dataset.def === id);
-    function appendRows(parts, from = 0) {
-      list.append(...parts.slice(from, from + PAGE).map(def => row(def)));
-      const left = parts.length - from - PAGE;
+    function appendRows(parts, from, to) {
+      list.append(...parts.slice(from, extent = to).map(def => row(def)));
+      const left = parts.length - to;
       if (left <= 0) return;
       const b = K.button("Show " + Math.min(PAGE, left) + " more of " + number(left), {variant: "quiet", size: "sm", run: () => {
         const last = b.previousElementSibling;
-        b.remove(); appendRows(parts, from + PAGE); last.nextElementSibling.focus();
+        b.remove(); appendRows(parts, to, to + PAGE); last.nextElementSibling.focus();
       }});
       b.classList.add("lib-tree-more"); list.append(b);
     }
     const nothing = res => K.empty({text: lib?.scan || lib?.unopened ? "Parts appear here as the library is read." : size(lib) ? "No matching parts." : "No parts here yet.",
       actions: size(lib) && res.active ? [K.button("Clear the filters", {size: "sm", run: () => { C.clearFacets(KEY); render(); search.input.focus(); }})] : []});
 
-    function renderList(res, q, filtered) {
-      const held = list.contains(document.activeElement) && document.activeElement.dataset.def;
-      const kept = st.query === q && st.selected ? res.items.find(def => def.id === st.selected) : null;
+    // again: the parts may have changed under the same question, so the rows listed, the chosen part and the focus stay.
+    function renderList(res, q, filtered, again) {
+      const held = list.contains(document.activeElement) ? document.activeElement : null, top = column.scrollTop;
+      const kept = st.query === q && st.selected ? res.items.find(def => def.id === st.selected) : null, heading = again && grouped;
+      lost = again && (lost || !!st.selected && !kept);
       st.query = q; lit = null;
       pictures.clear(); list.replaceChildren();
       const rest = R.familyTree(list, res.items, row, {key: KEY, source: where.source, owner: lib || owner, scope: owner, members,
         open: filtered || !!q.trim(), reveal: kept?.id, onGroup: () => show(null, null, true)});
-      appendRows(rest);
-      if (!res.items.length) list.append(nothing(res));
-      // A family asks for a package first; otherwise the first match is the choice.
-      const families = rest.length < res.items.length, choice = kept || (!families && res.items[0]) || null, at = rowOf(choice?.id);
-      show(at ? choice : null, at || null, families);
-      if (held) (rowOf(held) || search.input).focus({preventScroll: true});
+      appendRows(rest, 0, again ? Math.max(extent, rest.indexOf(kept) + 1) : PAGE);
+      if (!res.items.length) { detail.replaceChildren(); list.append(nothing(res)); }
+      // The first match is the choice; among families one is chosen only when it is the one match.
+      const first = res.items.length === 1 || rest.length === res.items.length ? res.items[0] : null;
+      const at = rowOf(kept?.id) || !lost && rowOf(first?.id) || null;
+      show(byRow.get(at) || null, at, !at && heading);
+      if (again) column.scrollTop = top;
+      if (held) (rowOf(held.dataset.def) || R.visibleRows(list).find(r => r.textContent === held.textContent) || search.input).focus({preventScroll: true});
     }
 
-    function render() {
+    function render(again = false) {
       if (closed) return;
-      if (owner !== o.project()) { owner = o.project(); st.selected = null; search.input.focus(); } // the same ids in another project are other parts
+      recount(again);
+      if (owner !== o.project()) { owner = o.project(); st.selected = null; again = false; search.input.focus(); } // the same ids in another project are other parts
       if (where.project !== owner.id) { where.project = owner.id; C.clearFacets(KEY); }
       libs = G.WaffleLibraryDockUI.allLibraries(api);
       lib = libs.find(l => l.id === where.source) || libs.find(l => l.folder && l.folder === lib?.folder) || null;
@@ -299,12 +337,12 @@ globalThis.WaffleCatalogueUI = (() => {
       const q = search.input.value, res = find(lib, q, st.facets), total = size(lib);
       members = membersOf(lib || owner); counts = res.counts;
       tree.show({libs, lib, size, categories: counts.category, at: [...st.facets.category?.keys() || []][0] || null});
-      renderNotice(); renderList(res, q, filters.show());
-      search.input.placeholder = "Search " + plural(total);
+      renderNotice(); renderList(res, q, filters.show(), again);
+      search.input.placeholder = total ? "Search " + plural(total) : "Search";
       d.update({status: res.items.length < total ? number(res.items.length) + " of " + plural(total) : plural(total)});
     }
     /** As render, after the parts of a library may have changed. */
-    function refresh() { recount(); render(); }
+    function refresh() { pictures.retry(); render(true); }
 
     const endKeys = dialogKeys(d, {search: search.input, list, detail, place, lit: () => lit, defOf: node => byRow.get(node), pick});
     // Folder and group libraries are watched once their modules load, and restored as the Library panel restores them.
@@ -320,10 +358,10 @@ globalThis.WaffleCatalogueUI = (() => {
       endKeys(); F.close(); C.cancelPreview(detail); pictures.clear(); offFolders?.(); offGroups?.();
     }, {once: true});
     render();
-    api.folderUI(u => { watch(); u.restore(o.project().library.map(def => def.libraryRef?.library).filter(Boolean)); }, true);
-    api.restoreGroups(watch);
+    api.folderUI(u => { watch(); u.restore(o.project().library.map(def => def.libraryRef?.library).filter(Boolean)); }, true, ctx.info);
+    api.restoreGroups(watch, ctx.info);
     return Object.assign(d, {search: search.input, render: refresh,
-      reveal(def) { where.source = "project"; C.clearFacets(KEY); search.input.value = def.name; refresh(); }});
+      reveal(def) { where.source = "project"; C.clearFacets(KEY); search.input.value = def.name; render(); }});
   }
   // part: the placed part that a footprint is chosen for.
   G.WaffleNavCommon.ready(host => host.registerAction("library-catalogue", part => {

@@ -205,7 +205,6 @@ Library: `.ui-chip`, `.ui-chips`, `WaffleUIKit.chip`. Used in 24 files.
 | --- | --- |
 | `.agent-chips` | `packages/ai-assistant/ai-workbench.css` |
 | `.bom-chips` | `packages/bom/bom.css` |
-| `.cat-tags` | `packages/library/catalogue.css` |
 | `.dv-chip` | `packages/history-diff-merge/diff-view.css` |
 | `.eco-chips` | `packages/eco-netlist/eco.css` |
 | `.ext-chip` | `shell/extension-host/extensions.css` |
