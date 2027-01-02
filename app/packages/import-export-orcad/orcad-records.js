@@ -6,6 +6,7 @@ if (!globalThis.WaffleSourceFile && typeof require === "function") require("../.
 // Derived from OpenOrCadParser (MIT, Copyright (c) 2021 Dominik Wernberger; ./OpenOrCadParser-LICENSE) and
 // universal-netlist (Apache-2.0, Copyright 2024-2026 Valentino Zegna; ./universal-netlist-LICENSE):
 // the .DSN and .OLB record layouts were rewritten and adapted in JavaScript for Waffle EDA. See THIRD_PARTY_NOTICES.md.
+// CIS/VariantStore and CIS/CISSchematicStore stream layouts were implemented independently against Seeed-Studio/OSHW-Jetson-Series (47824234, Apache-2.0) design files (see THIRD_PARTY_NOTICES.md).
 globalThis.WaffleOrcadRecords = (() => {
   const PREAMBLE = 0x395ce4ff, WINDOWS_1252 = new TextDecoder("windows-1252"), LATIN1 = new TextDecoder("latin1");
   const EMPTY_PAIRS = /** @type {any} */ (Object.freeze(Object.assign([], {marked: false, hold: 0})));
@@ -282,11 +283,11 @@ globalThis.WaffleOrcadRecords = (() => {
 
   // ------------------------------------------------------------ occurrences
   // The root schematic's Hierarchy stream says what Capture shows where the pages can say something else: one node for the
-  // root, and one for each placement of a part or a block. `of` is the id of its record on the page, `ref` the designator
-  // it has there, `values` its properties there, without the results that PSpice writes, `numbers` those of its pins by
-  // their place in the record, and `pinNames` the names of other properties of its pins. A property without a value is
-  // one that was cleared. `children` are the placements inside it, `objects` the title blocks and connectors, by id, and
-  // `named` its ports and nets.
+  // root, and one for each placement of a part or a block. `id` is the occurrence's own id, `of` is the id of its record
+  // on the page, `ref` the designator it has there, `values` its properties there, without the results that PSpice writes,
+  // `numbers` those of its pins by their place in the record, and `pinNames` the names of other properties of its pins.
+  // A property without a value is one that was cleared. `children` are the placements inside it, `objects` the title blocks
+  // and connectors, by id, and `named` its ports and nets.
   const properties = c => record(c, (_, type, pairs) => pairs);
   const pastLists = c => { const at = c.at; c.skip(1); const end = at + 9 + c.u32(); c.skip(4); return end; };
   function occurrences(bytes, text) {
@@ -297,16 +298,208 @@ globalThis.WaffleOrcadRecords = (() => {
     const lists = (c, ports) => ({named: [...ports, ...named(c, "Net")], objects: new Map([...objects(c, c.u16()), ...objects(c, c.u32())])});
     const read = (c, depth) => {
       if (depth > MAX_DEPTH) throw damaged("its hierarchy is too deep");
-      const own = values(c), of = c.skip(4).u32(), end = pastLists(c), numbers = new Map(), pinNames = []; c.text();
+      const own = values(c), id = c.u32(), of = c.u32(), end = pastLists(c), numbers = new Map(), pinNames = []; c.text();
       const drawn = c.text(), changed = c.u32();
       c.times(c.u16(), q => { const pairs = values(q), at = q.skip(4).u16(); for (const [k, v] of pairs) if (k !== "Number") pinNames.push(k); else if (v) numbers.set(at, v); });
-      const out = {of, ref: changed ? text(changed) : drawn, values: own, numbers, pinNames, ...lists(c, [])};
+      const out = {id, of, ref: changed ? text(changed) : drawn, values: own, numbers, pinNames, ...lists(c, [])};
       c.skip(end - c.at);
       return {...out, children: c.times(c.u16(), q => read(q, depth + 1))};
     };
     const c = new Cursor(bytes), end = pastLists(c); c.text(); c.skip(7);
     const out = lists(c, named(c, "Port")); c.skip(end - c.at);
     return {...out, children: c.times(c.u16(), q => read(q, 1))};
+  }
+
+  // ------------------------------------------------------------ CIS variant store
+  const EMPTY_PROPS = new Map();
+  function readTextList(c, label, expected = -1) {
+    const n = c.u32();
+    if (expected >= 0 && n !== expected) throw damaged(label + " count does not match");
+    if (n > (c.end - c.at) / 3) throw damaged(label + " is too long");
+    return c.times(n, q => q.text());
+  }
+  function readCisBlob(bytes) {
+    const c = new Cursor(bytes), n = c.u32();
+    if (n > c.end - c.at) throw damaged("a CIS stream ends too early");
+    if (!n || (n === 1 && c.bytes[c.at] === 0xfb)) return "";
+    return WINDOWS_1252.decode(c.bytes.subarray(c.at, c.at + n));
+  }
+  function parseUint(s, label, from = 0, to = s.length) {
+    if (from >= to) throw damaged(label + " is invalid");
+    let n = 0;
+    for (let i = from; i < to; i++) {
+      const d = s.charCodeAt(i) - 48;
+      if (d < 0 || d > 9) throw damaged(label + " is invalid");
+      n = n * 10 + d;
+    }
+    return n;
+  }
+  const uniqueEsc = (seen, name) => {
+    const esc = streamName(name), key = esc.toLowerCase();
+    if (seen.has(key)) return null;
+    seen.add(key);
+    return esc;
+  };
+  function splitF9List(text) {
+    if (!text) return [];
+    const parts = text.split("\xF9");
+    if (parts.length > 1 && parts[parts.length - 1] === "") parts.pop();
+    const count = parseUint(parts[0], "a CIS list count"), names = parts.slice(1);
+    if (names.length !== count || names.some(s => !s)) throw damaged("a CIS list count does not match its entries");
+    return names;
+  }
+  function parseGroupsData(text) {
+    if (!text || text === "0") return [];
+    const parts = text.split("\xB0"), out = [];
+    if (parts.pop() !== "") throw damaged("a CIS groups list is truncated");
+    for (let i = 0; i < parts.length;) {
+      const name = parts[i++];
+      if (!name) throw damaged("a CIS group has no name");
+      if (i >= parts.length) throw damaged("a CIS group count is truncated");
+      const subCount = parseUint(parts[i++], "a CIS subgroup count");
+      if (subCount > parts.length - i) throw damaged("a CIS subgroup list is truncated");
+      const subgroups = parts.slice(i, i += subCount);
+      if (i >= parts.length || parts[i++] !== "") throw damaged("a CIS group record is not terminated");
+      out.push({name, subgroups});
+    }
+    return out;
+  }
+  function parseOccToken(tok) {
+    const sep = tok.indexOf("~");
+    if (sep < 0) return {occId: parseUint(tok, "a CIS occurrence entry"), subIndex: 0};
+    return {occId: parseUint(tok, "a CIS occurrence entry", 0, sep), subIndex: parseUint(tok, "a CIS occurrence entry", sep + 1)};
+  }
+  function parseGroupStream(text) {
+    if (!text) return {hasUpdate: false, notPresent: [], present: []};
+    const tokens = text.split("\xB0");
+    if (tokens[0] !== "0" && tokens[0] !== "1") throw damaged("a CIS group update flag is invalid");
+    const hasUpdate = tokens[0] === "1", notPresent = [], present = [];
+    let inPresent = false;
+    for (let i = 1; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (!tok) { inPresent = true; continue; }
+      (inPresent ? present : notPresent).push(parseOccToken(tok));
+    }
+    return {hasUpdate, notPresent, present};
+  }
+  function parseUpdateStorage(text) {
+    if (!text) return [];
+    const out = [];
+    for (const rec of text.split("~")) {
+      if (!rec) continue;
+      const sep = rec.indexOf("\xB0");
+      if (sep < 0) throw damaged("a CIS update record is truncated");
+      const occId = parseUint(rec, "a CIS update occurrence id", 0, sep);
+      const split = rec.indexOf("\xC0", sep + 1);
+      if (split < 0) throw damaged("a CIS update property list is truncated");
+      const keyPart = rec.slice(sep + 1, split), valPart = rec.slice(split + 1);
+      const keys = keyPart ? keyPart.split("^") : [], vals = valPart ? valPart.split("^") : [];
+      let props = EMPTY_PROPS;
+      for (let i = 0; i < keys.length; i++) if (keys[i]) {
+        if (props === EMPTY_PROPS) props = new Map();
+        props.set(keys[i], vals[i] ?? "");
+      }
+      out.push({occId, props});
+    }
+    return out;
+  }
+  function parsePageInfoStream(bytes) {
+    const c = new Cursor(bytes), entryCount = c.u32();
+    if (entryCount > (c.end - c.at) / 16) throw damaged("the CIS page info list is too long");
+    const entries = [];
+    for (let e = 0; e < entryCount; e++) {
+      const partId = c.u32();
+      const gNames = readTextList(c, "a CIS group list");
+      const states = readTextList(c, "a CIS state list", gNames.length);
+      const pCount = c.u32();
+      if (pCount !== 0 && pCount !== gNames.length) throw damaged("a CIS property set count does not match its group list");
+      if (pCount > (c.end - c.at) / 12) throw damaged("a CIS property set list is too long");
+      const items = [];
+      for (let i = 0; i < gNames.length; i++) {
+        let props = EMPTY_PROPS, linked = 0;
+        if (i < pCount) {
+          const keys = readTextList(c, "a CIS property key list");
+          const vals = readTextList(c, "a CIS property value list", keys.length);
+          linked = c.u32();
+          for (let j = 0; j < keys.length; j++) if (keys[j]) {
+            if (props === EMPTY_PROPS) props = new Map();
+            props.set(keys[j], vals[j] ?? "");
+          }
+        }
+        items.push({group: gNames[i], state: states[i] ?? "", props, linked});
+      }
+      entries.push({partId, items});
+    }
+    return entries;
+  }
+  function cis(file, lost, bomPartDirs) {
+    const tryCis = fn => {
+      try { return fn(); }
+      catch (error) {
+        /* silent: probe (counted in lost, and the import report names it) */
+        if (error instanceof RangeError || error?.fatal) throw error;
+        lost?.("CIS");
+        return null;
+      }
+    };
+    let variantNames = [], activeVariant = "";
+    const vnPath = "CIS/VariantStore/VariantNames";
+    if (file.has(vnPath)) tryCis(() => {
+      const c = new Cursor(file.read(vnPath, true));
+      if (c.u32() !== 900) throw damaged("unexpected CIS VariantNames header");
+      const names = readTextList(c, "the CIS variant list");
+      const active = c.at < c.end ? c.text() : "";
+      variantNames = names;
+      activeVariant = active;
+    });
+    const boms = [], seenBoms = new Set(), bomListPath = "CIS/VariantStore/BOM/BOMDataStream";
+    const bomNames = file.has(bomListPath) && tryCis(() => splitF9List(readCisBlob(file.read(bomListPath, true)))) || [];
+    for (const bomName of bomNames) {
+      const esc = uniqueEsc(seenBoms, bomName);
+      if (esc === null) continue;
+      const bPath = "CIS/VariantStore/BOM/" + esc + "/" + esc;
+      if (!file.has(bPath)) { lost?.("CIS"); continue; }
+      const groupsList = tryCis(() => splitF9List(readCisBlob(file.read(bPath, true))));
+      if (groupsList) boms.push({name: bomName, groups: groupsList, hasPartData: Boolean(bomPartDirs?.has(esc.toLowerCase()))});
+    }
+    const groups = new Map(), seenGroups = new Set(), groupsListPath = "CIS/VariantStore/Groups/GroupsDataStream";
+    const groupEntries = file.has(groupsListPath) && tryCis(() => parseGroupsData(readCisBlob(file.read(groupsListPath, true)))) || [];
+    for (const {name: gName, subgroups} of groupEntries) {
+      const esc = uniqueEsc(seenGroups, gName);
+      if (esc === null) continue;
+      const gDir = "CIS/VariantStore/Groups/" + esc + "/", gPath = gDir + esc;
+      if (!file.has(gPath)) { lost?.("CIS"); continue; }
+      const parsed = tryCis(() => parseGroupStream(readCisBlob(file.read(gPath, true))));
+      if (!parsed) continue;
+      const uPath = file.has(gDir + "UpdateStorageGroupDataStream") ? gDir + "UpdateStorageGroupDataStream"
+        : file.has(gDir + "UpdateStorage/UpdateStorageGroupDataStream") ? gDir + "UpdateStorage/UpdateStorageGroupDataStream" : null;
+      const updates = uPath && tryCis(() => parseUpdateStorage(readCisBlob(file.read(uPath, true)))) || [];
+      groups.set(gName, {name: gName, subgroups, ...parsed, updates});
+    }
+    const pageInfos = new Map(), seenSch = new Set(), schListPath = "CIS/CISSchematicStore/CISSchematicStream";
+    const schematicNames = file.has(schListPath) && tryCis(() => readTextList(new Cursor(file.read(schListPath, true)), "the CIS schematic list")) || [];
+    for (const sch of schematicNames) {
+      const schEsc = uniqueEsc(seenSch, sch);
+      if (schEsc === null) continue;
+      const dir = "Views/" + schEsc + "/CISSchematic/SchematicInfoStorage/", infoPath = dir + "SchematicInfoStream";
+      if (!file.has(infoPath)) continue;
+      const pageNames = tryCis(() => readTextList(new Cursor(file.read(infoPath, true)), "the CIS page list")) || [];
+      const seenPages = new Set();
+      for (const pName of pageNames) {
+        const pEsc = uniqueEsc(seenPages, pName);
+        if (pEsc === null) continue;
+        const pPath = dir + pEsc;
+        if (!file.has(pPath)) continue;
+        const entries = tryCis(() => parsePageInfoStream(file.read(pPath, true)));
+        if (!entries) continue;
+        for (const {partId, items} of entries) {
+          const list = pageInfos.get(partId);
+          if (list) for (const item of items) list.push(item);
+          else pageInfos.set(partId, items);
+        }
+      }
+    }
+    return {variantNames, activeVariant, boms, groups, pageInfos};
   }
 
   // ------------------------------------------------------------ the design
@@ -384,11 +577,17 @@ globalThis.WaffleOrcadRecords = (() => {
   }
 
   // Opens a design. Pages and occurrences are read when asked for. `lost` is called for each record that cannot be read.
-  function open(bytes, lost = () => {}) {
+  function open(bytes, lost = (_where = "") => {}) {
     const {file, head, text} = openHeader(bytes, "design"), folders = new Map();
+    let hasCis = false, bomPartDirs = null;
     for (const path of file.paths()) {
       const m = /^Views\/([^/]+)\/Schematic$/i.exec(path);
-      if (m) { const f = folder(file.read(path, true)); folders.set(f.name.toUpperCase(), {...f, path: "Views/" + m[1] + "/"}); }
+      if (m) { const f = folder(file.read(path, true)); folders.set(f.name.toUpperCase(), {...f, path: "Views/" + m[1] + "/"}); continue; }
+      if (/^cis\//i.test(path)) {
+        hasCis = true;
+        const bm = /^cis\/variantstore\/bom\/([^/]+)\/bompartdata(?:\/|$)/i.exec(path);
+        if (bm) (bomPartDirs || (bomPartDirs = new Set())).add(bm[1].toLowerCase());
+      }
     }
     const root = folders.get(head.root.toUpperCase()) || [...folders.values()][0];
     if (!root) throw damaged("it has no schematic");
@@ -411,8 +610,12 @@ globalThis.WaffleOrcadRecords = (() => {
       if (!found) throw damaged("a page is missing: " + name);
       return found;
     }
-    return {version: head.version, created: head.created, fonts: head.fonts, slots: head.slots, text, root, folders, page: (f, name, lost) => page(file.read(pagePath(f, name), true), lost),
+    let cisCache;
+    const readCis = () => (cisCache === undefined ? (cisCache = hasCis ? cis(file, lost, bomPartDirs) : null) : cisCache);
+    return {version: head.version, created: head.created, fonts: head.fonts, slots: head.slots, text, root, folders, hasCis,
+      page: (f, name, lost) => page(file.read(pagePath(f, name), true), lost),
       occurrences: () => occurrences(file.read(root.path + "Hierarchy/Hierarchy", true), text),
+      cis: readCis,
       symbol: (index, name) => defs.symbols.get(definitionKey(text(index), name)) || null,
       package: (index, name) => defs.packages.get(definitionKey(text(index), name)) || null};
   }

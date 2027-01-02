@@ -896,7 +896,7 @@ namespace Waffle.Windows
             int manifestCount = 0;
             foreach (var path in paths) {
                 var ext = Policy.Extension(path);
-                if (!translators.Library(ext)) independent = true;
+                if (translators.OpensDesign(ext)) independent = true;
                 if (ext == "prjpcb") { manifest = path; manifestCount++; }
             }
             if (independent) {

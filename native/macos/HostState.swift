@@ -129,7 +129,7 @@ enum AICredentials {
 
 /// The application's bundled translator registry authorizes design selections.
 struct TranslatorFiles {
-    private(set) var types = Set<String>(), libraries = Set<String>()
+    private(set) var types = Set<String>(), libraries = Set<String>(), companions = Set<String>()
 
     init(_ url: URL?) {
         guard let url = url, let bytes = try? Data(contentsOf: url),
@@ -140,6 +140,7 @@ struct TranslatorFiles {
             let extensions = Set((row["extensions"] as? [String] ?? []).compactMap(Self.extensionType))
             types.formUnion(extensions.subtracting(["atrium"]))
             libraries.formUnion(extensions.intersection((row["libraryExtensions"] as? [String] ?? []).compactMap(Self.extensionType)))
+            companions.formUnion(extensions.intersection((row["companionExtensions"] as? [String] ?? []).compactMap(Self.extensionType)))
         }
     }
 
@@ -156,6 +157,13 @@ struct TranslatorFiles {
     }
 
     func accepts(_ url: URL) -> Bool { types.contains(url.pathExtension.lowercased()) }
+
+    func opensDesign(_ urls: [URL]) -> Bool {
+        urls.contains {
+            let ext = $0.pathExtension.lowercased()
+            return !libraries.contains(ext) && !companions.contains(ext)
+        }
+    }
 
     func openTypes(_ requested: Any?) throws -> Set<String> {
         guard let requested = requested else { return types }

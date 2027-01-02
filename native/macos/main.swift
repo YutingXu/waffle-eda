@@ -3178,7 +3178,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     private static func opensDesign(_ urls: [URL]) -> Bool {
-        urls.contains { !translators.libraries.contains($0.pathExtension.lowercased()) }
+        translators.opensDesign(urls)
     }
 
     private func activateProjectWindow(for urls: [URL]) -> Bool {

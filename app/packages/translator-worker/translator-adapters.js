@@ -384,10 +384,10 @@ globalThis.WaffleTranslatorAdapters = (() => {
       provenance.notes = provenance.absent.map(notOpened);
       return {model:parts, provenance};
     }
-    // KiCad keeps its variants on the sheets.
-    const variantIndex = manifest ? manifestIndex : all.findIndex(r => r.variants);
-    const appliedVariants = WaffleImportLink.applyVariants(p, manifest || all[variantIndex], sink, designs[variantIndex] && fileName(designs[variantIndex]));
-    for (const note of appliedVariants?.notes || []) { notes.push(note); sink.note(note); }
+    // Altium keeps variants on the project manifest; KiCad and OrCAD keep theirs on read results.
+    for (const note of WaffleImportLink.applyImportVariants(p, manifest, manifestFile, all, designs, sink).notes) {
+      notes.push(note); sink.note(note);
+    }
     P().adoptVariantIdentities?.(p, provenance, options.identityBindings);
     // An integrated library beside a design is where its parts came from, not one of its documents: only the parts placed from it join.
     // The sheets and boards draw their own copies, and name the library and the part that each was placed from.

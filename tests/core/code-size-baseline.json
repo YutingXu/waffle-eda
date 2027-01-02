@@ -185,7 +185,6 @@
   "packages/thermal/thermal-view.js|function": 1,
   "packages/thermal/thermal.js|function": 1,
   "packages/translator-worker/frame-conversion.js|function": 1,
-  "packages/translator-worker/import-link.js|function": 1,
   "packages/translator-worker/source-copy.js|function": 2,
   "packages/translator-worker/translator-adapters.js|function": 1,
   "packages/view3d/view3d-edit.js|file": 1,

@@ -60,9 +60,9 @@ def design_extensions():
     exts = set()
     for entry in translator_table():
         if entry.get("group") == "design" and entry.get("import"):
-            lib_exts = entry.get("libraryExtensions") or ()
+            skip = set(entry.get("libraryExtensions") or ()) | set(entry.get("companionExtensions") or ())
             for ext in entry["extensions"]:
-                if ext not in lib_exts:
+                if ext not in skip:
                     exts.add(ext)
     return frozenset(exts)
 

@@ -74,7 +74,7 @@ globalThis.Waffle = (() => {
   const fallbackParameters = (params, fb) => { if (fb) for (const k of Object.keys(fb)) if (!(k in params)) params[k] = fb[k]; return params; };
   const truthy = v => /^(1|y|yes|true|t|x|on)$/i.test(clean(v)), falsy = v => /^(0|n|no|false|f|off|none)$/i.test(clean(v));
   const dnpKeys = ["DNP", "DNI", "DNF", "DO NOT POPULATE", "DONOTPOPULATE", "DO NOT FIT", "NOT FITTED", "NOTFITTED", "NO POP", "NOPOP", "NO STUFF"];
-  const fitKeys = ["FITTED", "POPULATE", "POPULATED", "STUFF", "STUFFED", "FIT"], statusKeys = ["VARIANT", "ASSEMBLY", "BOM STATUS", "STATUS"];
+  const fitKeys = ["FITTED", "POPULATE", "POPULATED", "STUFF", "STUFFED", "FIT"], statusKeys = ["VARIANT", "ASSEMBLY", "ASSY OPT", "ASSEMBLY OPTION", "BOM STATUS", "STATUS"];
   const populationKeys = new Set([...dnpKeys, ...fitKeys, ...statusKeys]), hasPopulationKey = src => { for (const k in src) if (populationKeys.has(paramKey(k))) return true; return false; };
   const dnpText = /^(dnp|dni|dnf|no ?pop|not ?fitted|no ?fit|no ?stuff|do not (populate|fit|place|stuff|mount))$/i, dnpMark = /(^|[\s_/(\[,;-])(DNP|DNI|DNF)($|[\s_/)\],;-])/;
   function doNotPopulate(item, comment, params, def) {

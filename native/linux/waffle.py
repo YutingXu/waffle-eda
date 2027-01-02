@@ -162,6 +162,7 @@ class TranslatorFiles:
     def __init__(self, path):
         self.types = {".zip", ".waffle", ".stackup", ".rul", *DOCUMENT_KINDS}
         self.libraries = set()
+        self.companions = set()
         try:
             rows = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -174,6 +175,7 @@ class TranslatorFiles:
             extensions = self.extensions(row.get("extensions"))
             self.types.update(extensions - {".atrium"})
             self.libraries.update(extensions & self.extensions(row.get("libraryExtensions")))
+            self.companions.update(extensions & self.extensions(row.get("companionExtensions")))
 
     @staticmethod
     def extensions(values):
@@ -1321,11 +1323,12 @@ def same_project_target(a, b):
 
 class ProjectOpen:
     """Route a native selection without replacing another window's active project."""
-    def __init__(self, read_files, open_window, note_recent, library_types=None):
+    def __init__(self, read_files, open_window, note_recent, library_types=None, companion_types=None):
         self.read_files = read_files
         self.open_window = open_window
         self.note_recent = note_recent
         self.library_types = TRANSLATORS.libraries if library_types is None else library_types
+        self.companion_types = TRANSLATORS.companions if companion_types is None else companion_types
         self.has_project = False
         self.opening = False
         self.opening_path = None
@@ -1333,7 +1336,8 @@ class ProjectOpen:
 
     def open(self, paths):
         check_open_selection(paths)
-        independent = any(Path(p).suffix.lower() not in self.library_types for p in paths)
+        non_design = self.library_types | self.companion_types
+        independent = any(Path(p).suffix.lower() not in non_design for p in paths)
         if independent:
             selected = Path(paths[0]).resolve() if len(paths) == 1 else None
             if self.opening and same_project_target(self.opening_path, selected):
