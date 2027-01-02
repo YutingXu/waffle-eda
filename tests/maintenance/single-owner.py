@@ -1108,7 +1108,7 @@ DOCUMENT_NAME_READS = {
     "app/packages/notebook-authoring/mentions.js": ('if (lower(d.name) === key) return {kind: "sheet"',),
     "app/packages/slides-views/links.js": ("doc.name.toLowerCase() === token",),
     # Is the name taken?
-    "app/shell/commands-keymap/commands-headless.js": ('fail("A document is already named "', 'if (p.documents.some(d => d !== doc && String(d.name || "").toLowerCase() === key))'),
+    "app/packages/automation/commands-headless.js": ('fail("A document is already named "', 'if (p.documents.some(d => d !== doc && String(d.name || "").toLowerCase() === key))'),
     "app/shell/project-io-staging/editor-files.js": ("if (folder.documents().some(d => d.id !== id && d.kind === kind",),
     # Did this document's name change since it was read or drawn?
     "app/kernel/model/signals.js": ("hit.items === sheet.items && hit.name === sheet.name",),
