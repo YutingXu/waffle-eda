@@ -24,6 +24,7 @@ from source_manifests import (
 )
 
 PROJECT_MANIFEST_EXTENSIONS = frozenset({".prjpcb", ".kicad_pro", ".eprj3"})
+COMPANION_ONLY_EXTENSIONS = frozenset({".lst"})
 MAX_COMPANIONS = 200
 MAX_MANIFEST_BYTES = 8 << 20
 MAX_SHEET_SCAN_BYTES = 64 << 20
@@ -60,6 +61,8 @@ def design_extensions():
         if entry.get("group") == "design" and entry.get("import")
         for ext in entry["extensions"]
         if ext not in (entry.get("libraryExtensions") or ())
+        and ext not in (entry.get("companionExtensions") or ())
+        and ext.lower() not in COMPANION_ONLY_EXTENSIONS
     ))
 
 
