@@ -12,6 +12,7 @@
 pub mod airwire;
 pub mod jskey;
 pub mod kicad;
+pub(crate) mod kicad_fast;
 pub mod pairs;
 pub mod pour;
 

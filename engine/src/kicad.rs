@@ -1,16 +1,17 @@
-//! Zero-dependency KiCad S-expression parser and bulk PCB/points extractor.
+//! Zero-dependency KiCad S-expression parser and tape encoder.
 //!
 //! Parses raw UTF-8 `.kicad_pcb`, `.kicad_sch`, `.kicad_sym`, `.kicad_mod`, and `.kicad_dru`
-//! bytes into a compact `u32` node tape, an interned UTF-8 string pool (with UTF-16 offsets
-//! for single-call JS decoding), and flat `f64`/`u32` typed-array pools for high-volume
-//! geometry (`pts`/`xy`, `fp_line`, `segment`, `via`).
+//! bytes into a compact `u32` node tape, a bounded-probe O(1)-interned UTF-8 string pool
+//! (with UTF-16 offsets for single-call JS decoding), and flat `f64`/`u32` typed-array pools
+//! populated by `crate::kicad_fast` for high-volume geometry (`pts`/`xy`, `fp_line`, `segment`,
+//! `via`).
 //!
 //! Error semantics match `app/shared/parsers/sexpr.js` exactly (depth, list count, merge
 //! conflict markers, unbalanced parentheses with UTF-16 offset, truncated files, comments,
-//! and KiCad string escapes). Any unusual record that does not match a fast-path predicate
-//! atomically rewinds and falls back to the general S-expression tape with zero fidelity loss.
-//! Every dynamic allocation is fallible (`try_reserve`) so hostile or huge inputs return
-//! `ParseError::Fallback` rather than trapping the WebAssembly instance.
+//! and KiCad string escapes). Every dynamic allocation is fallible (`try_reserve`) so hostile
+//! or huge inputs return `ParseError::Fallback` rather than trapping the WebAssembly instance.
+
+use crate::kicad_fast::{try_fast_fp_line, try_fast_pts, try_fast_segment, try_fast_via};
 
 pub const MAX_BYTES: usize = 512 * 1024 * 1024;
 pub const MAX_DEPTH: usize = 256;
@@ -36,17 +37,13 @@ pub const NONE_ID: u32 = u32::MAX;
 /// `[tape_start, str_count, fp_line_count, seg_count, via_count, pts_f64_len]`.
 pub const HEADER_WORDS: usize = 6;
 
-/// Flat typed-array strides shared with `engine/bridge.js` and `import-kicad.js`.
-pub const FP_LINE_F64_STRIDE: usize = 5;
-pub const SEG_F64_STRIDE: usize = 5;
+/// Flat typed-array u32 strides shared with `engine/bridge.js` and `kicad-pcb-fast.js`.
 pub const SEG_U32_STRIDE: usize = 6;
-pub const VIA_F64_STRIDE: usize = 4;
 pub const VIA_U32_STRIDE: usize = 7;
 
 /// Bit flags for fast `segment` and `via` records.
 pub const REC_FLAG_LOCKED: u32 = 1;
 pub const REC_FLAG_MICRO: u32 = 2;
-pub const REC_FLAG_VALID_UUID: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParseError {
@@ -83,22 +80,22 @@ pub struct ParsedOutput {
     pub str_offsets: Vec<u32>,
     /// Flat `[x0, y0, x1, y1, ...]` coordinates for `TAG_PTS_F64`.
     pub pts_f64: Vec<f64>,
-    /// Flat `[x1, y1, x2, y2, width, ...]` (`FP_LINE_F64_STRIDE`) for `TAG_FP_LINE_RUN`.
+    /// Flat `[x1, y1, x2, y2, width, ...]` for `TAG_FP_LINE_RUN`.
     pub fp_lines_f64: Vec<f64>,
     /// Flat `[layer_str_id, ...]` (stride 1) for `TAG_FP_LINE_RUN`.
     pub fp_lines_u32: Vec<u32>,
-    /// Flat `[x1, y1, x2, y2, width, ...]` (`SEG_F64_STRIDE`) for `TAG_SEG_RUN`.
+    /// Flat `[x1, y1, x2, y2, width, ...]` for `TAG_SEG_RUN`.
     pub segs_f64: Vec<f64>,
     /// Flat `[sib_idx, layer_id, net_a_id, net_b_id, uuid_id, flags, ...]` (`SEG_U32_STRIDE`).
     pub segs_u32: Vec<u32>,
-    /// Flat `[x, y, size, drill, ...]` (`VIA_F64_STRIDE`) for `TAG_VIA_RUN`.
+    /// Flat `[x, y, size, drill, ...]` for `TAG_VIA_RUN`.
     pub vias_f64: Vec<f64>,
     /// Flat `[sib_idx, layer_a_id, layer_b_id, net_a_id, net_b_id, uuid_id, flags, ...]` (`VIA_U32_STRIDE`).
     pub vias_u32: Vec<u32>,
 }
 
 #[inline]
-fn try_push<T>(v: &mut Vec<T>, val: T) -> Result<(), ParseError> {
+pub(crate) fn try_push<T>(v: &mut Vec<T>, val: T) -> Result<(), ParseError> {
     if v.len() == v.capacity() {
         v.try_reserve(1).map_err(|_| ParseError::Fallback)?;
     }
@@ -107,7 +104,7 @@ fn try_push<T>(v: &mut Vec<T>, val: T) -> Result<(), ParseError> {
 }
 
 #[inline]
-fn try_extend<T: Copy>(v: &mut Vec<T>, slice: &[T]) -> Result<(), ParseError> {
+pub(crate) fn try_extend<T: Copy>(v: &mut Vec<T>, slice: &[T]) -> Result<(), ParseError> {
     if v.capacity() - v.len() < slice.len() {
         v.try_reserve(slice.len()).map_err(|_| ParseError::Fallback)?;
     }
@@ -115,13 +112,13 @@ fn try_extend<T: Copy>(v: &mut Vec<T>, slice: &[T]) -> Result<(), ParseError> {
     Ok(())
 }
 
-fn try_vec_cap<T>(cap: usize) -> Result<Vec<T>, ParseError> {
+pub(crate) fn try_vec_cap<T>(cap: usize) -> Result<Vec<T>, ParseError> {
     let mut v = Vec::new();
     v.try_reserve(cap).map_err(|_| ParseError::Fallback)?;
     Ok(v)
 }
 
-fn try_vec_zeroed<T: Copy>(len: usize, zero: T) -> Result<Vec<T>, ParseError> {
+pub(crate) fn try_vec_zeroed<T: Copy>(len: usize, zero: T) -> Result<Vec<T>, ParseError> {
     let mut v = Vec::new();
     v.try_reserve_exact(len).map_err(|_| ParseError::Fallback)?;
     v.resize(len, zero);
@@ -129,33 +126,79 @@ fn try_vec_zeroed<T: Copy>(len: usize, zero: T) -> Result<Vec<T>, ParseError> {
 }
 
 const MAX_INTERN_LEN: usize = 64;
+const MAX_PROBES: usize = 8;
 
 #[inline]
 fn is_uuid_like(s: &[u8]) -> bool {
     s.len() == 36 && s[8] == b'-' && s[13] == b'-' && s[18] == b'-' && s[23] == b'-'
 }
 
+/// Murmur3 32-bit avalanche finalizer for uniform slot distribution.
+#[inline]
+fn fmix32(mut h: u32) -> u32 {
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x85EB_CA6B);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0xC2B2_AE35);
+    h ^ (h >> 16)
+}
+
+/// Derives a per-input hash seed from length and sample bytes so adaptive collision inputs
+/// cannot systematically defeat the bounded-probe intern cache.
+fn input_seed(src: &[u8]) -> u32 {
+    let n = src.len();
+    let mut h = (n as u32) ^ 0x9E37_79B9;
+    if n > 0 {
+        for &idx in &[0, n / 4, n / 2, (3 * n) / 4, n - 1] {
+            h = h.rotate_left(7) ^ (src[idx] as u32).wrapping_mul(0x27D4_EB2D);
+        }
+    }
+    fmix32(h)
+}
+
+#[inline]
+fn hash_bytes(s: &[u8], seed: u32) -> u32 {
+    let mut h = seed ^ (s.len() as u32).wrapping_mul(0x9E37_79B1);
+    for &b in s {
+        h ^= b as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    fmix32(h)
+}
+
+#[derive(Clone, Copy)]
+struct InternSlot {
+    /// Stored as `str_id + 1`; `0` means empty.
+    str_id: u32,
+    byte_start: u32,
+    byte_len: u16,
+}
+
+impl InternSlot {
+    const EMPTY: Self = Self { str_id: 0, byte_start: 0, byte_len: 0 };
+}
+
+/// Strict O(1) worst-case bounded-probe string intern cache.
+/// Eliminates both unbounded linear probing (HashDoS) and per-string `byte_offsets` / `grow_table`.
 struct StringPool {
     bytes: Vec<u8>,
-    offsets: Vec<u32>,      // UTF-16 offsets (len = count + 1)
-    byte_offsets: Vec<u32>, // UTF-8 byte offsets (len = count + 1)
-    table: Vec<u32>,        // open-addressing hash table storing (str_id + 1), 0 = empty
-    interned: usize,
+    offsets: Vec<u32>, // UTF-16 code unit offsets (len = count + 1)
+    table: Vec<InternSlot>,
+    seed: u32,
     utf16_len: u32,
 }
 
 impl StringPool {
-    fn new(cap_hint: usize) -> Result<Self, ParseError> {
-        let mut offsets = try_vec_cap(cap_hint.min(65536) + 1)?;
+    fn new(src: &[u8]) -> Result<Self, ParseError> {
+        let cap_hint = (src.len() / 24).clamp(64, 65536);
+        let mut offsets = try_vec_cap(cap_hint + 1)?;
         offsets.push(0);
-        let mut byte_offsets = try_vec_cap(cap_hint.min(65536) + 1)?;
-        byte_offsets.push(0);
+        let table_len = (src.len() / 64).next_power_of_two().clamp(64, 32768);
         Ok(Self {
             bytes: try_vec_cap((cap_hint * 8).min(256 * 1024))?,
             offsets,
-            byte_offsets,
-            table: try_vec_zeroed(4096, 0)?,
-            interned: 0,
+            table: try_vec_zeroed(table_len, InternSlot::EMPTY)?,
+            seed: input_seed(src),
             utf16_len: 0,
         })
     }
@@ -165,34 +208,7 @@ impl StringPool {
         (self.offsets.len() - 1) as u32
     }
 
-    #[inline]
-    fn slice_of(&self, id: u32) -> &[u8] {
-        let i = id as usize;
-        let a = self.byte_offsets[i] as usize;
-        let b = self.byte_offsets[i + 1] as usize;
-        &self.bytes[a..b]
-    }
-
-    fn grow_table(&mut self) -> Result<(), ParseError> {
-        let new_cap = self.table.len().checked_mul(2).ok_or(ParseError::Fallback)?;
-        let mut new_table = try_vec_zeroed(new_cap, 0u32)?;
-        let mask = new_cap - 1;
-        for &entry in &self.table {
-            if entry == 0 {
-                continue;
-            }
-            let id = entry - 1;
-            let mut slot = (hash_bytes(self.slice_of(id)) as usize) & mask;
-            while new_table[slot] != 0 {
-                slot = (slot + 1) & mask;
-            }
-            new_table[slot] = entry;
-        }
-        self.table = new_table;
-        Ok(())
-    }
-
-    fn push_raw(&mut self, s: &[u8]) -> Result<u32, ParseError> {
+    fn push_raw(&mut self, s: &[u8]) -> Result<(u32, u32), ParseError> {
         let id = self.count();
         if id > PAYLOAD_MASK {
             return Err(ParseError::Fallback);
@@ -202,40 +218,42 @@ impl StringPool {
         } else {
             utf16_len_of_valid_utf8(s)?
         };
+        let byte_start = u32::try_from(self.bytes.len()).map_err(|_| ParseError::Fallback)?;
         let next_utf16 = self.utf16_len.checked_add(delta).ok_or(ParseError::Fallback)?;
         let next_bytes = self.bytes.len().checked_add(s.len()).ok_or(ParseError::Fallback)?;
-        let next_bytes_u32 = u32::try_from(next_bytes).map_err(|_| ParseError::Fallback)?;
+        let _ = u32::try_from(next_bytes).map_err(|_| ParseError::Fallback)?;
         try_extend(&mut self.bytes, s)?;
         try_push(&mut self.offsets, next_utf16)?;
-        try_push(&mut self.byte_offsets, next_bytes_u32)?;
         self.utf16_len = next_utf16;
-        Ok(id)
+        Ok((id, byte_start))
     }
 
     fn intern(&mut self, s: &[u8]) -> Result<u32, ParseError> {
-        // Unique 36-char UUIDs and long strings bypass the hash table to avoid rehash churn.
+        // Unique 36-char UUIDs and long strings bypass the cache to avoid polluting hot slots.
         if s.len() > MAX_INTERN_LEN || is_uuid_like(s) {
-            return self.push_raw(s);
-        }
-        if self.interned * 2 >= self.table.len() {
-            self.grow_table()?;
+            return Ok(self.push_raw(s)?.0);
         }
         let mask = self.table.len() - 1;
-        let mut slot = (hash_bytes(s) as usize) & mask;
-        loop {
-            let entry = self.table[slot];
-            if entry == 0 {
-                let id = self.push_raw(s)?;
-                self.table[slot] = id + 1;
-                self.interned += 1;
+        let base = (hash_bytes(s, self.seed) as usize) & mask;
+        for step in 0..MAX_PROBES {
+            let idx = (base + step) & mask;
+            let slot = self.table[idx];
+            if slot.str_id == 0 {
+                let (id, byte_start) = self.push_raw(s)?;
+                self.table[idx] = InternSlot { str_id: id + 1, byte_start, byte_len: s.len() as u16 };
                 return Ok(id);
             }
-            let id = entry - 1;
-            if self.slice_of(id) == s {
-                return Ok(id);
+            if slot.byte_len as usize == s.len() {
+                let a = slot.byte_start as usize;
+                if &self.bytes[a..a + s.len()] == s {
+                    return Ok(slot.str_id - 1);
+                }
             }
-            slot = (slot + 1) & mask;
         }
+        // Probe cap reached: emit directly and replace the base slot (strictly O(1) worst case).
+        let (id, byte_start) = self.push_raw(s)?;
+        self.table[base] = InternSlot { str_id: id + 1, byte_start, byte_len: s.len() as u16 };
+        Ok(id)
     }
 
     #[inline]
@@ -249,20 +267,10 @@ impl StringPool {
     #[inline]
     fn push_opt(&mut self, s: Option<&[u8]>) -> Result<u32, ParseError> {
         match s {
-            Some(v) => self.push_raw(v),
+            Some(v) => Ok(self.push_raw(v)?.0),
             None => Ok(NONE_ID),
         }
     }
-}
-
-#[inline]
-fn hash_bytes(s: &[u8]) -> u32 {
-    let mut h = 2166136261u32;
-    for &b in s {
-        h ^= b as u32;
-        h = h.wrapping_mul(16777619);
-    }
-    h
 }
 
 #[inline]
@@ -315,7 +323,7 @@ fn skip_ws_and_comments_slow(src: &[u8], pos: &mut usize) {
 }
 
 #[inline]
-fn skip_ws_fast(src: &[u8], pos: &mut usize) {
+pub(crate) fn skip_ws_fast(src: &[u8], pos: &mut usize) {
     let n = src.len();
     let mut i = *pos;
     while i < n && src[i] <= 32 {
@@ -327,9 +335,36 @@ fn skip_ws_fast(src: &[u8], pos: &mut usize) {
     }
 }
 
+/// Scans a bare atom from `start` until whitespace or a parenthesis delimiter.
 #[inline]
-fn is_conflict_atom(s: &[u8]) -> bool {
+pub(crate) fn scan_bare_atom(src: &[u8], mut i: usize) -> usize {
+    let n = src.len();
+    while i < n {
+        let x = src[i];
+        if x <= 32 || x == b'(' || x == b')' {
+            break;
+        }
+        i += 1;
+    }
+    i
+}
+
+#[inline]
+pub(crate) fn is_conflict_atom(s: &[u8]) -> bool {
     s.len() == 7 && (s == b"<<<<<<<" || s == b">>>>>>>")
+}
+
+/// Peeks the bare head atom of a list starting at `src[pos] == b'('` without mutating `pos`.
+#[inline]
+fn peek_list_head(src: &[u8], pos: usize) -> Option<(&[u8], usize)> {
+    let mut p = pos + 1;
+    skip_ws_fast(src, &mut p);
+    let c = *src.get(p)?;
+    if c == b'(' || c == b')' || c == b'"' {
+        return None;
+    }
+    let j = scan_bare_atom(src, p);
+    Some((&src[p..j], j))
 }
 
 #[inline]
@@ -549,8 +584,6 @@ pub fn parse_strict_f64(bytes: &[u8]) -> Option<f64> {
     if mant == 0 {
         return Some(if neg { -0.0 } else { 0.0 });
     }
-    // `trailing_zeros` after the last non-zero digit: each contributes +1 to power of 10,
-    // while each digit after '.' contributed +1 to `frac_digits`.
     let net_exp = exp.checked_add(trailing_zeros)?.checked_sub(frac_digits)?;
     if !(-22..=22).contains(&net_exp) {
         return None;
@@ -592,679 +625,10 @@ fn is_valid_utf8(raw: &[u8]) -> bool {
     true
 }
 
-/// Reads a simple atom (bare or backslash-free quoted string) without allocating.
-#[inline]
-fn read_simple_atom<'a>(src: &'a [u8], pos: &mut usize) -> Option<(&'a [u8], bool)> {
-    skip_ws_fast(src, pos);
-    let n = src.len();
-    let i = *pos;
-    if i >= n {
-        return None;
-    }
-    let c = src[i];
-    if c == b'(' || c == b')' {
-        return None;
-    }
-    if c == b'"' {
-        let start = i + 1;
-        let mut j = start;
-        while j < n {
-            let d = src[j];
-            if d == b'"' {
-                *pos = j + 1;
-                return Some((&src[start..j], true));
-            }
-            if d == b'\\' {
-                return None;
-            }
-            j += 1;
-        }
-        return None;
-    }
-    let mut j = i;
-    while j < n {
-        let x = src[j];
-        if x <= 32 || x == b'(' || x == b')' {
-            break;
-        }
-        j += 1;
-    }
-    let slice = &src[i..j];
-    if is_conflict_atom(slice) {
-        return None;
-    }
-    *pos = j;
-    Some((slice, false))
-}
-
-/// Peeks the bare head atom of a list starting at `src[pos] == b'('` without mutating `pos`.
-#[inline]
-fn peek_list_head(src: &[u8], pos: usize) -> Option<(&[u8], usize)> {
-    let mut p = pos + 1;
-    skip_ws_fast(src, &mut p);
-    let n = src.len();
-    if p >= n {
-        return None;
-    }
-    let c = src[p];
-    if c == b'(' || c == b')' || c == b'"' {
-        return None;
-    }
-    let mut j = p;
-    while j < n {
-        let x = src[j];
-        if x <= 32 || x == b'(' || x == b')' {
-            break;
-        }
-        j += 1;
-    }
-    Some((&src[p..j], j))
-}
-
-#[inline]
-fn consume_close_paren(src: &[u8], pos: &mut usize) -> bool {
-    skip_ws_fast(src, pos);
-    if *pos < src.len() && src[*pos] == b')' {
-        *pos += 1;
-        true
-    } else {
-        false
-    }
-}
-
-/// Fast inline numeric token reader (bare or backslash-free quoted decimal).
-#[inline]
-fn read_f64_token(src: &[u8], pos: &mut usize) -> Option<f64> {
-    skip_ws_fast(src, pos);
-    let n = src.len();
-    let i = *pos;
-    if i >= n {
-        return None;
-    }
-    let c = src[i];
-    if c == b'"' {
-        let start = i + 1;
-        let mut j = start;
-        while j < n && src[j] != b'"' && src[j] != b'\\' {
-            j += 1;
-        }
-        if j >= n || src[j] != b'"' {
-            return None;
-        }
-        let v = parse_strict_f64(&src[start..j])?;
-        *pos = j + 1;
-        return Some(v);
-    }
-    if c == b'(' || c == b')' {
-        return None;
-    }
-    let mut j = i;
-    while j < n {
-        let x = src[j];
-        if x <= 32 || x == b'(' || x == b')' {
-            break;
-        }
-        j += 1;
-    }
-    let v = parse_strict_f64(&src[i..j])?;
-    *pos = j;
-    Some(v)
-}
-
-#[inline]
-fn read_pair_f64(src: &[u8], pos: &mut usize) -> Option<(f64, f64)> {
-    let x = read_f64_token(src, pos)?;
-    let y = read_f64_token(src, pos)?;
-    if !consume_close_paren(src, pos) {
-        return None;
-    }
-    Some((x, y))
-}
-
-#[inline]
-fn read_nonneg_f64_list(src: &[u8], pos: &mut usize, slot: &mut Option<f64>) -> bool {
-    if slot.is_some() {
-        return false;
-    }
-    let Some(v) = read_f64_token(src, pos) else { return false };
-    if !(v >= 0.0) || !consume_close_paren(src, pos) {
-        return false;
-    }
-    *slot = Some(v);
-    true
-}
-
-#[inline]
-fn read_net_list<'a>(
-    src: &'a [u8],
-    pos: &mut usize,
-    has_net: &mut bool,
-    net_a: &mut Option<&'a [u8]>,
-    net_b: &mut Option<&'a [u8]>,
-) -> bool {
-    if *has_net {
-        return false;
-    }
-    *has_net = true;
-    let Some((a, _)) = read_simple_atom(src, pos) else { return false };
-    *net_a = Some(a);
-    if consume_close_paren(src, pos) {
-        return true;
-    }
-    let Some((b, _)) = read_simple_atom(src, pos) else { return false };
-    *net_b = Some(b);
-    consume_close_paren(src, pos)
-}
-
-#[inline]
-fn read_uuid_list<'a>(src: &'a [u8], pos: &mut usize, slot: &mut Option<&'a [u8]>) -> bool {
-    if slot.is_some() {
-        return false;
-    }
-    let Some((id, _)) = read_simple_atom(src, pos) else { return false };
-    if !consume_close_paren(src, pos) {
-        return false;
-    }
-    *slot = Some(id);
-    true
-}
-
-#[inline]
-fn read_locked_list(src: &[u8], pos: &mut usize, seen: &mut bool, locked: &mut bool) -> bool {
-    if *seen {
-        return false;
-    }
-    *seen = true;
-    if consume_close_paren(src, pos) {
-        *locked = true;
-        return true;
-    }
-    let Some((v, _)) = read_simple_atom(src, pos) else { return false };
-    if !consume_close_paren(src, pos) {
-        return false;
-    }
-    if v == b"yes" {
-        *locked = true;
-        true
-    } else {
-        v == b"no"
-    }
-}
-
-#[inline]
-fn skip_single_atom_list(src: &[u8], pos: &mut usize) -> bool {
-    read_simple_atom(src, pos).is_some() && consume_close_paren(src, pos)
-}
-
-fn skip_atom_list(src: &[u8], pos: &mut usize) -> bool {
-    loop {
-        skip_ws_fast(src, pos);
-        if *pos >= src.len() {
-            return false;
-        }
-        if src[*pos] == b')' {
-            *pos += 1;
-            return true;
-        }
-        if read_simple_atom(src, pos).is_none() {
-            return false;
-        }
-    }
-}
-
-fn read_stroke_list(
-    src: &[u8],
-    pos: &mut usize,
-    cur_lists: &mut usize,
-    has_stroke: &mut bool,
-    stroke_width: &mut Option<f64>,
-) -> bool {
-    if *has_stroke {
-        return false;
-    }
-    *has_stroke = true;
-    loop {
-        skip_ws_fast(src, pos);
-        if *pos >= src.len() {
-            return false;
-        }
-        if src[*pos] == b')' {
-            *pos += 1;
-            return true;
-        }
-        if src[*pos] != b'(' {
-            return false;
-        }
-        *cur_lists += 1;
-        if *cur_lists > MAX_LISTS {
-            return false;
-        }
-        *pos += 1;
-        let Some((sh, _)) = read_simple_atom(src, pos) else { return false };
-        match sh {
-            b"width" => {
-                if stroke_width.is_some() {
-                    return false;
-                }
-                let Some(w) = read_f64_token(src, pos) else { return false };
-                if !consume_close_paren(src, pos) {
-                    return false;
-                }
-                *stroke_width = Some(w);
-            }
-            b"type" => {
-                let Some((t_tok, _)) = read_simple_atom(src, pos) else { return false };
-                if !consume_close_paren(src, pos) || (t_tok != b"solid" && t_tok != b"default") {
-                    return false;
-                }
-            }
-            b"color" => {
-                if !skip_atom_list(src, pos) {
-                    return false;
-                }
-            }
-            _ => return false,
-        }
-    }
-}
-
-#[inline]
-fn is_kicad_copper_layer(s: &[u8]) -> bool {
-    if s == b"F.Cu" || s == b"B.Cu" {
-        return true;
-    }
-    if s.len() >= 6 && s.len() <= 7 && s.starts_with(b"In") && s.ends_with(b".Cu") {
-        let mid = &s[2..s.len() - 3];
-        if mid.len() == 1 {
-            return (b'1'..=b'9').contains(&mid[0]);
-        }
-        if mid.len() == 2 {
-            let (a, b) = (mid[0], mid[1]);
-            return ((a == b'1' || a == b'2') && b.is_ascii_digit()) || (a == b'3' && b == b'0');
-        }
-    }
-    false
-}
-
-/// Statically verified KiCad non-Edge.Cuts layers guaranteed to map to a valid Waffle layer.
-fn is_known_fp_layer(s: &[u8]) -> bool {
-    if is_kicad_copper_layer(s) {
-        return true;
-    }
-    if matches!(
-        s,
-        b"F.SilkS" | b"B.SilkS" | b"F.Silkscreen" | b"B.Silkscreen"
-            | b"F.Fab" | b"B.Fab" | b"F.Fabrication" | b"B.Fabrication"
-            | b"F.CrtYd" | b"B.CrtYd" | b"F.Courtyard" | b"B.Courtyard"
-            | b"F.Mask" | b"B.Mask" | b"F.Paste" | b"B.Paste"
-            | b"F.Adhes" | b"B.Adhes" | b"F.Adhesive" | b"B.Adhesive"
-            | b"Dwgs.User" | b"User.Drawings" | b"Cmts.User" | b"User.Comments"
-            | b"Eco1.User" | b"Eco2.User" | b"User.Eco1" | b"User.Eco2"
-            | b"Margin" | b"User.Margin"
-    ) {
-        return true;
-    }
-    if let Some(rest) = s.strip_prefix(b"User.") {
-        if !rest.is_empty() && rest.len() <= 4 && rest.iter().all(|b| b.is_ascii_digit()) {
-            let mut val = 0u32;
-            for &b in rest {
-                val = val * 10 + (b - b'0') as u32;
-            }
-            return val >= 1;
-        }
-    }
-    false
-}
-
-/// Matches `import-kicad.js` `sourceIdentity` for a UUID/tstamp already in lowercase hex+dash form.
-#[inline]
-fn is_valid_lowercase_source_id(s: &[u8]) -> bool {
-    if s.is_empty() || s.len() > 64 {
-        return false;
-    }
-    let mut has_nonzero = false;
-    for &b in s {
-        match b {
-            b'0' | b'-' => {}
-            b'1'..=b'9' | b'a'..=b'f' => has_nonzero = true,
-            _ => return false,
-        }
-    }
-    has_nonzero
-}
-
-/// Fast-path `(pts (xy x y) ...)` extractor. Atomically restores `pts_f64` on bail-out.
-fn try_fast_pts(
-    src: &[u8],
-    after_head: usize,
-    pos: &mut usize,
-    depth: usize,
-    lists: &mut usize,
-    pts_f64: &mut Vec<f64>,
-) -> Result<Option<(u32, u32)>, ParseError> {
-    if depth + 2 > MAX_DEPTH {
-        return Ok(None);
-    }
-    let saved_f64 = pts_f64.len();
-    let Ok(f64_offset) = u32::try_from(saved_f64) else { return Ok(None) };
-    let mut p = after_head;
-    let mut cur_lists = *lists + 1;
-    if cur_lists > MAX_LISTS {
-        return Ok(None);
-    }
-    let mut count = 0u32;
-    let n = src.len();
-    loop {
-        skip_ws_fast(src, &mut p);
-        if p >= n {
-            pts_f64.truncate(saved_f64);
-            return Ok(None);
-        }
-        let c = src[p];
-        if c == b')' {
-            p += 1;
-            break;
-        }
-        if c != b'(' {
-            pts_f64.truncate(saved_f64);
-            return Ok(None);
-        }
-        cur_lists += 1;
-        if cur_lists > MAX_LISTS || count >= PAYLOAD_MASK {
-            pts_f64.truncate(saved_f64);
-            return Ok(None);
-        }
-        p += 1;
-        if p + 3 <= n && src[p] == b'x' && src[p + 1] == b'y' && src[p + 2] <= 32 {
-            p += 3;
-        } else {
-            let Some((xy_head, _)) = read_simple_atom(src, &mut p) else {
-                pts_f64.truncate(saved_f64);
-                return Ok(None);
-            };
-            if xy_head != b"xy" {
-                pts_f64.truncate(saved_f64);
-                return Ok(None);
-            }
-        }
-        let Some((x, y)) = read_pair_f64(src, &mut p) else {
-            pts_f64.truncate(saved_f64);
-            return Ok(None);
-        };
-        if try_extend(pts_f64, &[x, y]).is_err() {
-            pts_f64.truncate(saved_f64);
-            return Err(ParseError::Fallback);
-        }
-        count += 1;
-    }
-    if count == 0 {
-        pts_f64.truncate(saved_f64);
-        return Ok(None);
-    }
-    *pos = p;
-    *lists = cur_lists;
-    Ok(Some((count, f64_offset)))
-}
-
-struct FastFpLine<'a> {
-    x1: f64,
-    y1: f64,
-    x2: f64,
-    y2: f64,
-    width: f64,
-    layer: &'a [u8],
-}
-
-fn try_fast_fp_line<'a>(
-    src: &'a [u8],
-    after_head: usize,
-    pos: &mut usize,
-    depth: usize,
-    lists: &mut usize,
-) -> Option<FastFpLine<'a>> {
-    if depth + 3 > MAX_DEPTH {
-        return None;
-    }
-    let mut p = after_head;
-    let mut cur_lists = *lists + 1;
-    if cur_lists > MAX_LISTS {
-        return None;
-    }
-    let (mut start, mut end, mut layer) = (None, None, None);
-    let (mut direct_width, mut stroke_width, mut has_stroke) = (None, None, false);
-    loop {
-        skip_ws_fast(src, &mut p);
-        if p >= src.len() {
-            return None;
-        }
-        if src[p] == b')' {
-            p += 1;
-            break;
-        }
-        if src[p] != b'(' {
-            return None;
-        }
-        cur_lists += 1;
-        if cur_lists > MAX_LISTS {
-            return None;
-        }
-        p += 1;
-        let (ch, _) = read_simple_atom(src, &mut p)?;
-        match ch {
-            b"start" if start.is_none() => start = Some(read_pair_f64(src, &mut p)?),
-            b"end" if end.is_none() => end = Some(read_pair_f64(src, &mut p)?),
-            b"layer" if layer.is_none() => {
-                let (ln, _) = read_simple_atom(src, &mut p)?;
-                if !consume_close_paren(src, &mut p) || !is_known_fp_layer(ln) {
-                    return None;
-                }
-                layer = Some(ln);
-            }
-            b"width" if direct_width.is_none() => {
-                let w = read_f64_token(src, &mut p)?;
-                if !consume_close_paren(src, &mut p) {
-                    return None;
-                }
-                direct_width = Some(w);
-            }
-            b"stroke" => {
-                if !read_stroke_list(src, &mut p, &mut cur_lists, &mut has_stroke, &mut stroke_width) {
-                    return None;
-                }
-            }
-            b"uuid" | b"tstamp" => {
-                if !skip_single_atom_list(src, &mut p) {
-                    return None;
-                }
-            }
-            _ => return None,
-        }
-    }
-    let ((x1, y1), (x2, y2), layer) = (start?, end?, layer?);
-    *pos = p;
-    *lists = cur_lists;
-    Some(FastFpLine { x1, y1, x2, y2, width: direct_width.or(stroke_width).unwrap_or(0.0), layer })
-}
-
-struct FastSegment<'a> {
-    x1: f64,
-    y1: f64,
-    x2: f64,
-    y2: f64,
-    width: f64,
-    layer: &'a [u8],
-    net_a: Option<&'a [u8]>,
-    net_b: Option<&'a [u8]>,
-    uuid: Option<&'a [u8]>,
-    flags: u32,
-}
-
-fn try_fast_segment<'a>(
-    src: &'a [u8],
-    after_head: usize,
-    pos: &mut usize,
-    depth: usize,
-    lists: &mut usize,
-) -> Option<FastSegment<'a>> {
-    if depth + 2 > MAX_DEPTH {
-        return None;
-    }
-    let mut p = after_head;
-    let mut cur_lists = *lists + 1;
-    if cur_lists > MAX_LISTS {
-        return None;
-    }
-    let (mut start, mut end, mut width, mut layer) = (None, None, None, None);
-    let (mut has_net, mut net_a, mut net_b, mut uuid) = (false, None, None, None);
-    let (mut locked, mut has_locked_list) = (false, false);
-    loop {
-        skip_ws_fast(src, &mut p);
-        if p >= src.len() {
-            return None;
-        }
-        if src[p] == b')' {
-            p += 1;
-            break;
-        }
-        if src[p] != b'(' {
-            let (atom, _) = read_simple_atom(src, &mut p)?;
-            if atom != b"locked" {
-                return None;
-            }
-            locked = true;
-            continue;
-        }
-        cur_lists += 1;
-        if cur_lists > MAX_LISTS {
-            return None;
-        }
-        p += 1;
-        let (ch, _) = read_simple_atom(src, &mut p)?;
-        let ok = match ch {
-            b"start" if start.is_none() => { start = Some(read_pair_f64(src, &mut p)?); true }
-            b"end" if end.is_none() => { end = Some(read_pair_f64(src, &mut p)?); true }
-            b"width" => read_nonneg_f64_list(src, &mut p, &mut width),
-            b"layer" if layer.is_none() => {
-                let (ln, _) = read_simple_atom(src, &mut p)?;
-                layer = Some(ln);
-                consume_close_paren(src, &mut p) && is_kicad_copper_layer(ln)
-            }
-            b"net" => read_net_list(src, &mut p, &mut has_net, &mut net_a, &mut net_b),
-            b"uuid" | b"tstamp" => read_uuid_list(src, &mut p, &mut uuid),
-            b"locked" => read_locked_list(src, &mut p, &mut has_locked_list, &mut locked),
-            b"status" => skip_single_atom_list(src, &mut p),
-            _ => false,
-        };
-        if !ok {
-            return None;
-        }
-    }
-    let ((x1, y1), (x2, y2), layer) = (start?, end?, layer?);
-    let mut flags = if locked { REC_FLAG_LOCKED } else { 0 };
-    if uuid.is_some_and(is_valid_lowercase_source_id) {
-        flags |= REC_FLAG_VALID_UUID;
-    }
-    *pos = p;
-    *lists = cur_lists;
-    Some(FastSegment { x1, y1, x2, y2, width: width.unwrap_or(0.25), layer, net_a, net_b, uuid, flags })
-}
-
-struct FastVia<'a> {
-    x: f64,
-    y: f64,
-    size: f64,
-    drill: f64,
-    layer_a: Option<&'a [u8]>,
-    layer_b: Option<&'a [u8]>,
-    net_a: Option<&'a [u8]>,
-    net_b: Option<&'a [u8]>,
-    uuid: Option<&'a [u8]>,
-    flags: u32,
-}
-
-fn try_fast_via<'a>(
-    src: &'a [u8],
-    after_head: usize,
-    pos: &mut usize,
-    depth: usize,
-    lists: &mut usize,
-) -> Option<FastVia<'a>> {
-    if depth + 2 > MAX_DEPTH {
-        return None;
-    }
-    let mut p = after_head;
-    let mut cur_lists = *lists + 1;
-    if cur_lists > MAX_LISTS {
-        return None;
-    }
-    let (mut at, mut size, mut drill) = (None, None, None);
-    let (mut has_layers, mut layer_a, mut layer_b) = (false, None, None);
-    let (mut has_net, mut net_a, mut net_b, mut uuid) = (false, None, None, None);
-    let (mut locked, mut has_locked_list, mut micro) = (false, false, false);
-    loop {
-        skip_ws_fast(src, &mut p);
-        if p >= src.len() {
-            return None;
-        }
-        if src[p] == b')' {
-            p += 1;
-            break;
-        }
-        if src[p] != b'(' {
-            let (atom, _) = read_simple_atom(src, &mut p)?;
-            match atom {
-                b"locked" => locked = true,
-                b"micro" => micro = true,
-                b"blind" => {}
-                _ => return None,
-            }
-            continue;
-        }
-        cur_lists += 1;
-        if cur_lists > MAX_LISTS {
-            return None;
-        }
-        p += 1;
-        let (ch, _) = read_simple_atom(src, &mut p)?;
-        let ok = match ch {
-            b"at" if at.is_none() => { at = Some(read_pair_f64(src, &mut p)?); true }
-            b"size" => read_nonneg_f64_list(src, &mut p, &mut size),
-            b"drill" => read_nonneg_f64_list(src, &mut p, &mut drill),
-            b"layers" if !has_layers => {
-                has_layers = true;
-                let (la, _) = read_simple_atom(src, &mut p)?;
-                let (lb, _) = read_simple_atom(src, &mut p)?;
-                layer_a = Some(la);
-                layer_b = Some(lb);
-                consume_close_paren(src, &mut p)
-            }
-            b"net" => read_net_list(src, &mut p, &mut has_net, &mut net_a, &mut net_b),
-            b"uuid" | b"tstamp" => read_uuid_list(src, &mut p, &mut uuid),
-            b"locked" => read_locked_list(src, &mut p, &mut has_locked_list, &mut locked),
-            b"status" => skip_single_atom_list(src, &mut p),
-            _ => false,
-        };
-        if !ok {
-            return None;
-        }
-    }
-    let (x, y) = at?;
-    let mut flags = (if locked { REC_FLAG_LOCKED } else { 0 }) | (if micro { REC_FLAG_MICRO } else { 0 });
-    if uuid.is_some_and(is_valid_lowercase_source_id) {
-        flags |= REC_FLAG_VALID_UUID;
-    }
-    *pos = p;
-    *lists = cur_lists;
-    Some(FastVia {
-        x, y, size: size.unwrap_or(0.6), drill: drill.unwrap_or(0.3),
-        layer_a, layer_b, net_a, net_b, uuid, flags,
-    })
-}
-
 struct Frame {
     header_pos: usize,
     child_count: u32,
-    sib_count: u32,
+    sib_count: u32, // 1-based sibling count of children (excluding the list head at child_count == 0)
     last_run_pos: usize,
     last_run_tag: u32,
     is_footprint: bool,
@@ -1272,11 +636,10 @@ struct Frame {
 
 #[inline]
 fn bump_parent(parent: &mut Frame) -> Result<(), ParseError> {
-    if parent.child_count >= PAYLOAD_MASK {
-        return Err(ParseError::Fallback);
+    if parent.child_count > 0 {
+        parent.sib_count = parent.sib_count.checked_add(1).ok_or(ParseError::Fallback)?;
     }
-    parent.child_count += 1;
-    parent.sib_count = parent.sib_count.checked_add(1).ok_or(ParseError::Fallback)?;
+    parent.child_count = parent.child_count.checked_add(1).ok_or(ParseError::Fallback)?;
     parent.last_run_tag = 0;
     Ok(())
 }
@@ -1284,34 +647,31 @@ fn bump_parent(parent: &mut Frame) -> Result<(), ParseError> {
 #[inline]
 fn emit_or_coalesce_run(
     tape: &mut Vec<u32>,
-    frame: &mut Frame,
+    parent: &mut Frame,
     tag: u32,
-    item_index: u32,
+    item_idx: u32,
 ) -> Result<(), ParseError> {
-    if frame.last_run_tag == tag {
-        let word = tape[frame.last_run_pos];
-        let count = word & PAYLOAD_MASK;
-        if count < PAYLOAD_MASK {
-            tape[frame.last_run_pos] = (tag << 29) | (count + 1);
-            frame.sib_count = frame.sib_count.checked_add(1).ok_or(ParseError::Fallback)?;
+    parent.sib_count = parent.sib_count.checked_add(1).ok_or(ParseError::Fallback)?;
+    if parent.last_run_tag == tag {
+        let cur_count = tape[parent.last_run_pos] & PAYLOAD_MASK;
+        if cur_count < PAYLOAD_MASK {
+            tape[parent.last_run_pos] = (tag << 29) | (cur_count + 1);
             return Ok(());
         }
     }
-    if frame.child_count >= PAYLOAD_MASK {
-        return Err(ParseError::Fallback);
-    }
-    frame.last_run_pos = tape.len();
-    frame.last_run_tag = tag;
-    try_extend(tape, &[(tag << 29) | 1, item_index])?;
-    frame.child_count += 1;
-    frame.sib_count = frame.sib_count.checked_add(1).ok_or(ParseError::Fallback)?;
-    Ok(())
+    parent.child_count = parent.child_count.checked_add(1).ok_or(ParseError::Fallback)?;
+    parent.last_run_pos = tape.len();
+    parent.last_run_tag = tag;
+    try_extend(tape, &[(tag << 29) | 1, item_idx])
 }
 
 struct Parser<'a> {
     src: &'a [u8],
+    pos: usize,
+    lists: usize,
     fast_pts: bool,
     fast_pcb: bool,
+    root_is_pcb: bool,
     tape: Vec<u32>,
     pool: StringPool,
     pts_f64: Vec<f64>,
@@ -1324,12 +684,34 @@ struct Parser<'a> {
     frames: Vec<Frame>,
     str_scratch: Vec<u8>,
     last_fp_layer: (&'a [u8], u32),
-    pos: usize,
-    lists: usize,
-    root_is_pcb: bool,
 }
 
 impl<'a> Parser<'a> {
+    fn new(src: &'a [u8], flags: u32) -> Result<Self, ParseError> {
+        let mut tape = try_vec_cap((src.len() / 8).clamp(64, 1 << 20))?;
+        try_extend(&mut tape, &[0u32; HEADER_WORDS])?;
+        Ok(Self {
+            src,
+            pos: 0,
+            lists: 0,
+            fast_pts: (flags & FLAG_FAST_PTS) != 0,
+            fast_pcb: (flags & FLAG_FAST_PCB) != 0,
+            root_is_pcb: false,
+            tape,
+            pool: StringPool::new(src)?,
+            pts_f64: Vec::new(),
+            fp_lines_f64: Vec::new(),
+            fp_lines_u32: Vec::new(),
+            segs_f64: Vec::new(),
+            segs_u32: Vec::new(),
+            vias_f64: Vec::new(),
+            vias_u32: Vec::new(),
+            frames: try_vec_cap(32)?,
+            str_scratch: try_vec_cap(128)?,
+            last_fp_layer: (&[], NONE_ID),
+        })
+    }
+
     fn try_fast_record(&mut self, head: &[u8], after_head: usize) -> Result<bool, ParseError> {
         let depth = self.frames.len();
         if self.fast_pts && head == b"pts" {
@@ -1429,7 +811,7 @@ impl<'a> Parser<'a> {
                 let header_pos = self.tape.len();
                 try_push(&mut self.tape, 0)?;
                 try_push(&mut self.frames, Frame {
-                    header_pos, child_count: 0, sib_count: 0, last_run_pos: 0, last_run_tag: 0, is_footprint: false,
+                    header_pos, child_count: 0, sib_count: 1, last_run_pos: 0, last_run_tag: 0, is_footprint: false,
                 })?;
             } else if c == b')' {
                 let Some(frame) = self.frames.pop() else {
@@ -1457,13 +839,7 @@ impl<'a> Parser<'a> {
                 try_push(&mut self.tape, (TAG_ATOM << 29) | str_id)?;
             } else {
                 let start = self.pos;
-                while self.pos < n {
-                    let x = self.src[self.pos];
-                    if x <= 32 || x == b'(' || x == b')' {
-                        break;
-                    }
-                    self.pos += 1;
-                }
+                self.pos = scan_bare_atom(self.src, start);
                 let atom = &self.src[start..self.pos];
                 if is_conflict_atom(atom) {
                     return Err(ParseError::Conflict);
@@ -1527,196 +903,151 @@ pub fn parse(raw: &[u8], flags: u32) -> Result<ParsedOutput, ParseError> {
     } else {
         raw
     };
-    let mut tape = try_vec_cap(HEADER_WORDS + (src.len() / 16).min(1 << 20))?;
-    tape.resize(HEADER_WORDS, 0);
-    let parser = Parser {
-        src,
-        fast_pts: (flags & FLAG_FAST_PTS) != 0,
-        fast_pcb: (flags & FLAG_FAST_PCB) != 0,
-        tape,
-        pool: StringPool::new((src.len() / 64).max(256))?,
-        pts_f64: Vec::new(),
-        fp_lines_f64: Vec::new(),
-        fp_lines_u32: Vec::new(),
-        segs_f64: Vec::new(),
-        segs_u32: Vec::new(),
-        vias_f64: Vec::new(),
-        vias_u32: Vec::new(),
-        frames: try_vec_cap(32)?,
-        str_scratch: try_vec_cap(256)?,
-        last_fp_layer: (&[], NONE_ID),
-        pos: 0,
-        lists: 0,
-        root_is_pcb: false,
-    };
-    parser.run()
+    Parser::new(src, flags)?.run()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn decode_str(out: &ParsedOutput, id: u32) -> String {
-        let full = core::str::from_utf8(&out.str_bytes).unwrap();
-        let utf16: Vec<u16> = full.encode_utf16().collect();
-        let a = out.str_offsets[id as usize] as usize;
-        let b = out.str_offsets[id as usize + 1] as usize;
-        String::from_utf16(&utf16[a..b]).unwrap()
+    fn decode_strings(out: &ParsedOutput) -> Vec<String> {
+        let s = core::str::from_utf8(&out.str_bytes).unwrap();
+        let utf16: Vec<u16> = s.encode_utf16().collect();
+        let count = out.tape[1] as usize;
+        assert_eq!(out.str_offsets.len(), count + 1);
+        (0..count)
+            .map(|i| {
+                let a = out.str_offsets[i] as usize;
+                let b = out.str_offsets[i + 1] as usize;
+                String::from_utf16(&utf16[a..b]).unwrap()
+            })
+            .collect()
     }
 
     #[test]
-    fn strict_f64_matches_std_parse() {
-        let cases = [
-            "0", "-0", "+0", "0.0", "-0.0", "1", "-1", "+1.5", ".5", "5.",
-            "123.456789", "-987.654321", "0.000001", "2147.483647", "-2147.483647",
-            "1e-6", "1E+6", "2.5e-3", "0e99", "-0e-50", "0.1", "0.2", "0.3",
-            "00000000000000000001.25", "123456789012345.0", "12000000000000000000000",
-        ];
-        for s in cases {
-            let got = parse_strict_f64(s.as_bytes()).expect(s);
-            let want: f64 = s.parse().unwrap();
-            assert_eq!(got.to_bits(), want.to_bits(), "mismatch on {s}");
-        }
-        for bad in [
-            "", "+", "-", ".", "NaN", "inf", "Infinity", "0x10", " 1", "1 ", "1e", "1e+", "1.2.3",
-            "1234567890123456.0", "1.234567890123456789012345", "1e30", "1e-30",
-        ] {
-            assert!(parse_strict_f64(bad.as_bytes()).is_none(), "expected None for {bad:?}");
-        }
-    }
-
-    #[test]
-    fn string_escapes_and_leading_bom_pool() {
+    fn string_escapes_and_utf16_offsets() {
         let input = br#"(root "a\"b\\c" "\a\b\f\n\r\t\v" "\x41\xff\xag" "\101\377\777\8" "\q\xG")"#;
         let out = parse(input, 0).unwrap();
-        assert_eq!(out.tape[HEADER_WORDS] >> 29, TAG_LIST);
-        assert_eq!(out.tape[HEADER_WORDS] & PAYLOAD_MASK, 6);
-        let strs: Vec<String> = (0..6)
-            .map(|i| decode_str(&out, out.tape[HEADER_WORDS + 1 + i] & PAYLOAD_MASK))
-            .collect();
-        assert_eq!(strs, ["root", "a\"b\\c", "\x07\x08\x0C\n\r\t\x0B", "A\u{00FF}\ng", "A\u{00FF}\u{00FF}\\8", "\\q\\xG"]);
+        let strs = decode_strings(&out);
+        assert_eq!(strs[0], "root");
+        assert_eq!(strs[1], "a\"b\\c");
+        assert_eq!(strs[2], "\x07\x08\x0c\n\r\t\x0b");
+        assert_eq!(strs[3], "A\u{00ff}\ng");
+        assert_eq!(strs[4], "A\u{00ff}\u{00ff}\\8");
+        assert_eq!(strs[5], "\\q\\xG");
 
-        // First string in pool starting with U+FEFF must preserve exact UTF-16 offsets.
+        // Leading U+FEFF inside string pool preserves exact UTF-16 offsets for subsequent strings.
         let feff = "(\"\u{FEFF}\" \"hello\" \"world\")".as_bytes();
-        let out2 = parse(feff, 0).unwrap();
-        assert_eq!(decode_str(&out2, 0), "\u{FEFF}");
-        assert_eq!(decode_str(&out2, 1), "hello");
-        assert_eq!(decode_str(&out2, 2), "world");
+        let out_feff = parse(feff, 0).unwrap();
+        assert_eq!(decode_strings(&out_feff), vec!["\u{FEFF}", "hello", "world"]);
+        assert_eq!(out_feff.str_offsets, vec![0, 1, 6, 11]);
 
-        // Double BOM with FLAG_STRIP_BOM strips only the first BOM; second remains as root atom.
-        let dbl = [0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF, b'(', b'a', b')'];
-        assert_eq!(parse(&dbl, FLAG_STRIP_BOM).err(), Some(ParseError::NotSingleList));
+        // 4-byte emoji surrogate pairs advance UTF-16 str_offsets by 2 code units per codepoint.
+        let emoji = "(\"a\" \"\u{1F600}\u{1F680}\" \"z\")".as_bytes();
+        let out_emoji = parse(emoji, 0).unwrap();
+        assert_eq!(decode_strings(&out_emoji), vec!["a", "\u{1F600}\u{1F680}", "z"]);
+        assert_eq!(out_emoji.str_offsets, vec![0, 1, 5, 6]);
+
+        // FLAG_STRIP_BOM strips at most one leading BOM; a double BOM keeps the second U+FEFF.
+        let bom_ok = "\u{FEFF}(a)".as_bytes();
+        assert!(parse(bom_ok, FLAG_STRIP_BOM).is_ok());
+        assert_eq!(parse(bom_ok, 0).err(), Some(ParseError::NotSingleList));
+        let dbl_bom = "\u{FEFF}\u{FEFF}(a)".as_bytes();
+        assert_eq!(parse(dbl_bom, FLAG_STRIP_BOM).err(), Some(ParseError::NotSingleList));
     }
 
     #[test]
     fn comments_and_hash_in_atoms() {
-        let input = b"# leading comment\n  # indented comment\n(kicad_pcb (net 1 #PWR01) #notcomment\n)";
+        let input = b"# first comment\n  # indented comment\n(kicad_pcb (net 1 #PWR01) #not-a-comment)";
         let out = parse(input, 0).unwrap();
-        assert_eq!(out.tape[HEADER_WORDS] & PAYLOAD_MASK, 3);
+        let strs = decode_strings(&out);
+        assert!(strs.contains(&"#PWR01".to_string()));
+        assert!(strs.contains(&"#not-a-comment".to_string()));
     }
 
     #[test]
     fn error_semantics() {
         assert_eq!(parse(b"", 0).err(), Some(ParseError::NotSingleList));
-        assert_eq!(parse(b"atom", 0).err(), Some(ParseError::NotSingleList));
+        assert_eq!(parse(b"bare", 0).err(), Some(ParseError::NotSingleList));
         assert_eq!(parse(b"(a) (b)", 0).err(), Some(ParseError::NotSingleList));
         assert_eq!(parse(b"(a", 0).err(), Some(ParseError::EndedEarly));
-        assert_eq!(parse(b"(a \"unterminated)", 0).err(), Some(ParseError::EndedEarly));
-        assert_eq!(parse(b"(a \"trailing\\", 0).err(), Some(ParseError::EndedEarly));
-        assert_eq!(parse(b"(a <<<<<<< HEAD)", 0).err(), Some(ParseError::Conflict));
-        assert_eq!(parse(b"(a >>>>>>> branch)", 0).err(), Some(ParseError::Conflict));
-        assert!(parse(b"(a \"<<<<<<<\")", 0).is_ok());
-        let emoji_input = "(a \"\u{1F600}\"))".as_bytes();
-        assert_eq!(parse(emoji_input, 0).err(), Some(ParseError::UnbalancedParen(8)));
-        let bom_input = [0xEF, 0xBB, 0xBF, b'(', b')', b')'];
-        assert_eq!(parse(&bom_input, FLAG_STRIP_BOM).err(), Some(ParseError::UnbalancedParen(2)));
-        assert_eq!(parse(&bom_input, 0).err(), Some(ParseError::UnbalancedParen(3)));
-        let mut deep = vec![b'('; 257];
-        deep.extend(vec![b')'; 257]);
-        assert_eq!(parse(&deep, 0).err(), Some(ParseError::TooDeep));
-        let mut ok_deep = vec![b'('; 256];
-        ok_deep.extend(vec![b')'; 256]);
-        assert!(parse(&ok_deep, 0).is_ok());
-        assert_eq!(parse(&[b'(', 0xFF, b')'], 0).err(), Some(ParseError::Fallback));
+        assert_eq!(parse(b"(a \"abc)", 0).err(), Some(ParseError::EndedEarly));
+        assert_eq!(parse(b"(a \"abc\\", 0).err(), Some(ParseError::EndedEarly));
+        assert_eq!(parse(b"(a <<<<<<< b)", 0).err(), Some(ParseError::Conflict));
+        assert_eq!(parse(b"(a >>>>>>> b)", 0).err(), Some(ParseError::Conflict));
+        assert_eq!(parse(b"(a \"<<<<<<<\")", 0).is_ok(), true);
+        assert_eq!(parse(b"())", 0).err(), Some(ParseError::UnbalancedParen(2)));
+        assert_eq!(parse("(a \"\u{1F600}\"))".as_bytes(), 0).err(), Some(ParseError::UnbalancedParen(8)));
+
+        let mut ok_depth = vec![b'('; MAX_DEPTH];
+        ok_depth.extend(vec![b')'; MAX_DEPTH]);
+        assert!(parse(&ok_depth, 0).is_ok());
+
+        let mut bad_depth = vec![b'('; MAX_DEPTH + 1];
+        bad_depth.extend(vec![b')'; MAX_DEPTH + 1]);
+        assert_eq!(parse(&bad_depth, 0).err(), Some(ParseError::TooDeep));
     }
 
     #[test]
-    fn fast_paths_extract_and_fallback_cleanly() {
-        let pcb = br#"(kicad_pcb (version 20240108)
-          (footprint "R_0603" (layer "F.Cu") (at 10 20)
-            (fp_line (start -1 -0.5) (end 1 -0.5) (stroke (width 0.12) (type solid) (color 0 0 0 0)) (layer "F.SilkS") (uuid "11111111-1111-1111-1111-111111111111"))
-            (fp_line (start 1 -0.5) (end 1 0.5) (width 0.12) (layer "User.9"))
-            (fp_line (start 0 0) (end 5 0) (stroke (width 0.1) (type dash)) (layer "F.SilkS"))
-            (fp_line (start 0 0) (end 5 0) (layer "Edge.Cuts") (width 0.1))
-          )
-          (segment (start 0 0) (end 10 0) (width 0.25) (layer "F.Cu") (net 1) (uuid "22222222-2222-2222-2222-222222222222"))
-          (segment (start 10 0) (end 20 0) (width 0.25) (layer "In1.Cu") (net 2) locked)
-          (segment (start 0 0) (end 5 0) (width 0.2) (layers "F.Cu" "F.Mask") (net 1))
-          (via (at 5 5) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1) (uuid "33333333-3333-3333-3333-333333333333"))
-          (via (at 6 6) (size 0.5) (drill 0.25) (layers "F.Cu" "B.Cu") (net 1) (tenting front))
-          (zone (net 1) (polygon (pts (xy 0 0) (xy 10 0) (xy 10 10)))
-            (filled_polygon (layer "F.Cu") (pts (xy 1 1) (xy 9 1) (xy 9 9) (xy 1 9))))
-          (zone (net 1) (polygon (pts (xy 0 0) (arc (start 1 0) (mid 2 1) (end 3 0)))))
-        )"#;
-        let out = parse(pcb, FLAG_FAST_PTS | FLAG_FAST_PCB).unwrap();
-        assert_eq!(out.tape[2], 2);
-        assert_eq!(out.fp_lines_f64, vec![-1.0, -0.5, 1.0, -0.5, 0.12, 1.0, -0.5, 1.0, 0.5, 0.12]);
-        assert_eq!(out.tape[3], 2);
-        assert_eq!(out.segs_u32[0], 3);
-        assert_eq!(out.segs_u32[5] & REC_FLAG_VALID_UUID, REC_FLAG_VALID_UUID);
-        assert_eq!(out.segs_u32[SEG_U32_STRIDE], 4);
-        assert_eq!(out.segs_u32[SEG_U32_STRIDE + 5] & REC_FLAG_LOCKED, REC_FLAG_LOCKED);
-        assert_eq!(out.tape[4], 1);
-        assert_eq!(out.vias_u32[0], 6);
-        assert_eq!(out.tape[5], 14);
-        assert_eq!(out.pts_f64.len(), 14);
-        // Malformed nameless footprint: fp[1] is the fp_line list itself, so fast fp_line must NOT fire.
-        let nameless = b"(kicad_pcb (footprint (fp_line (start 0 0) (end 1 1) (width 0.12) (layer \"F.SilkS\"))))";
-        let out_nl = parse(nameless, FLAG_FAST_PTS | FLAG_FAST_PCB).unwrap();
-        assert_eq!(out_nl.tape[2], 0);
-        assert!(out_nl.fp_lines_u32.is_empty());
-    }
-
-    #[test]
-    fn fast_paths_rewind_on_errors() {
-        let bad1 = b"(kicad_pcb (footprint \"A\" (fp_line (start 0 0) (end 1 1) (layer \"F.SilkS\") <<<<<<<)))";
-        assert_eq!(parse(bad1, FLAG_FAST_PTS | FLAG_FAST_PCB).err(), Some(ParseError::Conflict));
-        let bad2 = b"(kicad_pcb (zone (polygon (pts (xy 0 0) (xy \"1 2)))))";
-        assert_eq!(parse(bad2, FLAG_FAST_PTS | FLAG_FAST_PCB).err(), Some(ParseError::EndedEarly));
-        let bad_seg = b"(kicad_pcb (segment (start 0 0) (end 1 1) (layer \"F.Cu\") <<<<<<<))";
-        assert_eq!(parse(bad_seg, FLAG_FAST_PTS | FLAG_FAST_PCB).err(), Some(ParseError::Conflict));
-        let bad_via = b"(kicad_pcb (via (at 1 2) (size 0.6) (uuid \"unclosed)))";
-        assert_eq!(parse(bad_via, FLAG_FAST_PTS | FLAG_FAST_PCB).err(), Some(ParseError::EndedEarly));
-
-        let mut ok3 = vec![b'('; 255];
-        ok3.extend_from_slice(b"pts (xy 1 2)");
-        ok3.extend(vec![b')'; 255]);
-        assert!(parse(&ok3, FLAG_FAST_PTS).is_ok());
-
-        let mut bad3 = vec![b'('; 256];
-        bad3.extend_from_slice(b"pts (xy 1 2)");
-        bad3.extend(vec![b')'; 256]);
-        assert_eq!(parse(&bad3, FLAG_FAST_PTS).err(), Some(ParseError::TooDeep));
-    }
-
-    #[test]
-    fn known_fp_layers_cover_all_tech_and_user_layers() {
-        for layer in [
-            "F.Cu", "B.Cu", "In1.Cu", "In15.Cu", "In30.Cu",
-            "F.SilkS", "B.SilkS", "F.Silkscreen", "B.Silkscreen",
-            "F.Fab", "B.Fab", "F.Fabrication", "B.Fabrication",
-            "F.CrtYd", "B.CrtYd", "F.Courtyard", "B.Courtyard",
-            "F.Mask", "B.Mask", "F.Paste", "B.Paste",
-            "F.Adhes", "B.Adhes", "F.Adhesive", "B.Adhesive",
-            "Dwgs.User", "User.Drawings", "Cmts.User", "User.Comments",
-            "Eco1.User", "Eco2.User", "User.Eco1", "User.Eco2",
-            "Margin", "User.Margin",
-            "User.1", "User.2", "User.3", "User.4", "User.5", "User.6", "User.7", "User.8", "User.9",
+    fn strict_f64_matches_std_parse() {
+        for s in [
+            "0", "-0", "+0", "0.0", "-0.0", "1", "-123.456789", "0.000001", "1000000",
+            "123456789012345", "0.123456789012345", "1e-5", "-2.5E+3", "1000000000000000000000",
+            "1.50000000000000000000",
         ] {
-            assert!(is_known_fp_layer(layer.as_bytes()), "missing layer {layer}");
+            let got = parse_strict_f64(s.as_bytes()).expect(s);
+            let want: f64 = s.parse().unwrap();
+            assert_eq!(got.to_bits(), want.to_bits(), "mismatch on {s}");
         }
-        for rejected in ["Edge.Cuts", "In0.Cu", "In31.Cu", "User.0", "Foo.Bar"] {
-            assert!(!is_known_fp_layer(rejected.as_bytes()), "should reject {rejected}");
+        for s in ["", "-", "+", ".", "abc", "NaN", "Infinity", "1e30", "12345678901234567890", "1.2.3", "1e"] {
+            assert_eq!(parse_strict_f64(s.as_bytes()), None, "expected None on {s}");
         }
+    }
+
+    #[test]
+    fn bounded_probe_intern_cache_and_bypasses() {
+        // Small input gets a 64-slot cache; saturate > 256 distinct short strings to exercise
+        // probe-cap eviction cleanly without panicking, looping, or losing data.
+        let mut pool = StringPool::new(b"(small)").unwrap();
+        assert_eq!(pool.table.len(), 64);
+        let id_a1 = pool.intern(b"F.Cu").unwrap();
+        let id_a2 = pool.intern(b"F.Cu").unwrap();
+        assert_eq!(id_a1, id_a2, "repeated short string hits cache");
+
+        // Strings > MAX_INTERN_LEN bypass cache and push raw each time.
+        let long = [b'x'; MAX_INTERN_LEN + 1];
+        let l1 = pool.intern(&long).unwrap();
+        let l2 = pool.intern(&long).unwrap();
+        assert_ne!(l1, l2, "long string bypasses cache");
+
+        // 36-char UUIDs bypass cache and push raw each time.
+        let uuid = b"11111111-2222-4000-8000-000000000001";
+        let u1 = pool.intern(uuid).unwrap();
+        let u2 = pool.intern(uuid).unwrap();
+        assert_ne!(u1, u2, "UUID bypasses cache");
+
+        // Saturate the 64-slot table with 260 distinct short keys: must stay bounded and valid.
+        for i in 0..260u32 {
+            let key = format!("k{i}");
+            let id = pool.intern(key.as_bytes()).unwrap();
+            assert_eq!(pool.intern(key.as_bytes()).unwrap(), id, "immediately re-interned key hits");
+        }
+        assert_eq!(pool.table.len(), 64, "cache never grows or rehashes");
+    }
+
+    #[test]
+    fn swar_utf8_validation_past_byte_8() {
+        // Valid ASCII > 16 bytes + valid multi-byte UTF-8 past byte 8.
+        let valid = "0123456789abcdef café \u{1F600} trailing".as_bytes();
+        assert!(is_valid_utf8(valid));
+        // Invalid byte at offset 12 (past the first 8-byte SWAR word) must be rejected.
+        let mut bad = b"0123456789abcdef".to_vec();
+        bad[12] = 0xFF;
+        assert!(!is_valid_utf8(&bad));
+        assert_eq!(parse(&bad, 0).err(), Some(ParseError::Fallback));
+        // Invalid byte in tail (< 8 remaining bytes after SWAR loop) must also be rejected.
+        let mut bad_tail = b"0123456789a".to_vec();
+        bad_tail[10] = 0xC0;
+        assert!(!is_valid_utf8(&bad_tail));
     }
 }

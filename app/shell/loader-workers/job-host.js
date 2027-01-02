@@ -48,19 +48,19 @@ globalThis.WaffleJobHost = (() => {
     worker.onmessage = worker.onmessageerror = worker.onerror = null;
     worker.terminate();
   }
-  function take(from, worker) { clearTimeout(from.idle.get(worker)); from.idle.delete(worker); }
+  function take(from, worker) { clearTimeout(from.idle.get(worker)?.timer); from.idle.delete(worker); }
   function letGo(from, worker) { take(from, worker); end(worker); }
-  function keep(from, worker) {
+  function keep(from, worker, stamp) {
     worker.onmessage = null;
     worker.onmessageerror = worker.onerror = event => { event.preventDefault?.(); letGo(from, worker); };
     const timer = from.idleMs < Infinity ? setTimeout(letGo, from.idleMs, from, worker) : 0;
     timer.unref?.(); // never keeps a CLI process alive
-    from.idle.set(worker, timer);
+    from.idle.set(worker, {timer, stamp});
   }
   function quit(run) {
     clearTimeout(run.timer); run.parts = null;
     const {ready: worker} = run;
-    if (worker && run.home.idleMs && !run.waits && !run.failed) { run.workers.delete(worker); keep(run.home, worker); }
+    if (worker && run.home.idleMs && !run.waits && !run.failed) { run.workers.delete(worker); keep(run.home, worker, run.stamp); }
     for (const worker of run.workers) end(worker);
     run.workers.clear(); run.ready = null;
   }
@@ -96,13 +96,22 @@ globalThis.WaffleJobHost = (() => {
   const unstarted = run => fail(run, "The " + run.words.name + " could not start its background worker. Reopen Waffle and try again.", "worker-not-started");
   function start(run) {
     run.failed = false;
-    const [kept] = run.home.idle.keys();
-    if (kept) {
-      take(run.home, kept); adopt(run, kept);
-      run.ready = kept; run.span?.start(); send(run); return;
+    const {source, file, make, engine} = run.worker;
+    const stamp = run.worker.stamp ? run.worker.stamp() : engine ? (globalThis.WaffleEngine?.variant || "") : "";
+    run.stamp = stamp;
+    for (const [kept, info] of [...run.home.idle]) {
+      if (info.stamp === stamp) {
+        take(run.home, kept); adopt(run, kept);
+        run.ready = kept; run.span?.start(); send(run); return;
+      }
+      letGo(run.home, kept);
     }
-    const {source, file, make} = run.worker;
-    run.ways = make ? [make] : [() => { const text = source(); return text && WaffleWorkerPool.blobWorker(text); }, () => file && WaffleWorkerPool.script(file)];
+    run.ways = make ? [make] : [() => {
+      const text = source?.();
+      if (!text) return undefined;
+      const prelude = engine ? (globalThis.WaffleEngine?.workerSource?.() || "") : "";
+      return WaffleWorkerPool.blobWorker(prelude ? prelude + "\n" + text : text);
+    }, () => file && WaffleWorkerPool.script(file)];
     run.timer = setTimeout(() => {
       run.timer = setTimeout(() => unstarted(run), GIVE_UP - SECOND_WAY);
       startNext(run);

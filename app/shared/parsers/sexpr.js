@@ -16,10 +16,9 @@ globalThis.WaffleSexpr = (() => {
   // A part of a text keeps the whole text in memory. A longer word is a copy (engines copy the short ones).
   const own = word => word.length > 12 ? (" " + word).slice(1) : word;
   const FLAG_FAST_PTS = 1, FLAG_FAST_PCB = 2, FLAG_STRIP_BOM = 4;
-  const UTF8_DECODER = new TextDecoder("utf-8", {ignoreBOM: true});
+  let utf8Decoder = null, encoder = null;
   const isU8 = v => ArrayBuffer.isView(v) && Object.prototype.toString.call(v) === "[object Uint8Array]";
-  const decodeUtf8 = bytes => UTF8_DECODER.decode(bytes).replace(/^\uFEFF/, "");
-  let encoder = null;
+  const decodeUtf8 = bytes => (utf8Decoder ||= new TextDecoder("utf-8", {ignoreBOM: true})).decode(bytes).replace(/^\uFEFF/, "");
   function hasLoneSurrogate(s) {
     if (!/[\uD800-\uDFFF]/.test(s)) return false;
     for (let i = 0; i < s.length; i++) {
@@ -174,6 +173,6 @@ globalThis.WaffleSexpr = (() => {
     }
     return null;
   }
-  return {parse, all, one, val, num, xy, flag, pngInfo, CONFLICT};
+  return {parse, all, one, val, num, xy, flag, pngInfo, isBytes: isU8, CONFLICT};
 })();
 if (typeof module === "object" && module.exports) module.exports = globalThis.WaffleSexpr;

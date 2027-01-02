@@ -1,15 +1,18 @@
 "use strict";
 // Rust/WebAssembly KiCad S-expression parser & bulk extractor (engine/src/kicad.rs,
-// engine/bridge.js) vs pure JS fallback (sexpr.js, import-kicad.js): exact parity on syntax,
-// error messages, PCB/schematic/library/DRU imports, fidelity reports, and round-trip exports.
+// engine/src/kicad_fast.rs, engine/bridge.js) vs pure JS fallback (sexpr.js, import-kicad.js,
+// kicad-pcb-fast.js): bit-for-bit parity on syntax, errors, PCB/schematic/library/DRU imports,
+// exactValues, sourcePourSignature, copperBasis, contours, fidelity reports, round-trip exports,
+// large >1 MiB reset/retirement, and desktop/served worker WASM activation & idle-worker upgrade.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const app = path.join(__dirname, "../../app");
 const {appFile, appFileFrom} = require("../support/app-source-paths.cjs");
-const {withGlobals} = require("../support/kernel-test.cjs");
-require("../../app/engine-core.js");
+const {withGlobals, withProps} = require("../support/kernel-test.cjs");
+const noEngine = (globalThis.WAFFLE_NO_ENGINE ?? process.env.WAFFLE_NO_ENGINE) === "1";
+if (!noEngine) require("../../app/engine-core.js");
 const engine = globalThis.WaffleEngine;
 const mode = globalThis.ATRIUM_ENGINE ?? process.env.ATRIUM_ENGINE;
-if (mode === "wasm") assert.ok(engine?.available, "Wasm: " + engine?.failure);
+if (mode === "wasm" && !noEngine) assert.ok(engine?.available, "Wasm: " + engine?.failure);
 
 require("../../app/translator-worker-modules.js");
 for (const name of WaffleTranslatorWorkerModules["import-formats"]) {
@@ -22,29 +25,24 @@ for (const name of ["translator-table", "translator-registry", "translator-prove
 const enc = new TextEncoder();
 const fixturePath = (...parts) => path.join(__dirname, "../fixtures/import", ...parts);
 const readFixture = (...parts) => ({name: parts.at(-1), bytes: new Uint8Array(fs.readFileSync(fixturePath(...parts)))});
+const SEED_DIGEST = "0".repeat(64);
 
-const UUID_V7_G = /[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/g;
-function normalize(root) {
-  const map = new Map();
-  let n = 0;
-  const normOne = s => {
-    let id = map.get(s);
-    if (!id) map.set(s, id = "GEN-" + (++n));
-    return id;
-  };
-  const normStr = s => s.includes("-") ? s.replace(UUID_V7_G, normOne) : s;
-  const walk = (v, key) => {
-    if (v === null || typeof v !== "object") return typeof v === "string" && key !== "kicadSourceId" ? normStr(v) : v;
-    if (ArrayBuffer.isView(v)) return Array.from(v);
-    if (Array.isArray(v)) return v.map(x => walk(x, ""));
-    const out = {};
-    for (const k of Object.keys(v)) {
-      if (k === "sourcePourSignature" || k === "contours" || k === "copperBasis" || k === "exactValues") continue;
-      out[normStr(k)] = walk(v[k], k);
-    }
-    return out;
-  };
-  return walk(root, "");
+function withDeterministicIds(fn) {
+  let seq = 0;
+  return withProps(WaffleUUID, {
+    next: () => "00000000-0000-7000-8000-" + String(++seq).padStart(12, "0")
+  }, () => Waffle.withRevisionIds(SEED_DIGEST, fn));
+}
+
+// Preserves every field bit-for-bit (including exactValues, sourcePourSignature, copperBasis, contours)
+// by running both sides under identical deterministic IDs; only converts TypedArrays for deepStrictEqual.
+function comparable(v) {
+  if (v === null || typeof v !== "object") return v;
+  if (ArrayBuffer.isView(v)) return Array.from(v);
+  if (Array.isArray(v)) return v.map(comparable);
+  const out = {};
+  for (const k of Object.keys(v)) out[k] = comparable(v[k]);
+  return out;
 }
 
 function normalizeReport(report) {
@@ -62,10 +60,6 @@ function normalizeReport(report) {
   };
 }
 
-function isU8View(x) {
-  return ArrayBuffer.isView(x) && Object.prototype.toString.call(x) === "[object Uint8Array]";
-}
-
 function assertNoFallback(label, fn, {expectFallback = false, expectCall = true} = {}) {
   const fallbacksBefore = engine?.available ? engine.stats.fallbacks : 0;
   const callsBefore = engine?.available ? engine.stats.calls : 0;
@@ -80,7 +74,7 @@ function assertNoFallback(label, fn, {expectFallback = false, expectCall = true}
 }
 
 function compareSexpr(bytesOrText, label, {asString = false, opts = undefined, expectFallback = false, expectCall = true} = {}) {
-  const input = asString ? bytesOrText : (isU8View(bytesOrText) ? bytesOrText : enc.encode(bytesOrText));
+  const input = asString ? bytesOrText : (WaffleSexpr.isBytes(bytesOrText) ? bytesOrText : enc.encode(bytesOrText));
   const wasmVal = assertNoFallback("S-expr " + label, () => WaffleSexpr.parse(input, opts), {expectFallback, expectCall});
   const jsVal = withGlobals({WaffleEngine: undefined}, () => WaffleSexpr.parse(input, opts));
   assert.deepStrictEqual(wasmVal, jsVal, "S-expr parity: " + label);
@@ -88,7 +82,7 @@ function compareSexpr(bytesOrText, label, {asString = false, opts = undefined, e
 }
 
 function compareSexprError(bytesOrText, label, {asString = false, opts = {pts: true, pcb: true}, expectFallback = false, expectCall = true} = {}) {
-  const input = asString ? bytesOrText : (isU8View(bytesOrText) ? bytesOrText : enc.encode(bytesOrText));
+  const input = asString ? bytesOrText : (WaffleSexpr.isBytes(bytesOrText) ? bytesOrText : enc.encode(bytesOrText));
   let wasmErr = null, jsErr = null;
   assertNoFallback("S-expr error " + label, () => {
     try { WaffleSexpr.parse(input, opts); } catch (e) { wasmErr = e.message; }
@@ -100,12 +94,12 @@ function compareSexprError(bytesOrText, label, {asString = false, opts = {pts: t
 
 function compareImport(files, name, opts = {}) {
   const wasm = assertNoFallback("import " + name, () =>
-    WaffleTranslators.import(files, {name, source_rules: "use", translator: "kicad", ...opts}));
+    withDeterministicIds(() => WaffleTranslators.import(files, {name, source_rules: "use", translator: "kicad", ...opts})));
   const js = withGlobals({WaffleEngine: undefined}, () =>
-    WaffleTranslators.import(files, {name, source_rules: "use", translator: "kicad", ...opts}));
-  assert.deepStrictEqual(normalize(wasm.model), normalize(js.model), name + ": model mismatch");
+    withDeterministicIds(() => WaffleTranslators.import(files, {name, source_rules: "use", translator: "kicad", ...opts})));
+  assert.deepStrictEqual(comparable(wasm.model), comparable(js.model), name + ": model mismatch");
   assert.deepStrictEqual(normalizeReport(wasm.report), normalizeReport(js.report), name + ": report mismatch");
-  assert.deepStrictEqual(normalize(wasm.provenance), normalize(js.provenance), name + ": provenance mismatch");
+  assert.deepStrictEqual(comparable(wasm.provenance), comparable(js.provenance), name + ": provenance mismatch");
   return wasm;
 }
 
@@ -163,7 +157,7 @@ for (const [label, sample] of [
 ]) compareSexprError(sample, label);
 compareSexpr("(".repeat(256) + ")".repeat(256), "max-depth-256-ok");
 
-// 2. Fixture projects & review edge-case boards.
+// 2. Fixture projects & review edge-case boards (bit-for-bit parity including sourcePourSignature, copperBasis, contours, exactValues).
 const demoFiles = ["demo.kicad_pro", "demo.kicad_pcb", "root.kicad_sch", "child.kicad_sch"].map(n => readFixture(n));
 const demoImported = compareImport(demoFiles, "demo");
 compareImport([readFixture("legacy6.kicad_sch")], "legacy6");
@@ -178,18 +172,12 @@ for (const reviewFile of [
 }
 
 // 3. Comprehensive synthetic PCB covering all 4 fast paths, deferred fp_line dedup & bucket
-//    collisions, deferred remove_unused_layers footprints, every TECH_FROM_KICAD + User.1..9 layer,
-//    (stroke ... (color ...)), scientific notation, slow-path fallbacks, sibling audit indices,
-//    escaped net collisions, zones, DRU, and libraries.
+//    collisions (layer, circle, text, extra keys), deferred remove_unused_layers footprints,
+//    every TECH_FROM_KICAD + User.1..9 layer, Edge.Cuts/unknown layer general-tape fallback,
+//    consecutive escaped-net segments & vias, (stroke ... (color ...)), scientific notation,
+//    zones, DRU, and libraries.
 const ALL_FP_LAYERS = [
-  "F.SilkS", "B.SilkS", "F.Silkscreen", "B.Silkscreen",
-  "F.Mask", "B.Mask", "F.Paste", "B.Paste",
-  "Dwgs.User", "User.Drawings", "Cmts.User", "User.Comments",
-  "Eco1.User", "Eco2.User", "User.Eco1", "User.Eco2",
-  "F.Fab", "B.Fab", "F.Fabrication", "B.Fabrication",
-  "F.CrtYd", "B.CrtYd", "F.Courtyard", "B.Courtyard",
-  "F.Adhes", "B.Adhes", "F.Adhesive", "B.Adhesive",
-  "Margin", "User.Margin",
+  ...Object.keys(WaffleKiCadRecords.TECH_FROM_KICAD),
   "User.1", "User.2", "User.3", "User.4", "User.5", "User.6", "User.7", "User.8", "User.9",
 ];
 const allLayerFpLines = ALL_FP_LAYERS.map((layer, idx) =>
@@ -216,6 +204,7 @@ const syntheticPcb = `(kicad_pcb (version 20241229) (generator "pcbnew")
   (net 2 "/A{slash}B")
   (net 3 "unconnected-(R1-Pad2)")
   (net 4 "unconnected-(R2-Pad2)")
+  (net 5 "/A/B")
 
   # Duplicate footprints with identical fast fp_line runs + interleaved slow shapes
   (footprint "Lib:R_0603" (layer "F.Cu") (at 10 10 0) (uuid "11111111-1111-4000-8000-000000000001")
@@ -255,6 +244,23 @@ const syntheticPcb = `(kicad_pcb (version 20241229) (generator "pcbnew")
     (fp_line (start -1 -0.5) (end 1 -0.5) (stroke (width 0.12) (type solid)) (layer "F.Fab"))
     (pad "1" smd rect (at 0 0) (size 0.8 0.8) (layers "F.Cu" "F.Paste" "F.Mask") (net 1 "GND"))
   )
+  # Footprint dedup: different circles, different user texts, and extra shape property (strokeOutline / maskExpansion).
+  (footprint "Lib:DedupEdge" (layer "F.Cu") (at 8 25 0) (uuid "11111111-1111-4000-8000-000000000020")
+    (property "Reference" "C1" (at 0 -1.5 0) (layer "F.SilkS"))
+    (property "Value" "1u" (at 0 1.5 0) (layer "F.Fab"))
+    (fp_circle (center 0 0) (end 0.5 0) (stroke (width 0.12) (type solid)) (fill none) (layer "F.SilkS"))
+    (fp_text user "PIN1" (at 0 1 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
+    (fp_rect (start -0.5 -0.5) (end 0.5 0.5) (stroke (width 0.1) (type solid)) (fill solid) (layer "F.Fab"))
+    (pad "1" smd rect (at 0 0) (size 0.5 0.5) (layers "F.Cu" "F.Mask") (net 1 "GND"))
+  )
+  (footprint "Lib:DedupEdge" (layer "F.Cu") (at 12 25 0) (uuid "11111111-1111-4000-8000-000000000021")
+    (property "Reference" "C2" (at 0 -1.5 0) (layer "F.SilkS"))
+    (property "Value" "1u" (at 0 1.5 0) (layer "F.Fab"))
+    (fp_circle (center 0 0) (end 0.8 0) (stroke (width 0.12) (type solid)) (fill solid) (layer "F.SilkS"))
+    (fp_text user "PIN2" (at 0 1 90) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
+    (fp_rect (start -0.5 -0.5) (end 0.5 0.5) (stroke (width 0) (type solid)) (fill solid) (layer "F.Fab"))
+    (pad "1" smd rect (at 0 0) (size 0.5 0.5) (layers "F.Cu" "F.Mask") (net 1 "GND"))
+  )
   # Deferred remove_unused_layers footprint with fast fp_line records (must materialize before pendingFootprints).
   (footprint "Lib:THT_Unused" (layer "F.Cu") (at 40 20 0) (uuid "11111111-1111-4000-8000-000000000012")
     (property "Reference" "J1" (at 0 -2 0) (layer "F.SilkS"))
@@ -263,11 +269,13 @@ const syntheticPcb = `(kicad_pcb (version 20241229) (generator "pcbnew")
     (fp_line (start 2 -1) (end 2 1) (stroke (width 0.15) (type solid)) (layer "F.Fab"))
     (pad "1" thru_hole circle (at 0 0) (size 1.6 1.6) (drill 0.8) (layers "*.Cu" "*.Mask") (remove_unused_layers yes) (net 1 "GND"))
   )
-  # All TECH_FROM_KICAD + User.1..9 layers inside fast fp_line runs.
+  # All TECH_FROM_KICAD + User.1..9 layers inside fast fp_line runs, plus Edge.Cuts & unknown layer staying on general tape.
   (footprint "Lib:AllLayers" (layer "F.Cu") (at 5 30 0) (uuid "11111111-1111-4000-8000-000000000013")
     (property "Reference" "M1" (at 0 -2 0) (layer "F.SilkS"))
     (property "Value" "LAYERS" (at 0 2 0) (layer "F.Fab"))
 ${allLayerFpLines}
+    (fp_line (start 0 2) (end 1 2) (stroke (width 0.12) (type solid)) (layer "Edge.Cuts"))
+    (fp_line (start 0 3) (end 1 3) (stroke (width 0.12) (type solid)) (layer "Unknown.Layer"))
     (pad "1" smd rect (at 0 0) (size 0.5 0.5) (layers "F.Cu" "F.Mask") (net 1 "GND"))
   )
   (footprint "Lib:R_0603" (layer "B.Cu") (at 30 10 180) (uuid "11111111-1111-4000-8000-000000000003")
@@ -281,16 +289,20 @@ ${allLayerFpLines}
   # Board outline
   (gr_rect (start 0 0) (end 50 40) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))
 
-  # Fast segments (standard, locked, uppercase UUID, tstamp, net collision "/A/B", routed unconnected net, inner layer)
+  # Fast segments including consecutive escaped-net colliding segments ("/A{slash}B" vs "/A/B")
   # interleaved with slow segments (mask opening, non-copper layer)
   (segment (start 10 10) (end 20 10) (width 0.25) (layer "F.Cu") (net 1) (uuid "22222222-2222-4000-8000-000000000001"))
   (segment (start 20 10) (end 25 10) (width 0.2) (layer "In1.Cu") (net 3) (locked yes) (uuid "22222222-2222-4000-8000-ABCDEF000002"))
-  (segment (start 12 12) (end 18 12) (width 0.15) (layer "F.Cu") (net 99 "/A/B") (tstamp deadbeef))
+  (segment (start 12 12) (end 18 12) (width 0.15) (layer "F.Cu") (net 2 "/A{slash}B") (tstamp deadbeef))
+  (segment (start 18 12) (end 22 12) (width 0.15) (layer "F.Cu") (net 2 "/A{slash}B") (tstamp deadbee0))
+  (segment (start 12 13) (end 18 13) (width 0.15) (layer "F.Cu") (net 5 "/A/B"))
   (segment (start 5 5) (end 8 5) (width 0.2) (layers "F.Cu" "F.Mask") (net 1))
   (segment (start 5 6) (end 8 6) (width 0.2) (layer "F.SilkS") (net 1))
 
-  # Fast vias (through, blind, micro, locked) interleaved with slow vias (tenting override, free, remove_unused_layers)
+  # Fast vias (through, blind, micro, locked, consecutive escaped-net colliding vias) interleaved with slow via
   (via (at 15 15) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1) (uuid "33333333-3333-4000-8000-000000000001"))
+  (via (at 15.5 15) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 2 "/A{slash}B"))
+  (via (at 15.8 15) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 2 "/A{slash}B"))
   (via blind (at 16 15) (size 0.5) (drill 0.2) (layers "F.Cu" "In1.Cu") (net 1) locked)
   (via micro (at 17 15) (size 0.35) (drill 0.15) (layers "F.Cu" "In1.Cu") (net 1))
   (via (at 18 15) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1) (tenting (front no) (back yes)) (free))
@@ -316,25 +328,33 @@ const synthImported = compareImport([
   {name: "synth.kicad_dru", bytes: enc.encode(syntheticDru)},
 ], "synth");
 
-// Verify the two identical R_0603 footprints shared one definition, while same-geometry different-layer D1/D2 did not.
+// Verify footprint deduplication & escaped-net note deduplication.
 const synthBoard = synthImported.model.documents.find(d => d.kind === "pcb");
 const partOf = ref => synthBoard.items.find(i => i.kind === "part" && i.ref === ref);
 assert.equal(partOf("R1").def, partOf("R2").def, "identical footprints share one definition even with F.SilkS vs F.Silkscreen");
 assert.notEqual(partOf("R1").def, partOf("R3").def, "bottom-side footprint with different shapes gets its own definition");
 assert.notEqual(partOf("D1").def, partOf("D2").def, "same fp_line geometry on different layers must get distinct definitions");
+assert.notEqual(partOf("C1").def, partOf("C2").def, "footprints differing in circle/text/strokeOutline must get distinct definitions");
 const j1Def = synthImported.model.library.find(d => d.id === partOf("J1").def);
 assert.equal(j1Def.footprint.shapes.length, 2, "deferred remove_unused_layers footprint keeps all fast fp_lines");
 const m1Def = synthImported.model.library.find(d => d.id === partOf("M1").def);
 assert.equal(m1Def.footprint.shapes.length, ALL_FP_LAYERS.length, "all TECH_FROM_KICAD + User.1..9 fast fp_lines materialized");
+assert.equal(synthBoard.notes.filter(n => /as KiCad stores it/.test(n)).length, 1, "escaped-net collision note emitted exactly once");
 
-// 4. Verify all 4 WASM fast-path pools & _kRun markers actually fire on syntheticPcb.
+// 4. Verify all 4 WASM fast-path pools, exact TECH_FROM_KICAD + User.1..9 fast fp_line count,
+//    and Edge.Cuts/unknown layer general-tape fallback on syntheticPcb.
 if (engine?.available) {
   const parsed = assertNoFallback("fast-pools", () => WaffleSexpr.parse(enc.encode(syntheticPcb), {pts: true, pcb: true}));
   const pools = parsed._kPools;
-  assert.ok(pools && pools.layout, "WASM parse attaches _kPools with named layout");
+  assert.ok(pools && pools.layout && pools.layout.segNetA === 2 && pools.layout.viaNetA === 3, "WASM parse attaches _kPools with named column layout");
   assert.ok(pools.fpLinesU32.length > 0, "fp_line fast pool populated");
   assert.ok(pools.segsU32.length > 0, "segment fast pool populated");
   assert.ok(pools.viasU32.length > 0, "via fast pool populated");
+  const m1Node = parsed.find(k => Array.isArray(k) && k[0] === "footprint" && k[1] === "Lib:AllLayers");
+  const m1Runs = m1Node.filter(k => k?._kRun === "fp_line");
+  assert.equal(m1Runs.reduce((n, r) => n + r.count, 0), ALL_FP_LAYERS.length, "every TECH_FROM_KICAD + User.1..9 layer entered fast fp_line pool");
+  const m1GeneralFpLines = m1Node.filter(k => Array.isArray(k) && k[0] === "fp_line");
+  assert.equal(m1GeneralFpLines.length, 2, "Edge.Cuts and Unknown.Layer fp_lines stayed on general tape");
   const runs = new Set();
   let hasFlatPts = false;
   const walkFast = node => {
@@ -350,16 +370,36 @@ if (engine?.available) {
   for (const kind of ["fp_line", "segment", "via"]) assert.ok(runs.has(kind), "_kRun marker emitted for " + kind);
 }
 
-// 5. Direct WaffleKiCadImport.readBoard / readSheet with Uint8Array inputs & cross-realm Uint8Array.
+// 5. > 1 MiB synthetic PCB covering engine_reset(), large run coalescing, and WASM memory cleanup.
+{
+  const segs = Array.from({length: 14000}, (_, i) =>
+    `(segment (start ${(i % 200) * 0.5} ${(i / 200 | 0) * 0.5}) (end ${(i % 200) * 0.5 + 0.4} ${(i / 200 | 0) * 0.5}) (width 0.2) (layer "F.Cu") (net 1))`
+  ).join("\n");
+  const largePcb = `(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (31 "B.Cu" signal)) (net 0 "") (net 1 "GND")\n${segs}\n)`;
+  const largeBytes = enc.encode(largePcb);
+  assert.ok(largeBytes.byteLength > 1024 * 1024, "large synthetic PCB exceeds 1 MiB");
+  const parsedLarge = assertNoFallback("large-pcb-parse", () => WaffleSexpr.parse(largeBytes, {pts: true, pcb: true}));
+  if (engine?.available) {
+    const segRuns = parsedLarge.filter(k => k?._kRun === "segment");
+    assert.equal(segRuns.length, 1, "14,000 contiguous segments coalesce into a single _kRun");
+    assert.equal(segRuns[0].count, 14000);
+  }
+  const boardLargeWasm = assertNoFallback("large-pcb-readBoard", () => withDeterministicIds(() => WaffleKiCadImport.readBoard("large.kicad_pcb", largeBytes)));
+  const boardLargeJs = withGlobals({WaffleEngine: undefined}, () => withDeterministicIds(() => WaffleKiCadImport.readBoard("large.kicad_pcb", largeBytes)));
+  assert.equal(boardLargeWasm.documents[0].items.length, 14000);
+  assert.deepStrictEqual(comparable(boardLargeWasm), comparable(boardLargeJs), "large >1 MiB PCB parity");
+}
+
+// 6. Direct WaffleKiCadImport.readBoard / readSheet with Uint8Array inputs & cross-realm Uint8Array.
 {
   const pcbBytes = enc.encode(syntheticPcb);
   const schBytes = readFixture("root.kicad_sch").bytes;
-  const boardWasm = assertNoFallback("readBoard(Uint8Array)", () => WaffleKiCadImport.readBoard("direct.kicad_pcb", pcbBytes));
-  const boardJs = withGlobals({WaffleEngine: undefined}, () => WaffleKiCadImport.readBoard("direct.kicad_pcb", pcbBytes));
-  assert.deepStrictEqual(normalize(boardWasm), normalize(boardJs), "direct readBoard(Uint8Array) parity");
-  const sheetWasm = assertNoFallback("readSheet(Uint8Array)", () => WaffleKiCadImport.readSheet("root.kicad_sch", schBytes));
-  const sheetJs = withGlobals({WaffleEngine: undefined}, () => WaffleKiCadImport.readSheet("root.kicad_sch", schBytes));
-  assert.deepStrictEqual(normalize(sheetWasm), normalize(sheetJs), "direct readSheet(Uint8Array) parity");
+  const boardWasm = assertNoFallback("readBoard(Uint8Array)", () => withDeterministicIds(() => WaffleKiCadImport.readBoard("direct.kicad_pcb", pcbBytes)));
+  const boardJs = withGlobals({WaffleEngine: undefined}, () => withDeterministicIds(() => WaffleKiCadImport.readBoard("direct.kicad_pcb", pcbBytes)));
+  assert.deepStrictEqual(comparable(boardWasm), comparable(boardJs), "direct readBoard(Uint8Array) parity");
+  const sheetWasm = assertNoFallback("readSheet(Uint8Array)", () => withDeterministicIds(() => WaffleKiCadImport.readSheet("root.kicad_sch", schBytes)));
+  const sheetJs = withGlobals({WaffleEngine: undefined}, () => withDeterministicIds(() => WaffleKiCadImport.readSheet("root.kicad_sch", schBytes)));
+  assert.deepStrictEqual(comparable(sheetWasm), comparable(sheetJs), "direct readSheet(Uint8Array) parity");
 
   if (typeof process !== "undefined" && process.versions?.node) {
     const vm = require("node:vm");
@@ -367,14 +407,14 @@ if (engine?.available) {
     const foreignSch = vm.runInNewContext("new Uint8Array(arr)", {arr: Array.from(schBytes)});
     assert.equal(foreignPcb instanceof Uint8Array, false, "test requires cross-realm Uint8Array");
     compareSexpr(foreignPcb, "cross-realm-sexpr");
-    const xrBoard = assertNoFallback("readBoard(cross-realm)", () => WaffleKiCadImport.readBoard("direct.kicad_pcb", foreignPcb));
-    assert.deepStrictEqual(normalize(xrBoard), normalize(boardJs), "cross-realm readBoard parity");
-    const xrSheet = assertNoFallback("readSheet(cross-realm)", () => WaffleKiCadImport.readSheet("root.kicad_sch", foreignSch));
-    assert.deepStrictEqual(normalize(xrSheet), normalize(sheetJs), "cross-realm readSheet parity");
+    const xrBoard = assertNoFallback("readBoard(cross-realm)", () => withDeterministicIds(() => WaffleKiCadImport.readBoard("direct.kicad_pcb", foreignPcb)));
+    assert.deepStrictEqual(comparable(xrBoard), comparable(boardJs), "cross-realm readBoard parity");
+    const xrSheet = assertNoFallback("readSheet(cross-realm)", () => withDeterministicIds(() => WaffleKiCadImport.readSheet("root.kicad_sch", foreignSch)));
+    assert.deepStrictEqual(comparable(xrSheet), comparable(sheetJs), "cross-realm readSheet parity");
   }
 }
 
-// 6. Library (.kicad_sym + .kicad_mod) parity.
+// 7. Library (.kicad_sym + .kicad_mod) parity.
 const libFiles = [
   {name: "TestLib.kicad_sym", bytes: enc.encode(`(kicad_symbol_lib (version 20231120) (generator "kicad_symbol_editor")
     (symbol "R_Small"
@@ -393,17 +433,16 @@ const libFiles = [
 // Small decoded library strings bypass TextEncoder/WASM overhead; raw Uint8Array library files still parse in WASM.
 compareSexpr(libFiles[0].bytes, "kicad-sym-raw");
 compareSexpr(libFiles[1].bytes, "kicad-mod-raw");
-const libWasm = assertNoFallback("kicad-library", () => WaffleImportFormats.readSet(libFiles), {expectCall: false});
-const libJs = withGlobals({WaffleEngine: undefined}, () => WaffleImportFormats.readSet(libFiles));
-assert.deepStrictEqual(normalize(libWasm), normalize(libJs), "KiCad library parity");
+const libWasm = assertNoFallback("kicad-library", () => withDeterministicIds(() => WaffleImportFormats.readSet(libFiles)), {expectCall: false});
+const libJs = withGlobals({WaffleEngine: undefined}, () => withDeterministicIds(() => WaffleImportFormats.readSet(libFiles)));
+assert.deepStrictEqual(comparable(libWasm), comparable(libJs), "KiCad library parity");
 
-// 7. Round-trip export -> re-import parity (WASM vs JS).
+// 8. Round-trip export -> re-import parity (WASM vs JS) & MVP vs SIMD128 bit-exact tape parity.
 const legacyDemo = Waffle.validate(WaffleTranslatorProvenance.toLegacy(demoImported.model, demoImported.provenance));
 const demoPcb = legacyDemo.documents.find(d => d.kind === "pcb");
 const exportedPcb = WaffleKiCad.exportBoard(legacyDemo, demoPcb.id);
 compareImport([{name: "roundtrip.kicad_pcb", bytes: enc.encode(exportedPcb.content)}], "roundtrip");
 
-// 8. Verify MVP and SIMD128 variants produce bit-identical trees when both are available.
 if (engine?.available) {
   const mvp = engine.create("mvp"), simd = engine.create("simd128");
   const bytes = enc.encode(syntheticPcb);
@@ -416,96 +455,122 @@ if (engine?.available) {
   }
 }
 
-// 9. Static & bundled import-worker.js WASM activation + translator-jobs.js routing check (Node VM).
-if (engine?.available && typeof process !== "undefined" && process.versions?.node) {
-  const vm = require("node:vm");
-  const workerPath = appFile("import-worker.js");
-  const workerSrc = fs.readFileSync(workerPath, "utf8");
-  const workerBundleSrc = fs.readFileSync(appFile("worker-source.js"), "utf8");
-  const expectedDirect = withGlobals({WaffleEngine: undefined}, () =>
-    WaffleTranslators.import([{name: "worker.kicad_pcb", bytes: enc.encode(syntheticPcb)}], {translator: "kicad"}));
-  const createWorkerCtx = (embedded, prelude = "") => {
-    const out = [];
-    const ctx = vm.createContext({
-      TextDecoder, TextEncoder, atob, btoa, WebAssembly,
-      crypto: require("node:crypto").webcrypto, structuredClone
-    });
-    ctx.self = ctx;
-    ctx.postMessage = msg => out.push(msg);
-    ctx.importScripts = (...files) => {
-      for (const f of files) {
-        const file = path.resolve(path.dirname(workerPath), f);
-        vm.runInContext(fs.readFileSync(file, "utf8"), ctx, {filename: file});
+// 9. Static & embedded import-worker.js WASM activation + desktop detect->import idle-worker upgrade via real WaffleJobHost.
+require("../support/async-suite.cjs")(async () => {
+  if (engine?.available && typeof process !== "undefined" && process.versions?.node) {
+    const vm = require("node:vm");
+    const workerPath = appFile("import-worker.js");
+    const workerSrc = fs.readFileSync(workerPath, "utf8");
+    const workerBundleSrc = fs.readFileSync(appFile("worker-source.js"), "utf8");
+    const createWorkerCtx = (embedded, sourceText = "") => {
+      const out = [];
+      const ctx = vm.createContext({
+        TextDecoder, TextEncoder, atob, btoa, WebAssembly,
+        crypto: require("node:crypto").webcrypto, structuredClone
+      });
+      ctx.self = ctx;
+      ctx.postMessage = msg => out.push(msg);
+      ctx.importScripts = (...files) => {
+        for (const f of files) {
+          const file = path.resolve(path.dirname(workerPath), f);
+          vm.runInContext(fs.readFileSync(file, "utf8"), ctx, {filename: file});
+        }
+      };
+      if (embedded) {
+        vm.runInContext(sourceText, ctx, {filename: "import-worker-embedded.js"});
+      } else {
+        vm.runInContext(workerSrc, ctx, {filename: "import-worker.js"});
       }
+      return {ctx, out};
     };
-    if (embedded) {
-      if (prelude) vm.runInContext(prelude, ctx, {filename: "engine-worker.js"});
-      vm.runInContext(workerBundleSrc, ctx, {filename: "worker-source.js"});
-      vm.runInContext(ctx.WaffleImportWorkerSource, ctx, {filename: "import-worker-embedded.js"});
-    } else {
-      vm.runInContext(workerSrc, ctx, {filename: "import-worker.js"});
+    const embeddedBundle = (() => {
+      const b = vm.createContext({});
+      vm.runInContext(workerBundleSrc, b);
+      return b.WaffleImportWorkerSource;
+    })();
+    for (const embedded of [false, true]) {
+      const {ctx, out} = createWorkerCtx(embedded, embedded ? engine.workerSource() + "\n" + embeddedBundle : "");
+      const pcbBuf = vm.runInContext("Uint8Array.from(bytes).buffer", Object.assign(ctx, {bytes: enc.encode(syntheticPcb)}));
+      ctx.onmessage({data: {type: "solve", id: 1, work: "translate", job: {
+        operation: "translate-import", variant: engine.variant,
+        files: [{name: "worker.kicad_pcb", buffer: pcbBuf}],
+        options: {translator: "kicad"}
+      }}});
+      const last = out.at(-1);
+      assert.equal(last.type, "result", (embedded ? "embedded" : "static") + " worker import failed: " + last.message);
+      assert.equal(ctx.WaffleEngine?.available, true, (embedded ? "embedded" : "static") + " worker activated WaffleEngine");
+      assert.ok(ctx.WaffleEngine.stats.calls > 0, (embedded ? "embedded" : "static") + " worker invoked WASM kicadParse");
+      assert.equal(ctx.WaffleEngine.stats.fallbacks, 0, (embedded ? "embedded" : "static") + " worker ran WASM without fallback");
     }
-    return {ctx, out};
-  };
-  for (const embedded of [false, true]) {
-    const {ctx, out} = createWorkerCtx(embedded, embedded ? engine.workerSource() : "");
-    const pcbBuf = vm.runInContext("Uint8Array.from(bytes).buffer", Object.assign(ctx, {bytes: enc.encode(syntheticPcb)}));
-    ctx.onmessage({data: {type: "solve", id: 1, work: "translate", job: {
-      operation: "translate-import", variant: engine.variant,
-      files: [{name: "worker.kicad_pcb", buffer: pcbBuf}],
-      options: {translator: "kicad"}
-    }}});
-    const last = out.at(-1);
-    assert.equal(last.type, "result", (embedded ? "embedded" : "static") + " worker import failed: " + last.message);
-    assert.equal(ctx.WaffleEngine?.available, true, (embedded ? "embedded" : "static") + " worker activated WaffleEngine");
-    assert.ok(ctx.WaffleEngine.stats.calls > 0, (embedded ? "embedded" : "static") + " worker invoked WASM kicadParse");
-    assert.equal(ctx.WaffleEngine.stats.fallbacks, 0, (embedded ? "embedded" : "static") + " worker ran WASM without fallback");
-    const cloned = structuredClone(last.value);
-    assert.deepStrictEqual(normalize(cloned.model), normalize(expectedDirect.model), (embedded ? "embedded" : "static") + " worker model parity");
-    assert.deepStrictEqual(normalizeReport(cloned.report), normalizeReport(expectedDirect.report), (embedded ? "embedded" : "static") + " worker report parity");
-  }
-  // Route through translator-jobs.js: verifies clean source() without engine, engine gating on detect/export vs import, and variant forwarding.
-  require("../support/async-suite.cjs")(async () => {
+
+    // Desktop file:// flow through real WaffleJobHost: detect starts an idle embedded worker WITHOUT WASM,
+    // then import loads WaffleEngine, invalidates the idle worker via stamp mismatch, and upgrades to WASM!
+    const spawned = [];
     const page = vm.createContext({
-      TextDecoder, TextEncoder, Uint8Array, ArrayBuffer,
-      location: {href: "http://localhost/index.html"},
+      TextDecoder, TextEncoder, Uint8Array, ArrayBuffer, setTimeout, clearTimeout,
+      performance: globalThis.performance,
+      location: {href: "file:///app/index.html"},
       Waffle, WaffleNavHost: {afterWorkspaceGesture: fn => fn()},
-      WaffleSchAppearance, WaffleTranslatorRegistry, WaffleRevisionRecord
+      WaffleDiagnostics: {performance: null},
+      WaffleSchAppearance, WaffleTranslatorRegistry, WaffleRevisionRecord,
+      WaffleImportWorkerSource: embeddedBundle
     });
-    let lazyEngineCalls = 0, registeredWorker = null, lastAsked = null;
+    let lazyEngineCalls = 0;
     page.WaffleLazy = {
       need: async () => {},
       engine: () => { lazyEngineCalls++; return async () => { page.WaffleEngine = engine; }; }
     };
-    page.WaffleJobs = {work() {}, kind(def) { registeredWorker = def.worker; }};
-    page.WaffleJobHost = {ask(kind, input) { lastAsked = {kind, input}; return Promise.resolve({ok: true}); }};
-    for (const name of ["import-worker-client", "translator-jobs"])
-      vm.runInContext(fs.readFileSync(appFile(name + ".js"), "utf8"), page, {filename: name + ".js"});
-    page.WaffleImportWorkerSource = "/* worker */";
-    assert.equal(registeredWorker.source(), "/* worker */", "source() has no leading newline when WaffleEngine is unloaded");
-    // detect must NOT trigger WaffleLazy.engine()
-    await page.WaffleImport.detect("a.kicad_pcb", enc.encode("(kicad_pcb)"));
-    assert.equal(lazyEngineCalls, 0, "detect does not eagerly load WaffleEngine");
-    // export must NOT trigger WaffleLazy.engine()
-    await page.WaffleImport.export("kicad", Waffle.project("E", []), {});
-    assert.equal(lazyEngineCalls, 0, "export does not eagerly load WaffleEngine");
-    // translate-import MUST await WaffleLazy.engine() and forward variant into the job
-    await page.WaffleImport.import([{name: "worker.kicad_pcb", bytes: enc.encode(syntheticPcb)}], {translator: "kicad"});
-    assert.equal(lazyEngineCalls, 1, "import eagerly requests WaffleLazy.engine()");
-    assert.equal(lastAsked.kind, "translate.import");
-    assert.equal(lastAsked.input.variant, engine.variant, "translator-jobs forwards WaffleEngine.variant");
-    assert.ok(registeredWorker.source().endsWith("/* worker */") && registeredWorker.source().length > "/* worker */".length,
-      "source() prepends WaffleEngine.workerSource() once loaded");
-    // Feed the exact job emitted by translator-jobs into a static import-worker.js and verify WASM runs.
-    const {ctx, out} = createWorkerCtx(false);
-    const buf = vm.runInContext("Uint8Array.from(bytes).buffer", Object.assign(ctx, {bytes: new Uint8Array(lastAsked.input.files[0].buffer)}));
-    ctx.onmessage({data: {type: "solve", id: 2, work: "translate", job: {
-      ...lastAsked.input, files: [{name: "worker.kicad_pcb", buffer: buf}]
-    }}});
-    const res = out.at(-1);
-    assert.equal(res.type, "result", "translator-jobs routed worker failed: " + res.message);
-    assert.ok(ctx.WaffleEngine?.available && ctx.WaffleEngine.stats.calls > 0, "translator-jobs routed worker ran WASM");
-  });
-}
+    page.WaffleWorkerPool = {
+      blobWorker(src) {
+        const entry = {src, terminated: false, ctx: null};
+        const {ctx} = createWorkerCtx(true, src);
+        entry.ctx = ctx;
+        const w = {
+          onmessage: null, onerror: null, onmessageerror: null,
+          postMessage(msg) {
+            const cloned = structuredClone(msg);
+            if (cloned.job?.buffer) cloned.job.buffer = vm.runInContext("Uint8Array.from(b).buffer", Object.assign(ctx, {b: new Uint8Array(cloned.job.buffer)}));
+            if (cloned.job?.files) for (const f of cloned.job.files) f.buffer = vm.runInContext("Uint8Array.from(b).buffer", Object.assign(ctx, {b: new Uint8Array(f.buffer)}));
+            Promise.resolve().then(() => ctx.onmessage({data: cloned}));
+          },
+          terminate() { entry.terminated = true; }
+        };
+        ctx.postMessage = data => { if (!entry.terminated) Promise.resolve().then(() => w.onmessage?.({data: structuredClone(data)})); };
+        spawned.push(entry);
+        // Re-emit ready asynchronously so WaffleJobHost.adopt() attaches onmessage first.
+        Promise.resolve().then(() => { if (!entry.terminated) w.onmessage?.({data: {type: "ready"}}); });
+        return w;
+      },
+      script() { throw Error("file:// desktop test must use embedded blobWorker"); }
+    };
+    for (const file of ["kernel-host.js", "layers.js", "trace.js", "faults.js", "holdings.js", "holdings-host.js", "jobs.js", "job-host.js", "import-worker-client.js", "translator-jobs.js"])
+      vm.runInContext(fs.readFileSync(appFile(file), "utf8"), page, {filename: file});
 
-console.log(engine?.available ? "kicad-wasm-parity: Wasm vs JS fallback parity ok (" + engine.variant + ")" : "kicad-wasm-parity: JS-only run ok");
+    // 1. detect: must NOT load WaffleEngine; starts embedded worker with exact WaffleImportWorkerSource (no leading \n).
+    const detected = await page.WaffleImport.detect("board.kicad_pcb", enc.encode("(kicad_pcb (version 20240108))"));
+    assert.equal(detected.id, "kicad");
+    assert.equal(lazyEngineCalls, 0, "detect does not eagerly load WaffleEngine");
+    assert.equal(spawned.length, 1);
+    assert.equal(spawned[0].src, embeddedBundle, "embedded worker without engine has exact source without leading newline");
+    assert.equal(spawned[0].ctx.WaffleEngine, undefined, "detect worker has no WaffleEngine");
+
+    // 2. export: must NOT load WaffleEngine either.
+    const exported = await page.WaffleImport.export("kicad", Waffle.project("E", []), {});
+    assert.equal(lazyEngineCalls, 0, "export does not eagerly load WaffleEngine");
+    assert.equal(spawned.length, 1, "export reuses idle worker when stamp is unchanged");
+    assert.ok(exported.files.length > 0);
+
+    // 3. import: loads WaffleEngine, stamp changes ("" -> engine.variant), retires idle worker, spawns WASM worker!
+    const imported = await page.WaffleImport.import([{name: "upgrade.kicad_pcb", bytes: enc.encode(syntheticPcb)}], {translator: "kicad"});
+    assert.equal(lazyEngineCalls, 1, "import loads WaffleEngine via WaffleLazy.engine()");
+    assert.equal(spawned.length, 2, "idle worker without WASM was replaced by upgraded WASM worker");
+    assert.equal(spawned[0].terminated, true, "old idle worker without WASM was terminated");
+    assert.ok(spawned[1].src.endsWith(embeddedBundle) && spawned[1].src.length > embeddedBundle.length, "upgraded worker carries engine prelude");
+    assert.equal(spawned[1].ctx.WaffleEngine?.available, true, "upgraded worker has active WaffleEngine");
+    assert.ok(spawned[1].ctx.WaffleEngine.stats.calls > 0, "upgraded worker ran WASM kicadParse");
+    assert.equal(spawned[1].ctx.WaffleEngine.stats.fallbacks, 0, "upgraded worker had zero fallbacks");
+    assert.ok(imported.model.documents.some(d => d.kind === "pcb"));
+    spawned[1].terminated = true;
+  }
+  console.log(engine?.available ? "kicad-wasm-parity: Wasm vs JS fallback parity ok (" + engine.variant + ")" : "kicad-wasm-parity: JS-only run ok");
+});

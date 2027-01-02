@@ -63,13 +63,14 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
   // (AFC v4: 156 MiB on the page after Repour All), and the JS fallback has room. Nothing reads the
   // old memory afterwards: every view over it is made within one call and every result is a copy.
   function retire() {
-    if (memory.buffer.byteLength <= RETAINED_MAX) return;
+    if (memory.buffer.byteLength <= RETAINED_MAX) return false;
     api = memory = null; stats.retired++;
     try { accept(new WebAssembly.Instance(compiled, {}), compiled); }
     catch (error) {
       compiled = null;
       failure = String(error.message || error);
     }
+    return true;
   }
   // After each call: a thread without another call for IDLE_MS gives up what smaller calls grew too.
   // The memory of a retired instance returns only at the thread's next collection, so
@@ -321,48 +322,50 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
     }
   }
 
-  // KiCad S-expression parser + fast PCB/points extractor (engine/src/kicad.rs).
+  // KiCad S-expression parser + fast PCB/points extractor (engine/src/kicad.rs, kicad_fast.rs).
   // flags: bit 0 = fast pts (Float64Array), bit 1 = fast PCB records, bit 2 = strip one UTF-8 BOM.
   // Returns the root array (with non-enumerable `_kPools` when fast PCB records are present),
   // `{errorCode, offset}` on syntax errors -11..-16 (formatted by single owner sexpr.js), or null to fall back to JS.
-  const UTF8_NO_BOM = typeof TextDecoder === "function" ? new TextDecoder("utf-8", {ignoreBOM: true}) : null;
+  let utf8NoBom = null;
   const isU8 = v => ArrayBuffer.isView(v) && Object.prototype.toString.call(v) === "[object Uint8Array]";
   const KICAD_MAX_BYTES = 512 * 1024 * 1024, KICAD_MAX_STRING = 0x1fffffe8;
   const TAG_ATOM = 0, TAG_LIST = 1, TAG_PTS_F64 = 2, TAG_FP_LINE_RUN = 3, TAG_SEG_RUN = 4, TAG_VIA_RUN = 5;
   const KICAD_LAYOUT = Object.freeze({
-    fpLineF64: 5, segF64: 5, segU32: 6, viaF64: 4, viaU32: 7,
-    none: 0xffffffff, locked: 1, micro: 2, validUuid: 4
+    fpLineF64: 5,
+    segF64: 5, segU32: 6, segSib: 0, segLayer: 1, segNetA: 2, segNetB: 3, segUuid: 4, segFlags: 5,
+    viaF64: 4, viaU32: 7, viaSib: 0, viaLayerA: 1, viaLayerB: 2, viaNetA: 3, viaNetB: 4, viaUuid: 5, viaFlags: 6,
+    none: 0xffffffff, locked: 1, micro: 2
   });
   function kicadParse(bytes, flags = 0) {
-    if (!api || !api.kicad_parse || !UTF8_NO_BOM || !isU8(bytes)) return null;
-    if (bytes.byteLength > KICAD_MAX_BYTES) return null;
+    if (!api || !api.kicad_parse || !isU8(bytes)) return null;
+    if (!utf8NoBom) {
+      if (typeof TextDecoder !== "function") return null;
+      utf8NoBom = new TextDecoder("utf-8", {ignoreBOM: true});
+    }
+    const byteLength = bytes.byteLength;
+    if (byteLength > KICAD_MAX_BYTES) return null;
+    const largeInput = byteLength > 1 << 20;
+    let retiredEarly = false;
     stats.calls++;
     try {
-      const pIn = api.in_u8(0, bytes.byteLength);
+      const pIn = api.in_u8(0, byteLength);
       if (!pIn) return refuse();
-      u8(pIn, bytes.byteLength).set(bytes);
+      u8(pIn, byteLength).set(bytes);
+      bytes = null;
       const status = api.kicad_parse(flags >>> 0);
       if (status <= -11 && status >= -16) {
         const offset = status === -13 ? u32(api.out_u32(0), 1)[0] : 0;
-        if (bytes.byteLength > 1 << 20) api.engine_reset();
         return {errorCode: status, offset};
       }
-      if (status !== 0) {
-        if (bytes.byteLength > 1 << 20) api.engine_reset();
-        return refuse();
-      }
+      if (status !== 0) return refuse();
       const tape = u32(api.out_u32(0), api.out_u32_len(0));
       const tapeStart = tape[0], strCount = tape[1], fpLineCount = tape[2], segCount = tape[3], viaCount = tape[4], ptsF64Len = tape[5];
       const strBytesLen = api.out_u8_len(0);
-      if (strBytesLen >= KICAD_MAX_STRING) {
-        api.engine_reset();
-        return refuse();
-      }
+      if (strBytesLen >= KICAD_MAX_STRING) return refuse();
       let strText = "";
       if (strBytesLen) {
-        try { strText = UTF8_NO_BOM.decode(u8(api.out_u8(0), strBytesLen)); }
+        try { strText = utf8NoBom.decode(u8(api.out_u8(0), strBytesLen)); }
         catch { /* silent: probe (host string limit; fall back cleanly without retiring instance) */
-          api.engine_reset();
           return refuse();
         }
       }
@@ -381,9 +384,15 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
       const segsU32 = segCount ? u32(api.out_u32(3), segCount * KICAD_LAYOUT.segU32).slice() : null;
       const viasF64 = viaCount ? f64(api.out_f64(3), viaCount * KICAD_LAYOUT.viaF64).slice() : null;
       const viasU32 = viaCount ? u32(api.out_u32(4), viaCount * KICAD_LAYOUT.viaU32).slice() : null;
+      // Free oversized WASM linear memory before allocating JS AST nodes to cut peak RSS overlap.
+      let tapeView = tape;
+      if (memory.buffer.byteLength > RETAINED_MAX) {
+        tapeView = tape.slice();
+        retiredEarly = retire();
+      }
       let ti = tapeStart;
       function readNode() {
-        const w = tape[ti++], tag = w >>> 29, n = w & 0x1fffffff;
+        const w = tapeView[ti++], tag = w >>> 29, n = w & 0x1fffffff;
         if (tag === TAG_ATOM) return strs[n];
         if (tag === TAG_LIST) {
           if (n === 2) return [readNode(), readNode()];
@@ -393,10 +402,10 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
           for (let k = 0; k < n; k++) out[k] = readNode();
           return out;
         }
-        if (tag === TAG_PTS_F64) { const off = tape[ti++]; return ["pts", ptsF64.subarray(off, off + n * 2)]; }
-        if (tag === TAG_FP_LINE_RUN) return {_kRun: "fp_line", start: tape[ti++], count: n};
-        if (tag === TAG_SEG_RUN) return {_kRun: "segment", start: tape[ti++], count: n};
-        if (tag === TAG_VIA_RUN) return {_kRun: "via", start: tape[ti++], count: n};
+        if (tag === TAG_PTS_F64) { const off = tapeView[ti++]; return ["pts", ptsF64.subarray(off, off + n * 2)]; }
+        if (tag === TAG_FP_LINE_RUN) return {_kRun: "fp_line", start: tapeView[ti++], count: n};
+        if (tag === TAG_SEG_RUN) return {_kRun: "segment", start: tapeView[ti++], count: n};
+        if (tag === TAG_VIA_RUN) return {_kRun: "via", start: tapeView[ti++], count: n};
         throw Error("Unknown KiCad tape tag: " + tag);
       }
       const root = readNode();
@@ -406,12 +415,14 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
           configurable: true
         });
       }
-      if (bytes.byteLength > 1 << 20) api.engine_reset();
       return root;
     } catch (error) {
       return refuse(error);
     } finally {
-      if (memory) retire();
+      if (memory) {
+        const retiredNow = retire();
+        if (!retiredEarly && !retiredNow && largeInput && api) api.engine_reset();
+      }
       rest();
     }
   }
