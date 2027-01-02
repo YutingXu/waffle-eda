@@ -77,6 +77,8 @@ Save your projects first. 0.8.10 opens projects saved by 0.9.0 and keeps what it
 - **KiCad exports of designs with global nets and many buses** can still join or split nets in rare cases. Check the netlist in KiCad.
 - Exports of sheets repeated with `Repeat()` to Altium may need their component links checked; the export report says so.
 - KiCad models stored inside the KiCad file are named, not shown. For a `.wrl` model Waffle needs the STEP file of the same name beside it.
+- While one copper pour cannot be filled, it is not drawn. Dragging an object then hides all pours until you let go, and an edit can hide a healthy pour it touches until that pour is filled again. The stored copper is not changed. Making outputs tries to refill every pour first, which can add one undo step. Gerber, ODB++ and IPC-2581 files are not made if a pour still cannot be filled.
+- **A PDF or print leaves out copper pours that are out of date or could not be filled, and does not say so.** Run **Repour all** first, and check the pours in the preview.
 - The 3D view uses the top solder mask colour on both sides.
 - Component keep-outs imported from IDF with 0.8.9 or earlier can stand for the wrong height. Import them again.
 - In a product, cable lengths are estimates, as the height of the plugs is assumed. Screws are not shown in 3D.
