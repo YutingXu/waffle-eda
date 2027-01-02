@@ -108,14 +108,18 @@ globalThis.WaffleOrcadImport = (() => {
     put("IEND", 0, () => {});
     return out;
   }
-  // A Windows bitmap without compression as a PNG. Each `step` x `step` pixels become one.
-  function bitmap(data, inchesW, inchesH) {
+  const latin1 = new TextDecoder("latin1"), MAX_IMAGE_BYTES = 32e6;
+  function bitmapSpec(data, inchesW, inchesH) {
     if (data.length < 40) return null;
     const v = new DataView(data.buffer, data.byteOffset, data.byteLength), head = v.getUint32(0, true), w = v.getInt32(4, true), tall = v.getInt32(8, true), h = Math.abs(tall), planes = v.getUint16(12, true), bits = v.getUint16(14, true);
     const colours = bits > 8 ? 0 : v.getUint32(32, true) || 1 << bits, start = head + colours * 4, stride = Math.ceil((w * bits) / 32) * 4;
     if (head < 40 || planes !== 1 || w < 1 || h < 1 || v.getUint32(16, true) || ![1, 4, 8, 24, 32].includes(bits) || stride < 1 || start < head || start + stride * h > data.length) return null;
     const step = Math.max(1, Math.floor(w / Math.max(1, inchesW * 300)), Math.floor(h / Math.max(1, inchesH * 300))), W = Math.ceil(w / step), H = Math.ceil(h / step);
     if (H * (W * 3 + 1) > 5.8e6) return null;
+    return {head, w, tall, h, bits, colours, start, stride, step, W, H};
+  }
+  // A Windows bitmap without compression as a PNG. Each `step` x `step` pixels become one.
+  function bitmap(data, {head, w, tall, h, bits, colours, start, stride, step, W, H}) {
     F().spend(Math.ceil((w * h) / 64));
     const rows = new Uint8Array(H * (W * 3 + 1)), mask = (1 << bits) - 1, bpp = bits / 8;
     const pixel = (x, y) => {
@@ -136,20 +140,42 @@ globalThis.WaffleOrcadImport = (() => {
   }
   // Newer files keep the picture's own file behind a mark, with its length in text.
   const MARK = "~~CI_IMAGE~~";
-  function picture(p, place = q => q) {
+  function picture(p, place = q => q, imageState = null) {
     const b = A.bounds([mm(place(p.a)), mm(place(p.b))]);
     if (!(b.every(Number.isFinite) && b[2] > b[0] && b[3] > b[1])) return null;
-    let data = p.data, type = "png";
-    if (!data?.length) return null;
-    if (data.length >= MARK.length + 2 && new TextDecoder("latin1").decode(data.subarray(0, MARK.length)) === MARK) {
-      const off = MARK.length + 2 + data[MARK.length + 1];
-      if (off >= data.length) return null;
-      data = data.subarray(off);
-      if (data[0] === 0xff && data[1] === 0xd8) type = "jpeg"; else if (data[0] !== 0x89) return null;
-    } else data = data.length >= 40 ? bitmap(data, Math.abs(p.b[0] - p.a[0]) / 100, Math.abs(p.b[1] - p.a[1]) / 100) : null;
-    if (!data || data.length > 6e6) return null;
-    const src = "data:image/" + type + ";base64," + WaffleBase64.encode(data);
-    return src.length <= 8e6 ? {id: A.id(), kind: "image", x: b[0], y: b[1], w: r6(b[2] - b[0]), h: r6(b[3] - b[1]), src, name: "Picture"} : null;
+    const raw = p.data;
+    if (!raw?.length) return null;
+    const isCi = raw.length >= MARK.length + 2 && latin1.decode(raw.subarray(0, MARK.length)) === MARK;
+    const spec = isCi ? null : bitmapSpec(raw, Math.abs(p.b[0] - p.a[0]) / 100, Math.abs(p.b[1] - p.a[1]) / 100);
+    if (!isCi && !spec) return null;
+    const cacheKey = isCi ? "ci" : spec.step;
+    let byKey = imageState?.cache.get(raw), src = byKey?.has(cacheKey) ? byKey.get(cacheKey) : undefined;
+    if (src === undefined) {
+      let data = null, type = "png";
+      if (isCi) {
+        const off = MARK.length + 2 + raw[MARK.length + 1];
+        if (off < raw.length) {
+          const payload = raw.subarray(off);
+          if (payload[0] === 0xff && payload[1] === 0xd8) { type = "jpeg"; data = payload; }
+          else if (payload[0] === 0x89) data = payload;
+        }
+        if (data && data.length <= 6e6) F().spend(Math.ceil(data.length / 64));
+      } else data = bitmap(raw, spec);
+      if (!data || data.length > 6e6) src = null;
+      else {
+        const estLen = 22 + type.length + Math.ceil(data.length / 3) * 4;
+        if (imageState && imageState.bytes + estLen > MAX_IMAGE_BYTES) throw F().fatal("This design has more image data than Waffle imports at once.");
+        src = "data:image/" + type + ";base64," + WaffleBase64.encode(data);
+        if (src.length > 8e6) src = null;
+      }
+      if (imageState) {
+        if (!byKey) imageState.cache.set(raw, byKey = new Map());
+        byKey.set(cacheKey, src);
+      }
+    }
+    if (!src) return null;
+    if (imageState && (imageState.bytes += src.length) > MAX_IMAGE_BYTES) throw F().fatal("This design has more image data than Waffle imports at once.");
+    return {id: A.id(), kind: "image", x: b[0], y: b[1], w: r6(b[2] - b[0]), h: r6(b[3] - b[1]), src, name: "Picture"};
   }
   const UNDRAWN = {bitmap: "Pictures", ole: "Embedded objects of other programs", unknown: "Unknown drawings"};
   const asItem = s => s.kind === "text" ? {...s, id: A.id(), kind: "label", angle: 0} : {...s, id: A.id(), kind: "graphic"};
@@ -165,14 +191,41 @@ globalThis.WaffleOrcadImport = (() => {
   const PIN_TEXT = "The names and numbers of its pins are at Waffle's own places, in Waffle's own font.", HELD = "A text that Capture holds by another point than its top left corner can be off by its own size.";
   const middle = b => /** @type {[number, number]} */ ([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]);
   const append = (dst, src) => { for (let i = 0; i < src.length; i++) dst.push(src[i]); };
-  const BUS_RANGE = /^(.*?)\[\s*(\d+)\s*(?::|-|\.\.)\s*(\d+)\s*\]$/, SCALAR_NUM = /^(.*?)(\d+)$/;
+  const BUS_RANGE = /^(.*?)\[\s*(\d+)\s*(?::|-|\.\.)\s*(\d+)\s*\]$/, PREFIXED_GROUP = /^([^{}]+?)\s*\{([^{}]+)\}$/;
+  const prefixedGroup = s => {
+    const m = PREFIXED_GROUP.exec(s);
+    if (!m) return null;
+    const at = s.indexOf("{");
+    if (at > 0 && "~^_$".includes(s[at - 1])) return null;
+    return {prefix: m[1].trim(), members: m[2].split(",").map(p => p.trim()).filter(Boolean)};
+  };
+  // Pure syntax canonicalization (without mutating spelling) for bus member expansion.
+  function busSyntax(s) {
+    const trimmed = String(s || "").trim(), grp = prefixedGroup(trimmed);
+    const fix = p => p.replace(BUS_RANGE, "$1[$2..$3]");
+    if (grp && grp.members.length) return grp.prefix + "{" + grp.members.map(fix).join(",") + "}";
+    const braced = trimmed.startsWith("{") && trimmed.endsWith("}");
+    const inner = braced ? trimmed.slice(1, -1).trim() : trimmed;
+    const parts = inner.includes(",") ? inner.split(",").map(p => p.trim()).filter(Boolean) : [inner];
+    if (parts.length > 1) return "{" + parts.map(fix).join(",") + "}";
+    const one = parts[0] ?? "";
+    if (braced && one && !BUS_RANGE.test(one)) return "{" + one + "}";
+    return fix(one);
+  }
   // Normalizes OrCAD net/bus names into Waffle syntax and folds spelling case consistently across buses and scalar taps.
   function netNormalizer(spelling) {
     const fold = raw => {
       const k = raw.toUpperCase();
       if (spelling.has(k)) return spelling.get(k);
-      const m = SCALAR_NUM.exec(raw), pfx = m && m[1] && spelling.get("\0bus:" + m[1].toUpperCase());
-      const out = pfx ? pfx + m[2] : raw;
+      let cut = raw.length;
+      while (cut > 0 && raw.charCodeAt(cut - 1) >= 48 && raw.charCodeAt(cut - 1) <= 57) cut--;
+      let out = raw;
+      if (cut < raw.length) {
+        for (let i = raw.length - 1; i >= Math.max(1, cut); i--) {
+          const pfx = spelling.get("\0bus:" + raw.slice(0, i).toUpperCase());
+          if (pfx) { out = pfx + raw.slice(i); break; }
+        }
+      }
       spelling.set(k, out);
       return out;
     };
@@ -194,12 +247,18 @@ globalThis.WaffleOrcadImport = (() => {
       return pfx + "[" + m[2] + ".." + m[3] + "]";
     };
     return s => {
-      const trimmed = s.trim(), braced = trimmed.startsWith("{") && trimmed.endsWith("}");
+      const trimmed = s.trim(), grp = prefixedGroup(trimmed);
+      if (grp && grp.members.length) {
+        const gk = "\0grp:" + grp.prefix.toUpperCase(), pfx = spelling.get(gk) ?? grp.prefix, lead = pfx + ".";
+        spelling.set(gk, pfx);
+        return pfx + "{" + grp.members.map(m => foldBus(lead + m).slice(lead.length)).join(",") + "}";
+      }
+      const braced = trimmed.startsWith("{") && trimmed.endsWith("}");
       const inner = braced ? trimmed.slice(1, -1).trim() : trimmed;
       const parts = inner.includes(",") ? inner.split(",").map(p => p.trim()).filter(Boolean) : [inner];
       if (parts.length > 1) return "{" + parts.map(foldBus).join(",") + "}";
       const one = parts[0] ?? "";
-      return braced && one ? "{" + foldBus(one) + "}" : foldBus(one);
+      return braced && one && !BUS_RANGE.test(one) ? "{" + foldBus(one) + "}" : foldBus(one);
     };
   }
   function hiddenGrid(box, count) {
@@ -207,12 +266,13 @@ globalThis.WaffleOrcadImport = (() => {
     const bw = hiX - loX, bh = hiY - loY, STEP = 0.01, cols = Math.max(1, Math.ceil(Math.sqrt(count))), rows = Math.max(1, Math.ceil(count / cols));
     const spanX = (cols - 1) * STEP, spanY = (rows - 1) * STEP;
     const axis = (lo, hi, w, n, span) => w > span + 2 * STEP ? {origin: (lo + hi) / 2 + Math.min(0.17, (w - span) / 4) - span / 2, step: STEP}
-      : w > 0 ? {origin: lo + w * 0.05, step: n > 1 ? Math.max(0.002, (w * 0.9) / (n - 1)) : 0} : {origin: lo, step: STEP};
+      : w > 0 ? {origin: lo + w * 0.05, step: n > 1 ? Math.max(0.002, (w * 0.9) / (n - 1)) : 0} : {origin: lo + 0.17, step: STEP};
     const gx = axis(loX, hiX, bw, cols, spanX), gy = axis(loY, hiY, bh, rows, spanY);
     const clamp = (v, lo, hi, w, span) => w > 0 && span < w ? Math.min(hi - 1e-4, Math.max(lo + 1e-4, v)) : v;
     let at = 0;
     return () => { const i = at++, col = i % cols, row = Math.floor(i / cols); return [clamp(gx.origin + col * gx.step, loX, hiX, bw, spanX), clamp(gy.origin + row * gy.step, loY, hiY, bh, spanY)]; };
   }
+  const isHiddenGlobal = p => !(p.shape & PIN.shown) && p.type === 7 && !!(p.shape & PIN.global);
   function standInBox(q, own) {
     const inside = ([x, y]) => [x - q.at[0], y - q.at[1]], box = q.box?.length === 4 ? q.box : [q.at[0], q.at[1], q.at[0] + 40, q.at[1] + 20];
     const a = inside(box), b = inside(box.slice(2)), pins = [], origIndices = [], seen = new Set();
@@ -223,26 +283,56 @@ globalThis.WaffleOrcadImport = (() => {
     }
     if (own?.pins) for (let i = 0; i < own.pins.length; i++) {
       const op = own.pins[i];
-      if (op && !seen.has(i) && !(op.shape & PIN.shown) && op.type === 7 && (op.shape & PIN.global)) {
+      if (op && !seen.has(i) && isHiddenGlobal(op)) {
         const c = middle([...a, ...b]);
         pins.push({...op, start: c, hot: c}); origIndices.push(i);
       }
     }
     return {a, b, pins, origIndices};
   }
-  function sharedPinSet(devices) {
-    if (devices.length < 2) return null;
-    const perDev = devices.map(d => new Set(d.pins.filter(p => !p.ignored && p.number).map(p => p.number)));
-    const common = [...perDev[0]].filter(num => perDev.every(s => s.has(num)));
-    return common.length ? new Set(common) : null;
+  function sharedPinSet(devices, viewList, net, hiddenTexts) {
+    const emitted = [];
+    for (let i = 0; i < devices.length; i++) if (viewList[i]) emitted.push({device: devices[i], view: viewList[i]});
+    if (emitted.length < 2) return null;
+    const byNum = new Map();
+    emitted.forEach(({device, view}, sIdx) => {
+      view.pins.forEach((pin, idx) => {
+        if (!pin) return;
+        const slot = device.pins[idx];
+        if (slot?.ignored || !slot?.number) return;
+        const num = slot.number, shown = !!(pin.shape & PIN.shown), hg = isHiddenGlobal(pin);
+        let entry = byNum.get(num);
+        if (!entry) byNum.set(num, entry = {sections: new Set(), allHiddenGlobal: true, allVisible: true, netName: null, visKey: null, conflict: false});
+        if (entry.sections.has(sIdx)) entry.conflict = true;
+        entry.sections.add(sIdx);
+        if (hg) {
+          entry.allVisible = false;
+          const nn = net(pin.name);
+          if (entry.netName === null) entry.netName = nn; else if (entry.netName !== nn) entry.conflict = true;
+        } else if (shown) {
+          entry.allHiddenGlobal = false;
+          const [x, y] = mm(pin.hot), start = mm(pin.start), length = r6(Math.hypot(x - start[0], y - start[1]));
+          const orientation = side(length ? pin.start : middle(view.box), pin.hot), ht = hiddenTexts(pin).split(",");
+          const vk = JSON.stringify([x, y, start, length, orientation, pin.shape, pin.type <= 7 ? pin.type : 4, pin.name,
+            !!(view.flags & NAMES_SHOWN) && !ht.includes("Name"), !(view.flags & NUMBERS_HIDDEN) && !ht.includes("Number"),
+            slot.group > 0 && slot.group < R().NO_GROUP ? slot.group : 0]);
+          if (entry.visKey === null) entry.visKey = vk; else if (entry.visKey !== vk) entry.conflict = true;
+        } else {
+          entry.allHiddenGlobal = false; entry.allVisible = false; entry.conflict = true;
+        }
+      });
+    });
+    const shared = new Set();
+    for (const [num, entry] of byNum) {
+      if (entry.conflict) continue;
+      if (entry.allHiddenGlobal && entry.sections.size >= 2 || entry.allVisible && entry.sections.size === emitted.length) shared.add(num);
+    }
+    return shared.size ? shared : null;
   }
   function portBridger(folder, design, text) {
     const normKey = raw => {
-      const t = raw.trim(), inner = t.startsWith("{") && t.endsWith("}") ? t.slice(1, -1).trim() : t;
-      const parts = inner.includes(",") ? inner.split(",").map(p => p.trim()).filter(Boolean) : [inner];
-      const fix = p => p.replace(BUS_RANGE, "$1[$2..$3]").toUpperCase();
-      const canon = parts.length > 1 ? "{" + parts.map(fix).join(",") + "}" : fix(parts[0] ?? "");
-      return [canon, ...WaffleSchSemantics.busMembers(canon)];
+      const canon = busSyntax(raw).toUpperCase();
+      return [canon, ...WaffleSchSemantics.busMembers(canon).map(m => m.toUpperCase())];
     };
     const offPages = new Set(), portPages = new Map();
     for (const s of folder?.sheets || []) {
@@ -258,14 +348,15 @@ globalThis.WaffleOrcadImport = (() => {
     const nearest = WaffleGeometry.projectPointOnSegment;
     const segs = page.wires.map(w => { const a = mm(w.a), b = mm(w.b); return {w, a, b, box: [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]}; });
     const wireIndex = segs.length ? WaffleSpatial.create(segs, s => s.box, 4) : null;
-    const crossing = (p, k) => !!wireIndex && wireIndex.query([p[0] - .01, p[1] - .01, p[0] + .01, p[1] + .01]).some(s => s.w.net !== k && A.nearSegment(p, s.a, s.b) < .01);
-    function clear(at, a, b, k) {
+    const crossing = (p, k, isBus) => !!wireIndex && wireIndex.query([p[0] - .01, p[1] - .01, p[0] + .01, p[1] + .01]).some(s => !!s.w.bus === isBus && s.w.net !== k && A.nearSegment(p, s.a, s.b) < .01);
+    function clear(at, a, b, k, isBus = false) {
       const long = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      if (!long || !crossing(at, k)) return at;
+      if (!long || !crossing(at, k, isBus)) return at;
       const ux = (b[0] - a[0]) / long, uy = (b[1] - a[1]) / long, step = 5 * UNIT, limit = Math.min(256, Math.floor((long + 1e-6) / step));
-      for (let n = 1; n <= limit; n++) for (const way of [1, -1]) { const p = nearest([at[0] + ux * step * n * way, at[1] + uy * step * n * way], a, b); if (!crossing(p, k)) return p; }
-      if (long < step) for (const d of [long / 2, long / 4, long / 8]) for (const way of [1, -1]) { const p = nearest([at[0] + ux * d * way, at[1] + uy * d * way], a, b); if (!crossing(p, k)) return p; }
-      for (const p of [a, b]) if (!crossing(p, k)) return p;
+      for (let n = 1; n <= limit; n++) for (const way of [1, -1]) { const p = nearest([at[0] + ux * step * n * way, at[1] + uy * step * n * way], a, b); if (!crossing(p, k, isBus)) return p; }
+      const sub = Math.min(long, step);
+      for (const d of [sub / 2, sub / 4, sub / 8]) for (const way of [1, -1]) { const p = nearest([at[0] + ux * d * way, at[1] + uy * d * way], a, b); if (!crossing(p, k, isBus)) return p; }
+      for (const p of [a, b]) if (!crossing(p, k, isBus)) return p;
       return at;
     }
     return {segs, nearest, clear};
@@ -274,9 +365,8 @@ globalThis.WaffleOrcadImport = (() => {
   // says for itself: its number, and whether its name or its number is hidden.
   // `shorts` are groups of pin names that the package joins inside. A section leaves a pin that it ignores out, but one
   // of a group is on the net of the group's drawn pin, and so at its place.
-  function section(view, slots, tag, font, net, free, shorts, own, shared = null, skipShared = false, modeTag = {}) {
+  function section(view, slots, tag, font, net, free, shorts, own, shared = null, emittedShared = null, modeTag = {}) {
     const out = {shapes: view.primitives.flatMap(p => shapes(p, font)).map(s => ({...s, style: "body", ...tag})), pins: [], text: []};
-    const isHiddenGlobal = p => !(p.shape & PIN.shown) && p.type === 7 && !!(p.shape & PIN.global);
     const shortTarget = pin => {
       const group = shorts.find(g => g.includes(pin.name.toUpperCase()));
       return group && view.pins.find((p, n) => p && !slots[n]?.ignored && group.includes(p.name.toUpperCase()));
@@ -284,29 +374,30 @@ globalThis.WaffleOrcadImport = (() => {
     let hiddenCount = 0;
     view.pins.forEach((pin, index) => {
       if (!pin) return;
-      if (slots[index]?.ignored) { const drawn = shortTarget(pin); if (drawn && isHiddenGlobal(drawn)) hiddenCount++; return; }
+      if (slots[index]?.ignored) { const drawn = shortTarget(pin); if (drawn && !(drawn.shape & PIN.shown)) hiddenCount++; return; }
       const num = own(pin, index).number || slots[index]?.number;
-      if (!(pin.shape & PIN.shown) && !(skipShared && num && shared?.has(num))) hiddenCount++;
+      if (!(pin.shape & PIN.shown) && !(num && shared?.has(num) && emittedShared?.has(num))) hiddenCount++;
     });
-    const nextHidden = hiddenGrid(view.box, hiddenCount);
+    const nextHidden = hiddenGrid(view.box, hiddenCount), hiddenPts = new Map();
+    const hiddenAt = p => { let pt = hiddenPts.get(p); if (!pt) hiddenPts.set(p, pt = nextHidden()); return pt; };
     view.pins.forEach((pin, index) => {
       if (!pin) return;
       if (slots[index]?.ignored) {
         const drawn = shortTarget(pin);
         if (drawn) {
-          const hiddenGlobal = isHiddenGlobal(drawn), num = own(pin, index).number || slots[index].number || free(index + 1);
+          const hiddenGlobal = isHiddenGlobal(drawn), drawnHidden = !(drawn.shape & PIN.shown), num = own(pin, index).number || slots[index].number || free(index + 1);
           const isShared = !!(shared && shared.has(num));
-          if (skipShared && isShared) return;
-          const [x, y] = mm(hiddenGlobal ? nextHidden() : drawn.hot), pinTag = isShared ? modeTag : tag;
+          if (isShared) { if (emittedShared?.has(num)) return; emittedShared?.add(num); }
+          const [x, y] = mm(hiddenGlobal ? nextHidden() : drawnHidden ? hiddenAt(drawn) : drawn.hot), pinTag = isShared ? modeTag : tag;
           out.pins.push({x, y, number: num, name: hiddenGlobal ? net(drawn.name) : pin.name, hidden: true, electrical: hiddenGlobal ? 7 : 4, orientation: side(drawn.start, drawn.hot), length: 0, ...pinTag});
         }
         return;
       }
       const shown = !!(pin.shape & PIN.shown), mine = own(pin, index), num = mine.number || slots[index]?.number || free(index + 1);
       const isShared = !!(shared && shared.has(num));
-      if (skipShared && isShared) return;
+      if (isShared) { if (emittedShared?.has(num)) return; emittedShared?.add(num); }
       const pinTag = isShared ? modeTag : tag;
-      const [x, y] = mm(shown ? pin.hot : nextHidden()), start = mm(pin.start), length = shown ? r6(Math.hypot(x - start[0], y - start[1])) : 0, orientation = side(length ? pin.start : middle(view.box), pin.hot);
+      const [x, y] = mm(shown ? pin.hot : hiddenAt(pin)), start = mm(pin.start), length = shown ? r6(Math.hypot(x - start[0], y - start[1])) : 0, orientation = side(length ? pin.start : middle(view.box), pin.hot);
       const direction = A.PIN_DIR[orientation], names = !!(view.flags & NAMES_SHOWN) && !mine.hides("Name"), numbers = !(view.flags & NUMBERS_HIDDEN) && !mine.hides("Number");
       const group = slots[index]?.group, made = {x, y, number: num, name: shown ? pin.name : net(pin.name), hidden: !shown, electrical: pin.type <= 7 ? pin.type : 4, orientation, length, ...pinTag, ...(group > 0 && group < R().NO_GROUP && {swapGroup: String(group)}),
         ...(pin.shape & PIN.dot && {inverted: true}), ...(pin.shape & PIN.clock && {clock: true}), ...(!names && {hideName: true}), ...(!numbers && {hideNumber: true})};
@@ -326,7 +417,7 @@ globalThis.WaffleOrcadImport = (() => {
   const PORT_IO = ["input", "bidirectional", "output"];
 
   // What every step of one import needs: the design, its texts and fonts, and the notes.
-  function context(name, bytes, spelling = new Map()) {
+  function context(name, bytes, spelling = new Map(), imageState = {cache: new WeakMap(), bytes: 0}) {
     const notes = F().notebook(), lost = new Map(), losing = where => () => lost.set(where, (lost.get(where) || 0) + 1);
     const design = R().open(bytes, losing("")), text = design.text;
     const row = (index, slot = SLOT.comment) => design.fonts[(index || design.slots[slot] || 1) - 1] || {family: "Arial", size: 9};
@@ -354,7 +445,7 @@ globalThis.WaffleOrcadImport = (() => {
     }
     // One drawing as items of a sheet.
     function drawn(p, page, place) {
-      const made = p.kind === "bitmap" ? [picture(p, place)].filter(Boolean) : shapes(p, font, place).map(asItem);
+      const made = p.kind === "bitmap" ? [picture(p, place, imageState)].filter(Boolean) : shapes(p, font, place).map(asItem);
       if (!made.length && UNDRAWN[p.kind]) notes.add(UNDRAWN[p.kind] + " omitted on sheet " + page.title);
       return made;
     }
@@ -402,45 +493,51 @@ globalThis.WaffleOrcadImport = (() => {
     const textMoved = pin => pin?.displays.some(d => d.mode), letter = n => String.fromCharCode(65 + n);
     // What a library symbol loses, for the import report.
     function symbolLosses(q, base, view, devices, drawn, hasAlt) {
+      const viewLow = view.toLowerCase();
       const upright = pin => pin && pin.shape & PIN.shown && pin.start[0] === pin.hot[0] && pin.start[1] !== pin.hot[1];
       return [...drawn.flatMap(d => d.primitives.flatMap(p => looks(p, font))),
         drawn.some(d => R().colour(d.colour)) && SYMBOL_COLOUR, drawn.some(d => d.pins.some(p => p?.bus)) && "Its bus pins are drawn as pins of one net.",
         pinsUnkept(drawn.flatMap(d => d.pins)), drawn.some(d => d.pins.some(textMoved)) && PIN_TEXT,
         drawn.some(d => (d.flags & (NAMES_SHOWN | NAMES_TURNED)) === NAMES_SHOWN && d.pins.some(upright)) && "The names of its upright pins are turned along the pins.",
         devices.length > 1 && devices.some((d, n) => d.unit !== letter(n)) && "Its units are called A, B, C and so on, not " + devices.map(d => d.unit).join(", ") + ".",
-        !hasAlt && view && design.symbol(q.library, base + (view === ".Convert" ? ".Normal" : ".Convert")) && "Only the view that the sheet draws is kept: Normal or Convert."];
+        !hasAlt && view && design.symbol(q.library, base + (viewLow === ".convert" ? ".Normal" : ".Convert")) && "Only the view that the sheet draws is kept: Normal or Convert."];
     }
     // A placed part repeats only the properties that differ from its library's. -> {def, losses, inherited}
     function definition(q, {own, standIn = 0, origIndices = null}, placed, badDevice = false) {
-      const library = text(q.library), dot = q.symbol.lastIndexOf("."), view = dot >= 0 ? q.symbol.slice(dot) : "", base = dot >= 0 ? q.symbol.slice(0, dot) : q.symbol;
+      const library = text(q.library), dot = q.symbol.lastIndexOf("."), view = dot >= 0 ? q.symbol.slice(dot) : "", viewLow = view.toLowerCase(), base = dot >= 0 ? q.symbol.slice(0, dot) : q.symbol;
       const pack = design.package(q.library, q.package);
       let rawDevices = pack?.devices.length ? pack.devices : [{pins: []}];
       if (rawDevices.length > MAX_SECTIONS) { notes.add("Package " + (q.package || q.ref) + " has more than " + MAX_SECTIONS + " sections; extra sections were omitted"); rawDevices = rawDevices.slice(0, MAX_SECTIONS); }
       const devices = badDevice ? [{cell: "", pins: []}] : rawDevices, several = devices.length > 1, pinsSay = several ? {} : ownPins(q, own, origIndices);
-      const canAlt = !standIn && (view === ".Normal" || view === ".Convert");
-      const normOf = (d, i) => standIn ? (i === q.device || !several ? own : design.symbol(q.library, d.cell + view))
-        : canAlt ? design.symbol(q.library, (d.cell || base) + ".Normal") || (i === q.device && view === ".Normal" ? own : null) : (i === q.device || !several ? own : design.symbol(q.library, d.cell + view));
-      const convOf = (d, i) => !canAlt ? null : design.symbol(q.library, (d.cell || base) + ".Convert") || (i === q.device && view === ".Convert" ? own : null);
+      const canAlt = !standIn && (viewLow === ".normal" || viewLow === ".convert");
+      const normOf = (d, i) => standIn ? (i === q.device || !several ? own : design.symbol(q.library, (d.cell || base) + view))
+        : canAlt ? (i === q.device && viewLow === ".normal" ? own : null) || design.symbol(q.library, (d.cell || base) + ".Normal")
+        : (i === q.device || !several ? own : design.symbol(q.library, (d.cell || base) + view));
+      const convOf = (d, i) => !canAlt ? null : (i === q.device && viewLow === ".convert" ? own : null) || design.symbol(q.library, (d.cell || base) + ".Convert");
       const hasAlt = canAlt && devices.some((d, i) => !!normOf(d, i)) && devices.some((d, i) => !!convOf(d, i));
       const primaryViews = devices.map((d, i) => normOf(d, i) || convOf(d, i)), altViews = hasAlt ? devices.map((d, i) => convOf(d, i) || normOf(d, i)) : null;
       const inherited = new Map();
       for (const v of [...primaryViews, ...(altViews || []), own]) if (v) for (const [k, val] of propertiesOf(v)) if (!inherited.has(k)) inherited.set(k, val);
       const footprint = placed.get(FOOTPRINT) ?? inherited.get(FOOTPRINT) ?? pack?.footprint ?? "", packShort = (placed.get("PACK_SHORT") ?? inherited.get("PACK_SHORT") ?? "").trim();
-      const key = JSON.stringify([library, q.package, pack ? "" : (hasAlt ? base : q.symbol), footprint, standIn, pinsSay, packShort]);
+      const ownCell = devices[q.device]?.cell || "", ownBase = ownCell.toUpperCase() !== base.toUpperCase() ? (several ? q.device + ":" + base : base) : "";
+      const key = JSON.stringify([library, q.package, pack ? ownBase : (hasAlt ? base : q.symbol), canAlt ? "" : viewLow, footprint, standIn, pinsSay, packShort]);
       if (made.has(key)) return made.get(key);
       const taken = new Set([...devices.flatMap(d => d.pins.map(p => p.number)), ...Object.values(pinsSay).map(p => p.number)]);
       const free = n => { while (taken.has(String(n))) n++; taken.add(String(n)); notes.add("Pins without a number in the design, numbered by their position in " + (q.package || q.ref)); return String(n); };
       const freeAssigned = new Map(), freeFor = devIdx => n => { const k = devIdx + ":" + n; if (!freeAssigned.has(k)) freeAssigned.set(k, free(n)); return freeAssigned.get(k); };
-      const shorts = packShort.toUpperCase().split(/[()]+/).filter(Boolean).map(g => g.split(",").map(s => s.trim())), shared = sharedPinSet(devices);
+      const shorts = packShort.toUpperCase().split(/[()]+/).filter(Boolean).map(g => g.split(",").map(s => s.trim()));
       const symbol = {shapes: [], pins: []}, pins = [], seenViews = new Set();
       const says = (pin, index) => ({number: pinsSay[index]?.number, hides: what => (pinsSay[index]?.hidden ?? hiddenTexts(pin)).split(",").includes(what)});
-      const emitMode = (viewList, modeTag) => devices.forEach((device, index) => {
-        const drawn = viewList[index]; if (!drawn) return;
-        const slots = standIn && origIndices && (index === q.device || !several) ? origIndices.map(orig => device.pins[orig] || {}) : device.pins;
-        const s = section(drawn, slots, {...modeTag, ...(several && {part: index + 1})}, font, net, freeFor(index), several ? [] : shorts, says, shared, index > 0, modeTag);
-        if (!seenViews.has(drawn)) { seenViews.add(drawn); for (const p of drawn.primitives) if (UNDRAWN[p.kind]) omit(UNDRAWN[p.kind] + " in symbols"); }
-        append(symbol.shapes, s.shapes); append(symbol.pins, s.pins); append(pins, s.text);
-      });
+      const emitMode = (viewList, modeTag) => {
+        const shared = standIn ? null : sharedPinSet(devices, viewList, net, hiddenTexts), emittedShared = new Set();
+        devices.forEach((device, index) => {
+          const drawn = viewList[index]; if (!drawn) return;
+          const slots = standIn && origIndices && (index === q.device || !several) ? origIndices.map(orig => device.pins[orig] || {}) : device.pins;
+          const s = section(drawn, slots, {...modeTag, ...(several && {part: index + 1})}, font, net, freeFor(index), several ? [] : shorts, says, shared, emittedShared, modeTag);
+          if (!seenViews.has(drawn)) { seenViews.add(drawn); for (const p of drawn.primitives) if (UNDRAWN[p.kind]) omit(UNDRAWN[p.kind] + " in symbols"); }
+          append(symbol.shapes, s.shapes); append(symbol.pins, s.pins); append(pins, s.text);
+        });
+      };
       emitMode(primaryViews, hasAlt ? {alt: false} : {});
       if (hasAlt) { emitMode(altViews, {alt: true}); symbol.alternate = true; }
       if (several) symbol.parts = devices.length;
@@ -467,12 +564,12 @@ globalThis.WaffleOrcadImport = (() => {
       if (badDevice) notes.add("Part section out of range in " + (q.placed?.ref || q.ref) + ". Drawn as a box");
       const drawing = drawnAs(q, badDevice), {mirror, turns} = drawing, placed = propertiesOf(q, true), {def, inherited, losses} = definition(q, drawing, placed, badDevice), [x, y] = mm(drawing.at);
       for (const [k, v] of placed) if (!v && !inherited.has(k)) placed.delete(k);
-      const dot = q.symbol.lastIndexOf("."), view = dot >= 0 ? q.symbol.slice(dot) : "";
+      const dot = q.symbol.lastIndexOf("."), viewLow = (dot >= 0 ? q.symbol.slice(dot) : "").toLowerCase();
       const out = /** @type {any} */ ({id: A.id(), kind: "part", def: def.id, ref: q.ref, value: new Map(q.placed?.values).get("Value") ?? text(q.value), link: "", pinNets: {}, x, y, angle: turns * 270 % 360,
-        ...(mirror && {mirror: true}), ...(def.symbol.parts && {unit: q.device + 1}), ...(def.symbol.alternate && view === ".Convert" && {alt: true}), showRef: false, showValue: false}), parameters = parametersOf(placed);
+        ...(mirror && {mirror: true}), ...(def.symbol.parts && {unit: q.device + 1}), ...(def.symbol.alternate && viewLow === ".convert" && {alt: true}), showRef: false, showValue: false}), parameters = parametersOf(placed);
       if (Object.keys(parameters).length) out.parameters = parameters;
       const reasons = [boxed.has(q) && "It is drawn as a box, because the design has no symbol that fits its pins.", badDevice && "Its section number is outside its package. It is drawn as a box.", ...losses, ...replaced(q), section < 0 && NO_SECTION,
-        pinsUnkept(q.pins, q.placed?.pinNames), q.pins.some(textMoved) && PIN_TEXT, def.symbol.parts && Object.values(ownPins(q, drawing.own)).some(p => p.hidden !== null) && "Names or numbers that only this part's pins hide are not kept.",
+        pinsUnkept(q.pins, q.placed?.pinNames), q.pins.some(textMoved) && PIN_TEXT, def.symbol.parts && Object.values(ownPins(q, drawing.own, drawing.origIndices)).some(p => p.hidden !== null) && "Names or numbers that only this part's pins hide are not kept.",
         R().colour(q.colour) && "Its colour is not kept.", q.marked && "Capture's mark on its designator is not kept.", q.showsPower && "Capture shows its power pins. Here they are hidden."];
       for (const d of q.displays) {
         const key = text(d.name), at = local(mm([q.at[0] + d.at[0], q.at[1] + d.at[1]]), out), corner = CORNER[d.turn], paint = {...font(d.font, SLOT.display, d.colour), ...corner, angle: (corner.angle - out.angle + 360) % 360, ...(d.mode > 1 && {caption: key})};
@@ -506,10 +603,70 @@ globalThis.WaffleOrcadImport = (() => {
 
   // ------------------------------------------------------------ pages
   const sheetDim = (v, fallback) => { const n = r6(v); return Number.isFinite(n) && n > 0 && n < 1e6 ? n : fallback; };
-  const blank = (sourceName, title, width, height) => Object.assign(A.sheet("schematic", title), {sourceName, grid: 2.54, sheetOrigin: "top-left", netScope: "hierarchical",
+  const blank = (sourceName, title, width, height) => Object.assign(A.sheet("schematic", title), {sourceName, grid: 2.54, sheetOrigin: "top-left", netScope: "hierarchical", netNaming: "orcad",
     schDrawing: {width: sheetDim(width, 279.4), height: sheetDim(height, 215.9), grid: 2.54, border: true, zones: false, frame: []}});
+  // OrCAD names a net after its power symbol, then its off-page connector, then its labels, and makes a name for one
+  // that has none. Waffle prefers a label to a connector, so the net's first wire carries OrCAD's name.
+  function ownNames(page, wires, {text, net}) {
+    const names = new Map(), used = new Set(), several = q => { const k = wires.get(q.wire)?.net; return page.nets.get(k)?.length > 1 ? k : null; };
+    const reserve = raw => {
+      const t = String(raw || "").trim(); if (!t) return;
+      used.add(t.toUpperCase());
+      if (/[\[{,]/.test(t)) for (const m of WaffleSchSemantics.busMembers(busSyntax(t))) used.add(m.trim().toUpperCase());
+    };
+    for (const list of page.nets.values()) for (const n of list) reserve(n);
+    for (const w of page.wires) for (const a of w.aliases) reserve(a.text);
+    for (const q of [...page.offPage, ...page.ports, ...page.globals]) reserve(text(q.name) || q.symbol);
+    for (const q of page.parts) if (q.block) for (const pin of q.block.pins) if (pin) reserve(pin.name);
+    for (const w of [...page.wires].sort((a, b) => a.id - b.id)) if (!w.bus && !page.nets.has(w.net) && !names.has(w.net)) {
+      const base = "N" + String(w.id).padStart(5, "0"); let candidate = base, suffix = 1;
+      while (used.has(candidate.toUpperCase())) candidate = base + "_" + suffix++;
+      used.add(candidate.toUpperCase()); names.set(w.net, candidate);
+    }
+    for (const q of page.offPage) { const k = several(q); if (k !== null && !names.has(k)) names.set(k, net(text(q.name) || q.symbol)); }
+    for (const q of page.globals) names.delete(several(q));
+    return names;
+  }
+  // OrCAD joins power pins of one name on a part without drawing it, or to a wire elsewhere. A label on each of them
+  // says so here. Hidden pins need none: they join by their name.
+  function joinedPins(page, wires, {design, text, net}) {
+    const wired = new Set(page.wires.map(w => w.net)), groups = new Map(), labels = new Map(), globalPower = new Set(), used = new Set();
+    for (const list of page.nets.values()) for (const n of list) used.add(n.trim().toUpperCase());
+    for (const q of page.parts) for (const p of q.pins) if (p.wire === R().TOUCHED && p.net) wired.add(p.net);
+    const sheetGlobals = new Set(page.globals.map(g => (text(g.name) || g.symbol).trim().toUpperCase()));
+    const globalNetIds = new Set(page.globals.map(g => wires.get(g.wire)?.net).filter(n => n !== undefined));
+    const netHasGlobal = k => globalNetIds.has(k) || (page.nets.get(k) || []).some(n => sheetGlobals.has(n.trim().toUpperCase()));
+    const pinDef = (q, p) => design.symbol(q.library, q.symbol)?.pins[p.index - 1];
+    for (const q of page.parts) for (const p of q.pins) if (page.nets.has(p.net)) {
+      const def = pinDef(q, p), visGlobal = !!(def && (def.shape & PIN.shown) && def.type === 7 && (def.shape & PIN.global));
+      if (!p.wire) {
+        if (!((def?.shape ?? PIN.shown) & PIN.shown)) continue;
+        if (visGlobal) globalPower.add(p);
+        groups.set(p.net, [...groups.get(p.net) || [], p]);
+      } else if (p.wire === R().TOUCHED && visGlobal && !netHasGlobal(p.net)) {
+        globalPower.add(p);
+        groups.set(p.net, [...groups.get(p.net) || [], p]);
+      }
+    }
+    for (const [k, pins] of groups) {
+      const isGlobal = pins.some(p => globalPower.has(p));
+      if (wired.has(k) || isGlobal || new Set(pins.map(p => p.at + "")).size > 1) {
+        const [name] = page.nets.get(k), upper = name.trim().toUpperCase();
+        const taken = !wired.has(k) && !isGlobal && [...page.nets].some(([other, names]) => other !== k && names.some(n => n.trim().toUpperCase() === upper));
+        let chosen = name;
+        if (taken) {
+          let n = k;
+          do { chosen = name + "_" + n++; } while (used.has(chosen.trim().toUpperCase()));
+          used.add(chosen.trim().toUpperCase());
+        }
+        for (const p of pins) labels.set(p, {text: net(chosen), power: globalPower.has(p)});
+      }
+    }
+    return labels;
+  }
   // Makes a sheet from a page, and tells the import report what each record became.
-  function sheetsOf({name, design, text, font, net, notes, omit, propertiesOf, unkept, replaced, drawn}, {part, block}, sink) {
+  function sheetsOf(cx, {part, block}, sink) {
+    const {name, design, text, font, net, notes, omit, propertiesOf, unkept, replaced, drawn} = cx;
     // A symbol on the page that names its net: where it connects, and the way it points from there. Its record names
     // its wire, and it is at the nearer end of that: some libraries count a box another way than `origin` does.
     function connector(q, wire, astray) {
@@ -519,44 +676,6 @@ globalThis.WaffleOrcadImport = (() => {
       const end = !wire ? at : away(wire.a) <= away(wire.b) ? wire.a : wire.b, [x, y] = mm(end);
       if (away(end) > 15 || q.wire && !wire) astray(); // more than a grid step and a half
       return {x, y, points: side(turn(pin.hot, q), turn(middle(symbol.box), q))};
-    }
-    // OrCAD names a net after its power symbol, then its off-page connector, then its labels, and makes a name for one
-    // that has none. Waffle prefers a label to a connector, so the net's first wire carries OrCAD's name.
-    function ownNames(page, wires) {
-      const names = new Map(), used = new Set(), several = q => { const k = wires.get(q.wire)?.net; return page.nets.get(k)?.length > 1 ? k : null; };
-      for (const list of page.nets.values()) for (const n of list) used.add(n.trim().toUpperCase());
-      for (const w of page.wires) for (const a of w.aliases) used.add(a.text.trim().toUpperCase());
-      for (const q of [...page.offPage, ...page.ports, ...page.globals]) used.add((text(q.name) || q.symbol).trim().toUpperCase());
-      for (const w of [...page.wires].sort((a, b) => a.id - b.id)) if (!w.bus && !page.nets.has(w.net) && !names.has(w.net)) {
-        const base = "N" + String(w.id).padStart(5, "0"); let candidate = base, suffix = 1;
-        while (used.has(candidate.toUpperCase())) candidate = base + "_" + suffix++;
-        used.add(candidate.toUpperCase()); names.set(w.net, candidate);
-      }
-      for (const q of page.offPage) { const k = several(q); if (k !== null && !names.has(k)) names.set(k, net(text(q.name))); }
-      for (const q of page.globals) names.delete(several(q));
-      return names;
-    }
-    // OrCAD joins power pins of one name on a part without drawing it, or to a wire elsewhere. A label on each of them
-    // says so here. Hidden pins need none: they join by their name.
-    function joinedPins(page) {
-      const wired = new Set(page.wires.map(w => w.net)), groups = new Map(), labels = new Map(), globalPower = new Set();
-      for (const q of page.parts) for (const p of q.pins) if (p.wire === R().TOUCHED && p.net) wired.add(p.net);
-      const pinDef = (q, p) => design.symbol(q.library, q.symbol)?.pins[p.index - 1];
-      for (const q of page.parts) for (const p of q.pins) if (!p.wire && page.nets.has(p.net)) {
-        const def = pinDef(q, p);
-        if (!((def?.shape ?? PIN.shown) & PIN.shown)) continue;
-        if (def && def.type === 7 && (def.shape & PIN.global)) globalPower.add(p);
-        groups.set(p.net, [...groups.get(p.net) || [], p]);
-      }
-      for (const [k, pins] of groups) {
-        const isGlobal = pins.some(p => globalPower.has(p));
-        if (wired.has(k) || isGlobal || new Set(pins.map(p => p.at + "")).size > 1) {
-          const [name] = page.nets.get(k), upper = name.toUpperCase();
-          const taken = !wired.has(k) && !isGlobal && [...page.nets].some(([other, names]) => other !== k && names.some(n => n.toUpperCase() === upper));
-          for (const p of pins) labels.set(p, {text: net(taken ? name + "_" + k : name), power: globalPower.has(p)});
-        }
-      }
-      return labels;
     }
     function sheet(page, number, folder) {
       const doc = blank(name, page.title, page.width, page.height);
@@ -574,7 +693,7 @@ globalThis.WaffleOrcadImport = (() => {
         else sink.add(kind, items.length ? reason ? "approximated" : "kept" : "dropped", source, reason);
         for (const i of items) sink.produced?.("schematic", source, i);
       }
-      const wires = new Map(page.wires.map(w => [w.id, w])), names = ownNames(page, wires), joined = joinedPins(page);
+      const wires = new Map(page.wires.map(w => [w.id, w])), names = ownNames(page, wires, cx), joined = joinedPins(page, wires, cx);
       const astray = () => notes.add("Pins or connectors are not on the wire the file names for them on sheet " + page.title + ". Check its nets");
       const needsOffBridge = portBridger(folder, design, text), {segs, nearest, clear} = wireClearer(page);
       // How a wire is drawn, when it is not as Waffle draws one.
@@ -585,7 +704,7 @@ globalThis.WaffleOrcadImport = (() => {
         names.delete(w.net);
         for (const [bit, p] of [[1, a], [2, b]]) if (w.dots & +bit && !dots.has(p + "")) { dots.add(p + ""); items.push({id: A.id(), kind: "junction", x: p[0], y: p[1]}); }
         for (const n of w.aliases) {
-          const at = clear(nearest(mm(n.at), a, b), a, b, w.net), f = font(n.font, SLOT.label, n.colour);
+          const at = clear(nearest(mm(n.at), a, b), a, b, w.net, !!w.bus), f = font(n.font, SLOT.label, n.colour);
           items.push({id: A.id(), kind: "netlabel", x: r6(at[0]), y: r6(at[1]), text: net(n.text), angle: n.turn % 4 * 270 % 360, size: f.size, schPaint: {...f, angle: 0, align: "left", baseline: "alphabetic"}});
         }
         put(w.bus ? "Bus" : "Wire", w.id, items, reasonOf([unkept(w), w.displays.some(d => d.mode) && "The texts of its properties are not shown.", ...looks(w, font), w.aliases.some(n => font.struck(n.font, SLOT.label)) && STRUCK]));
@@ -636,18 +755,18 @@ globalThis.WaffleOrcadImport = (() => {
       const symbol = design.symbol(q.library, q.symbol), items = [], own = propertiesOf(q), reasons = [!symbol && "Its symbol is missing from the design.", symbol && R().colour(symbol.colour) && SYMBOL_COLOUR, ...replaced(q)];
       // What it does not show is on the sheet all the same, as the sheet's parameters.
       for (const [k, v] of own) F().put(doc.parameters ||= {}, k, v);
-      if (symbol) { const at = origin(q, symbol), place = p => onPage(p, q, at); for (const p of symbol.primitives) { items.push(...drawn({...p, slot: SLOT.title}, page, place)); reasons.push(...looks(p, font)); } }
+      if (symbol) { const at = origin(q, symbol), place = p => onPage(p, q, at); for (const p of symbol.primitives) { append(items, drawn({...p, slot: SLOT.title}, page, place)); append(reasons, looks(p, font)); } }
       const values = new Map([["Page Size", page.sizeName], ["Page Number", String(q.number || number)], ["Page Count", String(q.count || folder.pages.length)], ["Schematic Name", folder.name], ["Page Name", page.name],
         ["Page Create Date", day(page.created)], ["Page Modify Date", day(page.modified)],
         ...own]);
       for (const d of q.displays) {
         const key = text(d.name), value = values.get(key);
-        if (!d.mode) continue;
+        if (d.mode === 0) continue;
         if (!Number.isInteger(d.mode) || d.mode < 1 || d.mode > 4) { reasons.push("Its text " + key + " uses an unknown display mode and is not shown."); continue; }
         if (!value && d.mode !== 2 && d.mode !== 3) continue;
         const textValue = [value, value, key + " = " + (value || ""), key, key + " = " + value][d.mode];
         if (typeof textValue !== "string") continue;
-        items.push(...shapes({kind: "text", at: [q.at[0] + d.at[0], q.at[1] + d.at[1]], font: d.font, slot: SLOT.display, colour: d.colour, turns: d.turn, text: textValue}, font).map(asItem));
+        append(items, shapes({kind: "text", at: [q.at[0] + d.at[0], q.at[1] + d.at[1]], font: d.font, slot: SLOT.display, colour: d.colour, turns: d.turn, text: textValue}, font).map(asItem));
         reasons.push(d.hold > 1 && HELD, font.struck(d.font, SLOT.display) && STRUCK);
       }
       put("Title block", q.id, items, reasonOf(reasons));
@@ -705,8 +824,9 @@ globalThis.WaffleOrcadImport = (() => {
         }
         // OrCAD Capture lists the pages of a schematic by name, and designers number them for that.
         pages.sort(collator.compare); folder.pages = pages;
-        if ((budget.sheets += pages.length) > MAX_SHEETS || ++budget.folders > MAX_SHEETS)
+        if (budget.sheets + pages.length > MAX_SHEETS || budget.folders + 1 > MAX_SHEETS)
           throw F().fatal("This design has more sheets than Waffle imports at once (over " + MAX_SHEETS + ").");
+        budget.sheets += pages.length; budget.folders++;
         const root = folder === design.root, single = pages.length === 1;
         folder.sheets = pages.map(p => {
           const sheet = title(root ? p || F().stem(name) : single ? folder.name : folder.name + " - " + p);
@@ -726,10 +846,29 @@ globalThis.WaffleOrcadImport = (() => {
         for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
       }
     }
-    cx.open = folder => { if (!folder.sheets) open(folder); cx.roots.add(folder); };
+    cx.open = folder => {
+      if (!folder.sheets) open(folder);
+      else if (!cx.roots.has(folder)) {
+        const existing = allOf(cx);
+        let addFolders = 0, addSheets = 0;
+        for (const rf of reach(folder)) if (!existing.has(rf)) { addFolders++; addSheets += rf.sheets?.length || 0; }
+        if (budget.sheets + addSheets > MAX_SHEETS || budget.folders + addFolders > MAX_SHEETS)
+          throw F().fatal("This design has more sheets than Waffle imports at once (over " + MAX_SHEETS + ").");
+        budget.sheets += addSheets; budget.folders += addFolders;
+      }
+      cx.roots.add(folder);
+    };
     cx.open(design.root);
   }
   const allOf = cx => { const out = new Set(); for (const f of cx.roots) reach(f, out); return out; };
+  function seedBuses(cx) {
+    const isBusDecl = s => /[\[{,]/.test(s);
+    for (const f of allOf(cx)) for (const page of f.sheets || []) {
+      for (const w of page.wires) if (w.bus) for (const a of w.aliases) cx.net(a.text);
+      for (const q of [...page.offPage, ...page.ports]) { const s = cx.text(q.name) || q.symbol; if (s && isBusDecl(s)) cx.net(s); }
+      for (const q of page.parts) if (q.block) for (const pin of q.block.pins) if (pin && isBusDecl(pin.name)) cx.net(pin.name);
+    }
+  }
   // What Capture shows of a part, a block, a title block or a connector is what its first placement says (`placed`).
   // `notes` has the parts whose other placements say something else. Without it, only what has no placement yet gets one.
   function settle(rootFolder, rootNode, notes, visited = null, skip = null) {
@@ -750,10 +889,13 @@ globalThis.WaffleOrcadImport = (() => {
       if (!values && q.pins) notes.add("Parts whose placements have different properties, which have those of one placement: " + (o.ref || q.ref));
       if (!numbers) notes.add("Parts whose placements have different pin numbers, which have those of one placement. Check the nets of " + (o.ref || q.ref));
     }
-    const stack = [[rootFolder, rootNode, 0]];
+    const MAX_VISITS = 65536, emptySeen = new Set(), stack = [[rootFolder, rootNode, 0]];
+    let visits = 0;
     while (stack.length) {
       const [folder, node, depth] = stack.pop();
       if (!folder || skip?.has(folder) || depth > MAX_SHEETS) continue;
+      if (node === EMPTY) { if (emptySeen.has(folder)) continue; emptySeen.add(folder); }
+      if (++visits > MAX_VISITS) throw F().fatal("This design's hierarchy is too complex to settle (over " + MAX_VISITS + " block visits).");
       visited?.add(folder);
       folder.named ||= node.named;
       for (const p of folder.sheets) for (const q of [...p.titleBlocks, ...p.offPage]) place(q, node.objects?.get(q.id), false);
@@ -774,9 +916,9 @@ globalThis.WaffleOrcadImport = (() => {
   // The designs that are opened together, by file, each part with what Capture shows when the design at the top is open.
   // One that cannot be read is its `error`, so that reading the file names it. `joined` ones have blocks that open another file.
   const sets = new WeakMap();
-  function prepare({name, bytes}, files, budget = {sheets: 0, folders: 0}, spelling) {
+  function prepare({name, bytes}, files, budget = {sheets: 0, folders: 0}, spelling, imageState) {
     const dsns = files.map(f => f.name).filter(n => /\.dsn$/i.test(n));
-    const cx = /** @type {any} */ (context(F().baseName(name), bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), spelling));
+    const cx = /** @type {any} */ (context(F().baseName(name), bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), spelling, imageState));
     cx.linkId = dsns.filter(n => fileKey(n) === fileKey(name)).length > 1 ? name : F().baseName(name);
     schematics(cx, dsns, budget);
     cx.tree = {named: [], objects: new Map(), children: []};
@@ -789,8 +931,12 @@ globalThis.WaffleOrcadImport = (() => {
   }
   function opened(files) {
     if (sets.has(files)) return sets.get(files);
-    const set = new Map(), all = [], budget = {sheets: 0, folders: 0}, spelling = new Map(); sets.set(files, set);
-    for (const f of files) if (/\.dsn$/i.test(f.name)) try { const cx = prepare(f, files, budget, spelling); set.set(f, cx); all.push(cx); } catch (error) { /* silent: probe (reading the file itself says why) */ set.set(f, {error}); }
+    const set = new Map(), all = [], budget = {sheets: 0, folders: 0}, spelling = new Map(), imageState = {cache: new WeakMap(), bytes: 0}; sets.set(files, set);
+    for (const f of files) if (/\.dsn$/i.test(f.name)) {
+      const snap = {sheets: budget.sheets, folders: budget.folders};
+      try { const cx = prepare(f, files, budget, spelling, imageState); set.set(f, cx); all.push(cx); }
+      catch (error) { /* silent: probe (reading the file itself says why) */ budget.sheets = snap.sheets; budget.folders = snap.folders; set.set(f, {error}); }
+    }
     const blocks = () => all.flatMap(cx => [...allOf(cx)]).flatMap(f => [...f.parts.values()].filter(q => q.away).map(q => ({f, q}))), away = () => blocks().filter(({q}) => !q.away.child);
     // The designs that no block of another one opens (transitively through internal and cross-file blocks).
     const tops = () => {
@@ -803,7 +949,9 @@ globalThis.WaffleOrcadImport = (() => {
       for (const cx of all) reach(cx.design.root, live, true);
       for (const cx of all) for (const f of [...cx.roots]) if (f !== cx.design.root && !live.has(f)) {
         cx.roots.delete(f);
-        if (clearAway) for (const dead of reach(f)) if (!live.has(dead)) for (const q of dead.parts?.values() || []) q.away = null;
+        for (const dead of reach(f)) if (!live.has(dead)) for (const q of dead.parts?.values() || []) if (q.away) {
+          if (clearAway) q.away = null; else q.away.child = null;
+        }
       }
     }
     // A schematic that is opened here can have blocks of its own.
@@ -818,6 +966,8 @@ globalThis.WaffleOrcadImport = (() => {
         if (all.some(cx => cx.design === f.design)) hit.push({folder: f, bq: q, file});
         prune();
         const live = new Set(all.flatMap(cx => [...allOf(cx)]));
+        budget.folders = live.size; budget.sheets = 0;
+        for (const lf of live) budget.sheets += lf.sheets?.length || 0;
         for (const {folder, bq, file: fn} of hit) if (live.has(folder)) unlink(bq, folder.notes, "Its sheets are in " + fn + ", which cannot be read.");
         break;
       }
@@ -840,9 +990,10 @@ globalThis.WaffleOrcadImport = (() => {
     }
     for (const cx of [...tops(), ...all]) unloop(cx.design.root);
     prune(true);
-    const joined = blocks().length > 0, visited = new Set();
+    const joined = blocks().length > 0, visited = new Set(), seeded = new Set();
     for (const cx of tops()) settle(cx.design.root, cx.tree, cx.notes, visited);
     for (const cx of all) { settle(cx.design.root, cx.tree, null, null, visited); cx.joined = joined; }
+    for (const cx of [...tops(), ...all]) if (!seeded.has(cx)) { seeded.add(cx); seedBuses(cx); }
     return set;
   }
   const mergeIo = (a, b) => !a || a === "unspecified" ? b || "unspecified"
@@ -945,9 +1096,24 @@ globalThis.WaffleOrcadImport = (() => {
     for (const folders of topFolders) linkFolders(folders);
   }
 
+  function hasNonAscii(root) {
+    const stack = [root];
+    while (stack.length) {
+      const v = stack.pop();
+      if (typeof v === "string") { if (/[^\0-\x7f]/.test(v)) return true; }
+      else if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) stack.push(v[i]); }
+      else if (v && typeof v === "object") {
+        for (const k of Object.keys(v)) if (k !== "sourceName" && k !== "src") stack.push(k, v[k]);
+      }
+    }
+    return false;
+  }
+
   const designs = new WeakMap(); // what `link` needs of a result
   function read(name, bytes, {fidelity: sink = null, file = {name, bytes}, files = [file]} = {}) {
-    const cx = opened(files).get(file) || prepare(file, files); if (cx.error) throw cx.error;
+    let cx = opened(files).get(file);
+    if (!cx) { cx = prepare(file, files); seedBuses(cx); }
+    if (cx.error) throw cx.error;
     const {design, notes, lost, unkept} = cx, defs = F().definitions(), sheet = sheetsOf(cx, partsOf(cx, defs), sink);
     const folders = [...allOf(cx)], documents = [];
     const usedAsChild = new Set(folders.flatMap(f => [...f.parts.values()].map(q => q.child).filter(Boolean)));
@@ -958,7 +1124,7 @@ globalThis.WaffleOrcadImport = (() => {
     for (const f of folders) for (const q of f.parts.values()) if (q.child) q.item.sheet = q.child.top.id;
     if (!cx.joined) annotate([cx]);
     for (const f of folders) for (const n of f.named || []) if (unkept({placed: n})) sink?.add(n.kind, "dropped", {file: name, object: (f === design.root ? "" : f.name + "/") + n.kind + " " + n.name}, unkept({placed: n}));
-    if (/[^\0-\x7f]/.test(JSON.stringify([documents, defs.list], (key, v) => key === "sourceName" ? undefined : v))) sink?.add("Text", "approximated", {file: name, object: "Texts"}, "Letters beyond ASCII are read as Western European ones. Texts in another alphabet, such as Chinese, come out wrong.");
+    if (sink && hasNonAscii([documents, defs.list])) sink.add("Text", "approximated", {file: name, object: "Texts"}, "Letters beyond ASCII are read as Western European ones. Texts in another alphabet, such as Chinese, come out wrong.");
     for (const f of design.folders.values()) if (!folders.includes(f)) { notes.add("Schematics that the design does not use left out: " + f.name); sink?.add("Schematic", "dropped", {file: name, object: f.name}, "No block of the root schematic leads to it."); }
     for (const [title, n] of lost) {
       notes.add(title ? "Unreadable records left out on sheet " + title + ". Check its nets" : "Unreadable symbols left out", n);

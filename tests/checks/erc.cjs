@@ -410,6 +410,28 @@ assert.match(result.summary, /Compiled 1 schematic sheet: no errors found/);
   assert.equal(of(res, "duplicateDesignators").length, 0);
 }
 
+// Multi-mode (.Normal + .Convert) unplaced and missing power gates list each pin number once.
+{
+  const {p, sch} = blank();
+  const dualMode = {id:"dual-mode", name:"LogicDual", prefix:"U", value:"LogicDual", footprint:R.footprint,
+    symbol:{parts:3, shapes:[], pins:[
+      {number:"1", name:"A", x:-5, y:0, electrical:0, part:1, displayMode:0},
+      {number:"1", name:"A", x:-5, y:0, electrical:0, part:1, displayMode:1},
+      {number:"4", name:"B", x:-5, y:0, electrical:0, part:2, displayMode:0},
+      {number:"6", name:"Y", x:5, y:0, electrical:2, part:2, displayMode:0},
+      {number:"4", name:"B", x:-5, y:0, electrical:0, part:2, displayMode:1},
+      {number:"6", name:"Y", x:5, y:0, electrical:2, part:2, displayMode:1},
+      {number:"8", name:"VCC", x:0, y:5, electrical:"power", part:3, alt:false},
+      {number:"7", name:"GND", x:0, y:-5, electrical:"power", part:3, alt:false},
+      {number:"8", name:"VCC", x:0, y:5, electrical:"power", part:3, alt:true},
+      {number:"7", name:"GND", x:0, y:-5, electrical:"power", part:3, alt:true}]}};
+  p.library.push(dualMode);
+  place(p, sch, dualMode, "U1", 0, 0, {unit:1});
+  const res = E.run(p);
+  assert.equal(of(res, "unplacedGate")[0].text, "Gate B of U1 is not placed (pins 4, 6)");
+  assert.equal(of(res, "missingPowerGate")[0].text, "Power gate C of U1 is not placed; pins 8, 7 are unconnected");
+}
+
 // Two boards, each populated from its own sheet. A board expects the parts of the sheets it implements:
 // its stored scope (board.sync.scope, which Update PCB writes), a sheet with the sheets below it. A part no
 // stored scope claims is expected on one board that implements every sheet.

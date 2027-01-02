@@ -40,19 +40,56 @@ globalThis.WaffleHierarchy = (() => {
     const at = new Map(buses.map(b => [b.entry || b.item, b])), drawn = dsu(), together = new Map(), aliases = [], labelled = new Set(buses.flatMap(b => b.type === "entry" ? [] : b.members));
     for (const net of Sem.busNetworks(doc)) { const on = net.names.map(n => at.get(n.entry || n.item)).filter(b => b && !repeatEntry(b.name)); for (let i = 1; i < on.length; i++) drawn.join(on[0].key, on[i].key); }
     for (const b of buses) if (!repeatEntry(b.name)) pushMap(together, drawn.root(b.key), b);
-    const pair = (a, b) => {
-      if (!isBus(a.name) || !isBus(b.name) || Sem.busKind(a.name) !== Sem.busKind(b.name)) return;
+    const add = (x, y) => { if (x !== y) aliases.push([x, y]); };
+    const pairExact = (a, b) => {
+      if (!isBus(a.name) || !isBus(b.name) || Sem.busKind(a.name) !== Sem.busKind(b.name)) return 0;
       const ap = Sem.busParts(a.name), bp = Sem.busParts(b.name), other = new Map(bp.map(([, k], n) => [k, b.members[n]]));
       let matched = 0;
-      ap.forEach(([, k], n) => { const m = other.get(k); if (m) { matched++; if (a.members[n] !== m) aliases.push([a.members[n], m]); } });
-      if (!matched && (a.type === "entry" || b.type === "entry") && ap.length === bp.length) {
-        const slots = new Map(Sem.busSlots(a.name).map((s, n) => [s, a.members[n]]));
-        Sem.busSlots(b.name).forEach((s, n) => { const m = slots.get(s); if (m && m !== b.members[n]) aliases.push([m, b.members[n]]); });
+      ap.forEach(([, k], n) => { const m = other.get(k); if (m) { matched++; add(a.members[n], m); } });
+      return matched;
+    };
+    const covers = (a, b, strict = false) => {
+      if (!isBus(a.name) || !isBus(b.name) || Sem.busKind(a.name) !== Sem.busKind(b.name)) return false;
+      const ap = Sem.busParts(a.name), bp = Sem.busParts(b.name);
+      if (!bp.length || (strict ? ap.length <= bp.length : ap.length < bp.length)) return false;
+      const keys = new Set(ap.map(([, k]) => k));
+      return bp.every(([, k]) => keys.has(k));
+    };
+    const pairEntry = (a, b, allowSameBase) => {
+      if (!isBus(a.name) || !isBus(b.name)) return;
+      const ak = Sem.busKind(a.name), bk = Sem.busKind(b.name), ap = Sem.busParts(a.name), bp = Sem.busParts(b.name);
+      if (!ap.length || !bp.length) return;
+      const ra = ak === "vector" ? Sem.busRange(a.name) : null, rb = bk === "vector" ? Sem.busRange(b.name) : null;
+      if (ra && rb) {
+        if (ap.length === bp.length && (ra.lo !== rb.lo || ra.hi !== rb.hi) && (allowSameBase || ra.base !== rb.base)) {
+          const slots = new Map(ap.map(([, k], n) => [k - ra.lo, a.members[n]]));
+          bp.forEach(([, k], n) => { const m = slots.get(k - rb.lo); if (m) add(m, b.members[n]); });
+        } else pairExact(a, b);
+        return;
+      }
+      const ga = ak === "group" ? Sem.busGroup(a.name) : null, gb = bk === "group" ? Sem.busGroup(b.name) : null;
+      if (ga && gb) {
+        if (!pairExact(a, b) && !ga.prefix && !gb.prefix && ap.length === bp.length) ap.forEach((_, n) => add(a.members[n], b.members[n]));
+      } else if (ap.length === bp.length && (ga && !ga.prefix && rb || gb && !gb.prefix && ra)) {
+        ap.forEach((_, n) => add(a.members[n], b.members[n]));
       }
     };
     for (const group of together.values()) {
-      for (let x = 0; x < group.length; x++) for (let y = x + 1; y < group.length; y++) pair(group[x], group[y]);
-      if (group.every(b => b.type === "entry")) for (const b of group) members(b.name).forEach((m, n) => { if (netNamed.has(m) || labelled.has(m)) aliases.push([b.members[n], m]); });
+      const labels = group.filter(b => b.type !== "entry"), entries = group.filter(b => b.type === "entry");
+      for (let x = 0; x < labels.length; x++) for (let y = x + 1; y < labels.length; y++) pairExact(labels[x], labels[y]);
+      if (labels.length) {
+        for (const e of entries) {
+          const covered = labels.some(l => covers(l, e));
+          for (const l of labels) if (covered) pairExact(l, e); else pairEntry(l, e, true);
+        }
+      } else {
+        for (let x = 0; x < entries.length; x++) for (let y = x + 1; y < entries.length; y++) {
+          const a = entries[x], b = entries[y];
+          if (entries.some(o => o !== a && o !== b && (covers(o, a, true) || covers(o, b, true)))) pairExact(a, b);
+          else pairEntry(a, b, false);
+        }
+        for (const b of entries) members(b.name).forEach((m, n) => { if (netNamed.has(m) || labelled.has(m)) aliases.push([b.members[n], m]); });
+      }
     }
     return aliases;
   }

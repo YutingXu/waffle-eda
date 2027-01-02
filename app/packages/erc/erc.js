@@ -636,7 +636,7 @@ globalThis.WaffleERC = (() => {
           else used.add(u);
         }
         for (let g = 1; g <= count; g++) if (!used.has(g)) {
-          const own = (d.symbol.pins || []).filter(x => x.part === g);
+          const allOwn = (d.symbol.pins || []).filter(x => x.part === g), normOwn = allOwn.filter(x => A.itemDisplayMode(x) == null || A.itemDisplayMode(x) === 0), own = normOwn.length ? normOwn : allOwn;
           if (own.length && own.every(x => pinType(x) === PWR))
             report("missingPowerGate", group[0].doc, "Power gate " + gateLabel(g) + " of " + group[0].i.ref + " is not placed; pins " + own.map(x => x.number).join(", ") + " are unconnected", group[0].i, undefined, {sig:"gate:" + g, ...sheetsOfGroup});
           else

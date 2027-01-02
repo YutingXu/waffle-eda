@@ -306,7 +306,7 @@ globalThis.WaffleImportFormats = (() => {
   const dict = (init) => Object.assign(Object.create(null), init || {});
   // Stores value under a content-supplied key on a model object; refuses prototype-pollution keys.
   const forbiddenKey = k => k === "__proto__" || k === "constructor" || k === "prototype";
-  const put = (o, k, v) => { if (forbiddenKey(k)) return false; o[k] = v; return true; };
+  const put = (o, k, v) => { if (typeof k === "symbol") return false; const key = String(k); if (forbiddenKey(key)) return false; o[key] = v; return true; };
   // Glob (* and ?) match delegated to single owner WaffleKiCadRecords.wildcard.
   const wildcard = (pattern, text, cost) => globalThis.WaffleKiCadRecords.wildcard(pattern, text, cost);
   const scrub = (result, fidelity) => globalThis.WaffleImportScrub.scrub(result, fidelity);

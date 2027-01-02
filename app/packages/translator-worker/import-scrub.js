@@ -36,6 +36,8 @@ globalThis.WaffleImportScrub = (() => {
   const okFontSize = v => typeof v === "number" && Number.isFinite(v) && v > 0 && v < 1e4;
   const isObj = v => !!v && typeof v === "object" && !Array.isArray(v);
   const TEXT_KINDS = new Set(["label", "netlabel", "power", "port", "offsheet"]);
+  const okPaintType = p => (p.type !== "port" || okPoint(p.offset) && fin(p.width) && p.width >= 0 && fin(p.height) && p.height > 0) &&
+    (p.type !== "power" || fin(p.direction) && fin(p.style));
   function scrubPaintFields(p) {
     if (p.size != null && !okFontSize(p.size)) delete p.size;
     if (p.angle != null && !fin(p.angle)) delete p.angle;
@@ -44,25 +46,23 @@ globalThis.WaffleImportScrub = (() => {
   function scrubSchPaint(o) {
     const sp = o.schPaint;
     if (sp == null) return;
-    if (!isObj(sp)) { delete o.schPaint; return; }
-    if (sp.type === "port" && (!okPoint(sp.offset) || !fin(sp.width) || sp.width < 0 || !fin(sp.height) || sp.height <= 0)) { delete o.schPaint; return; }
-    if (sp.type === "power" && (!fin(sp.direction) || !fin(sp.style))) { delete o.schPaint; return; }
+    if (!isObj(sp) || !okPaintType(sp)) { delete o.schPaint; return; }
     scrubPaintFields(sp);
     for (const k of ["ref", "value"]) if (sp[k] != null) {
-      if (!isObj(sp[k])) delete sp[k];
+      if (!isObj(sp[k]) || !okPaintType(sp[k])) delete sp[k];
       else { scrubPaintFields(sp[k]); if (sp[k].text != null && typeof sp[k].text !== "string") delete sp[k].text; }
     }
     if (sp.parameters != null) {
       if (!isObj(sp.parameters)) delete sp.parameters;
       else for (const [k, p] of Object.entries(sp.parameters)) {
-        if (!isObj(p) || !okPoint(p.at) || typeof p.text !== "string") delete sp.parameters[k];
+        if (!isObj(p) || !okPaintType(p) || !okPoint(p.at) || typeof p.text !== "string") delete sp.parameters[k];
         else { scrubPaintFields(p); if (p.caption != null && typeof p.caption !== "string") delete p.caption; }
       }
     }
     if (sp.crossReferences != null) {
       if (!Array.isArray(sp.crossReferences)) delete sp.crossReferences;
       else sp.crossReferences = sp.crossReferences.filter(x => {
-        if (!isObj(x) || !okPoint(x.at) || typeof x.text !== "string") return false;
+        if (!isObj(x) || !okPaintType(x) || !okPoint(x.at) || typeof x.text !== "string") return false;
         delete x.crossReferences; scrubPaintFields(x); return true;
       });
     }
@@ -140,12 +140,17 @@ globalThis.WaffleImportScrub = (() => {
       doc.items = keep(doc.items, itemOk);
       for (const i of doc.items) { settled += settleLands(i); scrubSchPaint(i); }
       if (doc.schDrawing != null) {
-        if (!isObj(doc.schDrawing)) delete doc.schDrawing;
+        if (!isObj(doc.schDrawing) || doc.kind !== "schematic") delete doc.schDrawing;
         else {
           if (!fin(doc.schDrawing.width) || doc.schDrawing.width <= 0) doc.schDrawing.width = 297;
           if (!fin(doc.schDrawing.height) || doc.schDrawing.height <= 0) doc.schDrawing.height = 210;
           if (!fin(doc.schDrawing.grid) || doc.schDrawing.grid <= 0) doc.schDrawing.grid = doc.grid > 0 && fin(doc.grid) ? doc.grid : 2.54;
-          if (!Array.isArray(doc.schDrawing.frame)) doc.schDrawing.frame = [];
+          doc.schDrawing.frame = !Array.isArray(doc.schDrawing.frame) ? [] : doc.schDrawing.frame.filter(a => {
+            if (!isObj(a)) return false;
+            if (a.kind === "path") return Array.isArray(a.points) && a.points.every(okPoint);
+            if (a.kind === "text" && okXY(a) && typeof a.text === "string" && okPaintType(a)) { scrubPaintFields(a); return true; }
+            return false;
+          });
         }
       }
       doc.outline = doc.outline == null ? doc.outline : Array.isArray(doc.outline) && doc.outline.every(okPoint) ? doc.outline : [];

@@ -800,4 +800,114 @@ const A = Waffle, S = WaffleBoardShape, BS = WaffleBoardShapeSources;
   console.log("PASS import-scrub non-string text rejection");
 }
 
+// ---------------------------------------------------------------------------
+// 13. PR-A Review fixes: schDrawing kind/frame scrubbing, nested schPaint okPaintType, and put() key coercion/symbol guard.
+{
+  const p = A.project("ScrubReviewFixes", WaffleParts.catalogue);
+  const sch = p.documents[0], pcb = p.documents[1];
+  // 13a. schDrawing on a PCB document must be deleted; schematic schDrawing.frame must filter and scrub entries.
+  pcb.schDrawing = {width: 297, height: 210, grid: 2.54, frame: [{kind: "path", points: [[0, 0], [10, 0]]}]};
+  sch.schDrawing = {
+    width: -5, height: NaN, grid: 0,
+    frame: [
+      null,
+      42,
+      [],
+      {kind: "unknown", x: 1, y: 2},
+      {kind: "path", points: [[0, 0], [10, 0]]},
+      {kind: "path", points: "bad"},
+      {kind: "path", points: [[0, 0], [NaN, 1]]},
+      {kind: "text", x: 5, y: 6, text: "Title", size: -2, width: -1},
+      {kind: "text", x: 7, y: 8, text: "PortFrame", type: "port", offset: [0, 0], width: 4, height: 2},
+      {kind: "text", x: 7, y: 8, text: "BadPortFrame", type: "port", offset: [NaN, 0], width: 4, height: 2},
+      {kind: "text", x: 7, y: 8, text: "BadPowerFrame", type: "power", direction: NaN, style: 0},
+      {kind: "text", x: 7, y: 8, text: 123},
+      {kind: "text", x: NaN, y: 8, text: "BadX"},
+      {kind: "text", x: 7, y: 8, angle: Infinity, text: "BadAngle"}
+    ]
+  };
+  // Second schematic with non-object schDrawing -> deleted.
+  const sch2 = A.sheet("schematic", "BadDrawing");
+  sch2.schDrawing = "not-an-object";
+  p.documents.push(sch2);
+
+  // 13b. okPaintType enforced on nested schPaint.ref, schPaint.value, schPaint.parameters[k], and schPaint.crossReferences[i].
+  sch.items.push(
+    {
+      id: "p-nested", kind: "part", def: p.library[0].id, ref: "R1", value: "10k", x: 10, y: 10, angle: 0,
+      schPaint: {
+        size: 2,
+        ref: {type: "port", offset: [0, 0], width: -1, height: 2},
+        value: {type: "power", direction: 0, style: NaN},
+        parameters: {
+          ok: {at: [1, 2], text: "10k", size: -5, caption: 99},
+          okPort: {at: [1, 2], text: "P", type: "port", offset: [0, 0], width: 0, height: 3},
+          badPort: {at: [1, 2], text: "X", type: "port", offset: [0, 0], width: 2, height: 0},
+          badPower: {at: [1, 2], text: "Y", type: "power", direction: Infinity, style: 1}
+        },
+        crossReferences: [
+          {at: [3, 4], text: "Sheet2", size: NaN, crossReferences: []},
+          {at: [3, 4], text: "BadPort", type: "port", offset: "bad", width: 2, height: 2},
+          {at: [3, 4], text: "BadPower", type: "power", direction: 0}
+        ]
+      }
+    },
+    {
+      id: "p-valid-nested", kind: "part", def: p.library[0].id, ref: "R2", value: "20k", x: 30, y: 10, angle: 0,
+      schPaint: {
+        ref: {type: "power", direction: 90, style: 1},
+        value: {type: "port", offset: [1, 2], width: 3, height: 4}
+      }
+    },
+    {
+      id: "p-bad-top", kind: "part", def: p.library[0].id, ref: "R3", value: "30k", x: 50, y: 10, angle: 0,
+      schPaint: {type: "port", offset: [0, 0], width: 2, height: -1}
+    }
+  );
+
+  WaffleImportScrub.scrub(p);
+  assert.equal(pcb.schDrawing, undefined, "schDrawing on non-schematic document must be deleted");
+  assert.equal(sch2.schDrawing, undefined, "non-object schDrawing must be deleted");
+  assert.equal(sch.schDrawing.width, 297);
+  assert.equal(sch.schDrawing.height, 210);
+  assert.equal(sch.schDrawing.grid, sch.grid);
+  assert.equal(sch.schDrawing.frame.length, 3, "only valid path and valid text entries survive frame scrub");
+  assert.deepEqual(sch.schDrawing.frame[0], {kind: "path", points: [[0, 0], [10, 0]]});
+  assert.deepEqual(sch.schDrawing.frame[1], {kind: "text", x: 5, y: 6, text: "Title"});
+  assert.deepEqual(sch.schDrawing.frame[2], {kind: "text", x: 7, y: 8, text: "PortFrame", type: "port", offset: [0, 0], width: 4, height: 2});
+
+  const nested = sch.items.find(i => i.id === "p-nested").schPaint;
+  assert.equal(nested.ref, undefined, "invalid port in schPaint.ref must be deleted");
+  assert.equal(nested.value, undefined, "invalid power in schPaint.value must be deleted");
+  assert.deepEqual(Object.keys(nested.parameters).sort(), ["ok", "okPort"]);
+  assert.equal(nested.parameters.ok.size, undefined, "bad size scrubbed from kept parameter");
+  assert.equal(nested.parameters.ok.caption, undefined, "non-string caption scrubbed from kept parameter");
+  assert.equal(nested.crossReferences.length, 1);
+  assert.deepEqual(nested.crossReferences[0], {at: [3, 4], text: "Sheet2"});
+
+  const validNested = sch.items.find(i => i.id === "p-valid-nested").schPaint;
+  assert.deepEqual(validNested.ref, {type: "power", direction: 90, style: 1});
+  assert.deepEqual(validNested.value, {type: "port", offset: [1, 2], width: 3, height: 4});
+  assert.equal(sch.items.find(i => i.id === "p-bad-top").schPaint, undefined, "invalid top-level port schPaint deleted");
+
+  assert.doesNotThrow(() => A.validate(p), "Waffle.validate() must pass on all scrubbed edge cases");
+
+  // 13c. WaffleImportFormats.put() must reject symbols and coerce non-string keys before forbiddenKey check.
+  const target = {};
+  assert.equal(WaffleImportFormats.put(target, Symbol("s"), 1), false, "symbol key rejected");
+  assert.equal(Object.getOwnPropertySymbols(target).length, 0);
+  assert.equal(WaffleImportFormats.put(target, ["__proto__"], {polluted: true}), false, "array coercing to __proto__ rejected");
+  assert.equal(WaffleImportFormats.put(target, {toString: () => "constructor"}, 1), false, "object coercing to constructor rejected");
+  assert.equal(WaffleImportFormats.put(target, {toString: () => "prototype"}, 1), false, "object coercing to prototype rejected");
+  assert.equal(({}).polluted, undefined);
+  let calls = 0;
+  const statefulKey = {toString: () => ++calls === 1 ? "safe" : "__proto__"};
+  assert.equal(WaffleImportFormats.put(target, statefulKey, "ok"), true, "single coercion stores under checked key");
+  assert.equal(calls, 1, "key coerced exactly once");
+  assert.equal(target.safe, "ok");
+  assert.equal(WaffleImportFormats.put(target, 42, "num"), true);
+  assert.equal(target["42"], "num");
+  console.log("PASS import-scrub schDrawing/nested-schPaint & import-formats put() key coercion/symbol guard");
+}
+
 console.log("ALL importer/translator algorithmic parity tests passed.");
