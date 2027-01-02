@@ -236,7 +236,8 @@ final class EditorWebView: WKWebView {
         "pdf":"application/pdf", "step":"model/step", "stp":"model/step",
         "csv":"text/csv", "wlib":"application/octet-stream", "atrlib":"application/octet-stream",
         "schlib":"application/octet-stream", "pcblib":"application/octet-stream", "intlib":"application/octet-stream",
-        "kicad_sym":"application/octet-stream", "kicad_mod":"application/octet-stream", "lbr":"application/octet-stream"
+        "kicad_sym":"application/octet-stream", "kicad_mod":"application/octet-stream", "lbr":"application/octet-stream",
+        "olb":"application/octet-stream"
     ]
     private static let gerberExtensions: Set<String> = {
         var set: Set<String> = ["gbr","gtl","gbl","gto","gbo","gts","gbs","gtp","gbp","gko","gm1","gml","gd1","gd2","gp1","drl","xln","ncd"]
@@ -3177,7 +3178,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     private static func opensDesign(_ urls: [URL]) -> Bool {
-        urls.contains { !translators.libraries.contains($0.pathExtension.lowercased()) }
+        translators.opensDesign(urls)
     }
 
     private func activateProjectWindow(for urls: [URL]) -> Bool {

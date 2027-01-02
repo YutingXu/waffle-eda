@@ -26,8 +26,8 @@ needs no account and sends nothing anywhere unless you turn a feature on.
 - **Notes directly on schematics.** Write rich formatted notes, live `{field}` values, LaTeX
   equations, unit-aware calculations, `@mentions`, images, markup and interactive widgets right
   alongside your circuits.
-- **Bring your designs.** Open Altium®, KiCad 6–9, EAGLE and EasyEDA projects and OrCAD® schematics. An import report
-  lists what was converted and what was left out.
+- **Bring your designs.** Open Altium®, KiCad 6–9, EAGLE and EasyEDA projects and OrCAD® schematics
+  and libraries. An import report lists what was converted and what was left out.
 - **History you can see.** Visual undo history, object and file history, and side-by-side visual
   comparison of revisions, including Git. The `.waffle` format is readable, line-oriented JSON
   that diffs cleanly.

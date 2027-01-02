@@ -8,7 +8,7 @@ globalThis.WaffleTranslatorRegistry = (() => {
   const directions = ["import", "export"];
   const rows = globalThis.WaffleTranslatorTable;
   const suffix = name => /\.[^./\\]+$/.exec(String(name || "").toLowerCase())?.[0] || "";
-  const byId = new Map(), byExtension = new Map(), libraries = new Set(), projects = new Set([".waffle",".zip"]), unread = new Set();
+  const byId = new Map(), byExtension = new Map(), libraries = new Set(), companions = new Set(), projects = new Set([".waffle",".zip"]), unread = new Set();
   for (const row of rows) {
     for (const value of Object.values(row.modules)) Object.freeze(value);
     for (const value of Object.values(row)) if (value && typeof value === "object") Object.freeze(value);
@@ -20,6 +20,7 @@ globalThis.WaffleTranslatorRegistry = (() => {
     }
     if (row.import) {
       for (const ext of row.libraryExtensions || []) libraries.add(ext);
+      for (const ext of row.companionExtensions || []) companions.add(ext);
       for (const ext of row.projectExtensions || []) projects.add(ext);
       for (const ext of row.unreadExtensions || []) unread.add(ext);
     }
@@ -94,7 +95,19 @@ globalThis.WaffleTranslatorRegistry = (() => {
     if (ext === ".tsv") return null;
     if (ext === ".xlsx") return bytes[0] === 0x50 && bytes[1] === 0x4b ? get("altium-dblib") : null;
     if (ext === ".xml") return null;
-    if (ext === ".dsn") return bytes.length >= 8 && CFB.every((b, i) => bytes[i] === b) ? get("orcad") : null;
+    if (ext === ".dsn" || ext === ".olb") return bytes.length >= 8 && CFB.every((b, i) => bytes[i] === b) ? get("orcad") : null;
+    if (ext === ".lst") {
+      const len = Math.min(bytes.length, limits.sniffBytes);
+      for (let i = 0; i < len; i++) {
+        const b = bytes[i];
+        if (b === 0 || (b < 32 && b !== 9 && b !== 10 && b !== 12 && b !== 13)) return null;
+      }
+      return /^\(\s*\(\s*"[^"]+"/.test(head) && (
+        /\(\s*base(?=\s|\))/i.test(head) ||
+        /\(\s*(?:"[^"]+"|[^\s()"=]+)\s+(?:"[^"]+"|[^\s()"=]+)\s*=/.test(head) ||
+        /^\(\s*\(\s*"[^"]+"\s*\)/.test(head)
+      ) ? get("orcad") : null;
+    }
     return named;
   }
 
@@ -142,10 +155,14 @@ globalThis.WaffleTranslatorRegistry = (() => {
   }
 
   return Object.freeze({limits, references, referencePage, get, list, forName, detect, extensions, accept,
-    isLibrary: name => libraries.has(suffix(name)), isProject: name => projects.has(suffix(name)),
+    isLibrary: name => libraries.has(suffix(name)), isCompanion: name => companions.has(suffix(name)), isProject: name => projects.has(suffix(name)),
     // A file that a design tool keeps beside its documents and Waffle does not read. Opened with them, it is left out and reported.
     isUnread: name => unread.has(suffix(name)), unrecognised: name =>
       Error(suffix(name) === ".dsn"
         ? "This is not an OrCAD Capture design. Other programs, such as Specctra autorouters, also write files named .dsn. Unrecognised input: " + name
+        : suffix(name) === ".olb"
+        ? "This is not an OrCAD Capture library. Unrecognised input: " + name
+        : suffix(name) === ".lst"
+        ? "This is not an OrCAD Capture variant list (.lst). Unrecognised input: " + name
         : "Choose a Waffle project or a supported design, library, netlist or mechanical file. Unrecognised input: " + name)});
 })();
