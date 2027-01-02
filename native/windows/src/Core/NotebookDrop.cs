@@ -63,9 +63,11 @@ namespace Waffle.Windows
                 case ".csv": return "text/csv";
                 case ".gif": return "image/gif";
                 case ".bmp": return "image/bmp";
-                case ".wlib": case ".atrlib": case ".schlib": case ".pcblib": case ".intlib":
-                case ".kicad_sym": case ".kicad_mod": case ".lbr": case ".olb": return "application/octet-stream";
-                default: return IsGerberExtension(ext) ? "application/octet-stream" : PromisedDrop.Media(Path.GetFileName(path));
+                case ".wlib": return "application/octet-stream";
+                default:
+                    if ((translators != null && translators.IsFolderLibrary(ext)) || IsGerberExtension(ext))
+                        return "application/octet-stream";
+                    return PromisedDrop.Media(Path.GetFileName(path));
             }
         }
 

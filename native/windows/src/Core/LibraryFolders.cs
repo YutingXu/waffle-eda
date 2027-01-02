@@ -19,12 +19,20 @@ namespace Waffle.Windows
         /// One queue for every window: they share the list of grants.
         internal static readonly SerialQueue Queue = new SerialQueue();
         const string Grants = "library-folders.json";
-        const int BatchCap = 64 << 20, MaxEntries = 200000, MaxDepth = 24;
+        const long BatchCap = 64L << 20;
+        const int MaxEntries = 200000, MaxDepth = 24;
         static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         readonly IHostFs fs;
         readonly string support, documents;
+        readonly TranslatorFiles translators;
 
-        internal LibraryFolders(IHostFs fs, string support, string documents) { this.fs = fs; this.support = support; this.documents = documents; }
+        internal LibraryFolders(IHostFs fs, string support, string documents, TranslatorFiles translators)
+        {
+            this.fs = fs;
+            this.support = support;
+            this.documents = documents;
+            this.translators = translators ?? new TranslatorFiles();
+        }
 
         static string Text(Map row, string key) => row.TryGetValue(key, out var value) ? value as string : null;
 
@@ -91,16 +99,16 @@ namespace Waffle.Windows
         }
 
         /// The largest file read or saved at a path; 0 when the purpose does not allow the file.
-        static int Cap(string[] parts, string purpose)
+        long Cap(string[] parts, string purpose)
         {
             var name = parts[parts.Length - 1].ToLowerInvariant();
             bool Ends(params string[] suffixes) => suffixes.Any(s => name.EndsWith(s, StringComparison.Ordinal));
-            if (purpose == "models") return Ends(".step", ".stp") ? 32 << 20 : 0;
-            if (Ends(".atrlib", ".schlib", ".pcblib", ".kicad_sym", ".olb")) return 64 << 20;
-            if (Ends(".kicad_mod")) return 8 << 20;
-            if (new[] { "license", "licence", "license.md", "licence.md", "license.txt", "licence.txt" }.Contains(name)) return 64 << 10;
-            if (name == "sym-lib-table" || name == "fp-lib-table" || (parts.Length == 1 && name == "library.json")) return 4 << 20;
-            if (parts.Length > 1 && parts[parts.Length - 2] == "components" && Ends(".json")) return 16 << 20;
+            if (purpose == "models") return Ends(".step", ".stp") ? 32L << 20 : 0;
+            var folderCap = translators.FolderLibraryCap(Policy.Extension(name));
+            if (folderCap > 0) return folderCap;
+            if (new[] { "license", "licence", "license.md", "licence.md", "license.txt", "licence.txt" }.Contains(name)) return 64L << 10;
+            if (name == "sym-lib-table" || name == "fp-lib-table" || (parts.Length == 1 && name == "library.json")) return 4L << 20;
+            if (parts.Length > 1 && parts[parts.Length - 2] == "components" && Ends(".json")) return 16L << 20;
             return 0;
         }
 
@@ -143,7 +151,7 @@ namespace Waffle.Windows
             if (paths == null || paths.Count > 64 || !paths.All(p => p is string)) throw new HostError("Invalid library file request.");
             return Access(grant, (root, purpose) =>
             {
-                int remaining = BatchCap;
+                long remaining = Math.Max(BatchCap, translators.MaxFolderLibraryCap);
                 return paths.ConvertAll<object>(path =>
                 {
                     try
@@ -157,10 +165,10 @@ namespace Waffle.Windows
             });
         }
 
-        byte[] ReadOne(string value, string root, string purpose, int remaining)
+        byte[] ReadOne(string value, string root, string purpose, long remaining)
         {
             var parts = Parts(value);
-            int cap = parts == null ? 0 : Cap(parts, purpose);
+            long cap = parts == null ? 0 : Cap(parts, purpose);
             if (cap == 0) throw new HostError("Invalid library file path.");
             cap = Math.Min(cap, remaining);
             using (var held = new FolderHandleSet())

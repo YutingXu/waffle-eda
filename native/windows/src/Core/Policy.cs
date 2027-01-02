@@ -112,6 +112,8 @@ namespace Waffle.Windows
     public sealed class TranslatorFiles
     {
         readonly HashSet<string> types = new HashSet<string>(Policy.NativeDocumentKinds.Keys), libraries = new HashSet<string>(), companions = new HashSet<string>();
+        readonly Dictionary<string, long> folderLibraryCaps = new Dictionary<string, long>(StringComparer.Ordinal);
+        long maxFolderLibraryCap;
         static readonly Regex Dotted = new Regex(@"\A\.[a-zA-Z0-9_-]{1,30}\z", RegexOptions.CultureInvariant);
 
         static List<string> Extensions(object value)
@@ -153,11 +155,35 @@ namespace Waffle.Windows
                 if (row.TryGetValue("id", out var translator) && Equals(translator, "legacy")) continue;
                 extensions.Remove("atrium");
                 registry.types.UnionWith(extensions);
-                AddSubset(row, "libraryExtensions", extensions, registry.libraries);
+                var rowLibraries = new HashSet<string>(StringComparer.Ordinal);
+                AddSubset(row, "libraryExtensions", extensions, rowLibraries);
+                registry.libraries.UnionWith(rowLibraries);
                 AddSubset(row, "companionExtensions", extensions, registry.companions);
+                if (row.TryGetValue("folderLibraries", out var rawFolderLibraries) &&
+                    rawFolderLibraries is Dictionary<string, object> folderLibraries)
+                {
+                    foreach (var pair in folderLibraries)
+                    {
+                        if (!Dotted.IsMatch(pair.Key)) continue;
+                        var ext = pair.Key.Substring(1).ToLowerInvariant();
+                        if (!rowLibraries.Contains(ext)) continue;
+                        if (!(pair.Value is Dictionary<string, object> spec) ||
+                            !spec.TryGetValue("maxBytes", out var rawMax) ||
+                            !(rawMax is double maxDouble) ||
+                            double.IsNaN(maxDouble) || double.IsInfinity(maxDouble) ||
+                            maxDouble <= 0 || maxDouble != Math.Floor(maxDouble) ||
+                            maxDouble > Policy.ProjectReadCap) continue;
+                        long maxBytes = (long)maxDouble;
+                        registry.folderLibraryCaps[ext] = maxBytes;
+                        if (maxBytes > registry.maxFolderLibraryCap) registry.maxFolderLibraryCap = maxBytes;
+                    }
+                }
             }
             return registry;
         }
+
+        static string NormalizeExtension(string ext) =>
+            string.IsNullOrEmpty(ext) ? "" : (ext[0] == '.' ? ext.Substring(1) : ext).ToLowerInvariant();
 
         public bool Accepts(string path) => types.Contains(Policy.Extension(path));
         internal bool AcceptsExisting(IHostFs fs, string path)
@@ -168,6 +194,9 @@ namespace Waffle.Windows
         }
         internal bool Library(string ext) => libraries.Contains(ext);
         internal bool Companion(string ext) => companions.Contains(ext);
+        internal bool IsFolderLibrary(string ext) => folderLibraryCaps.ContainsKey(NormalizeExtension(ext));
+        internal long FolderLibraryCap(string ext) => folderLibraryCaps.TryGetValue(NormalizeExtension(ext), out var cap) ? cap : 0L;
+        internal long MaxFolderLibraryCap => maxFolderLibraryCap;
         internal bool OpensDesign(string ext) => !libraries.Contains(ext) && !companions.Contains(ext);
 
         internal List<string> OpenTypes(object requested)

@@ -163,6 +163,8 @@ class TranslatorFiles:
         self.types = {".zip", ".waffle", ".stackup", ".rul", *DOCUMENT_KINDS}
         self.libraries = set()
         self.companions = set()
+        self.folder_library_caps = {}
+        self.max_folder_library_cap = 0
         try:
             rows = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -174,8 +176,21 @@ class TranslatorFiles:
                 continue
             extensions = self.extensions(row.get("extensions"))
             self.types.update(extensions - {".atrium"})
-            self.libraries.update(extensions & self.extensions(row.get("libraryExtensions")))
+            row_libraries = extensions & self.extensions(row.get("libraryExtensions"))
+            self.libraries.update(row_libraries)
             self.companions.update(extensions & self.extensions(row.get("companionExtensions")))
+            folder_libs = row.get("folderLibraries")
+            if isinstance(folder_libs, dict):
+                for raw_ext, spec in folder_libs.items():
+                    if not isinstance(spec, dict):
+                        continue
+                    limit = spec.get("maxBytes")
+                    if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0 or limit > (256 << 20):
+                        continue
+                    for ext in self.extensions([raw_ext]) & row_libraries:
+                        self.folder_library_caps[ext] = limit
+                        if limit > self.max_folder_library_cap:
+                            self.max_folder_library_cap = limit
 
     @staticmethod
     def extensions(values):
@@ -593,8 +608,12 @@ class LibraryFolders:
     PURPOSES = {"read", "write", "models"}
     DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
-    def __init__(self, folder):
+    def __init__(self, folder, translators=None):
         self.folder = folder
+        self.translators = translators
+
+    def _translators(self):
+        return TRANSLATORS if self.translators is None else self.translators
 
     def remember(self, path, purpose):
         root = Path(path).resolve(strict=True)
@@ -657,17 +676,15 @@ class LibraryFolders:
         parts = path.split("/")
         return parts if len(parts) <= 24 and all(part and not part.startswith(".") for part in parts) else None
 
-    @staticmethod
-    def cap(parts, purpose):
+    def cap(self, parts, purpose):
         name = parts[-1].lower()
         if purpose == "models":
             return 32 << 20 if name.endswith((".step", ".stp")) else None
         if name in ("license", "licence", "license.md", "licence.md", "license.txt", "licence.txt"):
             return 64 << 10
-        if name.endswith((".atrlib", ".schlib", ".pcblib", ".kicad_sym", ".olb")):
-            return 64 << 20
-        if name.endswith(".kicad_mod"):
-            return 8 << 20
+        limit = self._translators().folder_library_caps.get(Path(name).suffix)
+        if limit:
+            return limit
         if name in ("sym-lib-table", "fp-lib-table") or (len(parts) == 1 and name == "library.json"):
             return 4 << 20
         if len(parts) > 1 and parts[-2] == "components" and name.endswith(".json"):
@@ -720,7 +737,7 @@ class LibraryFolders:
         if not isinstance(paths, list) or len(paths) > 64:
             raise HostError("Invalid library file request.")
         with self.access(grant) as (root, _, purpose):
-            files, remaining = [], 64 << 20
+            files, remaining = [], max(64 << 20, self._translators().max_folder_library_cap)
             for path in paths:
                 try:
                     parts = self.parts(path)
@@ -4755,7 +4772,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         ".step":"model/step",".stp":"model/step",".csv":"text/csv",".pdf":"application/pdf",
         ".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp",
         ".heic":"image/heic",".heif":"image/heif",".svg":"image/svg+xml",".gif":"image/gif",".bmp":"image/bmp",
-        **{suffix:"application/octet-stream" for suffix in (".wlib",".atrlib",".schlib",".pcblib",".intlib",".kicad_sym",".kicad_mod",".lbr",".olb")},
+        **{suffix:"application/octet-stream" for suffix in (".wlib", *TRANSLATORS.folder_library_caps)},
         **{suffix:"application/octet-stream" for suffix in gerber_extensions},
     }
 

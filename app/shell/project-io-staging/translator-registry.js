@@ -9,8 +9,31 @@ globalThis.WaffleTranslatorRegistry = (() => {
   const rows = globalThis.WaffleTranslatorTable;
   const suffix = name => /\.[^./\\]+$/.exec(String(name || "").toLowerCase())?.[0] || "";
   const byId = new Map(), byExtension = new Map(), libraries = new Set(), companions = new Set(), projects = new Set([".waffle",".zip"]), unread = new Set();
+  const folderLibraryList = [], byFolderLibrary = new Map();
   for (const row of rows) {
     for (const value of Object.values(row.modules)) Object.freeze(value);
+    if (row.folderLibraries != null) {
+      if (typeof row.folderLibraries !== "object" || Array.isArray(row.folderLibraries))
+        throw Error("Invalid folderLibraries on translator " + row.id + ".");
+      const libExts = new Set(row.libraryExtensions || []), allExts = new Set(row.extensions || []);
+      for (const [ext, spec] of Object.entries(row.folderLibraries)) {
+        if (!libExts.has(ext) || !allExts.has(ext))
+          throw Error("Folder library extension " + ext + " on " + row.id + " must appear in libraryExtensions and extensions.");
+        if (!spec || typeof spec !== "object" || Array.isArray(spec) || typeof spec.kind !== "string" || !spec.kind ||
+            !Number.isInteger(spec.maxBytes) || spec.maxBytes <= 0 || spec.maxBytes > limits.fileBytes ||
+            (spec.accept != null && (!Array.isArray(spec.accept) || spec.accept.some(v => typeof v !== "string" || v.toLowerCase() !== ext))))
+          throw Error("Invalid folderLibraries entry " + ext + " on " + row.id + ".");
+        const accept = Object.freeze([...new Set([ext, ...(spec.accept || [])])]);
+        if (spec.accept) Object.freeze(spec.accept);
+        Object.freeze(spec);
+        if (row.import) {
+          if (byFolderLibrary.has(ext)) throw Error("Duplicate folder library extension " + ext + ".");
+          const entry = Object.freeze({ext, kind: spec.kind, maxBytes: spec.maxBytes, accept, translator: row.id, group: row.group || null});
+          folderLibraryList.push(entry);
+          byFolderLibrary.set(ext, entry);
+        }
+      }
+    }
     for (const value of Object.values(row)) if (value && typeof value === "object") Object.freeze(value);
     Object.freeze(row);
     byId.set(row.id, row);
@@ -26,6 +49,9 @@ globalThis.WaffleTranslatorRegistry = (() => {
     }
   }
   Object.freeze(rows);
+  Object.freeze(folderLibraryList);
+  const foreignLibraryExts = Object.freeze(folderLibraryList.filter(entry => entry.group === "design").map(entry => entry.ext));
+  const foreignLibraryAcceptText = folderLibraryList.filter(entry => entry.group === "design").flatMap(entry => entry.accept).join(",");
   const list = direction => direction == null ? rows.slice() : directions.includes(direction) ? rows.filter(row => row[direction]) : [];
   const get = id => byId.get(id) || null;
   const forName = (name, direction = "import") =>
@@ -155,6 +181,7 @@ globalThis.WaffleTranslatorRegistry = (() => {
   }
 
   return Object.freeze({limits, references, referencePage, get, list, forName, detect, extensions, accept,
+    folderLibraries: () => folderLibraryList, folderLibrary: name => byFolderLibrary.get(suffix(name)) || null, foreignLibraryExtensions: () => foreignLibraryExts, foreignLibraryAccept: () => foreignLibraryAcceptText,
     isLibrary: name => libraries.has(suffix(name)), isCompanion: name => companions.has(suffix(name)), isProject: name => projects.has(suffix(name)),
     // A file that a design tool keeps beside its documents and Waffle does not read. Opened with them, it is left out and reported.
     isUnread: name => unread.has(suffix(name)), unrecognised: name =>

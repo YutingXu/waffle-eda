@@ -996,6 +996,23 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(revision(self.path), self.digest)
 
     def test_library_sources_and_import(self):
+        import library_sources as ls_mod
+        self.assertEqual(ls_mod._cap("LICENSE.md"), 64 << 10)
+        self.assertEqual(ls_mod._cap("Lab.pretty/R0603.kicad_mod"), 8 << 20)
+        self.assertEqual(ls_mod._cap("Vendor/Parts.IntLib"), 128 << 20)
+        self.assertEqual(ls_mod._cap("Vendor/Legacy.lbr"), 64 << 20)
+        self.assertEqual(ls_mod._cap("components/part.json"), 16 << 20)
+        self.assertEqual(ls_mod._cap("library.json"), 4 << 20)
+        self.assertIsNotNone(ls_mod._cap("/".join(["d"] * 23 + ["a.kicad_sym"])))
+        self.assertIsNone(ls_mod._cap("/".join(["d"] * 24 + ["a.kicad_sym"])))
+        deep_ok = self.dir / "depth-check" / Path(*(["d"] * 23))
+        deep_ok.mkdir(parents=True)
+        (deep_ok / "ok.kicad_sym").write_text("(kicad_symbol_lib)")
+        deep_bad = deep_ok / "d24"
+        deep_bad.mkdir()
+        (deep_bad / "too_deep.kicad_sym").write_text("(kicad_symbol_lib)")
+        self.assertEqual([row["path"] for row in ls_mod._listing(self.dir / "depth-check")],
+                         ["/".join(["d"] * 23 + ["ok.kicad_sym"])])
         fixtures = Path(__file__).resolve().parents[1] / "fixtures" / "kicad"
         shutil.copytree(fixtures, self.dir / "lib")
         cache = self._use_library_cache("cache")

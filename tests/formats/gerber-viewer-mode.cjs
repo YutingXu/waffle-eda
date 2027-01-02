@@ -7,6 +7,8 @@ const {appFile} = require("../support/app-source-paths.cjs");
 require(appFile("gerber-parse.js"));
 require(appFile("gerber-diff.js"));
 require(appFile("zip.js"));
+require(appFile("translator-table.js"));
+require(appFile("translator-registry.js"));
 require(appFile("drop-receiver.js"));
 
 const P = globalThis.WaffleGerberParser;

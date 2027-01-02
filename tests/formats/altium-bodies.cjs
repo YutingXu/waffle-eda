@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const module of ["model", "board-shape", "source-file", "altium-ids", "altium-rules", "pcb-import", "pcb-patch", "source-copy", "sexpr", "import-formats", "io",
-  "step-import", "step-export", "part-models", "part-files", "undo-store", "view3d", "altium-library-export", "altium-export", "jobs", "import-worker-client", "translator-jobs", "step-jobs", "edit-selection", "paste-plan", "board-edit", "blocks", "selection-clipboard", "panel", "drop-receiver", "drop-data", "proposal"]) require(require("../support/app-source-paths.cjs").appFile(module + ".js"));
+  "step-import", "step-export", "part-models", "part-files", "undo-store", "view3d", "altium-library-export", "altium-export", "jobs", "import-worker-client", "translator-jobs", "step-jobs", "edit-selection", "paste-plan", "board-edit", "blocks", "selection-clipboard", "panel", "translator-table", "translator-registry", "drop-receiver", "drop-data", "proposal"]) require(require("../support/app-source-paths.cjs").appFile(module + ".js"));
 
 const {reopenAltium} = require("../support/altium-folder.cjs");
 require("../support/3d-geometry.cjs");

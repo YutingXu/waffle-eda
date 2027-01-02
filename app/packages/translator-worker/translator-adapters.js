@@ -449,7 +449,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
     if (!table) throw Error("Select the .DbLib/.SVNDbLib together with its CSV or XLSX component table.");
     const config = manifest ? D.parseDbLib(manifest.bytes, manifest.name) : null;
     const parsedTable = /\.xlsx$/i.test(table.name) ? D.parseXlsx(table.bytes, {sheet: config?.tableName}) : D.parseCsv(table.bytes, table.name);
-    const sourceFiles = files.filter(f => /\.(schlib|pcblib|intlib|lbr|kicad_sym|kicad_mod)$/i.test(f.name))
+    const sourceFiles = files.filter(f => WaffleTranslatorRegistry.folderLibrary(f.name)?.group === "design")
       .map(f => ({name: f.name, path: f.path || f.name, bytes: f.bytes, sha256: WaffleSourceFile.sha256(f.bytes)}));
     const built = D.buildDefinitions({config, rows: parsedTable.rows, headers: parsedTable.headers, sourceFiles,
       existing: options.existing, fileName: (manifest || table).name, sha256: WaffleSourceFile.sha256((manifest || table).bytes),

@@ -327,7 +327,7 @@ MODULES = ModuleTable({
     # KiCad symbol and footprint libraries paired into components; folder libraries (library-sources.js).
     "library-import-kicad": _app("packages/import-export-kicad/library-import-kicad", "kicad-records", "import-kicad", "library-store"),
     "catalogue": _app("packages/library/catalogue", "model", "component-families"),
-    "library-sources": _app("packages/library/library-sources", "library", "catalogue", "library-import-kicad", "altium-io", "import-eagle", "import-orcad"),
+    "library-sources": _app("packages/library/library-sources", "translator-registry", "library", "catalogue", "library-import-kicad", "altium-io", "import-eagle", "import-orcad"),
     "import-eagle": _app("packages/import-export-eagle-easyeda/import-eagle", "import-formats-base", "component-families"),
     "import-easyeda-log": _app("packages/import-export-eagle-easyeda/import-easyeda-log"),
     "import-easyeda": _app("packages/import-export-eagle-easyeda/import-easyeda", "import-formats-base", "import-easyeda-log", "source-file"),
@@ -353,7 +353,7 @@ MODULES = ModuleTable({
     "altium-io": _app("packages/import-export-altium/io", "model", "cfb", "source-file", "zip", "import-scrub", "sch-import", "pcb-import", "library-import-altium"),
     "library-import-altium": _app("packages/import-export-altium/library-import-altium", "library-pairing"),  # SchLib + PcbLib pairs into components
     "release-preview": _app("packages/release/release-preview"),
-    "library-import-dblib": _app("packages/library/library-import-dblib", "library", "altium-io", "import-eagle", "release-preview", "mcad-xml", "source-file"),
+    "library-import-dblib": _app("packages/library/library-import-dblib", "translator-registry", "library", "altium-io", "import-eagle", "release-preview", "mcad-xml", "source-file"),
     "net-case": _app("packages/import-export-altium/net-case", "model", "sch-objects", "hierarchy"),
     "sch-patch": _app("packages/import-export-altium/sch-patch", "source-file", "altium-records", "net-case"),
     "pcb-patch": _app("packages/import-export-altium/pcb-patch", "source-file", "altium-records"),
@@ -373,7 +373,7 @@ MODULES = ModuleTable({
     "translator-precision": _app("packages/translator-worker/translator-precision", "geometry", "format-2-model"),
     "translator-provenance": _app("packages/translator-worker/translator-provenance", "signals", "source-file"),
     "import-export": _app("shell/project-io-staging/import-export", "model", "translator-registry"),
-    "translator-adapters": _app("packages/translator-worker/translator-adapters"),
+    "translator-adapters": _app("packages/translator-worker/translator-adapters", "translator-registry"),
     "translator-exports": _app("packages/translator-worker/translator-exports"),
     "translator-manufacturing": _app("packages/translator-worker/translator-manufacturing"),
     "translators": _app("packages/translator-worker/translators", "translator-registry", "translator-provenance"),

@@ -230,15 +230,16 @@ final class EditorWebView: WKWebView {
         queue.maxConcurrentOperationCount = 1
         return queue
     }()
-    private static let mediaByExtension = [
-        "png":"image/png", "jpg":"image/jpeg", "jpeg":"image/jpeg", "heif":"image/heif", "heic":"image/heic",
-        "webp":"image/webp", "svg":"image/svg+xml", "gif":"image/gif", "bmp":"image/bmp",
-        "pdf":"application/pdf", "step":"model/step", "stp":"model/step",
-        "csv":"text/csv", "wlib":"application/octet-stream", "atrlib":"application/octet-stream",
-        "schlib":"application/octet-stream", "pcblib":"application/octet-stream", "intlib":"application/octet-stream",
-        "kicad_sym":"application/octet-stream", "kicad_mod":"application/octet-stream", "lbr":"application/octet-stream",
-        "olb":"application/octet-stream"
-    ]
+    private static let mediaByExtension: [String: String] = {
+        var map = [
+            "png":"image/png", "jpg":"image/jpeg", "jpeg":"image/jpeg", "heif":"image/heif", "heic":"image/heic",
+            "webp":"image/webp", "svg":"image/svg+xml", "gif":"image/gif", "bmp":"image/bmp",
+            "pdf":"application/pdf", "step":"model/step", "stp":"model/step",
+            "csv":"text/csv", "wlib":"application/octet-stream"
+        ]
+        for ext in translators.folderLibraryCaps.keys { map[ext] = "application/octet-stream" }
+        return map
+    }()
     private static let gerberExtensions: Set<String> = {
         var set: Set<String> = ["gbr","gtl","gbl","gto","gbo","gts","gbs","gtp","gbp","gko","gm1","gml","gd1","gd2","gp1","drl","xln","ncd"]
         for layer in 1...30 { set.insert("g\(layer)") }
@@ -4195,8 +4196,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                     let value: Any
                     switch action {
                     case "personalLibraryFolder": value = try LibraryFolders.personal(create: create) as Any? ?? NSNull()
-                    case "libraryFolderList": value = try LibraryFolders.list(grant)
-                    case "libraryFolderRead": value = try LibraryFolders.read(grant, paths)
+                    case "libraryFolderList": value = try LibraryFolders.list(grant, translators: translators)
+                    case "libraryFolderRead": value = try LibraryFolders.read(grant, paths, translators: translators)
                     case "libraryFolderWrite": try LibraryFolders.write(grant, path, text); value = true
                     default: LibraryFolders.forget(grant); value = true
                     }

@@ -15,12 +15,13 @@ for (const m of [
   "library-diff", "component-match", "connectivity", "erc", "messages", "eco",
   "pin-swap", "pcb-edit", "sch-import", "pcb-import", "library-import-altium",
   "sexpr", "import-formats", "import-kicad", "import-eagle", "export-eagle", "sch-curves", "orcad-records", "import-orcad", "import-link", "io",
+  "translator-table", "translator-registry",
   "mcad-xml", "release-preview", "library-import-dblib", "library-import-kicad",
   "catalogue", "library-sources",
   "resolved-geometry-curves", "resolved-geometry", "geometry-material",
   "land-contours", "mask-openings", "viastack", "fab-outputs", "bom", "variants",
   "sch-appearance", "canvas", "netlist", "kicad-export", "kicad-schematic", "design-reader",
-  "translator-table", "translator-registry", "translator-provenance", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "translator-adapters", "translators"
+  "translator-provenance", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "translator-adapters", "translators"
 ]) {
   try { require(appFile(m + ".js")); }
   catch { try { require(appFile(m)); } catch { /* optional ui-only deps */ } }

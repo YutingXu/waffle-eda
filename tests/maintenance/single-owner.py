@@ -474,13 +474,40 @@ PROJECT_READS = (
 )
 MCP_SCRIPTS = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "mcp").rglob("*.js"))
 ROWS["PR01"] = dict.fromkeys([*ROWS["ED07"], EDITOR, *MCP_SCRIPTS], "")
+# Folder-indexable and droppable library extensions and byte caps are owned by app/translators.json
+# ("folderLibraries"). Consumers read them from the translator registry instead of repeating allowlists.
+_LIB_EXT_A = r"(?<![A-Za-z0-9_])\.?(?:atrlib|schlib|pcblib|intlib)(?![A-Za-z0-9_])"
+_LIB_EXT_B = r"(?<![A-Za-z0-9_])\.?(?:kicad_sym|kicad_mod|lbr|olb)(?![A-Za-z0-9_])"
+_LIB_SEP = r"""(?:[\s,|:;\[\]()'"]|case\b|application/octet-stream|kicad-(?:sym|mod)|[a-z]+lib)*"""
+FOLDER_LIBRARY_ALLOWLIST = re.compile(
+    rf"(?:{_LIB_EXT_A}{_LIB_SEP}{_LIB_EXT_B}|{_LIB_EXT_B}{_LIB_SEP}{_LIB_EXT_A})",
+    re.IGNORECASE,
+)
+FOLDER_LIBRARY_SINGLE_CAP = re.compile(
+    r"""ext\s*==\s*"(?:kicad_mod|intlib)"|\.endswith\(\s*["']\.(?:kicad_mod|intlib)["']\s*\)|\bEnds\(\s*"\.(?:kicad_mod|intlib)"\s*\)""",
+    re.IGNORECASE,
+)
+FOLDER_LIBRARY_OWNERS = {
+    "app/packages/library/library-sources.js": "WaffleTranslatorRegistry",
+    "app/packages/library/library-sources-ui.js": "WaffleTranslatorRegistry",
+    "app/packages/library/library-import-dblib.js": "WaffleTranslatorRegistry",
+    "app/packages/translator-worker/translator-adapters.js": "WaffleTranslatorRegistry",
+    "app/shell/project-io-staging/drop-receiver.js": "WaffleTranslatorRegistry",
+    "mcp/library_sources.py": "folderLibraries",
+    "native/macos/HostState.swift": "folderLibraryCaps",
+    "native/macos/main.swift": "folderLibraryCaps",
+    "native/linux/waffle.py": "folder_library_caps",
+    "native/windows/src/Core/LibraryFolders.cs": "FolderLibraryCap(",
+    "native/windows/src/Core/NotebookDrop.cs": "IsFolderLibrary(",
+}
+ROWS["LA12"] = dict.fromkeys(FOLDER_LIBRARY_OWNERS, "")
 # Codex enables each row or exact path in the integration commit that retires its copies.
 # Review settings here only. The migration worktree cannot grant itself an exception.
 ENFORCED = {row: tuple(ROWS[row]) for row in (
     "T01", "T02", "T03", "T04", "G01", "G02", "G05", "G08", "G09", "G17", "SUI03", "SUI01", "SUI02", "D04", "SUI05", "F03", "M3"
 )}
 ENFORCED.update({row: tuple(sites) for row, sites in ADAPTERS.items()})
-ENFORCED.update({row: tuple(ROWS[row]) for row in ("ED05", "ED06", "ED07", "PR01")})
+ENFORCED.update({row: tuple(ROWS[row]) for row in ("ED05", "ED06", "ED07", "PR01", "LA12")})
 ENFORCED["SUI04"] = tuple(ROWS["SUI04"])
 ENFORCED["SUI07"] = tuple(ROWS["SUI07"])
 ENFORCED["G03"] = (
@@ -937,6 +964,19 @@ def finds(row, path, raw):
             for match in pattern.finditer(source):
                 yield match.start(), reason
         return
+    if row == "LA12":
+        code = IGNORED.sub(lambda m: blank(m[0]) if m[0].startswith(("//", "/*")) else m[0], raw)
+        if path.endswith(".py"):
+            code = re.sub(r"(?m)^\s*#[^\n]*", lambda m: blank(m[0]), code)
+        owner = FOLDER_LIBRARY_OWNERS[path]
+        if owner and owner not in code:
+            yield 0, f"missing delegation to {owner} from app/translators.json"
+        for match in FOLDER_LIBRARY_ALLOWLIST.finditer(code):
+            yield match.start(), "hardcoded library-extension allowlist; read folderLibraries from app/translators.json"
+        if path in ("mcp/library_sources.py", "native/macos/HostState.swift", "native/linux/waffle.py", "native/windows/src/Core/LibraryFolders.cs"):
+            for match in FOLDER_LIBRARY_SINGLE_CAP.finditer(code):
+                yield match.start(), "hardcoded library cap; read folderLibraries from app/translators.json"
+        return
     names = ROWS[row][path].split()
     if names:
         for item in re.finditer(DECLARATION % "|".join(names), source):
@@ -1339,6 +1379,36 @@ def controls():
     ):
         if bool(list(finds("PR01", EDITOR, source))) != reject:
             raise SystemExit(f"single-owner PR01 control failed: {source}")
+    for path, source, reject in (
+        ("app/packages/library/library-sources.js", 'const fl = WaffleTranslatorRegistry.folderLibraries();\nconst EXT_KIND = [[".kicad_sym", "kicad-sym"], [".schlib", "schlib"]];', True),
+        ("app/packages/library/library-sources.js", 'const fl = WaffleTranslatorRegistry.folderLibraries();\nif (kind === "schlib" || kind === "pcblib") return altiumRows(kind, bytes, path);', False),
+        ("app/packages/library/library-sources-ui.js", 'pickFiles(WaffleTranslatorRegistry.foreignLibraryAccept())', False),
+        ("app/packages/library/library-sources-ui.js", 'pickFiles(".kicad_sym,.kicad_mod,.SchLib,.schlib,.lbr,.olb")', True),
+        ("app/packages/library/library-import-dblib.js", 'pickFilesInput(WaffleTranslatorRegistry.foreignLibraryAccept())', False),
+        ("app/packages/library/library-import-dblib.js", 'pickFilesInput(".schlib,.pcblib,.intlib,.lbr,.kicad_sym,.kicad_mod")', True),
+        ("app/packages/translator-worker/translator-adapters.js", 'WaffleTranslatorRegistry.folderLibrary(f.name)', False),
+        ("app/packages/translator-worker/translator-adapters.js", '/\\.(schlib|pcblib|intlib|lbr|kicad_sym|kicad_mod)$/i', True),
+        ("app/shell/project-io-staging/drop-receiver.js", 'files("library", ["wlib", ...WaffleTranslatorRegistry.folderLibraries()])', False),
+        ("app/shell/project-io-staging/drop-receiver.js", 'files("library", ["wlib","atrlib","schlib","pcblib","intlib","kicad_sym","kicad_mod","lbr","olb"])', True),
+        ("mcp/library_sources.py", 'folder_libs = row.get("folderLibraries")\nKINDS = re.compile(r"\\.(kicad_sym|schlib|olb)$")', True),
+        ("mcp/library_sources.py", 'folder_libs = row.get("folderLibraries")\nreturn LIMITS["intlib"] if path.endswith(".intlib") else LIMITS["file"]', True),
+        ("mcp/library_sources.py", '"""Altium (.SchLib, .PcbLib, .IntLib), KiCad (.kicad_sym, .kicad_mod) and OrCAD (.olb)."""\nfolder_libs = row.get("folderLibraries")', False),
+        ("native/macos/HostState.swift", 'let caps = translators.folderLibraryCaps\nlet altium = ["prjpcb", "schdoc", "schlib", "pcblib"]', False),
+        ("native/macos/HostState.swift", 'let caps = translators.folderLibraryCaps\nif ["atrlib", "schlib", "kicad_sym"].contains(ext) { return 64 << 20 }', True),
+        ("native/macos/HostState.swift", 'let caps = translators.folderLibraryCaps\nif ext == "kicad_mod" { return 8 << 20 }', True),
+        ("native/macos/main.swift", 'for ext in translators.folderLibraryCaps.keys { map[ext] = "application/octet-stream" }', False),
+        ("native/macos/main.swift", 'for ext in translators.folderLibraryCaps.keys {}\nlet m = ["intlib":"application/octet-stream", "kicad_sym":"application/octet-stream"]', True),
+        ("native/linux/waffle.py", 'limit = self._translators().folder_library_caps.get(ext)\nALTIUM_TYPES = {".prjpcb", ".schlib", ".pcblib"}', False),
+        ("native/linux/waffle.py", 'limit = self._translators().folder_library_caps.get(ext)\nif name.endswith((".atrlib", ".schlib", ".kicad_sym")): return 64 << 20', True),
+        ("native/linux/waffle.py", 'limit = self._translators().folder_library_caps.get(ext)\nif name.endswith(".kicad_mod"): return 8 << 20', True),
+        ("native/windows/src/Core/LibraryFolders.cs", 'var folderCap = translators.FolderLibraryCap(Policy.Extension(name));', False),
+        ("native/windows/src/Core/LibraryFolders.cs", 'var folderCap = translators.FolderLibraryCap(ext);\nif (Ends(".atrlib", ".schlib", ".kicad_sym")) return 64 << 20;', True),
+        ("native/windows/src/Core/LibraryFolders.cs", 'var folderCap = translators.FolderLibraryCap(ext);\nif (Ends(".kicad_mod")) return 8 << 20;', True),
+        ("native/windows/src/Core/NotebookDrop.cs", 'if (translators.IsFolderLibrary(ext)) return "application/octet-stream";', False),
+        ("native/windows/src/Core/NotebookDrop.cs", 'if (translators.IsFolderLibrary(ext)) {}\ncase ".intlib": case ".kicad_sym": return "application/octet-stream";', True),
+    ):
+        if bool(list(finds("LA12", path, source))) != reject:
+            raise SystemExit(f"single-owner LA12 control failed: {path}: {source}")
 
     step = "app/packages/mcad-dxf/step-export.js"
     model = "function arcProjection(s) { return " + MODEL_VERTICES + "; }"
