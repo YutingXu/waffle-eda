@@ -176,12 +176,13 @@ async function reviewedEditLocks(browser, port) {
   } finally { await closeAll([reviewer, holder]); }
 }
 const LAN_HELPER = ["import json, sys", "sys.path.insert(0, sys.argv[1])", "import lan_relay as L",
-  'lan = L.LanRelay(addresses=[], advertise=False)', 'r = lan.start(sys.argv[2], sys.argv[3], sys.argv[4])', 'r["addresses"] = ["127.0.0.1"]', "print(json.dumps(r), flush=True)",
+  'opts = json.loads(sys.argv[5]) if len(sys.argv) > 5 and sys.argv[5] else {}',
+  'lan = L.LanRelay(addresses=[], advertise=False)', 'r = lan.start(sys.argv[2], sys.argv[3], sys.argv[4], host=opts.get("host"), proto=opts.get("proto"))', 'r["addresses"] = ["127.0.0.1"]', "print(json.dumps(r), flush=True)",
   "for line in sys.stdin:", "    line = line.strip()", '    if line.startswith("host "): lan.set_host(line[5:])',
   '    elif line == "stop": break', 'lan.stop()', 'print("stopped", flush=True)'].join("\n") + "\n";
 async function lanBridge(ctx, state) {
-  await ctx.exposeFunction("testLanStart", (room, salt, name) => new Promise((resolve, reject) => {
-    const proc = spawn("python3", ["-I", "-c", LAN_HELPER, path.join(ROOT, "native/linux"), room, salt, name], {stdio: ["pipe", "pipe", "inherit"]});
+  await ctx.exposeFunction("testLanStart", (room, salt, name, options) => new Promise((resolve, reject) => {
+    const proc = spawn("python3", ["-I", "-c", LAN_HELPER, path.join(ROOT, "native/linux"), room, salt, name, JSON.stringify(options || {})], {stdio: ["pipe", "pipe", "inherit"]});
     state.proc = proc; state.name = name; let out = "";
     proc.stdout.on("data", d => {
       out += d; if (!state.started && out.includes("\n")) { state.started = JSON.parse(out.split("\n")[0]); resolve(state.started); }
@@ -204,16 +205,34 @@ async function hostSockets(ctx, state) {
     assert.equal(action, "lanConnect"); const url = new URL(payload.url); state.connects.push(payload.url);
     if (url.protocol !== "ws:" || url.hostname !== "127.0.0.1") throw Error("Waffle connects only to ws:// addresses on this computer or the local network.");
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(payload.url), id = ++next; let opened = false; ws.onopen = () => { opened = true; sockets.set(id, ws); resolve({socket: id}); };
+      const ws = new WebSocket(payload.url), id = ++next; let opened = false;
+      ws.binaryType = "arraybuffer";
+      ws.onopen = () => { opened = true; sockets.set(id, ws); resolve({socket: id}); };
       ws.onerror = () => { if (!opened) reject(Error("No Waffle session answered at " + url.host + ".")); };
-      ws.onmessage = e => emit(page, {type: "lanSocket", socket: id, event: "message", data: String(e.data)});
+      ws.onmessage = e => {
+        if (e.data instanceof ArrayBuffer || ArrayBuffer.isView(e.data)) {
+          const buf = e.data instanceof ArrayBuffer ? Buffer.from(e.data) : Buffer.from(e.data.buffer, e.data.byteOffset, e.data.byteLength);
+          emit(page, {type: "lanSocket", socket: id, event: "message", data: buf.toString("base64"), binary: true});
+        } else {
+          emit(page, {type: "lanSocket", socket: id, event: "message", data: String(e.data)});
+        }
+      };
       ws.onclose = () => { if (sockets.delete(id)) emit(page, {type: "lanSocket", socket: id, event: "close"}); };
     });
   });
   await ctx.exposeBinding("testLanPost", ({page}, text) => {
     const m = JSON.parse(text), ws = sockets.get(m.socket); if (!ws) return;
     if (m.action === "lanSend") {
-      ws.send(m.data); const drain = () => emit(page, {type: "lanSocket", socket: m.socket, event: "drain", bytes: m.data.length}); if (state.held) state.held.push(drain); else drain();
+      if (m.binary === true) {
+        const bytes = Buffer.from(m.data, "base64");
+        ws.send(bytes);
+        const drain = () => emit(page, {type: "lanSocket", socket: m.socket, event: "drain", bytes: bytes.byteLength});
+        if (state.held) state.held.push(drain); else drain();
+      } else {
+        ws.send(m.data);
+        const drain = () => emit(page, {type: "lanSocket", socket: m.socket, event: "drain", bytes: m.data.length});
+        if (state.held) state.held.push(drain); else drain();
+      }
     } else if (m.action === "lanClose") { sockets.delete(m.socket); ws.close(); }
   });
 }
@@ -226,7 +245,7 @@ async function sameNetwork(browser, port, viaHost = false) {
   for (const e of editors) {
     await lanBridge(e.ctx, state); if (viaHost) await hostSockets(e.ctx, state);
     await e.page.evaluate(() => {
-      window.WaffleHost = {lanAvailable: true, lanStart: (r, s, n) => testLanStart(r, s, n), lanHost: h => testLanHost(h), lanStop: () => testLanStop(), lanBrowse: () => testLanBrowse()};
+      window.WaffleHost = {lanAvailable: true, lanStart: (r, s, n, o) => testLanStart(r, s, n, o), lanHost: h => testLanHost(h), lanStop: () => testLanStop(), lanBrowse: () => testLanBrowse()};
     });
     if (viaHost) await e.page.evaluate(`(() => {
       const request = (a, p) => testLanRequest(a, p), send = t => testLanPost(t), stringify = JSON.stringify;

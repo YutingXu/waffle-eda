@@ -8,7 +8,7 @@
 // the host's own window (hub). Everything on it stays end-to-end encrypted with the session key.
 globalThis.WaffleCollabPair = (() => {
   const G = globalThis;
-  const OFFER = "atrium-offer.", REPLY = "atrium-reply.", PIECE = 16 * 1024, GATHER = 3000;
+  const OFFER = "atrium-offer.", REPLY = "atrium-reply.", PIECE = 16 * 1024, GATHER = 3000, PQ_SUITE = "v6-mlkem768-mldsa65", PQ_PROTO = 6;
   const MAX_CODE = 48 * 1024, MAX_JSON = 96 * 1024, MAX_MESSAGE = 2 * 1024 * 1024, MAX_PIECES = 4096, STALL = 4 * 1024 * 1024, PEERS = 16;
   const OFFER_TTL = 10 * 60 * 1000, ANSWER_TTL = 30 * 60 * 1000, JOIN_TIMEOUT = 10 * 1000, PRE_JOIN_MAX = 8 * 1024;
   const HUB_RATE = Object.freeze({window: 10000, messages: 1200, bytes: 32 * 1024 * 1024, joinsPerMin: 30});
@@ -377,10 +377,11 @@ globalThis.WaffleCollabPair = (() => {
   async function offer(invite, carry, RTC = G.RTCPeerConnection) {
     invite?.supersede?.close?.();
     const id = hex(4), ttl = Number.isFinite(invite?.ttl) && invite.ttl > 0 ? invite.ttl : OFFER_TTL;
+    const proto = invite?.suite === PQ_SUITE || invite?.suite === PQ_PROTO ? PQ_PROTO : undefined;
     const {pc, dc, code, candidates} = await gatherSdp(
       RTC,
       async p => p.setLocalDescription(await p.createOffer()),
-      sdp => pack(OFFER, {v: 1, i: id, sdp, k: invite.roomKey, s: invite.salt || undefined, h: invite.host || undefined, n: invite.name || undefined, r: invite.relayed ? 1 : undefined})
+      sdp => pack(OFFER, {v: 1, i: id, sdp, k: invite.roomKey, s: invite.salt || undefined, h: invite.host || undefined, n: invite.name || undefined, r: invite.relayed ? 1 : undefined, p: proto})
     );
     let done = false, closed = false, expired = false, accepting = false;
     const expiresAt = Date.now() + ttl;
@@ -433,6 +434,10 @@ globalThis.WaffleCollabPair = (() => {
     const o = await unpack(OFFER, text);
     if (typeof o.k !== "string" || o.k.length > 128 || (o.s !== undefined && !/^[A-Za-z0-9_-]{16,64}$/.test(o.s)) ||
         (o.h !== undefined && !/^p[A-Za-z0-9_-]{8,64}$/.test(o.h))) throw Error("The code is damaged. Copy it again, whole.");
+    if (o.p !== undefined) {
+      if (!Number.isInteger(o.p) || o.p < 1) throw Error("The code is damaged. Copy it again, whole.");
+      if (o.p > PQ_PROTO) throw Error("Update Waffle to join this session.");
+    }
     const {pc, dc, code, candidates} = await gatherSdp(
       RTC,
       async p => { await p.setRemoteDescription({type: "offer", sdp: o.sdp}); await p.setLocalDescription(await p.createAnswer()); },
@@ -447,7 +452,7 @@ globalThis.WaffleCollabPair = (() => {
     pc.addEventListener?.("connectionstatechange", () => { if (pc.connectionState === "failed") close(); });
     const waitMs = Number.isFinite(opts?.timeout) && opts.timeout > 0 ? opts.timeout : ANSWER_TTL;
     const ready = opened(dc, waitMs, pc).catch(e => { close(); throw e; });
-    return {code, pc, dc, candidates, invite: {roomKey: o.k, salt: o.s || null, host: o.h || null, name: typeof o.n === "string" ? o.n.slice(0, 64) : "", relayed: o.r === 1},
+    return {code, pc, dc, candidates, invite: {roomKey: o.k, salt: o.s || null, host: o.h || null, name: typeof o.n === "string" ? o.n.slice(0, 64) : "", relayed: o.r === 1, ...(o.p === PQ_PROTO ? {suite: PQ_SUITE} : {})},
       ready,
       // The transport connects once; when the channel closes the pairing is over.
       socket: socketClass(() => { if (used || dc.readyState !== "open") return null; used = true; return channelSocket(dc); }),

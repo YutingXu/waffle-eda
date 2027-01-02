@@ -76,7 +76,7 @@ interface WaffleHostAPI {
   collabLockRemove?(grant: string, key: string): Promise<{removed: boolean; owner?: boolean}>;
   // Same-network sessions (native/macos/LanRelay.swift, native/linux/lan_relay.py); false in the Windows app.
   lanAvailable?: boolean;
-  lanStart?(room: string, salt: string, name: string, options?: {includeTailscale?: boolean; allowCidrs?: string[]; blockCidrs?: string[]; host?: string}): Promise<{port: number; addresses: string[]; primary?: string | null; tailscale?: string[]; networks?: {address: string; kind?: string; iface?: string}[]; advertised: boolean; name: string}>;
+  lanStart?(room: string, salt: string, name: string, options?: {includeTailscale?: boolean; allowCidrs?: string[]; blockCidrs?: string[]; host?: string; proto?: number}): Promise<{port: number; addresses: string[]; primary?: string | null; tailscale?: string[]; networks?: {address: string; kind?: string; iface?: string}[]; advertised: boolean; name: string}>;
   lanSocket?(options?: {includeTailscale?: boolean; allowCidrs?: string[]; blockCidrs?: string[]}): Promise<typeof WebSocket>;
   sshAvailable?: boolean;
   sshSocket?(): Promise<typeof WebSocket>;
@@ -966,6 +966,11 @@ declare var WaffleCrossFindings: WaffleGen<"WaffleCrossFindings">; // app/packag
 declare var WaffleClipHistory: WaffleGen<"WaffleClipHistory">; // app/clip-history.js
 declare var WaffleCollabAccessPolicy: WaffleGen<"WaffleCollabAccessPolicy">; // app/packages/collab-ui/collab-access-policy.js
 declare var WaffleCollabCRDT: WaffleGen<"WaffleCollabCRDT">; // app/packages/collab-ui/collab-crdt.js
+declare var WaffleCollabCryptoPQ: {
+  readonly SUITE_ID: string;
+  readonly PROTOCOL: number;
+  createSuite(opts?: {roomKey: string; salt?: string | null; persist?: boolean}): Promise<any>;
+}; // app/packages/collab-ui/collab-crypto-pq.js
 declare var WaffleCollabCursors: WaffleGen<"WaffleCollabCursors">; // app/collab-cursors.js
 declare var WaffleCollabLock: WaffleGen<"WaffleCollabLock">; // app/collab-lock.js
 declare var WaffleCollabObjectMotion: WaffleGen<"WaffleCollabObjectMotion">; // app/collab-object-motion.js
@@ -989,6 +994,13 @@ declare var WaffleCopper: WaffleGen<"WaffleCopper">; // app/kernel/geometry/copp
 declare var WaffleCopperSolver: WaffleGen<"WaffleCopperSolver">; // app/shared/geometry-graphics/copper-solver.js
 declare var WaffleCreepage: WaffleGen<"WaffleCreepage">; // app/creepage.js
 declare var WaffleCrossProbe: WaffleGen<"WaffleCrossProbe">; // app/crossprobe.js
+declare var WaffleDeflateRaw: {
+  readonly native: boolean;
+  compress(input: Uint8Array, opts?: {level?: number; sliceBytes?: number; forceFallback?: boolean}): Promise<Uint8Array>;
+  decompress(input: Uint8Array, opts?: {maxOut?: number; forceFallback?: boolean}): Promise<Uint8Array>;
+  compressFallback(input: Uint8Array, opts?: {level?: number; sliceBytes?: number}): Promise<Uint8Array>;
+  decompressFallback(input: Uint8Array, opts?: {maxOut?: number}): Promise<Uint8Array>;
+}; // app/shared/encoding-crypto/deflate-raw.js
 declare var WaffleDesignatorPlan: WaffleGen<"WaffleDesignatorPlan">; // app/designator-plan.js
 declare var WaffleDesignators: WaffleGen<"WaffleDesignators">; // app/designator-place.js
 declare var WaffleDesignQuery: WaffleGen<"WaffleDesignQuery">;
@@ -1249,6 +1261,28 @@ declare var WaffleDRCBodies: WaffleGen<"WaffleDRCBodies">; // app/packages/drc/d
 declare var WaffleDRCBodiesLive: WaffleGen<"WaffleDRCBodiesLive">; // app/packages/drc/drc-bodies-live.js
 declare var WaffleFindingTable: WaffleGen<"WaffleFindingTable">; // app/packages/drc/finding-table.js
 declare var WaffleNetTies: WaffleGen<"WaffleNetTies">; // app/net-ties.js
+/** Vendored @noble/post-quantum, @noble/curves and @noble/hashes bundle (app/shared/encoding-crypto/vendor/noble.js). */
+declare var WaffleNoble: {
+  ml_dsa65: {
+    keygen(seed?: Uint8Array): {publicKey: Uint8Array; secretKey: Uint8Array};
+    sign(message: Uint8Array, secretKey: Uint8Array, opts?: {context?: Uint8Array}): Uint8Array;
+    verify(signature: Uint8Array, message: Uint8Array, publicKey: Uint8Array, opts?: {context?: Uint8Array}): boolean;
+  };
+  ml_kem768: {
+    keygen(seed?: Uint8Array): {publicKey: Uint8Array; secretKey: Uint8Array};
+    encapsulate(publicKey: Uint8Array, seed?: Uint8Array): {cipherText: Uint8Array; sharedSecret: Uint8Array};
+    decapsulate(cipherText: Uint8Array, secretKey: Uint8Array): Uint8Array;
+  };
+  ml_kem768_p256: {
+    keygen(seed?: Uint8Array): {publicKey: Uint8Array; secretKey: Uint8Array};
+    encapsulate(publicKey: Uint8Array, seed?: Uint8Array): {cipherText: Uint8Array; sharedSecret: Uint8Array};
+    decapsulate(cipherText: Uint8Array, secretKey: Uint8Array): Uint8Array;
+  };
+  p256: any;
+  shake256: ((data: Uint8Array, opts?: {dkLen?: number}) => Uint8Array) & {
+    create(opts?: {dkLen?: number}): {update(data: Uint8Array): any; digest(): Uint8Array; xof(n: number): Uint8Array};
+  };
+};
 declare var WaffleNotebook: WaffleGen<"WaffleNotebook">; // app/notebook.js
 declare var WaffleNotebookCompat: WaffleGen<"WaffleNotebookCompat">; // app/notebook-compat.js
 declare var WaffleNotebookFonts: WaffleGen<"WaffleNotebookFonts">; // app/notebook-fonts.js
@@ -1542,6 +1576,7 @@ declare var WaffleXML: WaffleGen<"WaffleXML">; // app/mcad-xml.js
 declare var WaffleXSignals: WaffleGen<"WaffleXSignals">; // app/xsignals.js
 declare var WaffleZClearance: WaffleGen<"WaffleZClearance">; // app/z-clearance.js
 declare var WaffleZip: WaffleGen<"WaffleZip">; // app/zip.js
+declare var WaffleZipDeflate: new (options?: {level?: number; chunkSize?: number}) => {append(data: Uint8Array, onprogress?: (bytes: number) => void): Uint8Array | undefined; flush(): Uint8Array}; // app/shared/encoding-crypto/vendor/zipjs-deflate.js
 
 // ------------------------------------------------------------------ other globals the app uses
 

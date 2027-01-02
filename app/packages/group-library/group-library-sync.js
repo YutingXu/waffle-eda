@@ -162,11 +162,13 @@ globalThis.WaffleGroupSync = (() => {
       left(from) { reading.delete(from); offers.delete(from); outgoing.delete(from); pacer.drop(from); },
       close() { closed = true; selected = null; reading.clear(); offers.clear(); outgoing.clear(); pacer.reset(); }};
   }
+  const PQ_SUITE = "v6-mlkem768-mldsa65", LEGACY_SUITE = "v5-aes256-ecdsa";
   // A library-only room uses the same WebRTC, relay, crypto and peer verification as a live
   // project. Its invitation cannot be pasted into Share to request a project snapshot.
-  function invitation(info, relay, key, salt, host) {
+  function invitation(info, relay, key, salt, host, suite) {
     return ["Waffle group library", "Group: " + info.name, "Library: " + info.id,
-      ...(relay !== "local" ? ["Relay: " + relay] : []), "Library key: " + key, "Session: " + salt, "Host: " + host].join("\n");
+      ...(relay !== "local" ? ["Relay: " + relay] : []), "Library key: " + key, "Session: " + salt, "Host: " + host,
+      ...(suite === PQ_SUITE ? ["Protocol: 6"] : [])].join("\n");
   }
   function parseInvitation(value) {
     const raw = String(value || "").trim();
@@ -177,12 +179,15 @@ globalThis.WaffleGroupSync = (() => {
     const info = globalThis.WaffleGroupLibrary.groupInfo({id: fields.Library, name: fields.Group});
     const T = globalThis.WaffleCollabTransport, keys = T.parseInvitation(raw.replace(/^Library key:/m, "Room key:"));
     if (!keys?.host || !keys.salt) throw Error("This library invitation is incomplete.");
+    if (keys.protocol != null && keys.protocol > 6) throw Error("Update Waffle to join this session.");
     return {info, ...keys};
   }
   async function room(info, invite, handlers, options) {
+    if (invite?.protocol != null && invite.protocol > 6) throw Error("Update Waffle to join this session.");
     const G = globalThis, T = G.WaffleCollabTransport, host = !invite;
     const relay = invite?.relay || G.WaffleKernelHost.pref("collab.relay", "") || "local";
     const salt = invite?.salt || T.newSalt(), key = invite?.roomKey || T.newRoomKey();
+    const suite = invite?.suite || (host ? PQ_SUITE : LEGACY_SUITE);
     let token;
     if (host) try {
       const h = JSON.parse(G.localStorage?.getItem("atrium.collab.hostToken") || "null");
@@ -219,7 +224,7 @@ globalThis.WaffleGroupSync = (() => {
         else deliver(a, b);
       }
     };
-    t = await T.connect({url: relay, roomKey: key, salt, host: invite?.host, hostToken: token, path: G.WaffleKernelHost.pref("collab.path", "auto"),
+    t = await T.connect({url: relay, roomKey: key, salt, suite, host: invite?.host, hostToken: token, path: G.WaffleKernelHost.pref("collab.path", "auto"),
       cancelled: connectCancelled,
       owner: host ? Array.from(G.crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("") : undefined,
       onMessage(kind, body, from) {
@@ -234,10 +239,10 @@ globalThis.WaffleGroupSync = (() => {
     if (connectCancelled()) { closeTransport(); return null; }
     connected = true;
     drainTimer = setTimeout(drain, 0);
-    return {invitation: host ? invitation(info, relay, key, salt, t.peer) : null,
+    return {invitation: host ? invitation(info, relay, key, salt, t.peer, t.suite || suite) : null,
       send(body) { if (!closed && t.state === "open") return t.send("group-library", body); },
       drain,
       close: closeTransport};
   }
-  return Object.freeze({create, room, parseInvitation});
+  return Object.freeze({create, room, invitation, parseInvitation});
 })();

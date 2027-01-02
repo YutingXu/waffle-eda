@@ -2,7 +2,7 @@
 // Live-session transport (collab-transport.js) with real Web Crypto, in-process relay & WebRTC stand-in.
 const assert = require("node:assert/strict"), {webcrypto} = require("node:crypto"); if (!webcrypto?.subtle) throw Error("This suite measures wire sizes using Web Crypto.");
 Object.defineProperty(globalThis, "crypto", {value: webcrypto, configurable: true}); const {loadApp, withGlobals} = require("../support/project-test.cjs");
-loadApp("collab-transport"); const T = globalThis.WaffleCollabTransport, realTimeout = setTimeout, realClear = clearTimeout; const tick = (ms = 0) => new Promise(r => realTimeout(r, ms));
+loadApp("collab-transport"); loadApp("deflate-raw"); loadApp("noble"); loadApp("collab-crypto-pq"); const T = globalThis.WaffleCollabTransport, realTimeout = setTimeout, realClear = clearTimeout; const tick = (ms = 0) => new Promise(r => realTimeout(r, ms));
 async function until(test, what, ms = 4000) { const end = Date.now() + ms; while (!test()) { if (Date.now() > end) throw Error("timed out: " + what); await tick(5); } }
 
 // ---- an in-process relay (protocol v2 + optional binary op=0x2 framing & delay hook) ----------

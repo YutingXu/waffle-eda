@@ -7,7 +7,7 @@
 //   node scripts/collab-smoke.cjs wss://collab.example.org [--host-token TOKEN] [--modes auto,turn,relay] [--rounds 20] [--timeout-ms 15000] [--json]
 //   python3 scripts/collab-smoke.py ...   (finds Node and Playwright for you)
 const {
-  opt, parseMdns, expectedPaths, serve, launchBrowser, closePeerPage,
+  DEFAULT_SUITE, opt, parseSuite, parseMdns, expectedPaths, serve, launchBrowser, closePeerPage,
   CONNECT_PEER, RUN_PEER, gradePeerResult
 } = require("./lib/collab-smoke-lib.cjs");
 
@@ -23,7 +23,7 @@ const rounds = Math.max(1, Number(opt(args, "rounds", "20")) || 20);
 const payloadBytesRaw = opt(args, "payload-bytes", "0");
 const payloadBytes = /^\d+$/.test(String(payloadBytesRaw).trim()) ? Number(payloadBytesRaw) : NaN;
 const iceFilter = opt(args, "ice-filter", "") || null;
-const suite = opt(args, "suite", "") || null;
+const {suite, error: suiteError} = parseSuite(args);
 const browserKind = opt(args, "browser", "chromium");
 const timeoutMs = Math.max(2000, Number(opt(args, "timeout-ms", "15000")) || 15000);
 const {mdns, error: mdnsError} = parseMdns(args, "off");
@@ -31,6 +31,7 @@ const asJSON = args.includes("--json");
 
 if (!modes.length || modes.some(m => !["auto", "turn", "relay"].includes(m))) { console.error("collab-smoke: --modes must be a comma list of auto, turn, relay"); process.exit(2); }
 if (iceFilter && !["udp", "tcp", "tls"].includes(iceFilter)) { console.error("collab-smoke: --ice-filter must be udp, tcp, or tls"); process.exit(2); }
+if (suiteError) { console.error("collab-smoke: " + suiteError); process.exit(2); }
 if (!["chromium", "webkit"].includes(browserKind)) { console.error("collab-smoke: --browser must be chromium or webkit"); process.exit(2); }
 if (!Number.isSafeInteger(payloadBytes) || payloadBytes < 0 || payloadBytes > 7 * 1024 * 1024) { console.error("collab-smoke: --payload-bytes must be between 0 and 7340032"); process.exit(2); }
 if (mdnsError) { console.error("collab-smoke: " + mdnsError); process.exit(2); }
@@ -75,7 +76,7 @@ if (mdnsError) { console.error("collab-smoke: " + mdnsError); process.exit(2); }
       const ok = hostGrade.ok && guestGrade.ok;
       if (!ok) failed = true;
       results[mode] = {
-        ok, suite: guestRun.suite || hostRun.suite || suite || "v5-aes256-ecdsa",
+        ok, suite: guestRun.suite || hostRun.suite || suite || DEFAULT_SUITE,
         path: guestRun.path || null, median: guestRun.rtt?.median ?? null, p90: guestRun.rtt?.p90 ?? null, p99: guestRun.rtt?.p99 ?? null,
         rtt: guestRun.rtt || null, bulk: guestRun.bulk || null, joinMs: hostRun.joinMs ?? null, owner: hostRun.owner === true,
         error: ok ? null : (hostGrade.error || guestGrade.error),

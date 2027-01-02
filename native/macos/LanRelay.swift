@@ -222,6 +222,7 @@ final class LanRelay {
     private var queueTotal = 0
     private var joinLog: [String: [Double]] = [:], roomJoinLog: [String: [Double]] = [:]
     private var room = "", salt = "", name = "", host: String?
+    private var proto: Int?
     private var ownerHash: String?
     private var active: Double = ProcessInfo.processInfo.systemUptime
     private var loopbackOnlyMode = false
@@ -283,10 +284,17 @@ final class LanRelay {
     /// Starts listening (the default port, else any free one) and, with `advertise`, Bonjour.
     func start(room: String, salt: String, name: String, advertise: Bool = true, loopbackOnly: Bool = false,
                includeTailscale: Bool = true, allowCidrs: [String] = [], blockCidrs: [String] = [], host: String? = nil,
-               completion: @escaping (Result<[String: Any], Error>) -> Void) {
+               proto: Int? = nil, completion: @escaping (Result<[String: Any], Error>) -> Void) {
         _ = stop()
         guard Self.isHex64(room) else { completion(.failure(LanError("Not a session id."))); return }
         guard (16...64).contains(salt.unicodeScalars.count) else { completion(.failure(LanError("Not a session salt."))); return }
+        let normalizedProto: Int?
+        if let proto, proto != 0 {
+            guard (1...99).contains(proto) else { completion(.failure(LanError("Invalid protocol version."))); return }
+            normalizedProto = proto
+        } else {
+            normalizedProto = nil
+        }
         let parsedAllow: [LanCIDR], parsedBlock: [LanCIDR]
         do {
             parsedAllow = try Self.parseCidrs(allowCidrs, label: "allowlist")
@@ -319,6 +327,7 @@ final class LanRelay {
             self.pendingStartCompletion = completion
             self.room = room; self.salt = salt; self.name = serviceName
             self.host = host.flatMap { !$0.isEmpty && $0.unicodeScalars.count <= 80 ? $0 : nil }
+            self.proto = normalizedProto
             self.ownerHash = nil; self.joinLog = [:]; self.roomJoinLog = [:]; self.queueTotal = 0
             self.active = Self.now()
             self.loopbackOnlyMode = loopbackOnly; self.includeTailscaleMode = includeTailscale
@@ -888,7 +897,9 @@ final class LanRelay {
         let m = parsed as? [String: Any] ?? [:]
         if m["t"] as? String == "info", !p.asked {
             p.asked = true
-            send(p, ["t": "info", "v": 2, "salt": salt, "name": name, "host": host ?? NSNull()])
+            var info: [String: Any] = ["t": "info", "v": 2, "salt": salt, "name": name, "host": host ?? NSNull()]
+            if let proto { info["proto"] = proto }
+            send(p, info)
             next(); return
         }
         guard m["t"] as? String == "join" else { refuse(p, "The room key does not match this room."); return }

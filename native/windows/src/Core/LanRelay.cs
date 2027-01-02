@@ -411,10 +411,16 @@ namespace Waffle.Windows
 
         /// lanStart: {port, addresses, primary, advertised, name, tailscale?}.
         public Dictionary<string, object> Start(string room, string salt, string name, int port = DefaultPort,
-            bool includeTailscale = true, IEnumerable<string> allowCidrs = null, IEnumerable<string> blockCidrs = null, string host = null)
+            bool includeTailscale = true, IEnumerable<string> allowCidrs = null, IEnumerable<string> blockCidrs = null, string host = null, int? proto = null)
         {
             if (room == null || !Hex64.IsMatch(room)) throw new HostError("Not a session id.");
             if (salt == null || salt.Length < 16 || salt.Length > 64) throw new HostError("Not a session salt.");
+            int? normalizedProto = null;
+            if (proto.HasValue && proto.Value != 0)
+            {
+                if (proto.Value < 1 || proto.Value > 99) throw new HostError("Invalid protocol version.");
+                normalizedProto = proto.Value;
+            }
             var allow = LanNetworks.ParseCidrs(allowCidrs);
             var block = LanNetworks.ParseCidrs(blockCidrs);
             var display = string.Join(" ", (name ?? "").Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
@@ -430,7 +436,7 @@ namespace Waffle.Windows
                 throw new HostError(includeTailscale
                     ? "This computer is not on a local network (no Wi-Fi, Ethernet, or Tailscale address)."
                     : "This computer is not on a local network (no Wi-Fi or Ethernet address).");
-            var session = new Session(room, salt, display, allow, block);
+            var session = new Session(room, salt, display, allow, block, normalizedProto);
             if (!string.IsNullOrEmpty(host) && host.Length <= 80) session.Host = host;
             var bound = session.Listen(addresses, port, out var boundAddresses);
             var boundSet = new HashSet<string>(boundAddresses, StringComparer.Ordinal);
@@ -649,6 +655,7 @@ namespace Waffle.Windows
             static readonly byte[] WebSocketGuid = Encoding.ASCII.GetBytes("258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
             const byte BinaryMagicVer = 0x51;
             readonly string room, salt, name;
+            readonly int? proto;
             readonly IList<LanCidr> allowCidrs, blockCidrs;
             public volatile string Host;
             readonly object gate = new object();
@@ -665,11 +672,12 @@ namespace Waffle.Windows
             bool closed;
             int sessionStopDisposed;
 
-            public Session(string room, string salt, string name, IList<LanCidr> allowCidrs = null, IList<LanCidr> blockCidrs = null)
+            public Session(string room, string salt, string name, IList<LanCidr> allowCidrs = null, IList<LanCidr> blockCidrs = null, int? proto = null)
             {
                 this.room = room;
                 this.salt = salt;
                 this.name = name;
+                this.proto = proto;
                 this.allowCidrs = allowCidrs;
                 this.blockCidrs = blockCidrs;
             }
@@ -1125,7 +1133,9 @@ namespace Waffle.Windows
                 var join = Parse(first.Text);
                 if (join != null && Str(join, "t") == "info")
                 {
-                    Send(p, new Dictionary<string, object> { { "t", "info" }, { "v", 2 }, { "salt", salt }, { "name", name }, { "host", Host } });
+                    var info = new Dictionary<string, object> { { "t", "info" }, { "v", 2 }, { "salt", salt }, { "name", name }, { "host", Host } };
+                    if (proto.HasValue) info["proto"] = proto.Value;
+                    Send(p, info);
                     var second = await Receive(p, preJoinLimit, allowBinary: false).ConfigureAwait(false);
                     join = Parse(second.Text);
                 }

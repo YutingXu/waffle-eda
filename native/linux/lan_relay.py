@@ -355,7 +355,7 @@ class LanRelay:
         with self._lock:
             return self.server is not None
 
-    def start(self, room, salt, name, port=PORT, *, include_tailscale=True, allow_cidrs=None, block_cidrs=None, host=None):
+    def start(self, room, salt, name, port=PORT, *, include_tailscale=True, allow_cidrs=None, block_cidrs=None, host=None, proto=None):
         if not (isinstance(room, str) and R.HEX64.match(room)):
             raise ValueError("Not a session id.")
         if not (isinstance(salt, str) and 16 <= len(salt) <= 64):
@@ -366,6 +366,7 @@ class LanRelay:
             raise ValueError("Invalid allowCidrs.")
         if block_cidrs is not None and not isinstance(block_cidrs, (list, tuple)):
             raise ValueError("Invalid blockCidrs.")
+        proto = R.parse_lan_proto(proto)
         name = truncate_dnssd_label(name)
         initial_host = host if isinstance(host, str) and len(host) <= 80 else None
 
@@ -384,6 +385,8 @@ class LanRelay:
                 raise ValueError("This computer is not on a local network (no Wi-Fi, Ethernet or Tailscale address).")
 
             lan_meta = {"room": room, "salt": salt, "name": name, "host": initial_host}
+            if proto is not None:
+                lan_meta["proto"] = proto
             self.relay = R.Relay(quiet=True, lan=lan_meta, allow_cidrs=allow_cidrs, block_cidrs=block_cidrs)
             self.loop = asyncio.new_event_loop()
             ready, failure, bound_addresses = threading.Event(), [], []
@@ -537,6 +540,7 @@ def handle(lan, action, request, ssh=None):
             allow_cidrs=request.get("allowCidrs") if "allowCidrs" in request else request.get("allow_cidrs"),
             block_cidrs=request.get("blockCidrs") if "blockCidrs" in request else request.get("block_cidrs"),
             host=request.get("host"),
+            proto=request.get("proto"),
         )
     if action == "lanHost":
         return lan.set_host(request.get("host"))

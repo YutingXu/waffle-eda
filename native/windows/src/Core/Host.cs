@@ -433,6 +433,14 @@ namespace Waffle.Windows
             if (!(raw is double v) || v != Math.Floor(v) || v < 1 || v > 65535) throw new HostError(invalidError);
             return (int)v;
         }
+        static int? ProtoParam(Dictionary<string, object> request)
+        {
+            if (!request.TryGetValue("proto", out var raw) || raw == null) return null;
+            if (!(raw is double v) || double.IsNaN(v) || double.IsInfinity(v) || v != Math.Floor(v) || v < 0 || v > 99)
+                throw new HostError("Invalid protocol version.");
+            int n = (int)v;
+            return n == 0 ? (int?)null : n;
+        }
         void FinishBridgeConnect<T>(int id, int generation, Task<T> task, Func<T, int> socketId, Func<T, object> reply,
             Action<int, bool> close, Action<int> run, string fallbackError, string cancelError)
         {
@@ -719,13 +727,14 @@ namespace Waffle.Windows
                     bool includeTailscale = Flag(request, "includeTailscale", true);
                     List<string> allowCidrs = action == "lanStart" ? StrList(request, "allowCidrs") : null;
                     List<string> blockCidrs = action == "lanStart" ? StrList(request, "blockCidrs") : null;
+                    int? proto = action == "lanStart" ? ProtoParam(request) : null;
                     Action job = () =>
                     {
                         object result = null;
                         string error = null;
                         try
                         {
-                            result = action == "lanStart" ? relay.Start(room, salt, name, includeTailscale: includeTailscale, allowCidrs: allowCidrs, blockCidrs: blockCidrs, host: peer)
+                            result = action == "lanStart" ? relay.Start(room, salt, name, includeTailscale: includeTailscale, allowCidrs: allowCidrs, blockCidrs: blockCidrs, host: peer, proto: proto)
                                 : action == "lanHost" ? relay.SetHost(peer)
                                 : action == "lanStop" ? relay.Stop()
                                 : relay.Browse(includeTailscale);

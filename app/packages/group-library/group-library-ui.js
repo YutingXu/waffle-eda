@@ -136,11 +136,15 @@ globalThis.WaffleGroupLibraryUI = (() => {
     const cancelled = () => attempt.cancelled || (pendingConnect === attempt && owner && (!owner.open || view?.dialog !== owner));
     let channel = null;
     try {
+      const loadPQ = !G.WaffleCollabTransport || !!G.WaffleCollabTransport.registerSuite;
       if (!G.WaffleCollabTransport) await G.WaffleLazy.need("WaffleCollabTransport");
       if (cancelled() || sharing) return null;
       const invite = raw ? G.WaffleGroupSync.parseInvitation(raw) : null;
       info = invite?.info || info;
       if (!info) throw Error("Choose a group library or paste an invitation.");
+      const wantPQ = !invite || invite.suite === "v6-mlkem768-mldsa65";
+      if (wantPQ && loadPQ && !G.WaffleCollabCryptoPQ) await G.WaffleLazy.need("WaffleCollabCryptoPQ");
+      if (cancelled() || sharing) return null;
       await Local.edit(info, () => {});
       if (cancelled() || sharing) return null;
       channel = sharingProtocol();

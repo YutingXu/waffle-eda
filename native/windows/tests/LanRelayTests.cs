@@ -23,17 +23,24 @@ namespace Waffle.Windows.Tests
 
     static partial class Program
     {
-        /// The driver contract of native/tests/lan_relay.py: argv ROOM SALT; WAFFLE_LAN_LIMITS; prints
-        /// PORT and REPLY lines; "host ID" lines call lanHost, any other line stops (REPLY, STOPPED).
+        /// The driver contract of native/tests/lan_relay.py: argv ROOM SALT; WAFFLE_LAN_LIMITS, WAFFLE_LAN_PROTO;
+        /// prints PORT and REPLY lines; "host ID" lines call lanHost, any other line stops (REPLY, STOPPED).
         static int LanRelayDriver(string room, string salt)
         {
             var limits = Environment.GetEnvironmentVariable("WAFFLE_LAN_LIMITS");
             if (!string.IsNullOrEmpty(limits))
                 foreach (var pair in (Dictionary<string, object>)Json.Parse(limits))
                     if (!(pair.Value is double value) || !LanLimits.Set(pair.Key, value)) { Console.WriteLine("ERROR limit " + pair.Key); return 1; }
+            int? proto = null;
+            var rawProto = Environment.GetEnvironmentVariable("WAFFLE_LAN_PROTO");
+            if (!string.IsNullOrEmpty(rawProto))
+            {
+                if (!int.TryParse(rawProto, out var parsedProto)) { Console.WriteLine("ERROR proto " + rawProto); return 1; }
+                proto = parsedProto;
+            }
             var lan = new LanRelay(loopbackOnly: true);
             Dictionary<string, object> started;
-            try { started = lan.Start(room, salt, "Board  review"); }
+            try { started = lan.Start(room, salt, "Board  review", proto: proto); }
             catch (HostError e) { Console.WriteLine("ERROR " + e.Message); return 1; }
             Console.WriteLine("PORT " + started["port"] + " " + started["name"]);
             Console.WriteLine("REPLY " + Json.Write(started));
@@ -138,6 +145,8 @@ namespace Waffle.Windows.Tests
             var relay = new LanRelay(loopbackOnly: true);
             Throws(() => relay.Start("nope", salt, "x"), "Not a session id.", "a bad session id");
             Throws(() => relay.Start(room, "short", "x"), "Not a session salt.", "a bad salt");
+            Throws(() => relay.Start(room, salt, "x", proto: -1), "Invalid protocol version.", "lanStart rejects negative proto");
+            Throws(() => relay.Start(room, salt, "x", proto: 100), "Invalid protocol version.", "lanStart rejects proto > 99");
             Throws(() => new LanRelay(null, () => adapters.Where(a => !a.Hardware)).Start(room, salt, "x", includeTailscale: false), "not on a local network", "no physical adapter when Tailscale disabled");
             Throws(() => relay.Start(room, salt, "x", allowCidrs: new[] { "not-a-cidr" }), "Invalid CIDR", "lanStart rejects bad allowCidrs");
             Throws(() => new LanRelay().Start(room, salt, "x"), "not on a local network", "a relay given no adapters finds no network");
@@ -185,6 +194,21 @@ namespace Waffle.Windows.Tests
             host.Receive(Policy.PageUri, Msg("id", 5, "action", "lanStart", "room", "x", "salt", salt, "name", "Bench"));
             host.WaitForCollab();
             Check((string)ui.Last["error"] == "Not a session id.", "lanStart's errors reach the page");
+            int badProtoId = 6;
+            foreach (var badProto in new object[] { -1.0, 100.0, 1.5, "6", true })
+            {
+                host.Receive(Policy.PageUri, Msg("id", badProtoId++, "action", "lanStart", "room", room, "salt", salt, "name", "Bench", "proto", badProto));
+                host.WaitForCollab();
+                Check((string)ui.Last["error"] == "Invalid protocol version.", "lanStart rejects invalid proto through the bridge: " + badProto);
+            }
+            host.Receive(Policy.PageUri, Msg("id", badProtoId++, "action", "lanStart", "room", room, "salt", salt, "name", "Bench", "proto", 6.0));
+            host.WaitForCollab();
+            Check(ui.Last["error"] == null && ui.Last["result"] is Dictionary<string, object>, "lanStart accepts valid proto=6 through the bridge");
+            host.Receive(Policy.PageUri, Msg("id", badProtoId++, "action", "lanStart", "room", room, "salt", salt, "name", "Bench", "proto", 0.0));
+            host.WaitForCollab();
+            Check(ui.Last["error"] == null && ui.Last["result"] is Dictionary<string, object>, "lanStart accepts proto=0 (omitted) through the bridge");
+            host.Receive(Policy.PageUri, Msg("id", badProtoId++, "action", "lanStop"));
+            host.WaitForCollab();
             host.Closing();
             LanSocketTests(scratch, room, salt);
         }
@@ -225,7 +249,7 @@ namespace Waffle.Windows.Tests
             sockets.Run(id);
             Check(sockets.Send(id, "{\"t\":\"info\"}"), "send");
             var info = Await(() => message("info"), "info through the host's socket");
-            Check(info != null && ((string)info["data"]).Contains("\"name\":\"Bench\"") && (int)info["socket"] == id && (string)info["type"] == "lanSocket", "the listener answers info");
+            Check(info != null && ((string)info["data"]).Contains("\"name\":\"Bench\"") && !((string)info["data"]).Contains("\"proto\"") && (int)info["socket"] == id && (string)info["type"] == "lanSocket", "the listener answers info without proto when unset");
             Check(Await(() => { lock (events) return events.FirstOrDefault(e => (string)e["event"] == "drain"); }, "drain") != null, "a sent message is reported as drained");
             sockets.Send(id, "{\"t\":\"info\"}");   // a second info is no join: refused and closed
             var remoteClose = Await(() => { lock (events) return events.FirstOrDefault(e => (string)e["event"] == "close"); }, "close");
@@ -344,6 +368,26 @@ namespace Waffle.Windows.Tests
                   sshArgs.Contains("ExitOnForwardFailure=yes") && sshArgs.Contains("-p") && sshArgs.Contains("2222") &&
                   sshArgs.Skip(sshArgs.Count - 4).SequenceEqual(new[] { "-L", "127.0.0.1:51234:127.0.0.1:48765", "--", "alice@dgx" }),
                   "BuildArguments emits safe non-shell OpenSSH argv: " + string.Join(" ", sshArgs));
+
+            // Optional proto (1..99) is included in info; 0 omits it.
+            var protoRelay = new LanRelay(loopbackOnly: true);
+            var protoPort = (int)protoRelay.Start(room, salt, "Proto6", proto: 6)["port"];
+            var protoEvents = new List<Dictionary<string, object>>();
+            var protoSock = sockets.Connect("ws://127.0.0.1:" + protoPort, e => { lock (protoEvents) protoEvents.Add(e); }).GetAwaiter().GetResult();
+            sockets.Run(protoSock);
+            sockets.Send(protoSock, "{\"t\":\"info\"}");
+            var protoInfo = Await(() => { lock (protoEvents) return protoEvents.FirstOrDefault(e => (string)e["event"] == "message" && ((string)e["data"]).Contains("\"t\":\"info\"")); }, "proto=6 info");
+            Check(protoInfo != null && ((string)protoInfo["data"]).Contains("\"proto\":6"), "proto=6 included in pre-join info: " + (protoInfo?["data"] ?? "null"));
+            sockets.Close(protoSock, false);
+            var proto0Port = (int)protoRelay.Start(room, salt, "Proto0", proto: 0)["port"];
+            var proto0Events = new List<Dictionary<string, object>>();
+            var proto0Sock = sockets.Connect("ws://127.0.0.1:" + proto0Port, e => { lock (proto0Events) proto0Events.Add(e); }).GetAwaiter().GetResult();
+            sockets.Run(proto0Sock);
+            sockets.Send(proto0Sock, "{\"t\":\"info\"}");
+            var proto0Info = Await(() => { lock (proto0Events) return proto0Events.FirstOrDefault(e => (string)e["event"] == "message" && ((string)e["data"]).Contains("\"t\":\"info\"")); }, "proto=0 info");
+            Check(proto0Info != null && !((string)proto0Info["data"]).Contains("\"proto\""), "proto=0 omitted from pre-join info: " + (proto0Info?["data"] ?? "null"));
+            sockets.Close(proto0Sock, false);
+            protoRelay.Stop();
 
             host.Closing();
             relay.Stop();

@@ -1098,6 +1098,11 @@
         if (Array.isArray(options.allowCidrs)) payload.allowCidrs = options.allowCidrs.map(String);
         if (Array.isArray(options.blockCidrs)) payload.blockCidrs = options.blockCidrs.map(String);
         if (typeof options.host === "string" && options.host) payload.host = options.host;
+        if (options.proto !== undefined && options.proto !== null && options.proto !== 0) {
+          if (!Number.isInteger(options.proto) || options.proto < 1 || options.proto > 99)
+            return Promise.reject(Error("Invalid protocol version."));
+          payload.proto = options.proto;
+        }
       }
       return request("lanStart",payload);
     },

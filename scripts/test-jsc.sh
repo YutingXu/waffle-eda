@@ -93,6 +93,7 @@ for test_path in $test_paths; do
     whole-rows) reason="lists the workers' files with a Python child process (the Node inventory runs it)" ;;
     post-quantum) reason="compares with the OpenSSL inside Node (the Node inventory runs it)" ;;
     collab-transport) reason="requires Web Crypto for authenticated encryption and signatures (the Node job runs it)" ;;
+    collab-crypto-pq) reason="requires Web Crypto and compression streams for v6 post-quantum crypto (the Node job runs it)" ;;
     collab-pair) reason="requires Web Crypto and compression streams (the Node job runs it)" ;;
     collab-resilience) reason="runs each editor in its own Node vm context (the Node job runs it)" ;;
     custom-keys) reason="uses Node zlib and vm to run Waffle 0.8.7's key map beside this one (the Node inventory runs it)" ;;
