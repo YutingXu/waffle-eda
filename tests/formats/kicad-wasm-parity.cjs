@@ -66,31 +66,34 @@ function isU8View(x) {
   return ArrayBuffer.isView(x) && Object.prototype.toString.call(x) === "[object Uint8Array]";
 }
 
-function assertNoFallback(label, fn, expectFallback = false) {
-  const before = engine?.available ? engine.stats.fallbacks : 0;
+function assertNoFallback(label, fn, {expectFallback = false, expectCall = true} = {}) {
+  const fallbacksBefore = engine?.available ? engine.stats.fallbacks : 0;
+  const callsBefore = engine?.available ? engine.stats.calls : 0;
   const result = fn();
   if (engine?.available) {
-    if (expectFallback) assert.ok(engine.stats.fallbacks > before, "expected engine fallback on " + label);
-    else assert.equal(engine.stats.fallbacks, before, "unexpected silent fallback on " + label);
+    if (expectCall) assert.ok(engine.stats.calls > callsBefore, "expected WASM engine call on " + label);
+    else assert.equal(engine.stats.calls, callsBefore, "expected WASM engine bypass on " + label);
+    if (expectFallback) assert.ok(engine.stats.fallbacks > fallbacksBefore, "expected engine fallback on " + label);
+    else assert.equal(engine.stats.fallbacks, fallbacksBefore, "unexpected silent fallback on " + label);
   }
   return result;
 }
 
-function compareSexpr(bytesOrText, label, {asString = false, expectFallback = false} = {}) {
+function compareSexpr(bytesOrText, label, {asString = false, opts = undefined, expectFallback = false, expectCall = true} = {}) {
   const input = asString ? bytesOrText : (isU8View(bytesOrText) ? bytesOrText : enc.encode(bytesOrText));
-  const wasmVal = assertNoFallback("S-expr " + label, () => WaffleSexpr.parse(input), expectFallback);
-  const jsVal = withGlobals({WaffleEngine: undefined}, () => WaffleSexpr.parse(input));
+  const wasmVal = assertNoFallback("S-expr " + label, () => WaffleSexpr.parse(input, opts), {expectFallback, expectCall});
+  const jsVal = withGlobals({WaffleEngine: undefined}, () => WaffleSexpr.parse(input, opts));
   assert.deepStrictEqual(wasmVal, jsVal, "S-expr parity: " + label);
   return wasmVal;
 }
 
-function compareSexprError(bytesOrText, label, {asString = false, expectFallback = false} = {}) {
+function compareSexprError(bytesOrText, label, {asString = false, opts = {pts: true, pcb: true}, expectFallback = false, expectCall = true} = {}) {
   const input = asString ? bytesOrText : (isU8View(bytesOrText) ? bytesOrText : enc.encode(bytesOrText));
   let wasmErr = null, jsErr = null;
   assertNoFallback("S-expr error " + label, () => {
-    try { WaffleSexpr.parse(input, {pts: true, pcb: true}); } catch (e) { wasmErr = e.message; }
-  }, expectFallback);
-  try { withGlobals({WaffleEngine: undefined}, () => WaffleSexpr.parse(input, {pts: true, pcb: true})); } catch (e) { jsErr = e.message; }
+    try { WaffleSexpr.parse(input, opts); } catch (e) { wasmErr = e.message; }
+  }, {expectFallback, expectCall});
+  try { withGlobals({WaffleEngine: undefined}, () => WaffleSexpr.parse(input, opts)); } catch (e) { jsErr = e.message; }
   assert.ok(jsErr, "expected JS error on " + label);
   assert.equal(wasmErr, jsErr, "S-expr error parity: " + label);
 }
@@ -111,19 +114,29 @@ compareSexpr('(root "a\\"b\\\\c" "\\a\\b\\f\\n\\r\\t\\v" "\\x41\\xff\\xag" "\\10
 compareSexpr("# comment 1\n  # comment 2\n(kicad_pcb (net 1 #PWR01) #inline \"#quoted\")", "comments");
 compareSexpr(Uint8Array.from([0xEF, 0xBB, 0xBF, ...enc.encode('(kicad_pcb (version 20240108) (a "<<<<<<<"))')]), "bom+quoted-conflict");
 // Leading U+FEFF inside the string pool must not be stripped by TextDecoder (would shift all later strings by -1).
+const pad16k = " ".repeat(16384);
+const pcbOpts = {pts: true, pcb: true};
 compareSexpr('("\uFEFF" "hello" "world")', "feff-first-string-bytes");
-compareSexpr('("\uFEFF" "hello" "world")', "feff-first-string-text", {asString: true});
+compareSexpr('("\uFEFF" "hello" "world"' + pad16k + ')', "feff-first-string-text", {asString: true, opts: pcbOpts});
 compareSexpr('("" "\uFEFF" "hello" "world")', "feff-second-string-bytes");
-compareSexpr('("" "\uFEFF" "hello" "world")', "feff-second-string-text", {asString: true});
+compareSexpr('("" "\uFEFF" "hello" "world"' + pad16k + ')', "feff-second-string-text", {asString: true, opts: pcbOpts});
 // Double-BOM Uint8Array: both WASM and JS strip at most one leading BOM, so the second U+FEFF causes the exact same error.
 compareSexprError(Uint8Array.from([0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF, ...enc.encode("(a)")]), "double-bom-bytes");
 // Leading U+FEFF on a JS string: WASM must match JS parseText (does not strip BOM on JS strings).
-compareSexprError("\uFEFF(a)", "bom-prefixed-js-string", {asString: true});
-// Lone UTF-16 surrogates in a JS string must match parseText cleanly (without corrupting to U+FFFD or incrementing engine fallbacks).
-compareSexpr('(a "\uD800" "\uDFFF" "ok")', "lone-surrogate-js-string", {asString: true});
+compareSexprError("\uFEFF(a" + pad16k + ")", "bom-prefixed-js-string", {asString: true, opts: pcbOpts});
+// Valid surrogate pair in a >=16 KB JS string executes WASM cleanly; lone UTF-16 surrogates bypass WASM to parseText.
+compareSexpr('(a "\u{1F600}" "ok"' + pad16k + ')', "valid-surrogate-pair-js-string", {asString: true, opts: pcbOpts});
+compareSexpr('(a "\uD800" "\uDFFF" "ok"' + pad16k + ')', "lone-surrogate-js-string", {asString: true, opts: pcbOpts, expectCall: false});
 // Invalid UTF-8 bytes must cleanly fall back to JS TextDecoder semantics.
 if (engine?.available) {
   compareSexpr(Uint8Array.from([40, 97, 32, 34, 0xFF, 0xFE, 34, 41]), "invalid-utf8-fallback", {expectFallback: true});
+}
+// Malformed nameless footprint: fp[1] is the fp_line list itself, so fast fp_line must not consume it.
+{
+  const namelessFp = '(kicad_pcb (version 20240108) (footprint (fp_line (start 0 0) (end 1 1) (width 0.12) (layer "F.SilkS"))))';
+  const parsedNameless = compareSexpr(namelessFp, "nameless-footprint-sexpr", {opts: pcbOpts});
+  assert.equal(parsedNameless._kPools, undefined, "nameless footprint fp_line must stay on general tape");
+  compareImport([{name: "nameless-fp.kicad_pcb", bytes: enc.encode(namelessFp)}], "nameless-footprint");
 }
 // Exact error message & UTF-16 offset parity (including rewinds inside fast segment & via records).
 for (const [label, sample] of [
@@ -377,7 +390,10 @@ const libFiles = [
     (pad "1" smd roundrect (at -0.75 0) (size 0.8 0.9) (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio 0.25))
     (pad "2" smd roundrect (at 0.75 0) (size 0.8 0.9) (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio 0.25)))`)},
 ];
-const libWasm = assertNoFallback("kicad-library", () => WaffleImportFormats.readSet(libFiles));
+// Small decoded library strings bypass TextEncoder/WASM overhead; raw Uint8Array library files still parse in WASM.
+compareSexpr(libFiles[0].bytes, "kicad-sym-raw");
+compareSexpr(libFiles[1].bytes, "kicad-mod-raw");
+const libWasm = assertNoFallback("kicad-library", () => WaffleImportFormats.readSet(libFiles), {expectCall: false});
 const libJs = withGlobals({WaffleEngine: undefined}, () => WaffleImportFormats.readSet(libFiles));
 assert.deepStrictEqual(normalize(libWasm), normalize(libJs), "KiCad library parity");
 
@@ -400,12 +416,15 @@ if (engine?.available) {
   }
 }
 
-// 9. Static & bundled import-worker.js WASM activation check (Node VM).
+// 9. Static & bundled import-worker.js WASM activation + translator-jobs.js routing check (Node VM).
 if (engine?.available && typeof process !== "undefined" && process.versions?.node) {
   const vm = require("node:vm");
   const workerPath = appFile("import-worker.js");
   const workerSrc = fs.readFileSync(workerPath, "utf8");
-  const runWorkerImport = embedded => {
+  const workerBundleSrc = fs.readFileSync(appFile("worker-source.js"), "utf8");
+  const expectedDirect = withGlobals({WaffleEngine: undefined}, () =>
+    WaffleTranslators.import([{name: "worker.kicad_pcb", bytes: enc.encode(syntheticPcb)}], {translator: "kicad"}));
+  const createWorkerCtx = (embedded, prelude = "") => {
     const out = [];
     const ctx = vm.createContext({
       TextDecoder, TextEncoder, atob, btoa, WebAssembly,
@@ -420,12 +439,16 @@ if (engine?.available && typeof process !== "undefined" && process.versions?.nod
       }
     };
     if (embedded) {
-      vm.runInContext(engine.workerSource(), ctx, {filename: "engine-worker.js"});
-      vm.runInContext(fs.readFileSync(appFile("worker-source.js"), "utf8"), ctx, {filename: "worker-source.js"});
+      if (prelude) vm.runInContext(prelude, ctx, {filename: "engine-worker.js"});
+      vm.runInContext(workerBundleSrc, ctx, {filename: "worker-source.js"});
       vm.runInContext(ctx.WaffleImportWorkerSource, ctx, {filename: "import-worker-embedded.js"});
     } else {
       vm.runInContext(workerSrc, ctx, {filename: "import-worker.js"});
     }
+    return {ctx, out};
+  };
+  for (const embedded of [false, true]) {
+    const {ctx, out} = createWorkerCtx(embedded, embedded ? engine.workerSource() : "");
     const pcbBuf = vm.runInContext("Uint8Array.from(bytes).buffer", Object.assign(ctx, {bytes: enc.encode(syntheticPcb)}));
     ctx.onmessage({data: {type: "solve", id: 1, work: "translate", job: {
       operation: "translate-import", variant: engine.variant,
@@ -435,10 +458,54 @@ if (engine?.available && typeof process !== "undefined" && process.versions?.nod
     const last = out.at(-1);
     assert.equal(last.type, "result", (embedded ? "embedded" : "static") + " worker import failed: " + last.message);
     assert.equal(ctx.WaffleEngine?.available, true, (embedded ? "embedded" : "static") + " worker activated WaffleEngine");
+    assert.ok(ctx.WaffleEngine.stats.calls > 0, (embedded ? "embedded" : "static") + " worker invoked WASM kicadParse");
     assert.equal(ctx.WaffleEngine.stats.fallbacks, 0, (embedded ? "embedded" : "static") + " worker ran WASM without fallback");
-  };
-  runWorkerImport(false);
-  runWorkerImport(true);
+    const cloned = structuredClone(last.value);
+    assert.deepStrictEqual(normalize(cloned.model), normalize(expectedDirect.model), (embedded ? "embedded" : "static") + " worker model parity");
+    assert.deepStrictEqual(normalizeReport(cloned.report), normalizeReport(expectedDirect.report), (embedded ? "embedded" : "static") + " worker report parity");
+  }
+  // Route through translator-jobs.js: verifies clean source() without engine, engine gating on detect/export vs import, and variant forwarding.
+  require("../support/async-suite.cjs")(async () => {
+    const page = vm.createContext({
+      TextDecoder, TextEncoder, Uint8Array, ArrayBuffer,
+      location: {href: "http://localhost/index.html"},
+      Waffle, WaffleNavHost: {afterWorkspaceGesture: fn => fn()},
+      WaffleSchAppearance, WaffleTranslatorRegistry, WaffleRevisionRecord
+    });
+    let lazyEngineCalls = 0, registeredWorker = null, lastAsked = null;
+    page.WaffleLazy = {
+      need: async () => {},
+      engine: () => { lazyEngineCalls++; return async () => { page.WaffleEngine = engine; }; }
+    };
+    page.WaffleJobs = {work() {}, kind(def) { registeredWorker = def.worker; }};
+    page.WaffleJobHost = {ask(kind, input) { lastAsked = {kind, input}; return Promise.resolve({ok: true}); }};
+    for (const name of ["import-worker-client", "translator-jobs"])
+      vm.runInContext(fs.readFileSync(appFile(name + ".js"), "utf8"), page, {filename: name + ".js"});
+    page.WaffleImportWorkerSource = "/* worker */";
+    assert.equal(registeredWorker.source(), "/* worker */", "source() has no leading newline when WaffleEngine is unloaded");
+    // detect must NOT trigger WaffleLazy.engine()
+    await page.WaffleImport.detect("a.kicad_pcb", enc.encode("(kicad_pcb)"));
+    assert.equal(lazyEngineCalls, 0, "detect does not eagerly load WaffleEngine");
+    // export must NOT trigger WaffleLazy.engine()
+    await page.WaffleImport.export("kicad", Waffle.project("E", []), {});
+    assert.equal(lazyEngineCalls, 0, "export does not eagerly load WaffleEngine");
+    // translate-import MUST await WaffleLazy.engine() and forward variant into the job
+    await page.WaffleImport.import([{name: "worker.kicad_pcb", bytes: enc.encode(syntheticPcb)}], {translator: "kicad"});
+    assert.equal(lazyEngineCalls, 1, "import eagerly requests WaffleLazy.engine()");
+    assert.equal(lastAsked.kind, "translate.import");
+    assert.equal(lastAsked.input.variant, engine.variant, "translator-jobs forwards WaffleEngine.variant");
+    assert.ok(registeredWorker.source().endsWith("/* worker */") && registeredWorker.source().length > "/* worker */".length,
+      "source() prepends WaffleEngine.workerSource() once loaded");
+    // Feed the exact job emitted by translator-jobs into a static import-worker.js and verify WASM runs.
+    const {ctx, out} = createWorkerCtx(false);
+    const buf = vm.runInContext("Uint8Array.from(bytes).buffer", Object.assign(ctx, {bytes: new Uint8Array(lastAsked.input.files[0].buffer)}));
+    ctx.onmessage({data: {type: "solve", id: 2, work: "translate", job: {
+      ...lastAsked.input, files: [{name: "worker.kicad_pcb", buffer: buf}]
+    }}});
+    const res = out.at(-1);
+    assert.equal(res.type, "result", "translator-jobs routed worker failed: " + res.message);
+    assert.ok(ctx.WaffleEngine?.available && ctx.WaffleEngine.stats.calls > 0, "translator-jobs routed worker ran WASM");
+  });
 }
 
 console.log(engine?.available ? "kicad-wasm-parity: Wasm vs JS fallback parity ok (" + engine.variant + ")" : "kicad-wasm-parity: JS-only run ok");

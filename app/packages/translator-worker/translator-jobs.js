@@ -4,16 +4,24 @@
 // each can hold a whole design. The page has its client once this script has run.
 (() => {
   const {use} = WaffleImport, J = globalThis.WaffleJobs, worker = Object.freeze({file: "packages/translator-worker/import-worker.js",
-    source: () => globalThis.WaffleImportWorkerSource ? (globalThis.WaffleEngine?.workerSource?.() || "") + "\n" + globalThis.WaffleImportWorkerSource : undefined,
+    source: () => {
+      const src = globalThis.WaffleImportWorkerSource;
+      if (!src) return undefined;
+      const eng = globalThis.WaffleEngine?.workerSource?.() || "";
+      return eng ? eng + "\n" + src : src;
+    },
     most: 1, idleMs: 30000, silenceMs: 120000});
   J.work({id: "translate", owner: "translator"});
   for (const name of ["import", "export"]) J.kind({id: "translate." + name, owner: "translator", name, record: name, worker, run: function* (input) { return yield {work: "translate", input}; }});
   async function ask(kind, input, options) {
     // The desktop starts the worker from its text, a served page from its file. Only a translation loads the text.
     if (!/^https?:/i.test(globalThis.location?.href)) await WaffleLazy.need("WaffleImportWorkerSource");
-    // Load the optional WebAssembly engine when allowed so embedded and served workers both accelerate parsing.
-    const loadEngine = globalThis.WaffleLazy?.engine?.();
-    if (loadEngine) await loadEngine();
+    // Load the optional WebAssembly engine for bulk imports so embedded and served workers accelerate parsing.
+    const wantsEngine = kind !== "export" && (typeof input === "function" || input?.operation === "translate-import" || input?.operation === "foreign-set");
+    if (wantsEngine) {
+      const loadEngine = globalThis.WaffleLazy?.engine?.();
+      if (loadEngine) await loadEngine();
+    }
     const variant = globalThis.WaffleEngine?.variant;
     const attach = data => !variant || !data || typeof data !== "object" ? data :
       "job" in data ? {...data, job: {...data.job, variant}} : {...data, variant};

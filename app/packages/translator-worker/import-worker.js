@@ -120,7 +120,7 @@
     } catch { /* silent: probe (optional Wasm engine unavailable; JS fallback gives identical results) */ }
   }
   function translate(data, progress) {
-    ensureEngine(data.variant);
+    if (data.operation === "translate-import" || data.operation === "foreign-set" || data.operation === "source-copy") ensureEngine(data.variant);
     negation = data.negation; letterText();
     if (data.operation === "detect") return WaffleTranslators.detect(data.name, inputBytes(data.buffer));
     if (data.operation === "translate-import" || data.operation === "foreign-set") {

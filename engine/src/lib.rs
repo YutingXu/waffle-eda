@@ -268,10 +268,11 @@ mod abi {
     }
 
     // ---- KiCad S-expression parser & bulk PCB/points extractor (kicad.rs).
-    // Input: u8_in[0] raw UTF-8 bytes; flags bit 0 = fast pts, bit 1 = fast PCB records.
+    // Input: u8_in[0] raw UTF-8 bytes; flags bit 0 = fast pts, bit 1 = fast PCB records,
+    // bit 2 = strip one UTF-8 BOM.
     // Outputs: u32_out[0] header + tape; u32_out[1] UTF-16 string offsets; u8_out[0] UTF-8 string
     // bytes; f64_out[0] pts; f64_out[1]/u32_out[2] fp_lines; f64_out[2]/u32_out[3] segments;
-    // f64_out[3]/u32_out[4] vias. Returns 0 on success, -2 to fall back to JS, or -10..-16 for
+    // f64_out[3]/u32_out[4] vias. Returns 0 on success, -2 to fall back to JS, or -11..-16 for
     // syntax errors matching sexpr.js (with UTF-16 offset in u32_out[0][0] on -13). ----
 
     #[no_mangle]
@@ -297,6 +298,9 @@ mod abi {
             Err(e) => {
                 let c = e.code();
                 if let kicad::ParseError::UnbalancedParen(off) = e {
+                    if s.u32_out[0].try_reserve(1).is_err() {
+                        return kicad::ParseError::Fallback.code();
+                    }
                     s.u32_out[0].push(off);
                 }
                 c

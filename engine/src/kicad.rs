@@ -50,9 +50,8 @@ pub const REC_FLAG_VALID_UUID: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParseError {
-    /// Invalid UTF-8 or allocation/capacity refusal: let the JS fallback handle it.
+    /// Invalid UTF-8, oversized byte length, or allocation/capacity refusal: let the JS fallback handle it.
     Fallback,
-    TooLarge,
     TooDeep,
     TooManyLists,
     UnbalancedParen(u32),
@@ -65,7 +64,6 @@ impl ParseError {
     pub fn code(&self) -> i32 {
         match self {
             ParseError::Fallback => -2,
-            ParseError::TooLarge => -10,
             ParseError::TooDeep => -11,
             ParseError::TooManyLists => -12,
             ParseError::UnbalancedParen(_) => -13,
@@ -496,7 +494,7 @@ pub fn parse_strict_f64(bytes: &[u8]) -> Option<f64> {
             if mant == 0 && d == 0 {
                 // Leading zeros (integer or fractional) do not add significant digits.
             } else if d == 0 {
-                trailing_zeros += 1;
+                trailing_zeros = trailing_zeros.checked_add(1)?;
             } else {
                 while trailing_zeros > 0 {
                     sig_digits += 1;
@@ -1348,7 +1346,7 @@ impl<'a> Parser<'a> {
         if !self.fast_pcb || !self.root_is_pcb {
             return Ok(false);
         }
-        if depth == 2 && self.frames[1].is_footprint && head == b"fp_line" {
+        if depth == 2 && self.frames[1].is_footprint && self.frames[1].child_count >= 2 && head == b"fp_line" {
             let Some(rec) = try_fast_fp_line(self.src, after_head, &mut self.pos, depth, &mut self.lists) else {
                 return Ok(false);
             };
@@ -1519,7 +1517,7 @@ impl<'a> Parser<'a> {
 
 pub fn parse(raw: &[u8], flags: u32) -> Result<ParsedOutput, ParseError> {
     if raw.len() > MAX_BYTES {
-        return Err(ParseError::TooLarge);
+        return Err(ParseError::Fallback);
     }
     if !is_valid_utf8(raw) {
         return Err(ParseError::Fallback);
@@ -1672,6 +1670,11 @@ mod tests {
         assert_eq!(out.vias_u32[0], 6);
         assert_eq!(out.tape[5], 14);
         assert_eq!(out.pts_f64.len(), 14);
+        // Malformed nameless footprint: fp[1] is the fp_line list itself, so fast fp_line must NOT fire.
+        let nameless = b"(kicad_pcb (footprint (fp_line (start 0 0) (end 1 1) (width 0.12) (layer \"F.SilkS\"))))";
+        let out_nl = parse(nameless, FLAG_FAST_PTS | FLAG_FAST_PCB).unwrap();
+        assert_eq!(out_nl.tape[2], 0);
+        assert!(out_nl.fp_lines_u32.is_empty());
     }
 
     #[test]

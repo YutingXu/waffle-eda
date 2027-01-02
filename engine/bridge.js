@@ -324,7 +324,7 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
   // KiCad S-expression parser + fast PCB/points extractor (engine/src/kicad.rs).
   // flags: bit 0 = fast pts (Float64Array), bit 1 = fast PCB records, bit 2 = strip one UTF-8 BOM.
   // Returns the root array (with non-enumerable `_kPools` when fast PCB records are present),
-  // `{errorCode, offset}` on syntax errors -10..-16 (formatted by single owner sexpr.js), or null to fall back to JS.
+  // `{errorCode, offset}` on syntax errors -11..-16 (formatted by single owner sexpr.js), or null to fall back to JS.
   const UTF8_NO_BOM = typeof TextDecoder === "function" ? new TextDecoder("utf-8", {ignoreBOM: true}) : null;
   const isU8 = v => ArrayBuffer.isView(v) && Object.prototype.toString.call(v) === "[object Uint8Array]";
   const KICAD_MAX_BYTES = 512 * 1024 * 1024, KICAD_MAX_STRING = 0x1fffffe8;
@@ -335,14 +335,14 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
   });
   function kicadParse(bytes, flags = 0) {
     if (!api || !api.kicad_parse || !UTF8_NO_BOM || !isU8(bytes)) return null;
-    if (bytes.byteLength > KICAD_MAX_BYTES) return {errorCode: -10, offset: 0};
+    if (bytes.byteLength > KICAD_MAX_BYTES) return null;
     stats.calls++;
     try {
       const pIn = api.in_u8(0, bytes.byteLength);
       if (!pIn) return refuse();
       u8(pIn, bytes.byteLength).set(bytes);
       const status = api.kicad_parse(flags >>> 0);
-      if (status <= -10 && status >= -16) {
+      if (status <= -11 && status >= -16) {
         const offset = status === -13 ? u32(api.out_u32(0), 1)[0] : 0;
         if (bytes.byteLength > 1 << 20) api.engine_reset();
         return {errorCode: status, offset};

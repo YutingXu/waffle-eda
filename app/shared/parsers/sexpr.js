@@ -44,12 +44,12 @@ globalThis.WaffleSexpr = (() => {
   function parse(input, opts) {
     const flags = (opts?.pts ? FLAG_FAST_PTS : 0) | (opts?.pcb ? FLAG_FAST_PCB : 0);
     const engine = globalThis.WaffleEngine, raw = isU8(input);
-    if (engine?.kicadParse) {
+    if (engine?.available && engine.kicadParse) {
       if (raw) {
         const fast = engine.kicadParse(input, flags | FLAG_STRIP_BOM);
         if (Array.isArray(fast)) return fast;
         if (fast && typeof fast.errorCode === "number") throw syntaxError(fast.errorCode, fast.offset);
-      } else if (typeof input === "string" && (flags || input.length >= 16384)) {
+      } else if (typeof input === "string" && (flags & FLAG_FAST_PCB) && input.length >= 16384) {
         if (input.length > MAX_TEXT) throw syntaxError(-10, 0);
         if (!hasLoneSurrogate(input)) {
           const bytes = (encoder ||= new TextEncoder()).encode(input);
@@ -72,12 +72,12 @@ globalThis.WaffleSexpr = (() => {
     while (i < n) {
       const c = text.charCodeAt(i);
       if (c === 40) {
-        if (starts.length >= MAX_DEPTH) throw Error("The file nests lists too deeply (over " + MAX_DEPTH + " levels).");
-        if (++lists > MAX_LISTS) throw Error("The file has too many objects to import (over " + MAX_LISTS.toLocaleString("en") + " lists).");
+        if (starts.length >= MAX_DEPTH) throw syntaxError(-11, i);
+        if (++lists > MAX_LISTS) throw syntaxError(-12, i);
         starts.push(size); i++;
       }
       else if (c === 41) {
-        if (!starts.length) throw Error("Unbalanced ')' at character " + i + ".");
+        if (!starts.length) throw syntaxError(-13, i);
         const start = starts.pop(), len = size - start;
         let list;
         if (len === 3) list = [values[start], values[start + 1], values[start + 2]];
@@ -91,13 +91,13 @@ globalThis.WaffleSexpr = (() => {
       else if (c === 34) {
         let j = i + 1;
         while (j < n) { const d = text.charCodeAt(j); if (d === 34 || d === 92) break; j++; }
-        if (j >= n) throw Error("The file ends too early, so part of it is missing. Copy it again, or save it again in KiCad.");
+        if (j >= n) throw syntaxError(-14, j);
         if (text.charCodeAt(j) === 34) {
           values[size++] = own(text.slice(i + 1, j)); i = j + 1;
         } else {
           let s = text.slice(i + 1, j);
           for (;;) {
-            if (j >= n) throw Error("The file ends too early, so part of it is missing. Copy it again, or save it again in KiCad.");
+            if (j >= n) throw syntaxError(-14, j);
             const d = text.charCodeAt(j);
             if (d === 34) break;
             if (d === 92) {
@@ -122,15 +122,15 @@ globalThis.WaffleSexpr = (() => {
         let word = words[slot];
         if (word.length !== len || word.charCodeAt(0) !== c || !text.startsWith(word, i)) {
           word = text.slice(i, j);
-          if ((c === 60 || c === 62) && len === 7 && (word === "<<<<<<<" || word === ">>>>>>>")) throw Error(CONFLICT);
+          if ((c === 60 || c === 62) && len === 7 && (word === "<<<<<<<" || word === ">>>>>>>")) throw syntaxError(-15, i);
           if (len < 13) words[slot] = word;
           else word = own(word);
         }
         values[size++] = word; i = j;
       }
     }
-    if (starts.length) throw Error("The file ends too early, so part of it is missing. Copy it again, or save it again in KiCad.");
-    if (!Array.isArray(values[0]) || size !== 1) throw Error("This is not a KiCad file, or it is damaged. Check that it is the right file, or save it again in KiCad.");
+    if (starts.length) throw syntaxError(-14, n);
+    if (!Array.isArray(values[0]) || size !== 1) throw syntaxError(-16, 0);
     return values[0];
   }
   const isList = Array.isArray;
