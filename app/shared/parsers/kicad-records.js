@@ -120,7 +120,7 @@ globalThis.WaffleKiCadRecords = (() => {
     "B.CrtYd", "F.CrtYd", "B.Fab", "F.Fab",
     "User.1", "User.2", "User.3", "User.4", "User.5", "User.6", "User.7", "User.8", "User.9"
   ]);
-  const TECH_FROM_KICAD = Object.freeze(dict({
+  const TECH_FROM_KICAD = dict({
     "F.SilkS": "Silk", "B.SilkS": "Bottom silk", "F.Silkscreen": "Silk", "B.Silkscreen": "Bottom silk",
     "F.Mask": "Top mask", "B.Mask": "Bottom mask", "F.Paste": "Top paste", "B.Paste": "Bottom paste",
     "Dwgs.User": "Mechanical", "User.Drawings": "Mechanical",
@@ -134,7 +134,7 @@ globalThis.WaffleKiCadRecords = (() => {
     "F.Adhes": "Mechanical 17", "B.Adhes": "Mechanical 18",
     "F.Adhesive": "Mechanical 17", "B.Adhesive": "Mechanical 18",
     "Margin": "Mechanical 19", "User.Margin": "Mechanical 19"
-  }));
+  });
   const STANDARD_TO_KICAD = dict({
     Top: "F.Cu", Bottom: "B.Cu",
     Silk: "F.SilkS", "Bottom silk": "B.SilkS",

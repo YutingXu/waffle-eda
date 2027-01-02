@@ -344,6 +344,9 @@ pub(crate) fn try_fast_pts(
                 return Ok(None);
             }
         }
+        if count == 0 {
+            return Ok(None);
+        }
         Ok(Some(count))
     })()?;
     match parsed {
@@ -404,8 +407,8 @@ pub(crate) fn try_fast_fp_line<'a>(
     if !is_known_fp_layer(layer) {
         return None;
     }
-    // Match KR.strokeWidth(k) = num(val(one(k, "stroke"), "width"), num(val(k, "width"), 0)).
-    let width = stroke_width.or(plain_width).unwrap_or(0.0);
+    // Match KR.strokeWidth(k) = num(val(k, "width") ?? val(one(k, "stroke"), "width"), 0).
+    let width = plain_width.or(stroke_width).unwrap_or(0.0);
     *pos = c.pos;
     *lists = c.lists;
     Some(FastFpLine { x1, y1, x2, y2, width, layer })
@@ -591,6 +594,20 @@ mod tests {
         let out_nl = parse(nameless, FLAG_FAST_PTS | FLAG_FAST_PCB).unwrap();
         assert_eq!(out_nl.tape[2], 0);
         assert!(out_nl.fp_lines_u32.is_empty());
+        // Plain (width ...) takes precedence over (stroke (width ...)), matching KR.strokeWidth.
+        let both_w = b"(kicad_pcb (footprint \"W\" (fp_line (start 0 0) (end 1 1) (width 0.12) (stroke (width 0.25) (type solid)) (layer \"F.SilkS\"))))";
+        let out_w = parse(both_w, FLAG_FAST_PTS | FLAG_FAST_PCB).unwrap();
+        assert_eq!(out_w.tape[2], 1);
+        assert_eq!(out_w.fp_lines_f64[4], 0.12);
+        // Empty (pts) stays on general tape (pts_f64 empty); mixed empty + non-empty only extracts non-empty.
+        let empty_pts = b"(kicad_pcb (gr_poly (pts) (layer \"F.SilkS\")))";
+        let out_ep = parse(empty_pts, FLAG_FAST_PTS | FLAG_FAST_PCB).unwrap();
+        assert_eq!(out_ep.tape[5], 0);
+        assert!(out_ep.pts_f64.is_empty());
+        let mixed_pts = b"(kicad_pcb (gr_poly (pts) (layer \"F.SilkS\")) (gr_poly (pts (xy 1 2) (xy 3 4)) (layer \"F.SilkS\")))";
+        let out_mp = parse(mixed_pts, FLAG_FAST_PTS | FLAG_FAST_PCB).unwrap();
+        assert_eq!(out_mp.tape[5], 4);
+        assert_eq!(out_mp.pts_f64, vec![1.0, 2.0, 3.0, 4.0]);
     }
 
     #[test]

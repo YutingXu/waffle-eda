@@ -1170,6 +1170,7 @@ declare var WaffleKeymapEditor: WaffleGen<"WaffleKeymapEditor">; // app/keymap-e
 declare var WaffleKeymapPresets: WaffleGen<"WaffleKeymapPresets">; // app/keymap-presets.js
 declare var WaffleKiCad: WaffleGen<"WaffleKiCad">; // app/kicad-export.js
 declare var WaffleKiCadCopper: WaffleGen<"WaffleKiCadCopper">; // app/packages/import-export-kicad/kicad-copper.js
+declare var WaffleKiCadPCBFast: WaffleGen<"WaffleKiCadPCBFast">; // app/packages/import-export-kicad/kicad-pcb-fast.js
 declare var WaffleKiCadFootprint: WaffleGen<"WaffleKiCadFootprint">; // app/packages/import-export-kicad/kicad-footprint.js
 declare var WaffleKiCadImport: WaffleGen<"WaffleKiCadImport">; // app/import-kicad.js
 declare var WaffleKiCadLibraryExport: WaffleGen<"WaffleKiCadLibraryExport">; // app/packages/import-export-kicad/kicad-library-export.js

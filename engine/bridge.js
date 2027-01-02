@@ -358,25 +358,27 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
         return {errorCode: status, offset};
       }
       if (status !== 0) return refuse();
-      const tape = u32(api.out_u32(0), api.out_u32_len(0));
+      let tape = u32(api.out_u32(0), api.out_u32_len(0));
       const tapeStart = tape[0], strCount = tape[1], fpLineCount = tape[2], segCount = tape[3], viaCount = tape[4], ptsF64Len = tape[5];
       const strBytesLen = api.out_u8_len(0);
       if (strBytesLen >= KICAD_MAX_STRING) return refuse();
-      let strText = "";
-      if (strBytesLen) {
-        try { strText = utf8NoBom.decode(u8(api.out_u8(0), strBytesLen)); }
-        catch { /* silent: probe (host string limit; fall back cleanly without retiring instance) */
-          return refuse();
+      const strs = new Array(strCount);
+      {
+        let strText = "";
+        if (strBytesLen) {
+          try { strText = utf8NoBom.decode(u8(api.out_u8(0), strBytesLen)); }
+          catch { /* silent: probe (host string limit; fall back cleanly without retiring instance) */
+            return refuse();
+          }
+        }
+        const strOffs = u32(api.out_u32(1), strCount + 1);
+        for (let i = 0; i < strCount; i++) {
+          const a = strOffs[i], b = strOffs[i + 1];
+          let s = strText.slice(a, b);
+          if (b - a > 12) s = (" " + s).slice(1);
+          strs[i] = s;
         }
       }
-      const strOffs = u32(api.out_u32(1), strCount + 1), strs = new Array(strCount);
-      for (let i = 0; i < strCount; i++) {
-        const a = strOffs[i], b = strOffs[i + 1];
-        let s = strText.slice(a, b);
-        if (b - a > 12) s = (" " + s).slice(1);
-        strs[i] = s;
-      }
-      strText = "";
       const ptsF64 = ptsF64Len ? f64(api.out_f64(0), ptsF64Len).slice() : null;
       const fpLinesF64 = fpLineCount ? f64(api.out_f64(1), fpLineCount * KICAD_LAYOUT.fpLineF64).slice() : null;
       const fpLinesU32 = fpLineCount ? u32(api.out_u32(2), fpLineCount).slice() : null;
@@ -384,15 +386,14 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
       const segsU32 = segCount ? u32(api.out_u32(3), segCount * KICAD_LAYOUT.segU32).slice() : null;
       const viasF64 = viaCount ? f64(api.out_f64(3), viaCount * KICAD_LAYOUT.viaF64).slice() : null;
       const viasU32 = viaCount ? u32(api.out_u32(4), viaCount * KICAD_LAYOUT.viaU32).slice() : null;
-      // Free oversized WASM linear memory before allocating JS AST nodes to cut peak RSS overlap.
-      let tapeView = tape;
+      // Free oversized WASM linear memory before allocating JS AST nodes (with zero views still pointing into it).
       if (memory.buffer.byteLength > RETAINED_MAX) {
-        tapeView = tape.slice();
+        tape = tape.slice();
         retiredEarly = retire();
       }
       let ti = tapeStart;
       function readNode() {
-        const w = tapeView[ti++], tag = w >>> 29, n = w & 0x1fffffff;
+        const w = tape[ti++], tag = w >>> 29, n = w & 0x1fffffff;
         if (tag === TAG_ATOM) return strs[n];
         if (tag === TAG_LIST) {
           if (n === 2) return [readNode(), readNode()];
@@ -402,10 +403,10 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
           for (let k = 0; k < n; k++) out[k] = readNode();
           return out;
         }
-        if (tag === TAG_PTS_F64) { const off = tapeView[ti++]; return ["pts", ptsF64.subarray(off, off + n * 2)]; }
-        if (tag === TAG_FP_LINE_RUN) return {_kRun: "fp_line", start: tapeView[ti++], count: n};
-        if (tag === TAG_SEG_RUN) return {_kRun: "segment", start: tapeView[ti++], count: n};
-        if (tag === TAG_VIA_RUN) return {_kRun: "via", start: tapeView[ti++], count: n};
+        if (tag === TAG_PTS_F64) { const off = tape[ti++]; return n ? ["pts", ptsF64.subarray(off, off + n * 2)] : ["pts"]; }
+        if (tag === TAG_FP_LINE_RUN) return {_kRun: "fp_line", start: tape[ti++], count: n};
+        if (tag === TAG_SEG_RUN) return {_kRun: "segment", start: tape[ti++], count: n};
+        if (tag === TAG_VIA_RUN) return {_kRun: "via", start: tape[ti++], count: n};
         throw Error("Unknown KiCad tape tag: " + tag);
       }
       const root = readNode();

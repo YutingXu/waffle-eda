@@ -132,6 +132,24 @@ if (engine?.available) {
   assert.equal(parsedNameless._kPools, undefined, "nameless footprint fp_line must stay on general tape");
   compareImport([{name: "nameless-fp.kicad_pcb", bytes: enc.encode(namelessFp)}], "nameless-footprint");
 }
+// Empty (pts) must stay on general tape as ["pts"] with zero fallback (both empty-only and mixed).
+{
+  const emptyPtsPcb = '(kicad_pcb (version 20240108) (gr_poly (pts) (layer "F.SilkS")))';
+  const parsedEmpty = compareSexpr(emptyPtsPcb, "empty-pts-only", {opts: pcbOpts});
+  assert.deepStrictEqual(parsedEmpty[2][1], ["pts"], "empty (pts) preserves exact ['pts'] AST shape");
+  compareImport([{name: "empty-pts.kicad_pcb", bytes: enc.encode(emptyPtsPcb)}], "empty-pts-only");
+  const mixedPtsPcb = '(kicad_pcb (version 20240108) (gr_poly (pts) (layer "F.SilkS")) (gr_poly (pts (xy 0 0) (xy 5 0) (xy 5 5)) (layer "F.SilkS")))';
+  const parsedMixed = assertNoFallback("mixed-pts-parse", () => WaffleSexpr.parse(enc.encode(mixedPtsPcb), pcbOpts));
+  assert.deepStrictEqual(parsedMixed[2][1], ["pts"], "empty (pts) in mixed PCB preserves ['pts']");
+  if (engine?.available) assert.ok(parsedMixed[3][1][1] instanceof Float64Array, "non-empty (pts) in mixed PCB still uses Float64Array");
+  compareImport([{name: "mixed-pts.kicad_pcb", bytes: enc.encode(mixedPtsPcb)}], "mixed-pts");
+}
+// Plain (width ...) takes precedence over (stroke (width ...)) inside fast fp_line, matching KR.strokeWidth.
+{
+  const bothWidthPcb = '(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (37 "F.SilkS" user)) (footprint "Lib:BothW" (layer "F.Cu") (at 0 0) (fp_line (start 0 0) (end 1 1) (width 0.12) (stroke (width 0.25) (type solid)) (layer "F.SilkS"))))';
+  const imp = compareImport([{name: "both-width.kicad_pcb", bytes: enc.encode(bothWidthPcb)}], "fp-line-both-width");
+  assert.equal(imp.model.library[0].footprint.shapes[0].width, 0.12, "plain (width 0.12) takes precedence over (stroke (width 0.25))");
+}
 // Exact error message & UTF-16 offset parity (including rewinds inside fast segment & via records).
 for (const [label, sample] of [
   ["empty", ""],
@@ -571,6 +589,43 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(spawned[1].ctx.WaffleEngine.stats.fallbacks, 0, "upgraded worker had zero fallbacks");
     assert.ok(imported.model.documents.some(d => d.kind === "pcb"));
     spawned[1].terminated = true;
+
+    // 4. Stateful WaffleJobHost.open() session with engine: true must NOT evict its worker mid-session when WaffleEngine loads.
+    page.WaffleEngine = undefined;
+    page.WaffleJobs.work({id: "sess.ping", owner: "session"});
+    page.WaffleJobs.kind({id: "sess.ping", owner: "session", name: "ping", record: "workers",
+      worker: Object.freeze({file: "packages/translator-worker/import-worker.js", source: () => embeddedBundle, engine: true}),
+      run: function* (input) { return yield {work: "sess.ping", input}; }});
+    let sessWorkers = 0;
+    const sessSpawns = [];
+    page.WaffleWorkerPool.blobWorker = src => {
+      sessWorkers++;
+      const entry = {src, terminated: false};
+      const w = {
+        onmessage: null, onerror: null, onmessageerror: null,
+        postMessage(msg) {
+          Promise.resolve().then(() => {
+            if (entry.terminated) return;
+            if (msg.type === "init") w.onmessage?.({data: {type: "more", id: msg.id}});
+            else w.onmessage?.({data: {type: "result", id: msg.id, value: {workerId: sessWorkers}}});
+          });
+        },
+        terminate() { entry.terminated = true; }
+      };
+      sessSpawns.push(entry);
+      Promise.resolve().then(() => { if (!entry.terminated) w.onmessage?.({data: {type: "ready"}}); });
+      return w;
+    };
+    const session = page.WaffleJobHost.open({init: () => [{state: "loaded"}], worker: {source: () => embeddedBundle, engine: true}});
+    const r1 = await session.run("sess.ping", {}).done;
+    assert.equal(r1.value.workerId, 1);
+    // Load WaffleEngine mid-session: stateful session must keep worker #1 without evicting its in-memory state!
+    page.WaffleEngine = engine;
+    const r2 = await session.run("sess.ping", {}).done;
+    assert.equal(r2.value.workerId, 1, "stateful open() session keeps its worker when WaffleEngine loads mid-session");
+    assert.equal(sessSpawns.length, 1, "no replacement worker spawned mid-session");
+    assert.equal(sessSpawns[0].terminated, false, "stateful session worker not terminated mid-session");
+    session.close();
   }
   console.log(engine?.available ? "kicad-wasm-parity: Wasm vs JS fallback parity ok (" + engine.variant + ")" : "kicad-wasm-parity: JS-only run ok");
 });

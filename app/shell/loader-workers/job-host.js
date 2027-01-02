@@ -37,7 +37,7 @@ globalThis.WaffleJobHost = (() => {
   const stopped = (run, why) => "The " + run.words.name + " stopped: its background worker " + why + ". Nothing was changed. Try again.";
   // homes: where the runs of one worker, or of one session, get their workers. idle: each kept one and its timer.
   const runs = new Map(), homes = new Map();
-  const home = (worker = {}, init = null) => ({worker, idleMs: worker.idleMs || 0, init, busy: 0, waiting: new Set(), giving: false, idle: new Map()});
+  const home = (worker = {}, init = null, session = false) => ({worker, idleMs: worker.idleMs || 0, init, session, busy: 0, waiting: new Set(), giving: false, idle: new Map()});
   const full = ({busy, worker: {most = Infinity}}) => busy >= most;
   function homeOf(worker) {
     if (!homes.has(worker)) homes.set(worker, home(worker));
@@ -97,7 +97,8 @@ globalThis.WaffleJobHost = (() => {
   function start(run) {
     run.failed = false;
     const {source, file, make, engine} = run.worker;
-    const stamp = run.worker.stamp ? run.worker.stamp() : engine ? (globalThis.WaffleEngine?.variant || "") : "";
+    // Stateless pools upgrade idle workers when WaffleEngine becomes available; stateful open() sessions stay put.
+    const stamp = engine && !run.home.session ? (globalThis.WaffleEngine?.variant || "") : "";
     run.stamp = stamp;
     for (const [kept, info] of [...run.home.idle]) {
       if (info.stamp === stamp) {
@@ -236,7 +237,7 @@ globalThis.WaffleJobHost = (() => {
     finally { signal?.removeEventListener("abort", job.cancel); }
   }
   function open({init, worker, holding} = {}) {
-    const own = home({idleMs: Infinity}, init), held = holding && hold({...holding, busy: () => !!own.busy});
+    const own = home({idleMs: Infinity}, init, true), held = holding && hold({...holding, busy: () => !!own.busy});
     let current = null;
     const fresh = () => { for (const worker of own.idle.keys()) letGo(own, worker); };
     return Object.freeze({

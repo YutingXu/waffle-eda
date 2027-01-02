@@ -48,7 +48,7 @@ globalThis.WaffleSexpr = (() => {
         const fast = engine.kicadParse(input, flags | FLAG_STRIP_BOM);
         if (Array.isArray(fast)) return fast;
         if (fast && typeof fast.errorCode === "number") throw syntaxError(fast.errorCode, fast.offset);
-      } else if (typeof input === "string" && (flags & FLAG_FAST_PCB) && input.length >= 16384) {
+      } else if (typeof input === "string" && (flags & FLAG_FAST_PCB) && input.length >= 16384 && typeof TextEncoder === "function") {
         if (input.length > MAX_TEXT) throw syntaxError(-10, 0);
         if (!hasLoneSurrogate(input)) {
           const bytes = (encoder ||= new TextEncoder()).encode(input);
