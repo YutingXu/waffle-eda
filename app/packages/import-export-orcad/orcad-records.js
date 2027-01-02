@@ -1,14 +1,14 @@
 "use strict";
 if (!globalThis.WaffleSourceFile && typeof require === "function") require("../../kernel/format2/source-file.js");
-// The records of an OrCAD Capture design (.DSN): a compound file of streams, each a chain of framed records.
+// The records of an OrCAD Capture design (.DSN) or symbol library (.OLB): a compound file of streams, each a chain of framed records.
 // Coordinates are in 1/100 inch with y down the page.
 //
 // Derived from OpenOrCadParser (MIT, Copyright (c) 2021 Dominik Wernberger; ./OpenOrCadParser-LICENSE) and
 // universal-netlist (Apache-2.0, Copyright 2024-2026 Valentino Zegna; ./universal-netlist-LICENSE):
-// the .DSN record layouts were rewritten and adapted in JavaScript for Waffle EDA. See THIRD_PARTY_NOTICES.md.
+// the .DSN and .OLB record layouts were rewritten and adapted in JavaScript for Waffle EDA. See THIRD_PARTY_NOTICES.md.
 globalThis.WaffleOrcadRecords = (() => {
   const PREAMBLE = 0x395ce4ff, WINDOWS_1252 = new TextDecoder("windows-1252");
-  const damaged = what => Error("This OrCAD design is damaged: " + what + ". Open it in OrCAD Capture, save it again, and import the new file.");
+  const damaged = (what, kind = "design") => Error("This OrCAD " + kind + " is damaged: " + what + ". Open it in OrCAD Capture, save it again, and import the new file.");
 
   // ------------------------------------------------------------ bytes
   class Cursor {
@@ -39,6 +39,7 @@ globalThis.WaffleOrcadRecords = (() => {
   // A record opens with one 9-byte prefix per layer (type, length, zero), outermost first; then its properties
   // as string-table pairs and a preamble. The first prefix's length bounds the record.
   const NET = 52, NET_BUS = 53, VIEW = 24, PACKAGE = 31, CELL = 6, BLOCK = 12, BUS = 21, BUS_PIN = 27, UNFRAMED = new Set([NET, NET_BUS]);
+  const GLOBAL = 33, PORT = 34, OFFPAGE = 35, TITLEBLOCK = 64, ERC = 75, BOOKMARK = 76, PINSHAPE = 98;
   function record(c, read) {
     const type = c.peek(); let stop = c.end, end = 0;
     while (c.peek() === type && c.end - c.at >= 9) {
@@ -133,9 +134,9 @@ globalThis.WaffleOrcadRecords = (() => {
   const fontWord = w => ({font: w & 0x3fff, turn: w >> 14});
   const displays = c => c.times(c.u16(), q => record(q, display));
   const pinDefinition = (c, type, pairs) => ({pairs, bus: type === BUS_PIN, name: c.text(), start: c.point32(), hot: c.point32(), shape: c.u16(), type: c.skip(2).u32(), displays: displays(c.skip(4))});
-  // Types 24 (part view), 33 (power), 34 (port), 35 (off-page connector), 64 (title block) and 75 (check marker).
+  // Types 24 (part view), 33 (power), 34 (port), 35 (off-page connector), 64 (title block), 75 (check marker), 76 (bookmark), 98 (pin shape).
   function symbol(c, type, pairs) {
-    const out = {name: c.text(), library: c.text(), pairs, colour: c.u32()};
+    const out = {type, name: c.text(), library: c.text(), pairs, colour: c.u32()};
     out.primitives = primitives(c);
     out.box = [...c.point16(), ...c.point16()];
     // An empty slot is a zero byte. It keeps its position, which a placed pin refers to.
@@ -145,9 +146,31 @@ globalThis.WaffleOrcadRecords = (() => {
     return out;
   }
   const NO_GROUP = 0x7f;
-  const device = c => ({unit: c.text(), cell: c.text(), pins: c.times(c.u16(), q => { const number = q.text(), word = q.u8(); return {number, ignored: !!(word & 0x80), group: word & NO_GROUP}; })});
-  const packageOf = c => { const out = {name: c.text(), library: c.text(), prefix: c.text()}; c.text(); out.footprint = c.text();
+  const device = c => ({unit: c.text(), cell: c.text(), pins: c.times(c.u16(), q => {
+    if (q.at + 2 <= q.end && q.view.getInt16(q.at, true) === -1) { q.skip(2); return {number: "", ignored: true, group: NO_GROUP}; }
+    const number = q.text(), word = q.u8();
+    return {number, ignored: !!(word & 0x80), group: word & NO_GROUP};
+  })});
+  const packageOf = (c, type, pairs) => { const out = {name: c.text(), library: c.text(), prefix: c.text(), pairs}; c.text(); out.footprint = c.text();
     out.devices = c.times(c.u16(), q => record(q, device)); return out; };
+  const partCell = c => ({name: c.text(), library: c.text(), views: c.times(c.u16(), q => q.text())});
+  function packageStream(bytes, lost) {
+    const c = new Cursor(bytes), cells = [], symbols = new Map(), views = [];
+    for (let n = c.u16(); n > 0; n--) {
+      const cell = attempt(c, lost, partCell);
+      if (cell) cells.push(cell);
+      for (let m = c.u16(); m > 0; m--) {
+        const view = attempt(c, lost, symbol);
+        if (view) {
+          views.push(view);
+          const key = view.name.toUpperCase();
+          if (!symbols.has(key)) symbols.set(key, view);
+        }
+      }
+    }
+    const pkg = attempt(c, lost, packageOf);
+    return {cells, symbols, views, package: pkg};
+  }
   const definitionKey = (library, name) => library.toUpperCase() + "\0" + name.toUpperCase();
   // The Cache is five tables of definitions: one variant of a name for each library that supplied it.
   function cache(bytes, lost) {
@@ -278,45 +301,75 @@ globalThis.WaffleOrcadRecords = (() => {
     const out = {size, family: face || "Arial", bold: c.i32() >= 600, italic: !!c.u8(), underline: !!c.u8(), struck: !!c.u8()}; c.skip(37);
     return out;
   }
-  function library(bytes) {
+  function library(bytes, wantKind = "design") {
     const c = new Cursor(bytes), head = new TextDecoder("latin1").decode(bytes.subarray(0, 32));
-    if (head.startsWith("FILE_FMT_SYENCRYPT") || head.slice(22).startsWith("FILE_FMT_S")) throw Error("This OrCAD design is protected by a password. Remove the password in OrCAD Capture, save the design, and import it again.");
-    if (!head.startsWith(INTRODUCTION)) throw Error("This is not an OrCAD Capture design.");
-    if (!head.startsWith(INTRODUCTION + "Design")) throw Error("This is an OrCAD library, not a design. Waffle reads OrCAD designs (.dsn).");
+    const wantLabel = wantKind === "library" ? "library" : "design";
+    if (head.startsWith("FILE_FMT_SYENCRYPT") || head.slice(22).startsWith("FILE_FMT_S")) throw Error("This OrCAD " + wantLabel + " is protected by a password. Remove the password in OrCAD Capture, save the " + wantLabel + ", and import it again.");
+    if (!head.startsWith(INTRODUCTION)) throw Error("This is not an OrCAD Capture " + wantLabel + ".");
+    const kind = head.startsWith(INTRODUCTION + "Design") ? "design" : head.startsWith(INTRODUCTION + "Library") ? "library" : "";
+    if (!kind) throw Error("This is not an OrCAD Capture " + wantLabel + ".");
+    if (wantKind === "design" && kind === "library") throw Error("This is an OrCAD library (.olb), not a design.");
+    if (wantKind === "library" && kind === "design") throw Error("This is an OrCAD design (.dsn), not a library.");
     c.skip(32);
-    const out = {version: [c.u16(), c.u16()], created: 0, fonts: [], slots: [], strings: [], root: ""};
-    if (out.version[0] < 3) throw Error("This design was saved by an old version of OrCAD Capture (file format " + out.version.join(".") + "). Open it in OrCAD Capture 10 or later, save it, and import it again.");
+    const out = {kind, version: [c.u16(), c.u16()], created: 0, fonts: [], slots: [], strings: [], aliases: [], root: ""};
+    if (out.version[0] < 3) throw Error("This " + kind + " was saved by an old version of OrCAD Capture (file format " + out.version.join(".") + "). Open it in OrCAD Capture 10 or later, save it, and import it again.");
     if (out.version[0] > 3) c.skip(2);
     out.created = c.u32(); c.skip(8);
     out.fonts = c.times(Math.max(0, c.u16() - 1), font);
     out.slots = c.times(c.u16(), q => q.u16()); c.skip(8);
     c.times(8, q => q.text());
     c.skip(156);
-    const count = c.u32(); if (count > (c.end - c.at) / 3) throw damaged("its text table is too long");
+    const count = c.u32(); if (count > (c.end - c.at) / 3) throw damaged("its text table is too long", kind);
     out.strings = c.times(count, q => q.text());
-    c.times(c.u16() * 2, q => q.text()); c.skip(8); out.root = c.text();
+    const aliasCount = c.u16(); if (aliasCount > (c.end - c.at) / 6) throw damaged("its alias table is too long", kind);
+    out.aliases = c.times(aliasCount, q => [q.text(), q.text()]);
+    if (kind === "design") { c.skip(8); out.root = c.text(); }
     return out;
   }
   // A folder's stream lists its pages in their order.
   const folder = bytes => { const c = new Cursor(bytes); record(c, () => null); const name = c.text(); c.skip(4); return {name, pages: c.times(c.u16(), q => q.text())}; };
   // Stream names hold "/" and ":" as control characters.
   const streamName = s => s.replaceAll("/", "\x02").replaceAll(":", "\x03");
+  const unescapeStreamName = s => s.replaceAll("\x02", "/").replaceAll("\x03", ":");
   const CFB_SIG = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
   const NOT_ORCAD = "This is not an OrCAD Capture design. Other programs, such as Specctra autorouters, also write files named .dsn.";
+  const NOT_ORCAD_LIB = "This is not an OrCAD Capture library (.olb).";
+  const hasCfbSig = bytes => bytes && bytes.length >= 8 && CFB_SIG.every((b, i) => bytes[i] === b);
 
-  // Opens a design. Pages and occurrences are read when asked for. `lost` is called for each record that cannot be read.
-  function open(bytes, lost) {
-    if (bytes.length < 8 || !CFB_SIG.every((b, i) => bytes[i] === b)) throw Error(NOT_ORCAD);
+  function openCfb(bytes, notOrcad, kind = "design") {
+    if (!hasCfbSig(bytes)) throw Error(notOrcad);
     let file;
     try { file = globalThis.WaffleSourceFile.open(bytes); }
     catch (error) {
       const msg = error?.message || "";
-      if (msg === "Invalid compound file: signature") throw Error(NOT_ORCAD);
-      if (msg.startsWith("Invalid compound file:")) throw damaged(msg.slice("Invalid compound file: ".length));
+      if (msg === "Invalid compound file: signature") throw Error(notOrcad);
+      if (msg.startsWith("Invalid compound file:")) throw damaged(msg.slice("Invalid compound file: ".length), kind);
       throw error;
     }
-    if (!file.has("Library")) throw Error("This is not an OrCAD Capture design.");
-    const head = library(file.read("Library"));
+    if (!file.has("Library")) throw Error("This is not an OrCAD Capture " + kind + ".");
+    return file;
+  }
+
+  function peekKind(bytes) {
+    if (!hasCfbSig(bytes)) return null;
+    try {
+      const file = globalThis.WaffleSourceFile.open(bytes);
+      if (!file.has("Library")) return null;
+      const head = new TextDecoder("latin1").decode(file.read("Library").subarray(0, 32));
+      if (head.startsWith(INTRODUCTION + "Library")) return "library";
+      if (head.startsWith(INTRODUCTION + "Design")) return "design";
+      return null;
+    } catch (error) {
+      /* silent: probe (caller reports the real open error on unreadable containers) */
+      if (error instanceof RangeError || error?.fatal) throw error;
+      return null;
+    }
+  }
+
+  // Opens a design. Pages and occurrences are read when asked for. `lost` is called for each record that cannot be read.
+  function open(bytes, lost = () => {}) {
+    const file = openCfb(bytes, NOT_ORCAD, "design");
+    const head = library(file.read("Library"), "design");
     const text = index => head.strings[index] ?? "", folders = new Map();
     for (const path of file.paths()) {
       const m = /^Views\/([^/]+)\/Schematic$/i.exec(path);
@@ -348,5 +401,49 @@ globalThis.WaffleOrcadRecords = (() => {
       symbol: (index, name) => defs.symbols.get(definitionKey(text(index), name)) || null,
       package: (index, name) => defs.packages.get(definitionKey(text(index), name)) || null};
   }
-  return {open, NEWEST: 4, TOUCHED, NO_GROUP, colour};
+
+  // Opens an OrCAD Capture symbol library (.OLB). `lost` is called for each unreadable record or stream.
+  function openLibrary(bytes, lost = (_where = "") => {}) {
+    const file = openCfb(bytes, NOT_ORCAD_LIB, "library");
+    const head = library(file.read("Library"), "library");
+    const text = index => head.strings[index] ?? "";
+    const paths = [...file.paths()].sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
+    const packages = [], symbols = [];
+    for (const path of paths) {
+      let m = /^Packages\/([^/]+)$/i.exec(path);
+      if (m) {
+        const rawName = m[1];
+        if (/_pDboPackage_Copy_/i.test(rawName)) continue;
+        const stream = unescapeStreamName(rawName), lose = () => lost(path);
+        try {
+          const parsed = packageStream(file.read(path), lose);
+          if (parsed.package) packages.push({streamName: stream, name: parsed.package.name || stream, ...parsed});
+        } catch (error) {
+          /* silent: probe (counted in lost, and the import report names it) */
+          if (error instanceof RangeError || error?.fatal) throw error;
+          lose();
+        }
+        continue;
+      }
+      m = /^Symbols\/([^/]+)$/i.exec(path);
+      if (m) {
+        const rawName = m[1];
+        if (rawName.toUpperCase() === "$TYPES$") continue;
+        const stream = unescapeStreamName(rawName), lose = () => lost(path);
+        try {
+          const sym = attempt(new Cursor(file.read(path)), lose, symbol);
+          if (sym) symbols.push({streamName: stream, ...sym});
+        } catch (error) {
+          /* silent: probe (counted in lost, and the import report names it) */
+          if (error instanceof RangeError || error?.fatal) throw error;
+          lose();
+        }
+      }
+    }
+    const byName = (a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : a.streamName < b.streamName ? -1 : a.streamName > b.streamName ? 1 : 0;
+    packages.sort(byName);
+    symbols.sort(byName);
+    return {kind: "library", version: head.version, created: head.created, fonts: head.fonts, slots: head.slots, text, aliases: head.aliases, packages, symbols};
+  }
+  return {open, openLibrary, peekKind, unescapeStreamName, NEWEST: 4, TOUCHED, NO_GROUP, colour, VIEW, GLOBAL, PORT, OFFPAGE, TITLEBLOCK, ERC, BOOKMARK, PINSHAPE};
 })();
