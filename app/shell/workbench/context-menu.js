@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Object context menus, Altium style: right-click on the canvas, Shift+F10 or the Menu key.
 // crossprobe.js owns the trigger (it ends any live tool, selects what was clicked, and keeps
 // Cross Probe / Cross Select); once this module has loaded (lazy, on the first right-click) it
@@ -708,7 +709,7 @@ globalThis.WaffleContextMenu = (() => {
   }
   // An imported design keeps its import report here and in Reports, not in Properties.
   function importable(host, target = null, projectId = null) {
-    const R = globalThis.WaffleImportReports, project = target || host.project?.();
+    const R = WaffleKernelHost.get("importReports"), project = target || host.project?.();
     if (target && target !== host.project?.()) {
       const info = host.projectEntryInfo?.(projectId ?? target);
       if (R?.availableForSession) return R.availableForSession(info?.fileSession, project, info?.folderProject);
@@ -818,10 +819,10 @@ globalThis.WaffleContextMenu = (() => {
       if (session !== host.session() && (!await host.activateProject(session.id) || held() !== host.session())) return;
       return host.openFiles(files, {into:true, current});
     };
-    const [registry,files] = await WaffleLazy.need(["WaffleTranslatorRegistry","WaffleEditorFiles"]);
+    const files = await WaffleLazy.need("WaffleEditorFiles");
     if (gone()) return;
-    const kinds = [...files.nativeMemberSuffixes,...registry.list("import").filter(row => row.group === "design")
-      .flatMap(row => row.extensions.filter(ext => !row.projectExtensions?.includes(ext)))];
+    const kinds = await files.designMemberSuffixes();
+    if (gone()) return;
     if (H?.open) { H.open(kinds, {into: true}).then(add, e => host.info(e.message)); return; }
     const input = document.createElement("input");
     input.type = "file"; input.multiple = true; input.accept = kinds.join(",");

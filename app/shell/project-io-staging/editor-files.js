@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 
 globalThis.WaffleEditorFiles = (() => {
   const t = WaffleI18n.define({
@@ -182,7 +183,47 @@ globalThis.WaffleEditorFiles = (() => {
   const pending = host => host.fileSession().imported;
   const native = () => globalThis.WaffleHost;
   const retains = file => !!file && native()?.canConvertSibling?.(file) === true;
-  const isCompanion = file => globalThis.WaffleTranslatorRegistry?.isCompanion?.(file?.name) === true;
+  let designOpener = null, importExporter = null, formatRegistry = null;
+  function registerDesignOpener(api) { designOpener = api || null; }
+  function registerImportExporter(api) { importExporter = api || null; }
+  function registerTranslatorRegistry(api) { formatRegistry = api || null; }
+  async function loadAction(action) {
+    const mods = WaffleLazy.forAction(action);
+    if (!mods?.length) return null;
+    const loaded = await WaffleLazy.need(mods);
+    return (Array.isArray(loaded) ? loaded[0] : loaded) || null;
+  }
+  async function ensureImportReports() {
+    const existing = WaffleKernelHost.get("importReports");
+    if (existing) return existing;
+    const mods = WaffleLazy.forAction("import-report");
+    if (mods?.length) await WaffleLazy.need(mods);
+    return WaffleKernelHost.get("importReports") || null;
+  }
+  async function ensureOpener() {
+    if (designOpener) return designOpener;
+    const loaded = WaffleLazy.peekAction("open-foreign")?.[0];
+    if (loaded) return loaded;
+    const mod = await loadAction("open-foreign");
+    return designOpener || mod;
+  }
+  async function ensureExporter() {
+    if (importExporter) return importExporter;
+    return await loadAction("save-import-export");
+  }
+  const registryNow = () => formatRegistry || WaffleLazy.peekAction("open-translator-registry")?.[0] || null;
+  async function ensureRegistry() {
+    const current = registryNow();
+    if (current) return current;
+    return await loadAction("open-translator-registry");
+  }
+  async function designMemberSuffixes() {
+    const registry = await ensureRegistry();
+    if (!registry) return [...nativeMemberSuffixes];
+    return [...nativeMemberSuffixes, ...registry.list("import").filter(row => row.group === "design")
+      .flatMap(row => row.extensions.filter(ext => !row.projectExtensions?.includes(ext)))];
+  }
+  const isCompanion = file => registryNow()?.isCompanion?.(file?.name) === true;
   function importStatus(state,host) {
     if (!state) return null;
     return {kind:"foreign",id:state.id,sourceKey:state.sourceKey,translator:state.translator,
@@ -249,7 +290,8 @@ globalThis.WaffleEditorFiles = (() => {
     globalThis.WaffleDocTabs?.captureImport?.(host);
   }
   async function restoreImported({pending:stored,model,entries},host) {
-    const [reports,registry] = await WaffleLazy.need(["WaffleImportReports","WaffleTranslatorRegistry"]);
+    const [reports,registry] = await Promise.all([ensureImportReports(),ensureRegistry()]);
+    if (!reports || !registry) throw Error("Foreign design translators are not available in this build.");
     const format = registry.get(stored?.translator), entry = entries?.find(entry => entry.scopeId === stored.id);
     if (format?.group !== "design" || !entry || typeof stored.sourceKey !== "string") throw Error(t("import_save.editor.invalid_draft"));
     const anchor = {};
@@ -295,16 +337,17 @@ globalThis.WaffleEditorFiles = (() => {
       const view = await WaffleLazy.need("WaffleImportSaveView");
       let exporter, choice;
       if (state.canExport && !options.nativeOnly) {
-        exporter = await WaffleLazy.need("WaffleImportExport");
-        if (!options.as && await exporter.recall(state)) choice = "remembered";
+        exporter = await ensureExporter();
+        if (exporter && !options.as && await exporter.recall(state)) choice = "remembered";
       }
       check();
       if (!choice) choice = options.nativeOnly ? "waffle" : await view.firstSave({name:host.project().name,
         id:state.id,sourceKey:state.sourceKey,format:state.translator,formatLabel:state.formatLabel,
-        canExport:state.canExport,file:state.sourceFile,anchor:options.anchor,signal});
+        canExport:state.canExport && !!exporter,file:state.sourceFile,anchor:options.anchor,signal});
       check();
       if (choice === "cancel" || !choice) return false;
       if (choice === "export" || choice === "remembered") {
+        if (!exporter) throw Error("Exporting to this format is not available in this build.");
         if (choice === "export" && state.restored && !state.sourceFile) await reselectSource(state,signal);
         check();
         if (!state.sourceFile) {
@@ -340,7 +383,7 @@ globalThis.WaffleEditorFiles = (() => {
       if (!native()?.chooseProjectFolder && !source && options.download !== false &&
           !await view.confirmPortable({name:host.project().name,anchor:options.anchor,signal})) return false;
       check();
-      const entries = globalThis.WaffleImportReports.retained();
+      const entries = WaffleKernelHost.get("importReports")?.retained() || [];
       const entry = entries.find(current => current.scopeId === state.entry.scopeId);
       const ui = await folderUI();
       check();
@@ -484,7 +527,8 @@ globalThis.WaffleEditorFiles = (() => {
         };
         return await UI.open(first,{host,openFolder,into,current,beforeCommit:options.beforeCommit});
       }
-      const reader = await WaffleLazy.need("WaffleDesignReader");
+      const reader = await ensureOpener();
+      if (!reader?.open) throw Error("Opening this file format is not available in this build.");
       return await reader.open(selection,options,host,{
         context:ctx.context,leave:ctx.leave,adopt:ctx.adopt,report,fitOpened:ctx.fitOpened,progress,
         prepareImported:input => prepareImported(input,host),activateImported
@@ -498,5 +542,6 @@ globalThis.WaffleEditorFiles = (() => {
     }
   }
   return Object.freeze({report,promptValue,confirmReplace,open,newProject,addDocument,renameDocument,nativeMemberSuffixes,nativeFiles,
+    designMemberSuffixes,registerDesignOpener,registerImportExporter,registerTranslatorRegistry,
     importStatus,syncImportHint,bindSource,saveImported,restoreImported,retireDraft});
 })();

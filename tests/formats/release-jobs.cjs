@@ -110,7 +110,7 @@ require("../support/async-suite.cjs")(async () => {
     const made = {files: [{name: "Drawn.pdf", data: new Uint8Array([37, 80, 68, 70])}], warnings: [], summary: "1 PDF file"};
     const {drc, found, ...preflight} = WaffleRelease.examine(p, ref, options), opts = {date, revision: "A", force: true, git: {available: false}, odbEnabled: true, preflight, judged: [...drc], toolVersion: "1.2.3"};
     // The editor's files come from the translators, whose KiCad export has one more warning than an agent's.
-    for (const name of ["translator-table.js", "shell/project-io-staging/translator-registry.js", "packages/translator-worker/translators.js"]) require(app + name);
+    for (const name of ["translator-table.js", "packages/translator-worker/translator-registry.js", "packages/translator-worker/translators.js"]) require(app + name);
     globalThis.WaffleLoadTranslator = (row, direction, script) => { for (const root of row.modules[direction]) for (const name of WaffleTranslatorWorkerModules[root]) require(app + name); require(app + "packages/translator-worker/translator-provenance.js"); require(app + script); };
     const mine = WaffleRelease.releaseSync(p, ref, {...opts, translate: WaffleTranslators.exportSession(), made: out => out.kind === "pdf" ? made : undefined});
     const s = session(p), said = [], job = s.run("release.package", {ref, options: opts, given: [],

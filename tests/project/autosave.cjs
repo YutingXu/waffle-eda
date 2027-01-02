@@ -47,7 +47,7 @@ async function nativeLaunchRecovery(now) {
     const et = {addEventListener(t, cb, {once = false} = {}) { listeners.set(t, {cb, once}); }, removeEventListener(t, cb) { if (listeners.get(t)?.cb === cb) listeners.delete(t); },
       dispatchEvent(ev) { const l = listeners.get(ev.type); if (l?.once) listeners.delete(ev.type); l?.cb(ev); }};
     const doc = {readyState: "interactive", body: {}, querySelector: () => dialog};
-    const ctx = vm.createContext({...et, document: doc, Waffle, WaffleProjectSession, WaffleNavCommon, clearTimeout, Event: class { constructor(type) { this.type = type; } },
+    const ctx = vm.createContext({...et, document: doc, Waffle, WaffleKernelHost, WaffleProjectSession, WaffleNavCommon, clearTimeout, Event: class { constructor(type) { this.type = type; } },
       WafflePref: {get: () => mode}, WaffleNavHost: host, window: {...et, webkit: {messageHandlers: {atriumHost: {postMessage: text => messages.push(JSON.parse(text).action)}}}},
       MutationObserver: class { constructor(cb) { mutation = cb; } observe() {} disconnect() { mutation = null; } }, setTimeout: cb => { poll = cb; }});
     vm.runInContext(autosave, ctx); const recovery = ctx.WaffleAutosave = ctx.WaffleAutosave.create({indexedDB: null, localStorage: storage, now, schedule() {}}); recovery.attach(host);

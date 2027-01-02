@@ -173,13 +173,15 @@ async function run(browser) {
         await h.selectDocument(second.id);
         return new File([Uint8Array.from(atob(idx),c=>c.charCodeAt(0))],"baseline.idx");
       }}];
-      const reader=await lazy.need("WaffleDesignReader");
+      const [reader, files] = await lazy.need(["WaffleDesignReader", "WaffleEditorFiles"]);
       const done=new Promise(resolve=>{
-        globalThis.WaffleDesignReader={...reader,async open(...args){
+        const wrapped = {...reader,async open(...args){
           const ok=await reader.open(...args);
           resolve(ok);
           return ok;
         }};
+        globalThis.WaffleDesignReader=wrapped;
+        files.registerDesignOpener(wrapped);
       });
       h.openFilePicker();
       return {failures,opened:await done,switched:h.currentId()===second.id,changed:h.isDirty()};

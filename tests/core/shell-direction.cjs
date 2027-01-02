@@ -31,6 +31,7 @@ const REDEFINED = {};
 // May only shrink: remove an entry once app/shell/ stops asking for it or the owner moves down.
 const SHELL_PORTS = {
   prefs: "packages/drc/drc-worker.js", // only for the DRC worker; shell/prefs-theme-i18n/{theme,prefs}.js provide "prefs" in the page
+  importReports: "packages/translator-worker/import-reports.js", // Plan v3 Step 1: existing importReports port; shell treats null as no foreign imports when translator-worker is absent
 };
 
 // Extract convenience getters/helpers exported by app/kernel/trace/kernel-host.js that read

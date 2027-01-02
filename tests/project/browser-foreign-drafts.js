@@ -9,7 +9,7 @@ async function ready(page) {
   await page.goto(url);
   await page.waitForFunction(()=>!!globalThis.WaffleNavHost);
   await page.evaluate(async()=>{
-    await WaffleLazy.need("WaffleForeignDrafts");
+    await WaffleLazy.need(["WaffleForeignDrafts", "WaffleImportReports"]);
     const h=globalThis.qaHost={revision:()=>h.rev,project:()=>h.model,importSession:()=>h.pending,
       isDirty:()=>h.dirty,info:()=>{},rev:0,dirty:true,saves:0,
       async saveProject(){h.saves++;if(h.saveResult){await WaffleForeignDrafts.retire(h.pending);h.pending=null;h.dirty=false;}return h.saveResult;},

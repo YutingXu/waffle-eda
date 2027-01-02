@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // The editor adapts the existing undo journal to owner updates. This is loaded only by a folder
 // open, a folder conversion, or first save. Ordinary design and drawing code stays in the editor.
 globalThis.WaffleFolderProjectUI = (() => {
@@ -524,7 +525,7 @@ globalThis.WaffleFolderProjectUI = (() => {
       let reports;
       session.ensureImportReports = () => {
         // Undo can restore an edit made before the first lazy import-report read.
-        if (ctx.session()!==session || !session.hasImportIndexes() || globalThis.WaffleImportReports?.capture()?.loadedRetained) return Promise.resolve();
+        if (ctx.session()!==session || !session.hasImportIndexes() || WaffleKernelHost.get("importReports")?.capture()?.loadedRetained || !WaffleKernelHost.get("importReports") && !WaffleLazy.forAction("import-report")?.length) return Promise.resolve();
         return reports ||= (async () => {
           const refs = session.importIndexes();
           const host = ctx.host();
@@ -821,7 +822,7 @@ globalThis.WaffleFolderProjectUI = (() => {
   // Whether a command waits for what it reads (keymap.js PROJECT_COMMANDS). It runs then.
   // report: the status line, for the wait and for a refusal.
   function workflow(session, action, run, report) {
-    if (action==="rules" && session?.hasImportIndexes() && !globalThis.WaffleImportReports?.capture()?.loadedRetained) {
+    if (action==="rules" && session?.hasImportIndexes() && !WaffleKernelHost.get("importReports")?.capture()?.loadedRetained) {
       session.ensureImportReports().then(run,error=>report(label(error)));
       return true;
     }

@@ -92,8 +92,29 @@ async function main() {
       {cwd: require("node:path").resolve(__dirname, "../.."), input: JSON.stringify([manifest, rows, version, packPath])});
   }
 
-  // 3. ProjectArchiveUI: useOriginal/discard races, sidecarPlan, export snapshot lease, browser save, edge validation
-  globalThis.WaffleImportReports = {capture: () => null, retained: () => []}; loadApp("project-archive-ui");
+  // 3. ProjectArchiveUI: late-loading & leave-out importReports port, useOriginal/discard races, sidecarPlan, export snapshot lease, browser save, edge validation
+  const expandedLF = encode(prior.join("\n") + "\n"), expandedCRLF = encode(prior.join("\r\n") + "\r\n");
+  const phys = new Map([[olderRef.path, expandedCRLF], [S.IGNORE, encode(S.ignoreText)]]);
+  WaffleKernelHost.provide("importReports", null);
+  loadApp("project-archive-ui");
+  await withGlobals({WaffleLazy: {forAction: () => null, need: async n => assert.fail("unexpected need: " + n)}}, async () => {
+    const infos = [], sess = {};
+    const leaveHost = {project: () => project, fileSession: () => sess, info: m => infos.push(m)};
+    assert.equal(await WaffleProjectArchiveUI.discard({host: leaveHost}), false, "discard handles absent importReports port cleanly");
+    assert.deepEqual(infos, ["This project has no retained import data."]);
+    const emptyPlan = await WaffleProjectArchiveUI.sidecarPlan({fileSession: sess, prior: [], read: async () => null});
+    assert.deepEqual([emptyPlan.refs, emptyPlan.plan, emptyPlan.members], [[], [], []], "sidecarPlan handles absent importReports port cleanly");
+    // Leave-out data-loss guard: with non-empty prior indexes and no importReports module, preserve every prior index and original untouched.
+    const leavePlan = await WaffleProjectArchiveUI.sidecarPlan({fileSession: sess, prior: [olderRef], read: async fp => phys.get(fp)});
+    assert.equal(leavePlan.plan.some(x => x.remove), false, "leave-out sidecarPlan emits zero removals for prior import indexes or originals");
+    assert.deepEqual(leavePlan.refs, [{kind: "importIndex", id: olderRef.id, path: olderRef.path}], "leave-out sidecarPlan preserves prior refs");
+    assert.equal(leavePlan.members.find(x => x.path === olderRef.path)?.sha256, await S.sha(expandedLF), "leave-out sidecarPlan preserves prior index digest");
+    for (const dep of S.dependencies(S.parse(expandedCRLF, olderRef)))
+      assert.equal(leavePlan.members.find(x => x.path === dep.path)?.sha256, dep.sha256, "leave-out sidecarPlan preserves prior original " + dep.path);
+  });
+  const lateReports = {capture: () => null, retained: () => []};
+  WaffleKernelHost.provide("importReports", lateReports);
+  globalThis.WaffleImportReports = lateReports;
   {
     const shown = [], asked = [], sess = {}; let working = project; const host = {project: () => working, fileSession: () => sess, info: m => shown.push(m)};
     await withGlobals({WaffleLazy: {need: async () => [{import: async (_, o) => (asked.push(o.readings), {model: {documents: [{id: project.documents[0].id, notes: ["Said now."]}]}})}, {start: (a, b) => (shown.push(b.project), assert.deepEqual(a.project.documents[0].notes, b.project.documents[0].notes))}, {readOptions: d => d.id}]}}, async () => {
@@ -106,8 +127,6 @@ async function main() {
       const discard = WaffleProjectArchiveUI.discard({host}); working = project; await assert.rejects(discard, /project changed/); assert.equal(shown.length, 1);
     });
   }
-  const expandedLF = encode(prior.join("\n") + "\n"), expandedCRLF = encode(prior.join("\r\n") + "\r\n");
-  const phys = new Map([[olderRef.path, expandedCRLF], [S.IGNORE, encode(S.ignoreText)]]);
   const sibling = await WaffleProjectArchiveUI.sidecarPlan({entries: [S.restore(S.parse(expandedCRLF, olderRef)), {...entry, scopeId: "next-scope"}],
     prior: [olderRef], read: async fp => phys.get(fp)});
   assert.ok(!sibling.plan.some(x => x.path === olderRef.path) && sibling.members.find(x => x.path === olderRef.path).sha256 === await S.sha(expandedLF));

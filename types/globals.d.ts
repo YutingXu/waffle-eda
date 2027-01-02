@@ -937,7 +937,7 @@ declare var WaffleBoardShapeSources: WaffleGen<"WaffleBoardShapeSources">; // ap
 declare var WaffleBoardShapeUI: WaffleGen<"WaffleBoardShapeUI">; // app/board-shape-ui.js
 declare var WaffleBOM: WaffleGen<"WaffleBOM">; // app/bom.js
 declare var WaffleBOMOptimiser: WaffleGen<"WaffleBOMOptimiser">; // app/bom-optimiser.js
-declare var WaffleBrowserImportExport: WaffleGen<"WaffleBrowserImportExport">; // app/import-export-browser.js
+declare var WaffleBrowserImportExport: WaffleGen<"WaffleBrowserImportExport">; // app/packages/translator-worker/import-export-browser.js
 declare var WaffleBrowserProject: WaffleGen<"WaffleBrowserProject">; // app/browser-project.js
 declare var WaffleBusRoute: WaffleGen<"WaffleBusRoute">; // app/bus-route.js
 declare var WaffleButter: WaffleGen<"WaffleButter">; // app/butter.js
@@ -1049,7 +1049,7 @@ declare var WaffleDesignQueryIndex: WaffleGen<"WaffleDesignQueryIndex">;
 declare var WaffleDesignQueryParser: WaffleGen<"WaffleDesignQueryParser">;
 declare var WaffleDesignQueryRecord: WaffleGen<"WaffleDesignQueryRecord">; // app/design-query-record.js
 declare var WaffleDesignQueryWorkerModules: readonly (readonly [name: string, file: string])[];
-declare var WaffleDesignReader: WaffleGen<"WaffleDesignReader">; // app/design-reader.js
+declare var WaffleDesignReader: WaffleGen<"WaffleDesignReader">; // app/packages/translator-worker/design-reader.js
 declare var WaffleDesignReview: WaffleGen<"WaffleDesignReview">; // app/design-review.js
 declare var WaffleDFA: WaffleGen<"WaffleDFA">; // app/dfa.js
 declare var WaffleDFM: WaffleGen<"WaffleDFM">; // app/dfm.js
@@ -1193,10 +1193,10 @@ declare var WaffleImpedance: WaffleGen<"WaffleImpedance">; // app/impedance.js
 declare var WaffleImpedanceChecks: WaffleGen<"WaffleImpedanceChecks">; // app/impedance-checks.js
 declare var WaffleImpedancePlan: WaffleGen<"WaffleImpedancePlan">; // app/impedance-plan.js
 declare var WaffleImport: WaffleGen<"WaffleImport">; // app/import-worker-client.js
-declare var WaffleImportExport: WaffleGen<"WaffleImportExport">; // app/import-export.js
+declare var WaffleImportExport: WaffleGen<"WaffleImportExport">; // app/packages/translator-worker/import-export.js
 declare var WaffleImportFormats: WaffleGen<"WaffleImportFormats">; // app/packages/translator-worker/import-formats.js
 declare var WaffleImportLink: WaffleGen<"WaffleImportLink">; // app/import-link.js
-declare var WaffleImportReports: WaffleGen<"WaffleImportReports">;
+declare var WaffleImportReports: WaffleGen<"WaffleImportReports">; // app/packages/translator-worker/import-reports.js
 declare var WaffleImportRules: WaffleGen<"WaffleImportRules">; // app/import-rules.js
 declare var WaffleImportSaveView: WaffleGen<"WaffleImportSaveView">; // app/import-save-view.js
 declare var WaffleImportScrub: WaffleGen<"WaffleImportScrub">; // app/packages/translator-worker/import-scrub.js
@@ -1577,7 +1577,7 @@ declare var WaffleTranslatorExports: WaffleGen<"WaffleTranslatorExports">; // ap
 declare var WaffleTranslatorManufacturing: WaffleGen<"WaffleTranslatorManufacturing">; // app/translator-manufacturing.js
 declare var WaffleTranslatorPrecision: WaffleGen<"WaffleTranslatorPrecision">; // app/translator-precision.js
 declare var WaffleTranslatorProvenance: WaffleGen<"WaffleTranslatorProvenance">; // app/translator-provenance.js
-declare var WaffleTranslatorRegistry: WaffleGen<"WaffleTranslatorRegistry">; // app/translator-registry.js
+declare var WaffleTranslatorRegistry: WaffleGen<"WaffleTranslatorRegistry">; // app/packages/translator-worker/translator-registry.js
 declare var WaffleTranslators: WaffleGen<"WaffleTranslators">; // app/translators.js
 declare var WaffleTranslatorTable: WaffleGen<"WaffleTranslatorTable">; // app/translator-table.js
 declare var WaffleTranslatorWorkerModules: WaffleGen<"WaffleTranslatorWorkerModules">; // app/translator-worker-modules.js

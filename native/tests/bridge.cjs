@@ -102,7 +102,7 @@ function importTypes() {
   assert.deepEqual(types.filter(type => !asked.has(type)), [], "and none that it never asks for");
   // Open: every script that names designs to a host, with the list it gives.
   globalThis.WaffleTranslatorTable = JSON.parse(read("app/translators.json"));
-  for (const file of ["shell/project-io-staging/translator-registry.js", "packages/import-export-altium/altium-bridge.js"]) require("../../app/" + file);
+  for (const file of ["packages/translator-worker/translator-registry.js", "packages/import-export-altium/altium-bridge.js"]) require("../../app/" + file);
   const registry = globalThis.WaffleTranslatorRegistry, members = literals(/nativeMemberSuffixes = [^\n]*/.exec(read("app/shell/project-io-staging/editor-files.js"))[0]);
   const opened = {
     "workbench/start-page.js":literals(/FOREIGN_EXTS = [^\n]*/.exec(read("app/shell/workbench/start-page.js"))[0]),

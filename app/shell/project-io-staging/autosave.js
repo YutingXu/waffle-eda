@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // WaffleAutosave: autosave and crash recovery (v2). Its design notes and API are at the top of
 // recover.js (lazy), which keeps them out of the eager startup bytes.
 globalThis.WaffleAutosave = (() => {
@@ -437,15 +438,16 @@ globalThis.WaffleAutosave = (() => {
           generation = G.WaffleHost?.projectGeneration;
           revision = host.revision?.() ?? null; dirty = !!host.isDirty?.(); name = String(p.name || "Untitled");
           try {
-            imported = G.WaffleImportReports?.needsProjection();
-            const data = imported ? await G.WaffleImportReports.snapshot(p) : p;
+            const reports = WaffleKernelHost.get("importReports");
+            imported = reports?.needsProjection();
+            const data = imported ? await reports.snapshot(p) : p;
             if (host.project() !== startProject) {
               startState.hadPending = true; startState.pendingSeq++;
               outcome = "cancelled";
               return null;
             }
             if (heldMove() || imported && (host.project() !== p || (host.revision?.() ?? null) !== revision)) continue;
-            parts = S ? await produceChunks(S, data, urgent || attempt >= 2, cost, s, imported && G.WaffleImportReports.storageVersion) : await produce(data, urgent || attempt >= 2, cost);
+            parts = S ? await produceChunks(S, data, urgent || attempt >= 2, cost, s, imported && reports.storageVersion) : await produce(data, urgent || attempt >= 2, cost);
           }
           catch (e) { warn("serialize", "Autosave couldn't serialise the project: " + e.message); return null; }
         }

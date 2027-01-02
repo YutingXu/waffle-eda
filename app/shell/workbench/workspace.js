@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // WaffleWorkspace: multi-project session registry, WeakMap cache store, abortable
 // ProjectScope rotation, native-close promise tracking, and parked-project flushing.
 // Pure controller (no DOM dependency) so workbench lifecycle can be unit-tested in Node.
@@ -108,7 +109,7 @@ globalThis.WaffleWorkspace = (() => {
         const failed = error => info(e.name + ": " + (error?.message || error));
         if (e.fileSession?.folder && entryDirty(e, activeDirty)) e.fileSession.folder.flushDrafts?.()?.catch?.(failed);
         else if (e.fileSession?.imported) {
-          const entries = G.WaffleImportReports?.retainedForSession?.(e.fileSession)
+          const entries = WaffleKernelHost.get("importReports")?.retainedForSession?.(e.fileSession)
             || (e.fileSession.imported.entry ? [e.fileSession.imported.entry] : []);
           G.WaffleForeignDrafts?.flushParked?.(e.fileSession.imported, e.project, e.revision, entries, entryDirty(e, activeDirty))?.catch?.(failed);
         } else if (e.autosave?.hadPending && entryDirty(e, activeDirty) && !e.starter) {

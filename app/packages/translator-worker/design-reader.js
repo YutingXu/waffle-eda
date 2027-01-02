@@ -344,5 +344,7 @@ globalThis.WaffleDesignReader = (() => {
     work.bar?.stage?.(.92, .92);
     return {preRules, preRulesError};
   }
-  return {open, read, readLibrary, assemble, prepare, progress};
+  const exported = {open, read, readLibrary, assemble, prepare, progress};
+  globalThis.WaffleEditorFiles?.registerDesignOpener?.(exported);
+  return exported;
 })();

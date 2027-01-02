@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Unsaved foreign projects have no destination grant. Their private 2.0 members, including
 // the original files, use the same atomic, version-checked profile store as native-folder drafts.
 globalThis.WaffleForeignDrafts = (() => {
@@ -191,7 +192,7 @@ globalThis.WaffleForeignDrafts = (() => {
         }
         if (automatic && !autosaveOn()) return false;
         if (pendingOf(host)?.id !== pending.id || !record.head && record.discardedAt===host.revision()) return false;
-        const model=host.project(), revision=host.revision(), entries=G.WaffleImportReports.retained();
+        const model=host.project(), revision=host.revision(), entries=WaffleKernelHost.get("importReports")?.retained?.() || [];
         if (record.model===model && record.revision===revision) {record.edited=false;return true;}
         let moved=false;
         const off=host.on?.("move-end",changed=>{moved ||= changed;});
@@ -246,7 +247,7 @@ globalThis.WaffleForeignDrafts = (() => {
   function park(host=G.WaffleNavHost) {
     const pending=pendingOf(host);
     if (!pending || !needsReview(host)) return;
-    flushParked(pending,host.project(),host.revision(),G.WaffleImportReports?.retained?.() || [],true)
+    flushParked(pending,host.project(),host.revision(),WaffleKernelHost.get("importReports")?.retained?.() || [],true)
       .catch(e=>host.info?.(e.message));
   }
   async function flushParked(pending,model,revision,entries,dirty=false) {
@@ -367,7 +368,7 @@ globalThis.WaffleForeignDrafts = (() => {
     if (!isInactive()) {
       if (!await flush(host)) return false;
     } else {
-      const entries=G.WaffleImportReports?.retainedForSession?.(session.fileSession) || (pending.entry ? [pending.entry] : []);
+      const entries=WaffleKernelHost.get("importReports")?.retainedForSession?.(session.fileSession) || (pending.entry ? [pending.entry] : []);
       const ok=await serialized(record,async () => {
         if (!same()) return false;
         const r=rev();

@@ -4814,7 +4814,7 @@
    ],
    "sources": [
     "index.html",
-    "shell/project-io-staging/import-reports.js registerAction",
+    "packages/translator-worker/import-reports.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",

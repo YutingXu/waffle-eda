@@ -56,6 +56,10 @@ eqTable((a, k) => L.forAction(a, k), [[["route", "schematic"], null], [["route",
   [["highlight-net", "pcb"], ["WaffleCrossProbe", "WaffleContextMenu"]],
   [["net-properties", "pcb"], ["WaffleNetsPanel", "WaffleNetsTable"]],
   [["insert-palette", "pcb"], ["WafflePaletteActions"]],
+  [["open-foreign", "pcb"], ["WaffleDesignReader"]],
+  [["save-import-export", "pcb"], ["WaffleImportExport"]],
+  [["open-translator-registry", "pcb"], ["WaffleTranslatorRegistry"]],
+  [["import-report", "pcb"], ["WaffleImportReports"]],
   ...["select-net-pick", "delete-net-copper", "unroute-connection"].map(x => [[x, "pcb"], ["WaffleAltiumKeys"]]),
   ...["room-move", "rooms-fit", "rooms-lock", "rooms-show", "room-delete"].map(x => [[x, "pcb"], ["WaffleRooms"]]),
   ...["library-panel", "footprint-wizard", "footprint-editor", "symbol-editor", "edit-footprint", "edit-symbol", "library-sources"].map(x => [[x, "schematic"], ["WaffleLibrary"]])]);
@@ -245,6 +249,8 @@ require("../support/async-suite.cjs")(async () => {
   efficient = false; clr(); L.prefetch("WaffleMinimap"); L.cancelPrefetch(); assert.equal(idleWork.size, 0);
   if (oldIdle) globalThis.WaffleIdle = oldIdle; else delete globalThis.WaffleIdle;
   reg("WaffleWidget", "widget.js", {css: ["widget.css"]}, ["widget"]); eq(L.forAction("widget", "pcb"), ["WaffleWidget"]);
+  eq([L.peekAction("widget", "pcb"), L.peekAction("no-such-action")], [null, null]);
+  await L.need("WaffleWidget"); eq(L.peekAction("widget", "pcb"), [globalThis.WaffleWidget]);
   globalThis.WafflePower = {visible: () => true, efficient: () => true}; const req = L.forAction("repour", "schematic");
   assert.ok(req.length && !req.includes("WaffleEngine")); eq(L.forAction("repour", "pcb"), [...req, "WaffleEngine"]);
   document.visibilityState = "hidden"; const hid = L.forAction("repour", "pcb"); eq(hid, req); clr(); const kernels = await L.need(hid);

@@ -64,7 +64,7 @@ SOURCES = [
     ("app/packages/pcb-editing/smart-guides.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
     ("app/packages/schematic-authoring/sch-place.js", "status", r'(?<!\.)\binfo\(\s*' + STR + r'\s*\)'),
     ("app/shell/project-io-staging/editor-files.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
-    ("app/shell/project-io-staging/design-reader.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
+    ("app/packages/translator-worker/design-reader.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
     ("app/packages/pcb-stackup/rigid-flex.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
     # The full-board pour and the drawing tool share this outline prerequisite.
     ("app/packages/pcb-pours/polygon-pour-ui.js", "status", r'if \(!doc\.outline\?\.length\) \{ info\(\s*' + STR + r'\s*\)'),
