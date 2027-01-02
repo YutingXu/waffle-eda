@@ -614,7 +614,7 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
         if (item?.ink?.gesture) dropCardTexture(st, c.doc, "g:" + item.ink.gesture);
         if (item?.kind === "part") { partChanged = true; pinDirty = labelDirty = true; }
         else if (item && hasText(item)) labelDirty = true;
-        if (hasInfTB || (item && mk?.kind(item))) chromeDirty = true;
+        if (hasInfTB || S.hasMarkup || (item && mk?.kind(item))) chromeDirty = true;
       }
       for (const item of d.changed || []) {
         killItemSlots(S, item.id);
@@ -627,7 +627,7 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
         if (item.ink?.gesture) dropCardTexture(st, c.doc, "g:" + item.ink.gesture);
         if (item.kind === "part") { partChanged = true; pinDirty = labelDirty = true; }
         else if (hasText(item)) labelDirty = true;
-        if (hasInfTB) chromeDirty = true;
+        if (hasInfTB || S.hasMarkup) chromeDirty = true;
       }
     }
     S.pendingDamage.length = 0;
@@ -1257,7 +1257,7 @@ void main(){vec4 t=texture(u_tex,v_uv)*u_alpha;if(t.a<=0.001)discard;o=t;}`]
     const viewport = H.artworkViewport(), targetTier = pickTier(scale * dpr), SCH = H.sch;
     const activeTier = gesture ? (st.gestureTier || (st.gestureTier = st.lastTier || targetTier)) : (st.gestureTier = 0, st.lastTier = targetTier);
     const selRgb = rgba(SCH.select), S = st.scene, uid = docUid(doc);
-    const chromeKey = uid + "|c|" + S.chromeRev + "|" + S.lookSig;
+    const chromeKey = uid + "|c|" + S.chromeRev + "|" + S.lookSig + (S.hasMarkup && opts.hide?.size ? "|hi" + [...opts.hide].map(h => h?.id || ("#" + objUid(h))).sort().join(",") : "");
     const pinKey = uid + "|p|" + S.pinRev + "|" + S.lookSig;
     const labelKey = uid + "|l|" + S.labelRev + "|" + S.lookSig;
     const contentKey = uid + "|" + S.rev + "|" + S.stateKey + "|" + S.lookSig;
