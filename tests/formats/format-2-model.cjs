@@ -646,6 +646,68 @@ require("../support/async-suite.cjs")(async () => {
     deq([archived.version, archived.files.get(mp)], [oracle.sha256, gz.get(mp)]);
     const bad = gz.get(mp).slice(); bad[bad.length - 8] ^= 1; gz.set(mp, bad);
     await rejectsAll([[() => E.create().run({op: "closure", record: rec, full: true, read: rf, readBatch: rb}), /CRC32/], [arch, /CRC32/]]);
+    gz.set(mp, WaffleFormat2Models.encode(root.models[0].raw));
+    // Injected loadModelCodec callback (on demand) and exact missing-codec error when absent.
+    const realModels = globalThis.WaffleFormat2Models, mRef = root.models[0].ref, mBytes = gz.get(mp), rawModel = root.models[0].raw;
+    await withGlobals({WaffleFormat2Models: undefined}, async () => {
+      const noCodec = /The native 3D model codec is unavailable\./;
+      const bare = E.create(), nullCb = E.create({loadModelCodec: () => null});
+      await nullCb.run({op: "manifest", record: rec});
+      const plainSheet = (id, name) => ({id, kind: "schematic", name, owner: {...Waffle.sheet("schematic", name), id}, put: [], remove: []});
+      const modelLib = {id: "def-3d", kind: "library", name: "Part3D", owner: {id: "def-3d", name: "Part3D", symbol: {pins: [], shapes: []},
+        footprint: {name: "P3D", pads: [], shapes: [], model3d: {file: "box.step", stepText: STEP_MIN}}}, put: [], remove: []};
+      // Plain non-3D save succeeds even when loadModelCodec returns null; saving a 3D model still throws.
+      const nullPlain = await nullCb.run({op: "plan", changes: [plainSheet("plain-null", "PlainNull")], attachments: []});
+      ok(nullPlain.plan.some(r => r.path === "PlainNull.wsch"));
+      await rejectsAll([
+        [() => bare.run({op: "convert", project, manifest: "Print.waffle"}), noCodec],
+        [() => bare.run({op: "readModel", modelRef: mRef, read: rf}), noCodec],
+        [() => bare.run({op: "draftBinary", record: {path: mp, bytes: mBytes}, asset: {kind: "model", sha256: mRef.sha256, byteLength: mRef.byteLength}}), noCodec],
+        [() => bare.run({op: "closure", record: rec, full: true, read: rf, readBatch: rb}), noCodec],
+        [() => bare.run({op: "archiveSaved", record: rec, read: rf, readBatch: rb, strictModels: true}), noCodec],
+        [() => nullCb.run({op: "readModel", modelRef: mRef, read: rf}), noCodec],
+        [() => nullCb.run({op: "plan", changes: [modelLib], attachments: []}), noCodec],
+      ]);
+      // Custom non-global codec: plain saves probe decode-only at most once and never request encode; 3D save requests encode=true.
+      const seen = [], injected = E.create({loadModelCodec: encode => (seen.push(encode), realModels)});
+      const opened = await injected.run({op: "manifest", record: rec});
+      const sheetRef = opened.members.find(r => r.id === "sheet");
+      await injected.run({op: "owner", record: rf(sheetRef.path), ref: sheetRef});
+      deq(seen, []);
+      await injected.run({op: "plan", changes: [plainSheet("plain-1", "PlainOne")], attachments: []});
+      await injected.run({op: "plan", changes: [plainSheet("plain-2", "PlainTwo")], attachments: []});
+      deq(seen, [false]);
+      const modelPlan = await injected.run({op: "plan", changes: [modelLib], attachments: []});
+      ok(modelPlan.payloads.some(p => p.path === mp));
+      deq(seen, [false, true]);
+      deq([...(await injected.run({op: "readModel", modelRef: mRef, read: rf})).bytes], [...rawModel]);
+      deq(seen, [false, true, false]);
+      const draftBin = await injected.run({op: "draftBinary", record: {path: mp, bytes: mBytes}, asset: {kind: "model", sha256: mRef.sha256, byteLength: mRef.byteLength}});
+      deq([...E.bytesOf({data: draftBin})], [...rawModel]);
+      deq(seen, [false, true, false, false]);
+      const closed = await injected.run({op: "closure", record: rec, full: true, read: rf, readBatch: rb});
+      deq(closed.sha256, oracle.sha256);
+      deq(seen, [false, true, false, false, false]);
+      await injected.run({op: "convert", project: {...project, revisions: undefined}, manifest: "Print.waffle"});
+      deq(seen, [false, true, false, false, false, true]);
+      // Throwing loadModelCodec propagates its own error unmasked; a transient failure on probe does not poison retries.
+      const failing = E.create({loadModelCodec() { throw Error("custom codec loader failure"); }});
+      await assert.rejects(() => failing.run({op: "readModel", modelRef: mRef, read: rf}), /custom codec loader failure/);
+      let flakyCalls = 0;
+      const flaky = E.create({loadModelCodec(encode) { flakyCalls++; if (flakyCalls === 1) throw Error("transient codec load"); return realModels; }});
+      await flaky.run({op: "manifest", record: rec});
+      await assert.rejects(() => flaky.run({op: "plan", changes: [plainSheet("plain-retry", "PlainRetry")], attachments: []}), /transient codec load/);
+      await flaky.run({op: "plan", changes: [plainSheet("plain-retry", "PlainRetry")], attachments: []});
+      await flaky.run({op: "plan", changes: [plainSheet("plain-after", "PlainAfter")], attachments: []});
+      eq(flakyCalls, 2);
+      // Void loadModelCodec that populates globalThis.WaffleFormat2Models and returns undefined works.
+      const voidLoader = E.create({loadModelCodec() { globalThis.WaffleFormat2Models = realModels; }});
+      deq([...(await voidLoader.run({op: "readModel", modelRef: mRef, read: rf})).bytes], [...rawModel]);
+    });
+    // Missing WaffleFormat2Closure throws an explicit error on full closure.
+    await withGlobals({WaffleFormat2Closure: undefined}, async () => {
+      await assert.rejects(() => E.create().run({op: "closure", record: rec, full: true, read: rf, readBatch: rb}), /Project closure verification support is not loaded\./);
+    });
   }
   { // Accelerated async digests + proveModels + fallback + abort
     const sp = M.manifest(root.manifest).members.find(r => r.id === "sheet").path, members = new Map(files), sh = M.parse(members.get(sp));

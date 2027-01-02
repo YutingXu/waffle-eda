@@ -1,5 +1,8 @@
 {
  "comment": "Uses of page code per app script that MCP or a worker loads (tests/core/headless-code.cjs). May only shrink, and may not grow since origin/main (tests/support/ratchet.cjs). The uses of WaffleWorkerPool and Waffle3D were counted when the release worker, which loaded both without the page, was deleted: they are as old as that worker.",
+ "moved": {
+  "packages/automation/design-drop-service.js": "shell/commands-keymap/design-drop-service.js"
+ },
  "counts": {
   "packages/ai-assistant/ai-service.js|WaffleAIProvidersDesktop": 4,
   "packages/annotate/annotate.js|WaffleECOView": 2,
@@ -9,6 +12,7 @@
   "packages/annotate/annotate.js|WaffleUIKit": 1,
   "packages/annotate/annotate.js|document": 3,
   "packages/annotate/annotate.js|localStorage": 2,
+  "packages/automation/design-drop-service.js|document": 1,
   "packages/bom/bom-optimiser.js|WaffleNavCommon": 1,
   "packages/bom/bom-optimiser.js|WaffleShared": 1,
   "packages/bom/bom-optimiser.js|WaffleUIKit": 1,
@@ -300,6 +304,11 @@
   "packages/query/query-filter.js|WaffleQueryComplete": 2,
   "packages/query/query.js|WaffleNavCommon": 1,
   "packages/query/query.js|WaffleNavHost": 1,
+  "packages/release/output-jobs.js|WafflePref": 1,
+  "packages/release/output-jobs.js|WafflePrefs": 1,
+  "packages/release/output-jobs.js|WaffleReleaseUI": 2,
+  "packages/release/release-preview.js|WaffleNavCommon": 1,
+  "packages/release/release.js|WaffleNavHost": 2,
   "packages/review/review-comments.js|WaffleMotion": 1,
   "packages/review/review-comments.js|document": 5,
   "packages/review/review-comments.js|getComputedStyle": 4,
@@ -428,7 +437,6 @@
   "shell/commands-keymap/command-broker.js|WaffleLabs": 1,
   "shell/commands-keymap/command-broker.js|WaffleLinksDesktop": 1,
   "shell/commands-keymap/command-broker.js|WafflePrefs": 1,
-  "shell/commands-keymap/design-drop-service.js|document": 1,
   "shell/commands-keymap/scripting.js|WaffleNavCommon": 3,
   "shell/commands-keymap/scripting.js|WafflePointerDrag": 1,
   "shell/commands-keymap/scripting.js|WaffleShell": 1,
@@ -500,11 +508,6 @@
   "shell/project-io-staging/import-export.js|WaffleBrowserImportExport": 2,
   "shell/project-io-staging/import-export.js|WaffleImportReports": 2,
   "shell/project-io-staging/import-export.js|WaffleImportSaveView": 1,
-  "shell/project-io-staging/output-jobs.js|WafflePref": 1,
-  "shell/project-io-staging/output-jobs.js|WafflePrefs": 1,
-  "shell/project-io-staging/output-jobs.js|WaffleReleaseUI": 2,
-  "shell/project-io-staging/release-preview.js|WaffleNavCommon": 1,
-  "shell/project-io-staging/release.js|WaffleNavHost": 2,
   "shell/project-io-staging/window-commands.js|WaffleProjectWindowClient": 1,
   "shell/ui/commit-graph.js|document": 2,
   "shell/ui/commit-graph.js|getComputedStyle": 1,

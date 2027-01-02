@@ -1,9 +1,15 @@
 "use strict";
-importScripts("../../kernel/trace/kernel-host.js", "../../shared/encoding-crypto/base64.js", "../../shared/encoding-crypto/order-keys.js", "../../shared/geometry-graphics/geometry.js", "../../shared/encoding-crypto/sha256.js", "../../kernel/format2/source-file.js", "../../shared/encoding-crypto/uuid-v7.js", "../../kernel/geometry/copper.js", "../../kernel/model/layers.js", "../../kernel/format2/format-2-codec.js", "../../kernel/format2/format-2-upgrades.js", "../../kernel/format2/format-2-units.js", "../../kernel/format2/format-2-values.js", "../../kernel/records/link-record.js", "../../kernel/format2/format-2-model.js", "../project-io-staging/folder-project-engine.js", "../../folder-worker-modules.js");
-const session = globalThis.WaffleFolderProjectEngine.create();
+importScripts("../../kernel/trace/kernel-host.js", "../../shared/encoding-crypto/base64.js", "../../shared/encoding-crypto/order-keys.js", "../../shared/geometry-graphics/geometry.js", "../../shared/encoding-crypto/sha256.js", "../../kernel/format2/source-file.js", "../../shared/encoding-crypto/uuid-v7.js", "../../kernel/geometry/copper.js", "../../kernel/model/layers.js", "../../kernel/format2/format-2-codec.js", "../../kernel/format2/format-2-upgrades.js", "../../kernel/format2/format-2-units.js", "../../kernel/format2/format-2-values.js", "../../kernel/records/link-record.js", "../../kernel/format2/format-2-model.js", "../../kernel/format2/folder-project-engine.js", "../../folder-worker-modules.js");
+const load = file => importScripts("../../" + file);
+const loadModelCodec = (encode = true) => {
+  if (!globalThis.WaffleZip) load("shared/encoding-crypto/zip.js");
+  if (!globalThis.WaffleFormat2Models) load("kernel/format2/format-2-models.js");
+  if (encode && !globalThis.WaffleZipDeflate) load("shared/encoding-crypto/vendor/zipjs-deflate.js");
+  return globalThis.WaffleFormat2Models;
+};
+const session = globalThis.WaffleFolderProjectEngine.create({loadModelCodec, defer: fn => setTimeout(fn, 0)});
 const reads = new Map();
 let nextRead = 0;
-const load = file => importScripts("../../" + file);
 // The error's code and member path, where its thrower gave them, travel with its message.
 function fail(requestId, e) {
   self.postMessage({requestId, ok: false, error: e?.message || String(e), code: e?.code, path: e?.path});

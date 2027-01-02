@@ -135,7 +135,7 @@ ADAPTER_OWNERS["LA04", "app/packages/tables/table-visual.js"] = ("projectedCell"
 KEYMAP = "app/shell/commands-keymap/keymap.js"
 LIBRARY_PANEL = "app/packages/library/library-panel.js"
 LIBRARY_PANEL_UI = "app/packages/library/library-panel-ui.js"
-RELEASE = "app/shell/project-io-staging/release.js"
+RELEASE = "app/packages/release/release.js"
 PORTABLE_PROJECTION = r"\b(?:inflate|portableModels|portableSource)\s*\(|\bmirrorSig\b"
 ADAPTER_SCOPES = {
     ("PF02", RELEASE): ("previewAsync", "releaseAsync"),
@@ -164,7 +164,7 @@ ADAPTERS = {
     "M2Drill": adapter_sites("material.visitPad(pad, parent, stack", r"\bdrillOperations\([vp], parent, \(member, bore,", "app/packages/fab-outputs/fab-outputs.js"),
     "PF01": adapter_sites("createPreparation(",
         r"\b(?:ctx|scope)\.(?:writers|panelPreparation)\b|\bscope\.(?:boards|panel)\b|\bmodelWithoutIsolatedLands\b|\.\s*(?:analyse|prepare)\(\s*(?:ctx\.)?project\b",
-        "app/shell/project-io-staging/output-jobs.js app/packages/translator-worker/translator-manufacturing.js"),
+        "app/packages/release/output-jobs.js app/packages/translator-worker/translator-manufacturing.js"),
     "PF02": adapter_sites("settled(",
         r"\bJ\(\)\.(?:run|settle)\s*(?:\?\.)?\(|\bWaffleProjectSession\.capture\(",
         RELEASE),
@@ -240,7 +240,7 @@ ADAPTERS = {
     "UI03": adapter_sites("WaffleUI.nativeButton(", r'\bfunction\s+button\s*\(',
         """app/packages/pdn/pdn-view.js app/packages/si/si.js app/packages/thermal/thermal-view.js
            app/shell/workbench/start-page.js app/packages/onboarding-compat/welcome.js
-           app/shell/project-io-staging/release-ui.js app/packages/pcb-editing/board-shape-ui.js app/packages/pcb-stackup/stackup-ui.js"""),
+           app/packages/release/release-ui.js app/packages/pcb-editing/board-shape-ui.js app/packages/pcb-stackup/stackup-ui.js"""),
 }
 
 ADAPTERS["BR03"].update(adapter_sites("_frame_header(", r"""struct\.(?:unpack|pack)\(\s*["']<3I["']""", "mcp/board_runner.py"))
@@ -345,7 +345,7 @@ ADAPTERS.update({
         "app/packages/history-diff-merge/blame.js"),
     "MH05": adapter_sites(".badgeAt", r"\.badgeUnder\s*\(", "app/shell/problems-diagnostics/problem-hover.js app/packages/schematic-authoring/sch-markers.js"),
     "MH06": adapter_sites(".paintBadges(", r"\b(?:M|P\(\))\.badge\(ctx, a, b\.at", "app/packages/cross-checks/checks-cross.js app/packages/schematic-authoring/sch-markers.js"),
-    "PF03": adapter_sites(".reportInput(", r"\bconst run = globalThis\.WaffleDRC\?", "app/shell/project-io-staging/output-jobs.js app/shell/project-io-staging/release.js"),
+    "PF03": adapter_sites(".reportInput(", r"\bconst run = globalThis\.WaffleDRC\?", "app/packages/release/output-jobs.js app/packages/release/release.js"),
     "PK03": {
         **adapter_sites("first_matching_row(", r"csv\.DictReader\(", "scripts/format-2-qa/archive.py"),
         **adapter_sites("input_table(", r"csv\.DictReader\(", "scripts/format-2-qa/prepare.py scripts/format-2-qa/reimport.py scripts/format-2-qa/sidecars.py"),
@@ -1108,7 +1108,7 @@ DOCUMENT_NAME_READS = {
     "app/packages/notebook-authoring/mentions.js": ('if (lower(d.name) === key) return {kind: "sheet"',),
     "app/packages/slides-views/links.js": ("doc.name.toLowerCase() === token",),
     # Is the name taken?
-    "app/shell/commands-keymap/commands-headless.js": ('fail("A document is already named "', 'if (p.documents.some(d => d !== doc && String(d.name || "").toLowerCase() === key))'),
+    "app/packages/automation/commands-headless.js": ('fail("A document is already named "', 'if (p.documents.some(d => d !== doc && String(d.name || "").toLowerCase() === key))'),
     "app/shell/project-io-staging/editor-files.js": ("if (folder.documents().some(d => d.id !== id && d.kind === kind",),
     # Did this document's name change since it was read or drawn?
     "app/kernel/model/signals.js": ("hit.items === sheet.items && hit.name === sheet.name",),
@@ -1461,7 +1461,7 @@ def controls():
          "function propValue(doc, defs, i, key) { return read(i, key); }"),
         ("CQ04", "app/packages/pcb-editing/pcb-edit.js", "return projectSimilar(doc, defs, item, fields);",
          'function padDrill(item) { add("drill", "Drill", item.drill || 0); }'),
-        ("PF01", "app/shell/project-io-staging/output-jobs.js", "const preparation = F.createPreparation(); return preparation.board(ctx.project,ctx.board,options);",
+        ("PF01", "app/packages/release/output-jobs.js", "const preparation = F.createPreparation(); return preparation.board(ctx.project,ctx.board,options);",
          "function localModel(ctx) { return F.analyse(ctx.project,ctx.board,options); }"),
         ("XF01", step, "const parseBody = src => reader.readWriter(src, limits, true);",
          r"function findRecords(text) { return text.search(/\bDATA\s*;/); }"),

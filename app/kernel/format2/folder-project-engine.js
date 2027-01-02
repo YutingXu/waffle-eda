@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
 // Worker-side canonical owners for a folder project; saves stage an immutable next cursor installed on native durable ack.
 globalThis.WaffleFolderProjectEngine = (() => {
@@ -26,8 +26,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
   const joined = parts => { const b = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of parts) { b.set(p, at); at += p.length; } return b; };
   const spliced = (cur, edits) => { let off = 0; const parts = []; for (const e of edits) { parts.push(cur.subarray(off, e.offset), utf8.encode(e.insert));
       off = e.offset + e.remove; } parts.push(cur.subarray(off)); return joined(parts); };
-  // Packing the rows of a large board takes a moment, so the answer goes out first.
-  const packLater = (S, file) => setTimeout(() => S.codec.release(file), 0);
+  // Packing the rows of a large board takes a moment; a worker hands in defer so the answer goes out first.
+  const packLater = (S, file) => { if (S.defer) S.defer(() => S.codec.release(file)); else S.codec.release(file); };
   const itemAssets = (S, i) => (i ? (S.model.ownerDependencies?.(i, {purpose: "save"}) || references(i, S.members).assets) : []);
 
   const bytesOf = rec => {
@@ -61,13 +61,16 @@ globalThis.WaffleFolderProjectEngine = (() => {
     catch (err) { if (err && typeof err === "object" && !err.path) err.path = record.path; throw err; }
     return {file, noOwnerLinks: !ownerLinks && !file.newer && !file.readOnly && !file.retainsSyntax, path: record.path, sha256: record.sha256, length: bytes.length};
   }
-  function loadModelCodec(encode = true) {
-    if (typeof importScripts === "function") {
-      if (!globalThis.WaffleFormat2Models) importScripts("../../shared/encoding-crypto/zip.js", "../../kernel/format2/format-2-models.js");
-      if (encode && !globalThis.WaffleZipDeflate) importScripts("../../shared/encoding-crypto/vendor/zipjs-deflate.js");
-    }
-    if (!globalThis.WaffleFormat2Models) throw Error("The native 3D model codec is unavailable.");
-    return globalThis.WaffleFormat2Models;
+  function modelCodec(S, encode = true) {
+    const loaded = S.loadModelCodec ? S.loadModelCodec(encode) : null;
+    const codec = loaded || globalThis.WaffleFormat2Models;
+    if (!codec) throw Error("The native 3D model codec is unavailable.");
+    return codec;
+  }
+  function probeLegacyModelCodec(S) {
+    if (!S.loadModelCodec || globalThis.WaffleFormat2Models || S.legacyModelProbed) return;
+    S.loadModelCodec(false);
+    S.legacyModelProbed = true;
   }
   function wholeDocument(ch, put) {
     const items = new Map((ch.owner.items || []).map(editItem).map(i => [i.id, i]));
@@ -219,7 +222,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
     if (!base) {
       if (change.nativeCopy) file = parseNativeCopy(S, {...change, bytes: change.nativeCopy});
       else {
-        if (typeof importScripts === "function" && !globalThis.WaffleFormat2Models) loadModelCodec();
+        probeLegacyModelCodec(S);
         if (change.kind !== "library" && !change.owner) throw S.members.has(change.id) ? replaced("worker-restarted") : Error("Read the new document before saving it.");
         const options = {state: encoded, blobs: change.blobs};
         file = change.kind === "library" ? model.createLibrary(change.owner, options) : change.kind === "block" ? model.createBlock(change.owner, change.id, options) : model.createDocument(wholeDocument(change, put), options);
@@ -227,7 +230,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
     } else {
       if (base.upgrade) codec.checkMemberVersion(S.manifest.file, base.upgrade);
       const editing = base.upgrade ? {...base, file: base.upgrade} : base;
-      if (!isDoc(kind) && typeof importScripts === "function" && !globalThis.WaffleFormat2Models) loadModelCodec();
+      if (!isDoc(kind)) probeLegacyModelCodec(S);
       const edits = isDoc(kind) ? editDocument(S, editing, change, encoded, put) : (kind === "block" ? model.blockEdits : model.libraryEdits)(editing.file, change.owner, {state: encoded, blobs: change.blobs});
       if (kind === "schematic" && !base.upgrade) schematicEdits = edits;
       result = codec.applyDelta(editing.file, edits);
@@ -267,7 +270,9 @@ globalThis.WaffleFolderProjectEngine = (() => {
     if (S.manifest.file.readOnly) throw new codec.FormatError("read-only-format", codec.unsupportedMessage?.(S.manifest.file) || "This project requires a newer Waffle version and is read-only.");
     const targets = [], updates = new Map(), membership = [], dropped = [], assets = new Map(), existingAssets = new Map(), requirements = new Map();
     const encoded = staging();
-    const revisions = message.revisions, newPacks = revisions ? model.stageRevisionPacks(encoded, revisions.chunks) : [];
+    const revisions = message.revisions;
+    if ((revisions?.chunks?.length || revisions?.chunks?.size) && S.loadModelCodec) modelCodec(S, true);
+    const newPacks = revisions ? model.stageRevisionPacks(encoded, revisions.chunks) : [];
     if (message.revisionAssets) model.stageHeld(encoded, message.revisionAssets);
     const manifestEdit = message.manifest || revisions ? model.manifestEdits(S.manifest.file, message.manifest || model.manifest(S.manifest.file).project, {revisionPacks: revisions && model.revisionPacksOf(revisions, newPacks), snapshot: !!message.snapshot}) : null;
     const retainAsset = (ownerId, asset, knownAssets) => {
@@ -318,7 +323,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
     for (const p of encoded.payloads.values()) { const req = requirements.get(p.ref.sha256);
       if (req && !sameAsset(req, p.ref)) assetConflict(); payloads.set(p.path, {bytes: p.bytes, sha256: p.sha256});
       assets.delete(p.ref.sha256); existingAssets.delete(p.ref.sha256); }
-    for (const m of encoded.models.values()) { const bytes = loadModelCodec().encode(m.raw); payloads.set(m.path, {bytes, sha256: codec.sha256(bytes)}); }
+    for (const m of encoded.models.values()) { const bytes = modelCodec(S).encode(m.raw); payloads.set(m.path, {bytes, sha256: codec.sha256(bytes)}); }
     for (const {assetRef, assetToken} of message.revisionAttachments || []) { const p = "assets/" + assetRef.sha256;
       if (!payloads.has(p) && !assets.has(assetRef.sha256) && !S.grantedAssets.has(assetRef.sha256)) assets.set(assetRef.sha256, {ref: assetRef, request: {path: p, expected: null, assetToken}}); }
     S.drafts.set(token, {encoded, updates, membership, dropped, detached, imports: [...importChanges.values()], assets, packs: newPacks.map(p => p.ref)});
@@ -365,7 +370,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
     if (!archive || !side) throw Error("Project archive support is not loaded.");
     const {path: mp} = record; let refs;
     const checked = await archive.verifyClosure({manifestPath: mp, read: async p => bytesOf(p === mp ? record : await read(p)),
-      readBatch: readBatch && (async ps => (await readBatch(ps)).map(bytesOf)), loadModels: strictModels ? () => loadModelCodec(false) : undefined,
+      readBatch: readBatch && (async ps => (await readBatch(ps)).map(bytesOf)), loadModels: strictModels ? () => modelCodec(S, false) : undefined,
       onManifest(f) { refs = new Map(applyManifest(S, record, true, {...record, file: f}).members.map(r => [r.path, r])); },
       onNative(f, ref) { const live = refs.get(ref.path); if (closureOwnerList(live)) projectSavedOwner(S, live, {file: f}); }});
     return archive.archive({...checked, snapshotId, read: async p => (p !== side.IGNORE ? checked.files.get(p) : (ig => (ig == null ? side.ignoreText : bytesOf(ig)))(await read(p)))});
@@ -373,10 +378,10 @@ globalThis.WaffleFolderProjectEngine = (() => {
   async function readClosure(S, {record, full, read, readBatch, verifyOnly, proveModels}) {
     const root = applyManifest(S, record), refs = new Map(root.members.map(r => [r.path, r]));
     if (full) {
+      if (!globalThis.WaffleFormat2Closure) throw Error("Project closure verification support is not loaded.");
       const owners = new Map();
-      if (!globalThis.WaffleFormat2Closure && typeof importScripts === "function") importScripts("../../kernel/format2/format-2-closure.js");
       const checked = await globalThis.WaffleFormat2Closure.verify(S.manifest.file, async (p, ref) => { const v = await read(p, ref); return v == null && ref.guessed ? null : bytesOf(v); }, {
-        accelerateDigests: true, loadModels: () => loadModelCodec(false), proveModels: verifyOnly && proveModels,
+        accelerateDigests: true, loadModels: () => modelCodec(S, false), proveModels: verifyOnly && proveModels,
         readBatch: readBatch && (async (ps, rs) => (await readBatch(ps, rs)).map((v, i) => (verifyOnly && proveModels && rs[i].kind === "model" ? v : bytesOf(v)))),
         onNative(f, ref) { const live = refs.get(ref.path); if (closureOwnerList(live)) { const p = projected(S, live, {file: f}); if (!verifyOnly) owners.set(live, p.owner); } }});
       if (verifyOnly) return {sha256: checked.sha256};
@@ -403,7 +408,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
     return installOrder([...rows.values()], target).map(({path, data, bytes, text}) => ({path, expected: null, data: data ?? dataOf(bytes || utf8.encode(text))}));
   }
   const conversionMembers = S => { const {manifestPath, files, assets, models} = S.conversion;
-    return [...files.filter(r => r.path !== manifestPath).map(({path, file}) => ({path, bytes: S.codec.serialize(file)})), ...assets, ...models.map(({path, bytes, raw}) => ({path, bytes: bytes || loadModelCodec().encode(raw)}))]; };
+    return [...files.filter(r => r.path !== manifestPath).map(({path, file}) => ({path, bytes: S.codec.serialize(file)})), ...assets, ...models.map(({path, bytes, raw}) => ({path, bytes: bytes || modelCodec(S).encode(raw)}))]; };
   function restore(S, m) {
     if (m.record) { readOwner(S, m.record, m.ref, m); return true; }
     const [first, ...saves] = m.manifest, bytes = saves.reduce((b, s) => (s.splice ? spliced(b, s.splice.edits) : bytesOf(s)), bytesOf(first));
@@ -513,6 +518,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       return out;
     },
     revisionPacks(S, m) {
+      if (m.refs?.length && S.loadModelCodec) modelCodec(S, false);
       const store = {}, packs = [], failed = [];
       for (const [i, ref] of m.refs.entries()) {
         if (!m.records[i]) { failed.push({ref, reason: "missing"}); continue; }
@@ -522,7 +528,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       }
       return {store, packs, failed, assetPaths: S.model.revisionAssetPaths(m.revisions)};
     },
-    async readModel(S, m) { const ref = S.model.modelRef(m.modelRef); return {bytes: loadModelCodec(false).decode(bytesOf(await m.read(S.model.modelPath(ref))), ref)}; },
+    async readModel(S, m) { const ref = S.model.modelRef(m.modelRef); return {bytes: modelCodec(S, false).decode(bytesOf(await m.read(S.model.modelPath(ref))), ref)}; },
     validateMerged(S, m) { const k = m.path.endsWith(".waffle") ? "project" : m.path.endsWith(".wblock") ? "block" : KINDS.find(x => m.path.endsWith(DIR[x]));
       if (!k) throw Error("This type cannot be merged as native records."); const f = S.model.parse(m.text, {kind: k});
       if (k === "project") S.model.manifest(f); return true; },
@@ -533,7 +539,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
     draftDependency(S, m) { const e = parsedMember(m.record, S.codec, S.model, {kind: m.ref.kind, id: m.ref.id});
       return {...projected(S, m.ref, e), binaries: S.model.dependencies(e.file), newer: e.file.newer}; },
     async draftBinary(S, m) { const b = bytesOf(m.record), a = m.asset;
-      if (a.kind === "model") return dataOf(await loadModelCodec().decode(b, {sha256: a.sha256, byteLength: a.byteLength}));
+      if (a.kind === "model") return dataOf(await modelCodec(S, false).decode(b, {sha256: a.sha256, byteLength: a.byteLength}));
       if (S.codec.sha256(b) !== a.sha256 || b.length !== a.byteLength) throw Error("The recovery original changed.");
       return dataOf(b); },
     matchesSaved: (S, m) => { const ch = m.change, b = S.saved.get(ch.id), r = S.members.get(ch.id);
@@ -543,8 +549,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
     planBinaries(S, m) { if (!S.drafts.has(m.token)) throw replaced("worker-restarted");
       return [...new Map([...S.drafts.get(m.token).updates.values()].reverse().flatMap(({file}) => S.model.dependencies(file)).filter(r => r.kind === "asset" || r.kind === "model").map(r => [r.path, r])).values()]; },
     convert(S, m) {
-      const modelCodec = loadModelCodec(), source = m.provenance ? {model: m.project, provenance: m.provenance} : m.project, before = S.codec.textRepairs();
-      S.conversion = S.model.fromEditor(source, {manifestPath: m.manifest, entryDocument: m.entryDocument, encodeModel: m.deferModelEncoding ? false : modelCodec.encode, negation: m.negation});
+      const models = modelCodec(S), source = m.provenance ? {model: m.project, provenance: m.provenance} : m.project, before = S.codec.textRepairs();
+      S.conversion = S.model.fromEditor(source, {manifestPath: m.manifest, entryDocument: m.entryDocument, encodeModel: m.deferModelEncoding ? false : models.encode, negation: m.negation});
       const textRepairs = S.codec.textRepairs() - before;
       return {residuals: S.conversion.residuals, modelDiagnostics: [...S.conversion.modelDiagnostics, ...(textRepairs ? [S.codec.textRepairNote(textRepairs)] : [])], textRepairs};
     },
@@ -560,8 +566,13 @@ globalThis.WaffleFolderProjectEngine = (() => {
     }
   });
 
-  function create(codec = globalThis.WaffleFormat2, model = globalThis.WaffleFormat2Model, upgrades = globalThis.WaffleFormat2Upgrades?.current) {
-    const S = {codec, model, upgrades, saved: new Map(), drafts: new Map(), external: new Map(), grantedAssets: new Map(), tableAssetIndexes: new WeakMap(), pendingReads: new Map(), newIds: new Map(), manifest: null, members: null, follow: null, conversion: null, seq: 0, outdated: false};
+  function create(codec, model, upgrades, options) {
+    if (codec && typeof codec === "object" && !codec.parse && !codec.serialize && arguments.length === 1) {
+      options = codec; codec = options.codec; model = options.model; upgrades = options.upgrades;
+    }
+    codec ??= globalThis.WaffleFormat2; model ??= globalThis.WaffleFormat2Model; upgrades ??= globalThis.WaffleFormat2Upgrades?.current;
+    const {loadModelCodec, defer} = options || {};
+    const S = {codec, model, upgrades, loadModelCodec, defer, legacyModelProbed: false, saved: new Map(), drafts: new Map(), external: new Map(), grantedAssets: new Map(), tableAssetIndexes: new WeakMap(), pendingReads: new Map(), newIds: new Map(), manifest: null, members: null, follow: null, conversion: null, seq: 0, outdated: false};
     return {async run({op, ...m}) { if (S.outdated && op !== "restore") throw replaced("worker-outdated");
         const fn = Object.hasOwn(OPS, op) ? OPS[op] : null; if (!fn) throw Error("Unknown folder project worker action " + op + ".");
         return fn(S, m); }};

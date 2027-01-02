@@ -1,5 +1,6 @@
 """Foreign EDA source bridge: companion discovery, in-memory snapshot loading, and workspace project discovery."""
 import base64
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -54,12 +55,16 @@ def _is_orcad_dsn(path):
         os.close(fd)
 
 
+@lru_cache(maxsize=1)
 def design_extensions():
-    return tuple(dict.fromkeys(
-        ext for entry in translator_table()
-        if entry.get("group") == "design" and entry.get("import")
-        for ext in entry["extensions"]
-    ))
+    exts = set()
+    for entry in translator_table():
+        if entry.get("group") == "design" and entry.get("import"):
+            skip = set(entry.get("libraryExtensions") or ()) | set(entry.get("companionExtensions") or ())
+            for ext in entry["extensions"]:
+                if ext not in skip:
+                    exts.add(ext)
+    return frozenset(exts)
 
 
 def all_import_extensions():
@@ -79,7 +84,7 @@ def step_extensions():
 
 
 def is_foreign_design(path):
-    return path.is_file() and path.suffix.lower() in design_extensions()
+    return path.suffix.lower() in design_extensions() and path.is_file()
 
 
 def _safe_rel(raw):
@@ -363,7 +368,7 @@ def resolve_workspace_path(raw_path, roots, base_dir=None):
 
 def list_workspace_projects(roots, max_depth=4, max_items=200, max_entries=25000):
     """Discover native Format 2.0 projects and foreign EDA designs inside `roots`."""
-    design_exts = set(design_extensions())
+    design_exts = design_extensions()
     projects = []
     seen = set()
     visited = [0]
