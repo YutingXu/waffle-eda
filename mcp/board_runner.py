@@ -326,7 +326,7 @@ MODULES = ModuleTable({
     # KiCad symbol and footprint libraries paired into components; folder libraries (library-sources.js).
     "library-import-kicad": _app("packages/import-export-kicad/library-import-kicad", "kicad-records", "import-kicad", "library-store"),
     "catalogue": _app("packages/library/catalogue", "model", "component-families"),
-    "library-sources": _app("packages/library/library-sources", "library", "catalogue", "library-import-kicad", "altium-io", "import-eagle"),
+    "library-sources": _app("packages/library/library-sources", "library", "catalogue", "library-import-kicad", "altium-io", "import-eagle", "import-orcad"),
     "import-eagle": _app("packages/import-export-eagle-easyeda/import-eagle", "import-formats-base", "component-families"),
     "import-easyeda-log": _app("packages/import-export-eagle-easyeda/import-easyeda-log"),
     "import-easyeda": _app("packages/import-export-eagle-easyeda/import-easyeda", "import-formats-base", "import-easyeda-log", "source-file"),

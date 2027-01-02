@@ -1065,6 +1065,47 @@ class HeadlessToolTests(HeadlessFixture):
         notes = self.tool("library_import", {"paths": [names[0], names[2]], "mode": "write"}, timeout=120)["untrusted_design_text"]["notes"]
         self.assertTrue([n for n in notes if "could not be opened" in n])
 
+    def test_library_sources_and_import_orcad_olb(self):
+        """OrCAD Capture .OLB libraries index via library_sources, import via library_import, and are not offered as standalone design projects."""
+        # Fixture: tests/fixtures/orcad/clay/SYMLIB.OLB (Clay R6, https://github.com/ah-cog/Clay, commit 31a84237d09eb93affb9b2587ff1d5b9a2b8c6a6, MIT License)
+        import foreign_design
+        olb_dir = self.dir / "orcad-lib"
+        olb_dir.mkdir()
+        olb_path = olb_dir / "SYMLIB.OLB"
+        shutil.copy(ROOT / "tests/fixtures/orcad/clay/SYMLIB.OLB", olb_path)
+        # .olb is a library extension and must not be offered as a standalone design project to open_project.
+        self.assertFalse(foreign_design.is_foreign_design(olb_path))
+        listed_ws = foreign_design.list_workspace_projects([self.dir.resolve()])
+        self.assertFalse(any(p["path"].lower().endswith(".olb") for p in listed_ws), listed_ws)
+        cache = self.dir / "olb-cache"
+        old = {k: os.environ.get(k) for k in ("ATRIUM_LIBRARY_CACHE", "ATRIUM_LIBRARY_FOLDERS")}
+        os.environ["ATRIUM_LIBRARY_CACHE"] = str(cache)
+        os.environ.pop("ATRIUM_LIBRARY_FOLDERS", None)
+        self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v) for k, v in old.items()])
+        self.start("--allow-write")
+        first = self.tool("library_sources", {"folders": ["orcad-lib"]}, timeout=60)
+        folder = first["folders"][0]
+        self.assertEqual((folder["components"], folder["symbol_only"], folder["unreadable_files"]), (39, 39, 0))
+        self.assertEqual(folder["scan"]["read"], 1)
+        # Second listing hits the cache and reads zero files.
+        second = self.tool("library_sources", {"folders": ["orcad-lib"]}, timeout=60)
+        self.assertEqual(second["folders"][0]["scan"]["read"], 0)
+        # Proposal mode adds all 39 draft symbols without modifying the saved project.
+        proposal = self.tool("library_import", {"paths": ["orcad-lib/SYMLIB.OLB"]}, timeout=60)
+        self.assertEqual((proposal["added"], proposal["symbol_only"]), (39, 39))
+        self.assertEqual(proposal["ids"], [c["id"] for c in proposal["untrusted_design_text"]["components"]])
+        self.assertEqual(len(self.proposals()), 1)
+        self.assertEqual(revision(self.path), self.digest)
+        # Selective write mode persists one draft symbol into the project library.
+        sample_name = proposal["untrusted_design_text"]["components"][0]["name"]
+        written = self.tool("library_import", {"paths": ["orcad-lib/SYMLIB.OLB"], "components": [sample_name], "mode": "write"}, timeout=60)
+        self.assertEqual((written["added"], written["symbol_only"]), (1, 1))
+        self.assertEqual(written["scanned"]["components"], 39)
+        self.assertEqual(written["ids"], [c["id"] for c in written["untrusted_design_text"]["components"]])
+        saved = next(d for d in read_design(self.path)["library"] if d["id"] == written["ids"][0])
+        self.assertEqual((saved["name"], saved["state"]), (sample_name, "draft"))
+        self.assertTrue(saved.get("symbol"))
+
     def test_calculate(self):
         self.start()
         names = [c["id"] for c in self.tool("calculate", {"calculator": "list"})["calculators"]]

@@ -662,7 +662,7 @@ class LibraryFolders:
             return 32 << 20 if name.endswith((".step", ".stp")) else None
         if name in ("license", "licence", "license.md", "licence.md", "license.txt", "licence.txt"):
             return 64 << 10
-        if name.endswith((".atrlib", ".schlib", ".pcblib", ".kicad_sym")):
+        if name.endswith((".atrlib", ".schlib", ".pcblib", ".kicad_sym", ".olb")):
             return 64 << 20
         if name.endswith(".kicad_mod"):
             return 8 << 20
@@ -4751,7 +4751,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         ".step":"model/step",".stp":"model/step",".csv":"text/csv",".pdf":"application/pdf",
         ".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp",
         ".heic":"image/heic",".heif":"image/heif",".svg":"image/svg+xml",".gif":"image/gif",".bmp":"image/bmp",
-        **{suffix:"application/octet-stream" for suffix in (".wlib",".atrlib",".schlib",".pcblib",".intlib",".kicad_sym",".kicad_mod",".lbr")},
+        **{suffix:"application/octet-stream" for suffix in (".wlib",".atrlib",".schlib",".pcblib",".intlib",".kicad_sym",".kicad_mod",".lbr",".olb")},
         **{suffix:"application/octet-stream" for suffix in gerber_extensions},
     }
 

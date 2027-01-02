@@ -17,7 +17,7 @@ async function main() {
     "board.epcb2", "board.eprj3", "board.eprj2", "board.dsn", "board.json", "outline.dxf", "board.emn", "board.idf", "board.emp", "board.idx", "board.xml", "board.net",
     "board.frp", "board.stackup", "board.rul", "parts.dblib", "parts.svndblib", "parts.xlsx", "parts.tsv"])
     assert.deepEqual([D.fileMetadata({name, size: 64}).kind, D.describe({files: [{name, size: 64}]}, {kind: "workspace"}).route], ["design", "open-design"], name);
-  for (const name of ["parts.lbr", "parts.intlib", "parts.schlib", "parts.pcblib", "parts.kicad_sym", "parts.kicad_mod", "parts.wlib", "parts.atrlib"])
+  for (const name of ["parts.lbr", "parts.intlib", "parts.schlib", "parts.pcblib", "parts.kicad_sym", "parts.kicad_mod", "parts.olb", "parts.wlib", "parts.atrlib"])
     assert.deepEqual([D.fileMetadata({name, size: 64}).kind, D.describe({files: [{name, size: 64}]}, {kind: "sheet", point: [0, 0]}).route], ["library", "place-library"], name);
   for (const [f, re] of [["deck.pptx", /exports PowerPoint \(\.pptx\).*cannot open \.pptx/i], ["top.gbr", /Gerber Viewer/i], ["installer.dmg", /cannot open \.dmg/i]])
     assert.match(D.unsupportedReason(f), re);

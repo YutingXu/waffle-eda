@@ -59,6 +59,7 @@ def design_extensions():
         ext for entry in translator_table()
         if entry.get("group") == "design" and entry.get("import")
         for ext in entry["extensions"]
+        if ext not in (entry.get("libraryExtensions") or ())
     ))
 
 
