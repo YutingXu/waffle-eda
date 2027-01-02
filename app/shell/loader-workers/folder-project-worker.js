@@ -2,7 +2,8 @@
 importScripts("../../kernel/trace/kernel-host.js", "../../shared/encoding-crypto/base64.js", "../../shared/encoding-crypto/order-keys.js", "../../shared/geometry-graphics/geometry.js", "../../shared/encoding-crypto/sha256.js", "../../kernel/format2/source-file.js", "../../shared/encoding-crypto/uuid-v7.js", "../../kernel/geometry/copper.js", "../../kernel/model/layers.js", "../../kernel/format2/format-2-codec.js", "../../kernel/format2/format-2-upgrades.js", "../../kernel/format2/format-2-units.js", "../../kernel/format2/format-2-values.js", "../../kernel/records/link-record.js", "../../kernel/format2/format-2-model.js", "../../kernel/format2/folder-project-engine.js", "../../folder-worker-modules.js");
 const load = file => importScripts("../../" + file);
 const loadModelCodec = (encode = true) => {
-  if (!globalThis.WaffleFormat2Models) { load("shared/encoding-crypto/zip.js"); load("kernel/format2/format-2-models.js"); }
+  if (!globalThis.WaffleZip) load("shared/encoding-crypto/zip.js");
+  if (!globalThis.WaffleFormat2Models) load("kernel/format2/format-2-models.js");
   if (encode && !globalThis.WaffleZipDeflate) load("shared/encoding-crypto/vendor/zipjs-deflate.js");
   return globalThis.WaffleFormat2Models;
 };

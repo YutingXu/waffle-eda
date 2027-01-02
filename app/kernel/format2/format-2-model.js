@@ -926,8 +926,10 @@ globalThis.WaffleFormat2Model = (() => {
   // @ts-ignore Standalone CommonJS format tests use the same model.
   if (!G.WaffleRevisionStore && typeof require === "function") require("../model/revision-store.js");
   return G.WaffleRevisionStore || fail("Load the revisions model before saving board revisions."); }
-  function packCodec() { if (!G.WaffleFormat2Models && typeof importScripts === "function")
-  importScripts("../../shared/encoding-crypto/zip.js", "../../kernel/format2/format-2-models.js", "../../shared/encoding-crypto/vendor/zipjs-deflate.js");
+  function packCodec(encode = true) { if (typeof importScripts === "function") {
+  if (!G.WaffleZip) importScripts("../../shared/encoding-crypto/zip.js");
+  if (!G.WaffleFormat2Models) importScripts("../../kernel/format2/format-2-models.js");
+  if (encode && !G.WaffleZipDeflate) importScripts("../../shared/encoding-crypto/vendor/zipjs-deflate.js"); }
   // @ts-ignore Standalone CommonJS format tests use the same codec.
   if (typeof require === "function") for (const m of ["../../shared/encoding-crypto/zip.js", "./format-2-models.js", "../../shared/encoding-crypto/vendor/zipjs-deflate.js"])
   if (!G.WaffleFormat2Models || !G.WaffleZipDeflate || !G.WaffleZip) require(m); return G.WaffleFormat2Models || fail("Load the chunk pack codec."); }
@@ -1006,7 +1008,7 @@ globalThis.WaffleFormat2Model = (() => {
   const line = hash + " " + chunk; if (!PACK_LINE.test(line) || i && rows[i - 1][0] === hash) fail("Invalid revision chunk."); text += line + "\n"; }
   return new TextEncoder().encode(text); }
   const PACK_READ = 32 * 1048576;
-  function packInflate(stored) { packCodec(); const damaged = () => fail("A revision chunk pack is damaged.");
+  function packInflate(stored) { packCodec(false); const damaged = () => fail("A revision chunk pack is damaged.");
   if (stored.length < 18 || stored[0] !== 0x1f || stored[1] !== 0x8b || stored[2] !== 8 || stored[3] & 0xe0) damaged(); let at = 10; const flags = stored[3];
   if (flags & 4) at += 2 + (stored[at] | stored[at + 1] << 8); for (const bit of [8, 16]) if (flags & bit) { while (at < stored.length && stored[at]) at++; at++; }
   if (flags & 2) at += 2; if (at > stored.length - 8) damaged();

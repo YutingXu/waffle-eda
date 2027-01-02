@@ -94,65 +94,106 @@ async function deferredPacking() {
   // Cold folder-project-worker: keeps 3D model codec on demand and schedules packing after postMessage.
   const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm"), {appFile} = require("../support/app-source-paths.cjs");
   const workerPath = appFile("folder-project-worker.js"), workerDir = path.dirname(workerPath);
-  const loaded = [], replies = [], timers = [];
-  const scope = vm.createContext({
-    TextDecoder, TextEncoder, atob, btoa, crypto: require("node:crypto").webcrypto,
-    setTimeout: fn => { timers.push(fn); return timers.length; },
-    postMessage: msg => replies.push(msg),
-  });
-  scope.self = scope;
-  scope.importScripts = (...names) => {
-    for (const name of names) {
-      const full = path.resolve(workerDir, name);
-      loaded.push(path.basename(full));
-      vm.runInContext(fs.readFileSync(full, "utf8"), scope, {filename: full});
-    }
-  };
-  scope.importScripts(path.basename(workerPath));
-  let req = 0;
-  const ask = async (op, msg) => {
-    const requestId = ++req;
-    await scope.onmessage({data: {requestId, op, ...msg}});
-    const reply = replies.find(r => r.requestId === requestId && typeof r.ok === "boolean");
-    ok(reply?.ok, op + ": " + reply?.error);
-    return reply.result;
-  };
   const recOf = (p, raw) => ({path: p, sha256: F.sha256(raw), data: E.dataOf(raw), length: raw.length});
   const manifestBytes = F.serialize(manifest);
-  const workerRoot = await ask("manifest", {record: recOf(manifestPath, manifestBytes)});
-  const workerRef = workerRoot.members.find(r => r.id === "board");
-  deq(timers.length, 0);
-  await ask("owner", {record: recOf(boardPath, bytes), ref: workerRef});
-  ok(timers.length === 1, "worker schedules packing via setTimeout");
-  ok(!loaded.includes("format-2-models.js") && !loaded.includes("zipjs-deflate.js"), "3D model codec stays unloaded when unused");
-  timers.shift()();
-  // On-demand decode loads zip + format-2-models without deflate; convert loads deflate on demand.
   const step = utf8("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n");
   const part = {id: "p1", name: "Part", symbol: {pins: [], shapes: []}, footprint: {name: "P", pads: [], shapes: [], model3d: {file: "p.step", stepText: "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n"}}};
   const withModel = Waffle.project("WithModel", [part]);
   const modelRef = {sha256: F.sha256(step), mediaType: "model/step", byteLength: step.length};
-  const readModelReq = ++req;
-  const pendingModel = scope.onmessage({data: {requestId: readModelReq, op: "readModel", modelRef}});
-  const readAsk = replies.find(r => r.requestId === readModelReq && r.readId !== undefined);
-  ok(readAsk?.path === M.modelPath(modelRef), "readModel requests the model path");
   const gzip = require("node:zlib").gzipSync(step);
   // Write canonical OS byte (255) and XFL (2) to match WaffleFormat2Models header check.
   gzip[8] = 2; gzip[9] = 255;
-  await scope.onmessage({data: {requestId: readModelReq, readId: readAsk.readId, record: recOf(readAsk.path, new Uint8Array(gzip))}});
-  await pendingModel;
-  const modelReply = replies.find(r => r.requestId === readModelReq && typeof r.ok === "boolean");
-  ok(modelReply?.ok && Buffer.from(modelReply.result.bytes).equals(step), "readModel decodes STEP on demand");
-  ok(loaded.includes("format-2-models.js") && !loaded.includes("zipjs-deflate.js"), "decode loads format-2-models without deflate");
-  await ask("convert", {project: withModel, manifest: "WithModel.waffle"});
-  ok(loaded.includes("zipjs-deflate.js"), "convert loads deflate on demand");
-  // Full closure loads format-2-closure via folder-worker-modules.js (not folder-project-engine.js).
-  const closureReq = ++req;
-  const pendingClosure = scope.onmessage({data: {requestId: closureReq, op: "closure", full: true, record: recOf(manifestPath, manifestBytes)}});
-  const closureAsk = replies.find(r => r.requestId === closureReq && r.readId !== undefined);
-  ok(closureAsk?.path === boardPath, "closure requests member bytes");
-  await scope.onmessage({data: {requestId: closureReq, readId: closureAsk.readId, record: recOf(boardPath, bytes)}});
-  await pendingClosure;
-  const closureReply = replies.find(r => r.requestId === closureReq && typeof r.ok === "boolean");
-  ok(closureReply?.ok && loaded.includes("format-2-closure.js"), "closure loads format-2-closure via worker manifest");
+  const gzipBytes = new Uint8Array(gzip);
+  function startColdWorker() {
+    const loaded = [], replies = [], timers = [];
+    const scope = vm.createContext({
+      TextDecoder, TextEncoder, atob, btoa, crypto: require("node:crypto").webcrypto,
+      setTimeout: fn => { timers.push(fn); return timers.length; },
+      postMessage: msg => replies.push(msg),
+    });
+    scope.self = scope;
+    scope.importScripts = (...names) => {
+      for (const name of names) {
+        const full = path.resolve(workerDir, name);
+        loaded.push(path.basename(full));
+        vm.runInContext(fs.readFileSync(full, "utf8"), scope, {filename: full});
+      }
+    };
+    scope.importScripts(path.basename(workerPath));
+    let req = 0;
+    const ask = async (op, msg, reader) => {
+      const requestId = ++req;
+      let cursor = replies.length;
+      const done = scope.onmessage({data: {requestId, op, ...msg}});
+      while (reader) {
+        await Promise.resolve();
+        let handled = false;
+        while (cursor < replies.length) {
+          const m = replies[cursor++];
+          if (m.requestId === requestId && m.readId !== undefined) {
+            handled = true;
+            await scope.onmessage({data: {requestId, readId: m.readId, record: reader(m.path, m.ref)}});
+          }
+        }
+        if (replies.some(r => r.requestId === requestId && typeof r.ok === "boolean")) break;
+        if (!handled) await new Promise(r => setImmediate(r));
+      }
+      await done;
+      const reply = replies.find(r => r.requestId === requestId && typeof r.ok === "boolean");
+      ok(reply?.ok, op + ": " + reply?.error);
+      return reply.result;
+    };
+    return {loaded, timers, ask};
+  }
+
+  // 1. Cold worker: deferred packing on owner + accepted, on-demand decode vs encode, closure via manifest.
+  {
+    const w = startColdWorker();
+    const workerRoot = await w.ask("manifest", {record: recOf(manifestPath, manifestBytes)});
+    const workerRef = workerRoot.members.find(r => r.id === "board");
+    deq(w.timers.length, 0);
+    await w.ask("owner", {record: recOf(boardPath, bytes), ref: workerRef});
+    ok(w.timers.length === 1, "worker schedules packing via setTimeout on owner");
+    ok(!w.loaded.includes("format-2-models.js") && !w.loaded.includes("zipjs-deflate.js"), "3D model codec stays unloaded when unused");
+    w.timers.shift()();
+    const workerPlan = await w.ask("plan", {changes: [{id: "board", kind: "pcb", put: [{...board.items[0], width: 0.35}], remove: []}], attachments: []});
+    await w.ask("accepted", {token: workerPlan.token, hashes: {[workerPlan.plan[0].path]: "3".repeat(64)}});
+    ok(w.timers.length === 1, "worker schedules packing via setTimeout on accepted");
+    ok(!w.loaded.includes("format-2-models.js") && !w.loaded.includes("zipjs-deflate.js"), "plain save keeps 3D model codec unloaded");
+    w.timers.shift()();
+    const decoded = await w.ask("readModel", {modelRef}, p => (ok(p === M.modelPath(modelRef)), recOf(p, gzipBytes)));
+    ok(Buffer.from(decoded.bytes).equals(step), "readModel decodes STEP on demand");
+    ok(w.loaded.includes("format-2-models.js") && !w.loaded.includes("zipjs-deflate.js"), "decode loads format-2-models without deflate");
+    await w.ask("convert", {project: withModel, manifest: "WithModel.waffle"});
+    ok(w.loaded.includes("zipjs-deflate.js"), "convert loads deflate on demand");
+    await w.ask("closure", {full: true, record: recOf(manifestPath, manifestBytes)}, p => (ok(p === boardPath), recOf(p, bytes)));
+    ok(w.loaded.includes("format-2-closure.js"), "closure loads format-2-closure via worker manifest");
+  }
+
+  // 2. Cold worker: decode-only draftBinary followed by plan with revisions.chunks loads deflate on demand.
+  {
+    const w = startColdWorker();
+    const workerRoot = await w.ask("manifest", {record: recOf(manifestPath, manifestBytes)});
+    const recovered = await w.ask("draftBinary", {record: recOf(M.modelPath(modelRef), gzipBytes), asset: {kind: "model", sha256: modelRef.sha256, byteLength: modelRef.byteLength}});
+    ok(Buffer.from(E.bytesOf({data: recovered})).equals(step), "draftBinary decodes model on demand");
+    ok(w.loaded.includes("format-2-models.js") && !w.loaded.includes("zipjs-deflate.js"), "draftBinary stays decode-only");
+    const revPlan = await w.ask("plan", {
+      changes: [], attachments: [],
+      manifest: {...workerRoot.project, revisions: [{id: "rev-1", letter: "A", status: "released", root: "0".repeat(32)}]},
+      revisions: {chunks: [["0".repeat(32), "shello"]], keep: [], entries: {"rev-1": {keep: [], fresh: true}}},
+    });
+    ok(w.loaded.includes("zipjs-deflate.js"), "plan with revisions.chunks loads deflate after decode-only draftBinary");
+    ok(revPlan.revisionPacks.length === 1 && revPlan.payloads.some(p => p.path === "assets/" + revPlan.revisionPacks[0].ref.sha256), "revision pack staged");
+  }
+
+  // 3. Cold worker: archiveSaved followed by readModel loads zip.js only once.
+  {
+    const w = startColdWorker();
+    await w.ask("archiveSaved", {record: recOf(manifestPath, manifestBytes)}, p => recOf(p, p === boardPath ? bytes : utf8("# ignore\n")));
+    ok(w.loaded.filter(f => f === "zip.js").length === 1 && !w.loaded.includes("format-2-models.js"), "archiveSaved loads zip.js once without model codec");
+    const decoded = await w.ask("readModel", {modelRef}, p => recOf(p, gzipBytes));
+    ok(Buffer.from(decoded.bytes).equals(step), "readModel succeeds after archiveSaved");
+    deq(w.loaded.filter(f => f === "zip.js").length, 1);
+  }
 }
 require("../support/async-suite.cjs")(async () => { sameAnswers(); if (gc) await keptBytes(); sameAsNew(); await deferredPacking(); });

@@ -67,6 +67,11 @@ globalThis.WaffleFolderProjectEngine = (() => {
     if (!codec) throw Error("The native 3D model codec is unavailable.");
     return codec;
   }
+  function probeLegacyModelCodec(S) {
+    if (!S.loadModelCodec || globalThis.WaffleFormat2Models || S.legacyModelProbed) return;
+    S.legacyModelProbed = true;
+    S.loadModelCodec(false);
+  }
   function wholeDocument(ch, put) {
     const items = new Map((ch.owner.items || []).map(editItem).map(i => [i.id, i]));
     for (const id of ch.remove || []) items.delete(id);
@@ -217,7 +222,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
     if (!base) {
       if (change.nativeCopy) file = parseNativeCopy(S, {...change, bytes: change.nativeCopy});
       else {
-        if (S.loadModelCodec && !globalThis.WaffleFormat2Models) modelCodec(S);
+        probeLegacyModelCodec(S);
         if (change.kind !== "library" && !change.owner) throw S.members.has(change.id) ? replaced("worker-restarted") : Error("Read the new document before saving it.");
         const options = {state: encoded, blobs: change.blobs};
         file = change.kind === "library" ? model.createLibrary(change.owner, options) : change.kind === "block" ? model.createBlock(change.owner, change.id, options) : model.createDocument(wholeDocument(change, put), options);
@@ -225,7 +230,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
     } else {
       if (base.upgrade) codec.checkMemberVersion(S.manifest.file, base.upgrade);
       const editing = base.upgrade ? {...base, file: base.upgrade} : base;
-      if (!isDoc(kind) && S.loadModelCodec && !globalThis.WaffleFormat2Models) modelCodec(S);
+      if (!isDoc(kind)) probeLegacyModelCodec(S);
       const edits = isDoc(kind) ? editDocument(S, editing, change, encoded, put) : (kind === "block" ? model.blockEdits : model.libraryEdits)(editing.file, change.owner, {state: encoded, blobs: change.blobs});
       if (kind === "schematic" && !base.upgrade) schematicEdits = edits;
       result = codec.applyDelta(editing.file, edits);
@@ -265,7 +270,9 @@ globalThis.WaffleFolderProjectEngine = (() => {
     if (S.manifest.file.readOnly) throw new codec.FormatError("read-only-format", codec.unsupportedMessage?.(S.manifest.file) || "This project requires a newer Waffle version and is read-only.");
     const targets = [], updates = new Map(), membership = [], dropped = [], assets = new Map(), existingAssets = new Map(), requirements = new Map();
     const encoded = staging();
-    const revisions = message.revisions, newPacks = revisions ? model.stageRevisionPacks(encoded, revisions.chunks) : [];
+    const revisions = message.revisions;
+    if ((revisions?.chunks?.length || revisions?.chunks?.size) && S.loadModelCodec) modelCodec(S, true);
+    const newPacks = revisions ? model.stageRevisionPacks(encoded, revisions.chunks) : [];
     if (message.revisionAssets) model.stageHeld(encoded, message.revisionAssets);
     const manifestEdit = message.manifest || revisions ? model.manifestEdits(S.manifest.file, message.manifest || model.manifest(S.manifest.file).project, {revisionPacks: revisions && model.revisionPacksOf(revisions, newPacks), snapshot: !!message.snapshot}) : null;
     const retainAsset = (ownerId, asset, knownAssets) => {
@@ -371,6 +378,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
   async function readClosure(S, {record, full, read, readBatch, verifyOnly, proveModels}) {
     const root = applyManifest(S, record), refs = new Map(root.members.map(r => [r.path, r]));
     if (full) {
+      if (!globalThis.WaffleFormat2Closure) throw Error("Project closure verification support is not loaded.");
       const owners = new Map();
       const checked = await globalThis.WaffleFormat2Closure.verify(S.manifest.file, async (p, ref) => { const v = await read(p, ref); return v == null && ref.guessed ? null : bytesOf(v); }, {
         accelerateDigests: true, loadModels: () => modelCodec(S, false), proveModels: verifyOnly && proveModels,
@@ -510,6 +518,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       return out;
     },
     revisionPacks(S, m) {
+      if (m.refs?.length && S.loadModelCodec) modelCodec(S, false);
       const store = {}, packs = [], failed = [];
       for (const [i, ref] of m.refs.entries()) {
         if (!m.records[i]) { failed.push({ref, reason: "missing"}); continue; }
@@ -563,7 +572,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
     }
     codec ??= globalThis.WaffleFormat2; model ??= globalThis.WaffleFormat2Model; upgrades ??= globalThis.WaffleFormat2Upgrades?.current;
     const {loadModelCodec, defer} = options || {};
-    const S = {codec, model, upgrades, loadModelCodec, defer, saved: new Map(), drafts: new Map(), external: new Map(), grantedAssets: new Map(), tableAssetIndexes: new WeakMap(), pendingReads: new Map(), newIds: new Map(), manifest: null, members: null, follow: null, conversion: null, seq: 0, outdated: false};
+    const S = {codec, model, upgrades, loadModelCodec, defer, legacyModelProbed: false, saved: new Map(), drafts: new Map(), external: new Map(), grantedAssets: new Map(), tableAssetIndexes: new WeakMap(), pendingReads: new Map(), newIds: new Map(), manifest: null, members: null, follow: null, conversion: null, seq: 0, outdated: false};
     return {async run({op, ...m}) { if (S.outdated && op !== "restore") throw replaced("worker-outdated");
         const fn = Object.hasOwn(OPS, op) ? OPS[op] : null; if (!fn) throw Error("Unknown folder project worker action " + op + ".");
         return fn(S, m); }};
