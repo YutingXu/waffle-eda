@@ -553,6 +553,5 @@ globalThis.WaffleImportReports = (() => {
   globalThis.WaffleNavCommon?.ready?.(attach);
   const exported = Object.freeze({remember, show, showImport, recent, available, availableForSession, retained, retainedForSession, installRetained, discard, withOriginals, selectedFile:f=>fileGrants.get(f), capture:state, restore, setSourceRules, needsProjection, snapshot, storageVersion, openDocument, sourceDocument, comparison, restoreAppearance, bindSource, provenance, kicadHistoryScope, attach});
   WaffleKernelHost.provide("importReports", exported);
-  globalThis.WaffleEditorFiles?.registerTranslatorRegistry?.(globalThis.WaffleTranslatorRegistry);
   return exported;
 })();

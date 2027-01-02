@@ -66,7 +66,7 @@ globalThis.WaffleLazy = (() => {
     WaffleFormat2Closure: {scripts:["kernel/format2/format-2-codec.js","kernel/format2/format-2-model.js","kernel/format2/format-2-closure.js"],deps:["WaffleOrderKeys","WaffleFormat2Values","WaffleDesignQueryRecord","WaffleLinkRecord","WaffleDatasheetRecord","WaffleSourceFile"]},
     WaffleImportSidecars: {scripts:["kernel/format2/import-sidecars.js"],deps:["WaffleSourceFile","WaffleFormat2Units"]},
     WaffleProjectArchive: {scripts:["shell/project-io-staging/project-archive.js"],deps:["WaffleImportSidecars","WaffleZip"]},
-    WaffleProjectArchiveUI: {scripts:["shell/project-io-staging/project-archive-ui.js"],deps:["WaffleProjectArchive","WaffleImportReports"]},
+    WaffleProjectArchiveUI: {scripts:["shell/project-io-staging/project-archive-ui.js"],deps:["WaffleProjectArchive"]},
     WaffleFolderProjectWorkerSource: {scripts:["folder-project-worker-source.js"]},
     WaffleFolderCopperWorkerSource: {scripts:["folder-copper-worker-source.js"]},
     WaffleBrowserProject: {scripts:["shell/project-io-staging/browser-project.js"],deps:["WaffleProjectArchive","WaffleFormat2Closure",
@@ -1070,6 +1070,10 @@ globalThis.WaffleLazy = (() => {
     if (kind === "pcb" && ["repour", "repour-selected", "drc", "connectivity"].includes(action) && engineAllowed()) return [...(names || []), "WaffleEngine"];
     return names?.length ? names : null;
   }
+  function peekAction(action, kind) {
+    const mods = forAction(action, kind);
+    return mods && has(mods) ? mods.map(n => globalThis[n]) : null;
+  }
   // Modules model.validate() consults for project fields, so opened files validate fully.
   // Sheet symbols make a project hierarchical; repeated sheets need WaffleMultichannel.
   const hierarchical = project => !!project?.documents?.some?.(d => d?.kind === "schematic" && d.items?.some?.(i => i?.kind === "sheetsymbol"));
@@ -1742,6 +1746,6 @@ globalThis.WaffleLazy = (() => {
   const checkEngines = (project, domains) => hasAssemblyRows(project) && (!domains || domains.includes("assembly")) ? ["WaffleChecks", "WaffleAssemblyLive"] : ["WaffleChecks"];
   // Before a check: the saved enclosures of the boards that have one, read again from the project (mcad-enclosure.js).
   const enclosures = async docs => { const own = docs.filter(d => d.mcad?.enclosure); if (own.length) await (await need("WaffleMCADEnclosure")).ready(own); };
-  return Object.freeze({tooltipTargets: TOOLTIP_TARGETS, need, enclosures, hasAssemblyRows, checkEngineFor, checkEngines, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, release, prefetch, cancelPrefetch: cancelPreparations, forAction, engine, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, forProject, forContent, forPart, failed, boardRenderers, register, files, loadedFiles, stylesheets,
+  return Object.freeze({tooltipTargets: TOOLTIP_TARGETS, need, enclosures, hasAssemblyRows, checkEngineFor, checkEngines, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, release, prefetch, cancelPrefetch: cancelPreparations, forAction, peekAction, engine, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, forProject, forContent, forPart, failed, boardRenderers, register, files, loadedFiles, stylesheets,
     modules: () => Object.keys(MODULES), actions: () => Object.keys(ACTIONS), board: () => [...BOARD]});
 })();

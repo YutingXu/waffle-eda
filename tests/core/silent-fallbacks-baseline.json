@@ -1,5 +1,11 @@
 {
  "comment": "Silent fallbacks per app file and rule (dependency, catch, .catch). May only shrink, and may not grow since origin/main (tests/support/ratchet.cjs): call a loaded module directly, rethrow or report the error, or give a // silent: reason, then lower the counts (node tests/core/silent-fallbacks.cjs --update). view3d.js and worker-pool.js were counted when the release worker, which ran them without the page, was deleted: their tests are as old as that worker.",
+ "moved": {
+  "packages/translator-worker/design-reader.js": "shell/project-io-staging/design-reader.js",
+  "packages/translator-worker/import-export-browser.js": "shell/project-io-staging/import-export-browser.js",
+  "packages/translator-worker/import-export.js": "shell/project-io-staging/import-export.js",
+  "packages/translator-worker/import-reports.js": "shell/project-io-staging/import-reports.js"
+ },
  "counts": {
   "index.html|.catch": 4,
   "index.html|catch": 2,
@@ -762,11 +768,5 @@
   "shell/workbench/workspace.js|.catch": 2,
   "shell/workbench/workspace.js|catch": 2,
   "shell/workbench/workspace.js|dependency": 2
- },
- "moved": {
-  "packages/translator-worker/design-reader.js": "shell/project-io-staging/design-reader.js",
-  "packages/translator-worker/import-export-browser.js": "shell/project-io-staging/import-export-browser.js",
-  "packages/translator-worker/import-export.js": "shell/project-io-staging/import-export.js",
-  "packages/translator-worker/import-reports.js": "shell/project-io-staging/import-reports.js"
  }
 }

@@ -248,7 +248,6 @@ globalThis.WaffleDesignReader = (() => {
       const current = replacing ? () => t.current() : plan.unchanged;
       bar?.stage?.(.92, .97, 0, "Preparing the project…");
       const names = read.files.map(f => f.name), format = registry().get(read.report.translator);
-      globalThis.WaffleEditorFiles?.registerTranslatorRegistry?.(registry());
       await host.prepareWorkbench?.(plan.after,{starterView:false});
       work.check();
       if (!current()) throw Error("The project changed. Open the files again.");
@@ -347,6 +346,5 @@ globalThis.WaffleDesignReader = (() => {
   }
   const exported = {open, read, readLibrary, assemble, prepare, progress};
   globalThis.WaffleEditorFiles?.registerDesignOpener?.(exported);
-  globalThis.WaffleEditorFiles?.registerTranslatorRegistry?.(registry());
   return exported;
 })();

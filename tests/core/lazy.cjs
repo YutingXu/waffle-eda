@@ -249,6 +249,8 @@ require("../support/async-suite.cjs")(async () => {
   efficient = false; clr(); L.prefetch("WaffleMinimap"); L.cancelPrefetch(); assert.equal(idleWork.size, 0);
   if (oldIdle) globalThis.WaffleIdle = oldIdle; else delete globalThis.WaffleIdle;
   reg("WaffleWidget", "widget.js", {css: ["widget.css"]}, ["widget"]); eq(L.forAction("widget", "pcb"), ["WaffleWidget"]);
+  eq([L.peekAction("widget", "pcb"), L.peekAction("no-such-action")], [null, null]);
+  await L.need("WaffleWidget"); eq(L.peekAction("widget", "pcb"), [globalThis.WaffleWidget]);
   globalThis.WafflePower = {visible: () => true, efficient: () => true}; const req = L.forAction("repour", "schematic");
   assert.ok(req.length && !req.includes("WaffleEngine")); eq(L.forAction("repour", "pcb"), [...req, "WaffleEngine"]);
   document.visibilityState = "hidden"; const hid = L.forAction("repour", "pcb"); eq(hid, req); clr(); const kernels = await L.need(hid);

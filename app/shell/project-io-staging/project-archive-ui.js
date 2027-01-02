@@ -3,6 +3,13 @@ if (!globalThis.WaffleKernelHost && typeof require === "function") require("../.
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
 globalThis.WaffleProjectArchiveUI = (() => {
   const G=globalThis, S=G.WaffleImportSidecars, Z=G.WaffleProjectArchive, R=()=>G.WaffleKernelHost.get("importReports");
+  async function ensureReports() {
+    const existing = R();
+    if (existing) return existing;
+    const mods = G.WaffleLazy.forAction("import-report");
+    if (mods?.length) await G.WaffleLazy.need(mods);
+    return R();
+  }
   const utf8=new TextEncoder(), decode=new TextDecoder("utf-8",{fatal:true});
   const check=(ok,message)=>{if(!ok)throw Error(message);};
   const folderOf=host=>{const s=host?.folderProject?.();check(s,"Save the project to a Waffle folder first.");return s;};
@@ -43,14 +50,41 @@ globalThis.WaffleProjectArchiveUI = (() => {
       if(!binding){kept.push({ref:{kind:"importIndex",id:ref.id,path:ref.path},sha256:await S.sha(bytes),lost});continue;}
       was.push(binding);previous.set(ref.path,{bytes,binding});
     }
+    const reports = entries ? null : await ensureReports();
+    stop(signal);
+    if (!entries && !reports) {
+      // Leave-out build without translator-worker: preserve every prior import index and retained original untouched.
+      if (host?.fileSession && kept.length) await announce(host, fileSession, kept.map(k => k.lost));
+      const plan = [];
+      if (was.length || kept.length) {
+        const oldIgnore = await read(S.IGNORE);
+        if (oldIgnore == null) plan.push({path: S.IGNORE, expected: null, text: S.ignoreText});
+      }
+      const identities = new Map();
+      for (const b of was) {
+        const raw = previous.get(b.ref.path).bytes;
+        const hash = raw.includes(13) ? await S.sha(utf8.encode(decode.decode(raw).replace(/\r\n/g, "\n"))) : await S.sha(raw);
+        identities.set(b.ref.path, hash);
+        for (const m of S.dependencies(b)) identities.set(m.path, m.sha256);
+      }
+      for (const {ref, sha256, lost} of kept) {
+        identities.set(ref.path, sha256);
+        for (const m of S.dependencies(lost)) if (m.sha256) identities.set(m.path, m.sha256);
+      }
+      return {
+        refs: [...was.map(b => ({kind: "importIndex", id: b.ref.id, path: b.ref.path})), ...kept.map(k => k.ref)],
+        plan,
+        members: [...identities].map(([path, sha256]) => ({path, sha256}))
+      };
+    }
     // A new import can be added before the existing reports have ever been opened.
     // This marks the reports loaded, so restoreSidecars will not run: tell here what the open-time notice may have missed.
     if(!entries && (was.length || kept.length)) {
-      R()?.installRetained(fileSession,was.map(S.restore),kept.map(k=>S.unreadableGroup(k.lost)));
+      reports.installRetained(fileSession,was.map(S.restore),kept.map(k=>S.unreadableGroup(k.lost)));
       if(host?.fileSession)await announce(host,fileSession,kept.map(k=>k.lost));
     }
     // Persist authorized input bytes. Repository membership is never part of a save plan.
-    const prepared=await S.prepare(entries || R()?.retainedForSession(fileSession) || [],{signal});
+    const prepared=await S.prepare(entries || reports.retainedForSession(fileSession),{signal});
     if(host?.fileSession?.()===fileSession)for(const note of prepared.notes)host?.info?.(note);
     const now=prepared.refs.map(r=>S.parse(prepared.files.get(r.path),r)),plan=[];
     const indexes=new Map(now.map(binding=>[binding.ref.path,binding])),logicalHashes=new Map();
@@ -104,8 +138,10 @@ globalThis.WaffleProjectArchiveUI = (() => {
       const [f]=await lease.read([ref.path],{signal,purpose:"import report"}),{binding,lost}=readable(unpack(f),ref);
       if(binding)entries.push(S.restore(binding));else notes.push(lost);
     }
+    const reports = await ensureReports();
+    stop(signal);
     if(host.fileSession()!==session)throw Error("The project changed while loading import reports.");
-    R()?.installRetained(session,entries,notes.map(S.unreadableGroup));
+    reports?.installRetained(session,entries,notes.map(S.unreadableGroup));
     await announce(host,session,notes);
   }
   // At open (folder-project-ui.js): the records a project opens without, probed in the folder worker, told once for
@@ -297,10 +333,11 @@ globalThis.WaffleProjectArchiveUI = (() => {
   async function discard({host=G.WaffleNavHost}={}) {
     const current=G.WaffleProjectSession.capture(host),session=host.fileSession();
     await host.folderProject?.()?.ensureImportReports?.();
-    const reports=R()?.capture();
+    const reportService = await ensureReports();
+    const reports=reportService?.capture();
     const verify=()=>check(current() && host.fileSession()===session && R()?.capture()===reports,"The project changed. Review its import data again.");
     verify();
-    const rows=R()?.retained() || [];
+    const rows=reportService?.retained() || [];
     if(!rows.length){host.info("This project has no retained import data.");return false;}
     const pick=await choose("Discard import data","Choose one import. Discarding it removes its source comparison, exact re-import, precision residuals and source-assisted export. Your native design and original source files remain available.",
       rows.map(e=>e.names.join(", ")),[["cancel","Cancel"],["discard","Discard selected import"]]);

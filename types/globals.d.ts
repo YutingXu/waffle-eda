@@ -1148,7 +1148,7 @@ declare var WaffleImport: WaffleGen<"WaffleImport">; // app/import-worker-client
 declare var WaffleImportExport: WaffleGen<"WaffleImportExport">; // app/packages/translator-worker/import-export.js
 declare var WaffleImportFormats: WaffleGen<"WaffleImportFormats">; // app/packages/translator-worker/import-formats.js
 declare var WaffleImportLink: WaffleGen<"WaffleImportLink">; // app/import-link.js
-declare var WaffleImportReports: WaffleGen<"WaffleImportReports">;
+declare var WaffleImportReports: WaffleGen<"WaffleImportReports">; // app/packages/translator-worker/import-reports.js
 declare var WaffleImportRules: WaffleGen<"WaffleImportRules">; // app/import-rules.js
 declare var WaffleImportSaveView: WaffleGen<"WaffleImportSaveView">; // app/import-save-view.js
 declare var WaffleImportScrub: WaffleGen<"WaffleImportScrub">; // app/packages/translator-worker/import-scrub.js

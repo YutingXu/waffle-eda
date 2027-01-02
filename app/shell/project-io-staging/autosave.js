@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // WaffleAutosave: autosave and crash recovery (v2). Its design notes and API are at the top of
 // recover.js (lazy), which keeps them out of the eager startup bytes.
 globalThis.WaffleAutosave = (() => {

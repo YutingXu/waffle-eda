@@ -12,7 +12,7 @@ module.exports=async function run(browser) {
     await page.goto(url);
     await page.waitForFunction(()=>!!globalThis.WaffleNavHost);
     const result=await page.evaluate(async bytes=>{
-      await WaffleLazy.need("WaffleForeignDrafts");
+      await WaffleLazy.need(["WaffleForeignDrafts", "WaffleImportReports"]);
       const S=WaffleImportSidecars, client=await WaffleLazy.need("WaffleTranslatorClient");
       const data=new Uint8Array(bytes), parsed=await client.import([{name:"Board.PcbDoc",bytes:data}],{translator:"altium"});
       const imported=/^x1:[1-9]/.test(parsed.provenance.exactValues);

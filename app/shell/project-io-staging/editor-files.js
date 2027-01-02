@@ -191,7 +191,7 @@ globalThis.WaffleEditorFiles = (() => {
     const mods = WaffleLazy.forAction(action);
     if (!mods?.length) return null;
     const loaded = await WaffleLazy.need(mods);
-    return loaded[0] || null;
+    return (Array.isArray(loaded) ? loaded[0] : loaded) || null;
   }
   async function ensureImportReports() {
     const existing = WaffleKernelHost.get("importReports");
@@ -202,6 +202,8 @@ globalThis.WaffleEditorFiles = (() => {
   }
   async function ensureOpener() {
     if (designOpener) return designOpener;
+    const loaded = WaffleLazy.peekAction("open-foreign")?.[0];
+    if (loaded) return loaded;
     const mod = await loadAction("open-foreign");
     return designOpener || mod;
   }
@@ -209,11 +211,11 @@ globalThis.WaffleEditorFiles = (() => {
     if (importExporter) return importExporter;
     return await loadAction("save-import-export");
   }
+  const registryNow = () => formatRegistry || WaffleLazy.peekAction("open-translator-registry")?.[0] || null;
   async function ensureRegistry() {
-    if (formatRegistry) return formatRegistry;
-    const mod = await loadAction("open-translator-registry");
-    if (mod && !formatRegistry) formatRegistry = mod;
-    return formatRegistry || mod;
+    const current = registryNow();
+    if (current) return current;
+    return await loadAction("open-translator-registry");
   }
   async function designMemberSuffixes() {
     const registry = await ensureRegistry();
@@ -221,7 +223,7 @@ globalThis.WaffleEditorFiles = (() => {
     return [...nativeMemberSuffixes, ...registry.list("import").filter(row => row.group === "design")
       .flatMap(row => row.extensions.filter(ext => !row.projectExtensions?.includes(ext)))];
   }
-  const isCompanion = file => formatRegistry?.isCompanion?.(file?.name) === true;
+  const isCompanion = file => registryNow()?.isCompanion?.(file?.name) === true;
   function importStatus(state,host) {
     if (!state) return null;
     return {kind:"foreign",id:state.id,sourceKey:state.sourceKey,translator:state.translator,

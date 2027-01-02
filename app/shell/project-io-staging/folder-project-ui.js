@@ -525,7 +525,7 @@ globalThis.WaffleFolderProjectUI = (() => {
       let reports;
       session.ensureImportReports = () => {
         // Undo can restore an edit made before the first lazy import-report read.
-        if (ctx.session()!==session || !session.hasImportIndexes() || WaffleKernelHost.get("importReports")?.capture()?.loadedRetained) return Promise.resolve();
+        if (ctx.session()!==session || !session.hasImportIndexes() || WaffleKernelHost.get("importReports")?.capture()?.loadedRetained || !WaffleKernelHost.get("importReports") && !WaffleLazy.forAction("import-report")?.length) return Promise.resolve();
         return reports ||= (async () => {
           const refs = session.importIndexes();
           const host = ctx.host();

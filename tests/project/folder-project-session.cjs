@@ -264,7 +264,7 @@ require("../support/async-suite.cjs")(async () => {
   {
     const prevReports = WaffleKernelHost.get("importReports");
     const dialogs = [], infos = [], needed = [];
-    const leaveLazy = {forAction: () => null, need: async n => { needed.push(n); throw Error("unexpected need: " + n); }};
+    const leaveLazy = {forAction: () => null, peekAction: () => null, need: async n => { needed.push(n); throw Error("unexpected need: " + n); }};
     const fakeDoc = {createElement: tag => ({tag, textContent: "", setAttribute() {}, remove() {}, style: {setProperty() {}, removeProperty() {}}})};
     const fakeShell = {dialog(o) { dialogs.push(o.title); return {done: Promise.resolve("dismiss")}; }};
     try {
@@ -284,6 +284,7 @@ require("../support/async-suite.cjs")(async () => {
         let seenCanExport = null, choice = "cancel";
         const saveLazy = {
           forAction: () => null,
+          peekAction: () => null,
           need: async n => n === "WaffleImportSaveView" ? {async firstSave(v) { seenCanExport = v.canExport; return choice; }} : assert.fail("unexpected " + n)
         };
         const state = {id: "s1", sourceKey: "k", translator: "kicad", formatLabel: "KiCad", canExport: true, sourceFile: {name: "B.kicad_pcb"}, entry: {scopeId: "s1"}, current: () => true, revision: () => 1};
@@ -308,10 +309,28 @@ require("../support/async-suite.cjs")(async () => {
         assert.equal(await WaffleEditorFiles.open([{name: "Board.kicad_pcb"}], {}, {host: {}, info: m => infos.push(m)}), true);
       });
       assert.deepEqual(calls, [["open2", "Board.kicad_pcb"]]);
-      // Clearing registrations falls back to WaffleLazy.forAction -> WaffleLazy.need and importReports port.
+      // Synchronous peekAction resolves an already-loaded registry (for isCompanion) and opener even when register* was never called.
       WaffleEditorFiles.registerDesignOpener(null);
       WaffleEditorFiles.registerImportExporter(null);
       WaffleEditorFiles.registerTranslatorRegistry(null);
+      {
+        const peekStatus = [], peekDoc = {
+          getElementById: () => ({parentNode: true, before() {}}),
+          createElement: tag => ({tag, textContent: "", clientWidth: 0, setAttribute() {}, removeAttribute() {}, toggleAttribute() {}, remove() {}, style: {setProperty() {}, removeProperty() {}}})
+        };
+        const peekLazy = {
+          forAction: () => null,
+          peekAction: a => a === "open-translator-registry" ? [{isCompanion: n => /\.lst$/i.test(n)}]
+            : a === "open-foreign" ? [{async open(sel) { calls.push(["peek-open", sel.map(f => f.name)]); return true; }}] : null,
+          need: async n => assert.fail("unexpected need: " + n)
+        };
+        await withGlobals({WaffleLazy: peekLazy, document: peekDoc}, async () => {
+          assert.equal(await WaffleEditorFiles.open([{name: "Variants.lst"}, {name: "MainBoard.dsn"}], {}, {host: {}, info: m => peekStatus.push(m)}), true);
+        });
+        assert.deepEqual(peekStatus, ["Opening MainBoard…"], "isCompanion skips companion file via synchronous peekAction without registerTranslatorRegistry");
+        assert.deepEqual(calls.at(-1), ["peek-open", ["Variants.lst", "MainBoard.dsn"]]);
+      }
+      // Clearing registrations falls back to WaffleLazy.forAction -> WaffleLazy.need and importReports port.
       const loadedActions = [];
       const installed = [];
       const reportsStub = {installRetained: (a, e) => installed.push([a, e])};
@@ -323,6 +342,7 @@ require("../support/async-suite.cjs")(async () => {
           "open-translator-registry": ["WaffleRegStub"],
           "import-report": ["WaffleReportsStub"]
         }[a] || null),
+        peekAction: () => null,
         need: async mods => {
           loadedActions.push(mods[0]);
           if (mods[0] === "WaffleReportsStub") { WaffleKernelHost.provide("importReports", reportsStub); return [reportsStub]; }
@@ -340,7 +360,7 @@ require("../support/async-suite.cjs")(async () => {
           {openProject: async m => { restoredModel = m; return true; }, fileSession: () => null, revision: () => 1}
         );
         assert.deepEqual([ok, restoredModel?.name, installed.length, loadedActions],
-          [true, "B", 1, ["WaffleRegStub", "WaffleOpenerStub", "WaffleReportsStub"]]);
+          [true, "B", 1, ["WaffleRegStub", "WaffleOpenerStub", "WaffleReportsStub", "WaffleRegStub"]]);
       });
     } finally {
       WaffleEditorFiles.registerDesignOpener(null);
