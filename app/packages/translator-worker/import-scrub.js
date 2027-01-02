@@ -33,7 +33,40 @@ globalThis.WaffleImportScrub = (() => {
     okRatio(p.roundrectRadiusRatio) &&
     (p.poly == null || Array.isArray(p.poly) && p.poly.every(okPoint));
   const okVec3 = v => Array.isArray(v) && v.length === 3 && v.every(fin);
+  const okFontSize = v => typeof v === "number" && Number.isFinite(v) && v > 0 && v < 1e4;
+  const isObj = v => !!v && typeof v === "object" && !Array.isArray(v);
   const TEXT_KINDS = new Set(["label", "netlabel", "power", "port", "offsheet"]);
+  const okPaintType = p => (p.type !== "port" || okPoint(p.offset) && fin(p.width) && p.width >= 0 && fin(p.height) && p.height > 0) &&
+    (p.type !== "power" || fin(p.direction) && fin(p.style));
+  function scrubPaintFields(p) {
+    if (p.size != null && !okFontSize(p.size)) delete p.size;
+    if (p.angle != null && !fin(p.angle)) delete p.angle;
+    if (p.width != null && (!fin(p.width) || p.width < 0)) delete p.width;
+  }
+  function scrubSchPaint(o) {
+    const sp = o.schPaint;
+    if (sp == null) return;
+    if (!isObj(sp) || !okPaintType(sp)) { delete o.schPaint; return; }
+    scrubPaintFields(sp);
+    for (const k of ["ref", "value"]) if (sp[k] != null) {
+      if (!isObj(sp[k]) || !okPaintType(sp[k])) delete sp[k];
+      else { scrubPaintFields(sp[k]); if (sp[k].text != null && typeof sp[k].text !== "string") delete sp[k].text; }
+    }
+    if (sp.parameters != null) {
+      if (!isObj(sp.parameters)) delete sp.parameters;
+      else for (const [k, p] of Object.entries(sp.parameters)) {
+        if (!isObj(p) || !okPaintType(p) || !okPoint(p.at) || typeof p.text !== "string") delete sp.parameters[k];
+        else { scrubPaintFields(p); if (p.caption != null && typeof p.caption !== "string") delete p.caption; }
+      }
+    }
+    if (sp.crossReferences != null) {
+      if (!Array.isArray(sp.crossReferences)) delete sp.crossReferences;
+      else sp.crossReferences = sp.crossReferences.filter(x => {
+        if (!isObj(x) || !okPaintType(x) || !okPoint(x.at) || typeof x.text !== "string") return false;
+        delete x.crossReferences; scrubPaintFields(x); return true;
+      });
+    }
+  }
   function scrubModel3d(m) {
     if (!m || typeof m !== "object") return;
     const clean = entry => {
@@ -96,6 +129,7 @@ globalThis.WaffleImportScrub = (() => {
         if (g.pins) { g.pins = keep(g.pins, okXY); for (const pin of g.pins) { str(pin, "number"); str(pin, "name"); } }
         if (g.pads) g.pads = keep(g.pads, p => okPadFields(p) && (p.diameter == null || fin(p.diameter) && p.diameter > 0));
         for (const o of [...g.shapes, ...g.pads || []]) settled += settleLands(o);
+        for (const sh of g.shapes) scrubSchPaint(sh);
         scrubModel3d(g.model3d);
       }
       // The text of a skipped pin goes with it.
@@ -104,7 +138,21 @@ globalThis.WaffleImportScrub = (() => {
     for (const doc of result.documents || []) {
       for (const i of doc.items) if (i.kind === "part") { str(i, "ref", "U?"); str(i, "value"); scrubModel3d(i.model3d); }
       doc.items = keep(doc.items, itemOk);
-      for (const i of doc.items) settled += settleLands(i);
+      for (const i of doc.items) { settled += settleLands(i); scrubSchPaint(i); }
+      if (doc.schDrawing != null) {
+        if (!isObj(doc.schDrawing) || doc.kind !== "schematic") delete doc.schDrawing;
+        else {
+          if (!fin(doc.schDrawing.width) || doc.schDrawing.width <= 0) doc.schDrawing.width = 297;
+          if (!fin(doc.schDrawing.height) || doc.schDrawing.height <= 0) doc.schDrawing.height = 210;
+          if (!fin(doc.schDrawing.grid) || doc.schDrawing.grid <= 0) doc.schDrawing.grid = doc.grid > 0 && fin(doc.grid) ? doc.grid : 2.54;
+          doc.schDrawing.frame = !Array.isArray(doc.schDrawing.frame) ? [] : doc.schDrawing.frame.filter(a => {
+            if (!isObj(a)) return false;
+            if (a.kind === "path") return Array.isArray(a.points) && a.points.every(okPoint);
+            if (a.kind === "text" && okXY(a) && typeof a.text === "string" && okPaintType(a)) { scrubPaintFields(a); return true; }
+            return false;
+          });
+        }
+      }
       doc.outline = doc.outline == null ? doc.outline : Array.isArray(doc.outline) && doc.outline.every(okPoint) ? doc.outline : [];
       if (doc.boardShape != null && !okBoardShape(doc.boardShape)) { delete doc.boardShape; dropped++; }
       if (doc.items.length > 4e6) throw Error("The design has too many objects to import.");

@@ -160,6 +160,12 @@ assert.match(result.summary, /Compiled 1 schematic sheet: no errors found/);
   // A power port with the name is global.
   label(s2, "SIG", b[0] - 5, 0, "power");
   assert.deepEqual(of(E.run(p), "duplicateNets").map(m => m.document), ["Schematic"]);
+  // Hidden global power pins (electrical === 7) are global and do not trigger duplicateNets across sheets.
+  const hidDef = {id:"hid-pwr", name:"HidIC", prefix:"U", value:"HidIC", footprint:R.footprint,
+    symbol:{shapes:[], pins:[{number:"1", name:"IN", x:-5, y:0, electrical:4}, {number:"8", name:"VCC_HID", x:0, y:0, electrical:7, hidden:true}]}};
+  p.library.push(hidDef);
+  place(p, sch, hidDef, "U10", 60, 60); place(p, s2, hidDef, "U11", 60, 60);
+  assert.ok(!of(E.run(p), "duplicateNets").some(m => m.net === "VCC_HID"), "hidden global power pins are global");
   E.save(p, E.defaults());
   // Power ports are global: GND reaches two pins across the sheets, and SIG does too by name.
   assert.equal(of(result, "singlePinNets").length, 0);
@@ -402,6 +408,28 @@ assert.match(result.summary, /Compiled 1 schematic sheet: no errors found/);
   res = E.run(p);
   assert.equal(of(res, "duplicateGate").length, 1);
   assert.equal(of(res, "duplicateDesignators").length, 0);
+}
+
+// Multi-mode (.Normal + .Convert) unplaced and missing power gates list each pin number once.
+{
+  const {p, sch} = blank();
+  const dualMode = {id:"dual-mode", name:"LogicDual", prefix:"U", value:"LogicDual", footprint:R.footprint,
+    symbol:{parts:3, shapes:[], pins:[
+      {number:"1", name:"A", x:-5, y:0, electrical:0, part:1, displayMode:0},
+      {number:"1", name:"A", x:-5, y:0, electrical:0, part:1, displayMode:1},
+      {number:"4", name:"B", x:-5, y:0, electrical:0, part:2, displayMode:0},
+      {number:"6", name:"Y", x:5, y:0, electrical:2, part:2, displayMode:0},
+      {number:"4", name:"B", x:-5, y:0, electrical:0, part:2, displayMode:1},
+      {number:"6", name:"Y", x:5, y:0, electrical:2, part:2, displayMode:1},
+      {number:"8", name:"VCC", x:0, y:5, electrical:"power", part:3, alt:false},
+      {number:"7", name:"GND", x:0, y:-5, electrical:"power", part:3, alt:false},
+      {number:"8", name:"VCC", x:0, y:5, electrical:"power", part:3, alt:true},
+      {number:"7", name:"GND", x:0, y:-5, electrical:"power", part:3, alt:true}]}};
+  p.library.push(dualMode);
+  place(p, sch, dualMode, "U1", 0, 0, {unit:1});
+  const res = E.run(p);
+  assert.equal(of(res, "unplacedGate")[0].text, "Gate B of U1 is not placed (pins 4, 6)");
+  assert.equal(of(res, "missingPowerGate")[0].text, "Power gate C of U1 is not placed; pins 8, 7 are unconnected");
 }
 
 // Two boards, each populated from its own sheet. A board expects the parts of the sheets it implements:

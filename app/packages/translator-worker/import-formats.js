@@ -269,7 +269,7 @@ globalThis.WaffleImportFormats = (() => {
     const nets = {};
     for (const [net, o] of Object.entries(overrides || {})) {
       const name = String(net).trim();
-      if (!name || name.length > 512 || name === "__proto__") continue;
+      if (!name || name.length > 512 || forbiddenKey(name)) continue;
       const g = pick(o);
       for (const k of Object.keys(g)) if (g[k] === base[k]) delete g[k];
       if (Object.keys(g).length) nets[name] = g;
@@ -304,8 +304,9 @@ globalThis.WaffleImportFormats = (() => {
   // Dictionaries keyed by file content: no prototype, so "__proto__" or "constructor"
   // can neither reach Object.prototype nor read inherited members.
   const dict = (init) => Object.assign(Object.create(null), init || {});
-  // Stores value under a content-supplied key on a model object; refuses "__proto__".
-  const put = (o, k, v) => { if (k === "__proto__") return false; o[k] = v; return true; };
+  // Stores value under a content-supplied key on a model object; refuses prototype-pollution keys.
+  const forbiddenKey = k => k === "__proto__" || k === "constructor" || k === "prototype";
+  const put = (o, k, v) => { if (typeof k === "symbol") return false; const key = String(k); if (forbiddenKey(key)) return false; o[key] = v; return true; };
   // Glob (* and ?) match delegated to single owner WaffleKiCadRecords.wildcard.
   const wildcard = (pattern, text, cost) => globalThis.WaffleKiCadRecords.wildcard(pattern, text, cost);
   const scrub = (result, fidelity) => globalThis.WaffleImportScrub.scrub(result, fidelity);
@@ -375,13 +376,18 @@ globalThis.WaffleImportFormats = (() => {
     budget.used = 0;
     if (!Array.isArray(files) || files.length > 500) throw Error("Choose at most 500 files to import at once.");
     let total = 0;
-    for (const [index, f] of files.entries()) {
-      options.progress?.({done: index, total: files.length, name: baseName(f.name)});
-      const fidelity = options.fidelityFor?.(f) || options.fidelity;
+    const normalized = files.map(f => {
       const bytes = f.bytes instanceof Uint8Array ? f.bytes : new Uint8Array(f.bytes);
       total += bytes.length;
       if (bytes.length > MAX_FILE) throw Error(baseName(f.name) + " — the file is larger than 256 MB.");
       if (total > MAX_SET) throw Error("The selected files are larger than 1 GB in total.");
+      return bytes;
+    });
+    const formatError = error => error instanceof RangeError ? "the file is malformed or too complex (" + error.message + ")" :
+      error instanceof TypeError ? "the file is damaged: a required value is missing or malformed" : error?.message || String(error);
+    for (const [index, f] of files.entries()) {
+      options.progress?.({done: index, total: files.length, name: baseName(f.name)});
+      const fidelity = options.fidelityFor?.(f) || options.fidelity, bytes = normalized[index];
       const format = options.formatFor?.(f);
       if (format === "altium" || !format && !handles(f.name)) {
         if (!globalThis.WaffleAltiumIO) throw Error("Unsupported file type.");
@@ -396,12 +402,13 @@ globalThis.WaffleImportFormats = (() => {
         if ("link" in importer && !hooks.includes(importer)) hooks.push(importer);
       } catch (error) {
         // Stack overflows and allocation failures from hostile input become ordinary errors.
-        const m = error instanceof RangeError ? "the file is malformed or too complex (" + error.message + ")" :
-          error instanceof TypeError ? "the file is damaged: a required value is missing or malformed" : error?.message || String(error);
-        throw Error(baseName(f.name) + " — " + m);
+        throw Error(baseName(f.name) + " — " + formatError(error));
       }
     }
-    for (const h of hooks) h.link(results, files, options);
+    for (const h of hooks) {
+      try { h.link(results, files, options); }
+      catch (error) { throw error instanceof RangeError || error instanceof TypeError ? Error(formatError(error)) : error; }
+    }
     options.progress?.({done: files.length, total: files.length, name: ""});
     const docs = results.flatMap(r => r.documents || []), libs = results.flatMap(r => r.library || []);
     if (!docs.length && !libs.length && !results.some(r=>r.pairing?.skipped)) {
