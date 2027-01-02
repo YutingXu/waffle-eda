@@ -36,9 +36,10 @@ globalThis.WaffleNavCommon = {
   shortcutBadge() {},
   ready() {}
 };
+let scrolledTo = -1;
 globalThis.WaffleWindowedTable = () => ({
   refresh() {},
-  scrollTo() {},
+  scrollTo(i) { scrolledTo = i; },
   rows: () => [],
   rowHeight: () => 22
 });
@@ -54,7 +55,9 @@ globalThis.WaffleNetsPanel = {
   setOverride() {},
   ensureSchematicProject: () => null
 };
+let crossProbeNets = [];
 globalThis.WaffleCrossProbe = {
+  netsOf: () => crossProbeNets,
   compiledNetMembers: net => new Map([["s1", new Map([["inst-1", {doc: schDoc, instance: "inst-1", ids: new Set(["w1"]), pins: [], net}]])]])
 };
 
@@ -65,6 +68,7 @@ const schDoc = {id: "s1", kind: "schematic", name: "Sheet 1", items: []};
 const project = {id: "p1", name: "Demo", documents: [schDoc], library: []};
 let revision = 1, highlighted = "", dragState = null;
 const infos = [];
+const actions = new Map();
 const host = {
   doc: () => schDoc,
   docById: id => id === schDoc.id ? schDoc : null,
@@ -74,11 +78,12 @@ const host = {
   drag: () => dragState,
   highlight: () => highlighted,
   setHighlight(name) { highlighted = name; },
+  selection: () => [],
   units: () => "mm",
   canvas: () => ({focus() {}}), focusMoved: () => false,
   info: msg => infos.push(msg),
   on() {},
-  registerAction() {},
+  registerAction(id, fn) { actions.set(id, fn); },
   panes: () => []
 };
 
@@ -102,8 +107,8 @@ globalThis.WaffleLiveSchematic = {
   }
 };
 
-require("../../app/shell/navigation/nets-table.js");
-require("../../app/shell/navigation/navigator-panel.js");
+require("../../app/packages/connectivity/nets-table.js");
+require("../../app/packages/editor-tools/navigator-panel.js");
 WaffleNavigatorPanel.attach(host);
 
 require("../support/async-suite.cjs")(async () => {
@@ -299,6 +304,50 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(workerCalls.length, 4, "navigator-panel caps AbortError retries at 3 (1 initial + 3 retries)");
   assert.deepEqual(infos, []);
   WaffleNavigatorPanel.toggle(false);
+
+  // ---- 7. WaffleNetsTable: net-properties action reveals context-menu net, else selection net, else highlight ----
+  WaffleNetsTable.attach(host);
+  assert.equal(typeof actions.get("net-properties"), "function", "nets-table registers net-properties action");
+  const prevMenu = globalThis.WaffleContextMenu;
+  try {
+    // 7a. Context-menu net takes precedence over selection and highlight.
+    globalThis.WaffleContextMenu = {net: h => h === host ? "CLK" : ""};
+    crossProbeNets = ["VCC"];
+    highlighted = "GND";
+    scrolledTo = -1;
+    const rowsA = {rows: [{name: "CLK", cls: "", nodes: 2}, {name: "GND", cls: "", nodes: 4}, {name: "VCC", cls: "", nodes: 3}], total: 3, classes: []};
+    workerPlan = [rowsA, rowsA];
+    WaffleNetsTable.toggle(host, false);
+    actions.get("net-properties")();
+    await flush();
+    assert.equal(WaffleNetsTable.isOpen(), true, "net-properties opens Nets panel");
+    assert.equal(scrolledTo, 0, "context-menu net CLK (row 0) is revealed and selected");
+
+    // 7b. Without context menu, falls back to selection net (WaffleCrossProbe.netsOf) and then highlight.
+    delete globalThis.WaffleContextMenu;
+    scrolledTo = -1;
+    WaffleNetsTable.toggle(host, false);
+    const rowsB = {rows: [{name: "GND", cls: "", nodes: 4}, {name: "VCC", cls: "", nodes: 3}], total: 2, classes: []};
+    workerPlan = [rowsB, rowsB];
+    actions.get("net-properties")();
+    await flush();
+    assert.equal(WaffleNetsTable.isOpen(), true, "net-properties opens Nets panel without context menu");
+    assert.equal(scrolledTo, 1, "selection net VCC (row 1) is revealed");
+
+    crossProbeNets = [];
+    scrolledTo = -1;
+    WaffleNetsTable.toggle(host, false);
+    const rowsC = {rows: [{name: "GND", cls: "", nodes: 4}], total: 1, classes: []};
+    workerPlan = [rowsC, rowsC];
+    actions.get("net-properties")();
+    await flush();
+    assert.equal(WaffleNetsTable.isOpen(), true);
+    assert.equal(scrolledTo, 0, "highlighted net GND (row 0) is revealed");
+    WaffleNetsTable.toggle(host, false);
+  } finally {
+    if (prevMenu !== undefined) globalThis.WaffleContextMenu = prevMenu; else delete globalThis.WaffleContextMenu;
+    crossProbeNets = [];
+  }
 
   console.log("PASS worker-cancel-retry: nets-table and navigator-panel retry worker and live-schematic AbortErrors with bounds");
 });

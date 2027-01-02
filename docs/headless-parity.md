@@ -468,7 +468,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `navigator-panel` | Navigator | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Navigator: list_nets, list_components and query. |
 | `net-click` |  | packages/onboarding-compat/altium-keys.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). show_picture highlight draws a net. |
 | `net-colours` | Net colour override | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). |
-| `net-properties` | Net properties | shell/workbench/context-menu.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Nets: list_nets. |
+| `net-properties` | Net properties | packages/connectivity/nets-table.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Nets: list_nets. |
 | `netlist-view` | Netlist | design | `read_netlist` |
 | `nets-panel` | Nets | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Nets: list_nets. Their colours: run_command net_colours. |
 | `new` | New project… | file | `open_project` |

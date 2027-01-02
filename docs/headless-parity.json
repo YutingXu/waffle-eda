@@ -6123,7 +6123,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Navigator: list_nets, list_components and query.",
    "sources": [
     "index.html",
-    "shell/navigation/navigator-panel.js registerAction",
+    "packages/editor-tools/navigator-panel.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -6153,7 +6153,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "shell/navigation/nets-panel.js registerAction",
+    "packages/connectivity/nets-panel.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -6169,7 +6169,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Nets: list_nets.",
    "sources": [
-    "shell/workbench/context-menu.js registerAction",
+    "packages/connectivity/nets-table.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -6205,7 +6205,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Nets: list_nets. Their colours: run_command net_colours.",
    "sources": [
     "index.html",
-    "shell/navigation/nets-panel.js registerAction",
+    "packages/connectivity/nets-panel.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"

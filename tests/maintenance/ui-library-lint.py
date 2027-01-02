@@ -170,7 +170,7 @@ PALETTE_OK = {
     "app/packages/pcb-editing/pcb-appearance.js": "the owner of the board's layer colours",
     "app/packages/pcb-editing/rooms.js": "rooms without a colour of their own",
     "app/packages/review/review-notes-model.js": "note paper and ink",
-    "app/shell/navigation/nets-panel.js": "the owner of net class colours",
+    "app/packages/connectivity/nets-panel.js": "the owner of net class colours",
 }
 SYSTEM_BOX = re.compile(r"(?:\b(?:window|globalThis|self|G)\.(confirm|alert|prompt)\b|(?<![\w.$])(confirm|alert|prompt)\s*(?:\?\.)?\()")
 MENU_HELPERS = {"context-menu.js", "nav-common.js"}

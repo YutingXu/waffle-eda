@@ -1,7 +1,7 @@
 {
  "comment": "Dereferences of Waffle* globals with no guard outside the closure of every page context that runs them, per app file and global. May only shrink, and may not grow since origin/main (tests/support/ratchet.cjs): declare the dependency in app/lazy.js or await WaffleLazy.need() on the read's path, then lower the counts (node tests/core/module-closure.cjs --update).",
  "moved": {
-  "packages/automation/design-drop-service.js": "shell/commands-keymap/design-drop-service.js"
+  "packages/editor-tools/palette-actions.js": "shell/palette-search/palette-actions.js"
  },
  "counts": {
   "kernel/geometry/board-shape-core.js|WaffleGeometryCurves": 2,
@@ -41,6 +41,7 @@
   "packages/editor-tools/drop-editor.js|WaffleButter": 1,
   "packages/editor-tools/drop-editor.js|WaffleLibrary": 1,
   "packages/editor-tools/drop-editor.js|WafflePrefs": 1,
+  "packages/editor-tools/palette-actions.js|WaffleFootprintWizard": 2,
   "packages/editor-tools/paste-plan.js|WaffleCalculations": 1,
   "packages/editor-tools/templates.js|WafflePrefs": 1,
   "packages/editor-tools/templates.js|WaffleStackup": 1,
@@ -121,7 +122,6 @@
   "shell/commands-keymap/editor-command-host.js|WafflePrefs": 1,
   "shell/extension-host/extension-notebook-host.js|WaffleExtensionWidgetDeclarations": 2,
   "shell/navigation/doc-tabs.js|WaffleFolderProjectUI": 1,
-  "shell/palette-search/palette-actions.js|WaffleFootprintWizard": 2,
   "shell/palette-search/palette-personal.js|WaffleBlocks": 1,
   "shell/palette-search/palette.js|WaffleCatalogue": 1,
   "shell/palette-search/palette.js|WaffleDesignQuery": 1,
