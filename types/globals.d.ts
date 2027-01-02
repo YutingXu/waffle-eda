@@ -802,7 +802,7 @@ declare var WaffleDrawingTemplates: WaffleGen<"WaffleDrawingTemplates">; // app/
 declare var WaffleDrawingTitleBlockUI: WaffleGen<"WaffleDrawingTitleBlockUI">; // app/packages/drawings/drawing-titleblock-ui.js
 declare var WaffleDrawingUI: WaffleGen<"WaffleDrawingUI">; // app/packages/drawings/drawing-ui.js
 declare var WaffleDrop: WaffleGen<"WaffleDrop">; // app/drop-receiver.js
-declare var WaffleDropData: WaffleGen<"WaffleDropData">; // app/drop-data.js
+declare var WaffleDropData: WaffleGen<"WaffleDropData">; // app/packages/automation/drop-data.js
 declare var WaffleDropEditor: WaffleGen<"WaffleDropEditor">; // app/drop-editor.js
 declare var WaffleDropUI: WaffleGen<"WaffleDropUI">; // app/packages/editor-tools/drop-ui.js
 declare var WaffleEditSummary: WaffleGen<"WaffleEditSummary">; // app/kernel/transactions/edit-summary.js
@@ -975,7 +975,7 @@ declare var WaffleCollabPresence: WaffleGen<"WaffleCollabPresence">; // app/coll
 declare var WaffleCollabTransport: WaffleGen<"WaffleCollabTransport">; // app/collab-transport.js
 declare var WaffleCollision3D: WaffleGen<"WaffleCollision3D">; // app/packages/view3d/collision-3d.js
 declare var WaffleCommandBar: WaffleGen<"WaffleCommandBar">; // app/command-bar.js
-declare var WaffleCommandsHeadless: WaffleGen<"WaffleCommandsHeadless">; // app/commands-headless.js
+declare var WaffleCommandsHeadless: WaffleGen<"WaffleCommandsHeadless">; // app/packages/automation/commands-headless.js
 declare var WaffleComponentClasses: WaffleGen<"WaffleComponentClasses">; // app/component-classes.js
 declare var WaffleComponentFamilies: WaffleGen<"WaffleComponentFamilies">; // app/component-families.js
 declare var WaffleComponentMatch: WaffleGen<"WaffleComponentMatch">; // app/component-match.js

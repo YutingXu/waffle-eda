@@ -825,7 +825,7 @@ globalThis.WaffleHeadless = (() => {
   // ---------------------------------------------------------------- layer stack
   function stackupGet(a) {
     const ST = need("WaffleStackup", "packages/pcb-stackup/stackup.js"), p = project(), doc = board(p, a.document_id), defs = defsOf(p);
-    const stack = ST.get(doc, defs), flex = need("WaffleCommandsHeadless", "shell/commands-keymap/commands-headless.js").run(p, "flex_setup", {document_id: doc.id});
+    const stack = ST.get(doc, defs), flex = need("WaffleCommandsHeadless", "packages/automation/commands-headless.js").run(p, "flex_setup", {document_id: doc.id});
     // As stackup_propose takes them back: a copper layer is its main layer, named by its key.
     const substackLayer = l => l.key ? {type: l.type, key: l.key} : l;
     let thickness = null;
@@ -1607,10 +1607,10 @@ globalThis.WaffleHeadless = (() => {
     move_component: author("moveComponent", "move_component"), delete_items: author("deleteItems", "delete_items", {document_id: "document", expect_count: "expectCount"}), update_pcb: updatePcb};
 
   // ---------------------------------------------------------------- editor commands (headless-parity)
-  // WaffleCommandsHeadless (app/shell/commands-keymap/commands-headless.js) runs on the working copy as every operation
+  // WaffleCommandsHeadless (app/packages/automation/commands-headless.js) runs on the working copy as every operation
   // does; plan runs on a scratch copy and counts the changes.
   function editorCommand(a) {
-    const C = need("WaffleCommandsHeadless", "shell/commands-keymap/commands-headless.js");
+    const C = need("WaffleCommandsHeadless", "packages/automation/commands-headless.js");
     const run = (p, commit) => C.run(p, a.command, a.args, {designFiles, commit});
     const kind = C.kind(a.command, a.args);
     if (!kind) fail("Unknown command " + a.command + ".");

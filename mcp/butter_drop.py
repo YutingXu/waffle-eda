@@ -3,7 +3,7 @@ from board_runner import APP
 
 MODULES = {
     "drop-receiver": (APP / "shell/project-io-staging/drop-receiver.js", (), False),
-    "drop-data": (APP / "shell/project-io-staging/drop-data.js", (), False),
+    "drop-data": (APP / "packages/automation/drop-data.js", (), False),
     "step-io": (APP / "packages/import-export-altium/io.js", (), False),
 }
 

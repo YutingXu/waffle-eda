@@ -1,5 +1,8 @@
 {
  "comment": "Uses of page code per app script that MCP or a worker loads (tests/core/headless-code.cjs). May only shrink, and may not grow since origin/main (tests/support/ratchet.cjs). The uses of WaffleWorkerPool and Waffle3D were counted when the release worker, which loaded both without the page, was deleted: they are as old as that worker.",
+ "moved": {
+  "packages/automation/design-drop-service.js": "shell/commands-keymap/design-drop-service.js"
+ },
  "counts": {
   "packages/ai-assistant/ai-service.js|WaffleAIProvidersDesktop": 4,
   "packages/annotate/annotate.js|WaffleECOView": 2,
@@ -9,6 +12,7 @@
   "packages/annotate/annotate.js|WaffleUIKit": 1,
   "packages/annotate/annotate.js|document": 3,
   "packages/annotate/annotate.js|localStorage": 2,
+  "packages/automation/design-drop-service.js|document": 1,
   "packages/bom/bom-optimiser.js|WaffleNavCommon": 1,
   "packages/bom/bom-optimiser.js|WaffleShared": 1,
   "packages/bom/bom-optimiser.js|WaffleUIKit": 1,
@@ -428,7 +432,6 @@
   "shell/commands-keymap/command-broker.js|WaffleLabs": 1,
   "shell/commands-keymap/command-broker.js|WaffleLinksDesktop": 1,
   "shell/commands-keymap/command-broker.js|WafflePrefs": 1,
-  "shell/commands-keymap/design-drop-service.js|document": 1,
   "shell/commands-keymap/scripting.js|WaffleNavCommon": 3,
   "shell/commands-keymap/scripting.js|WafflePointerDrag": 1,
   "shell/commands-keymap/scripting.js|WaffleShell": 1,
