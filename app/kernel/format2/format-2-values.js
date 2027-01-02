@@ -238,18 +238,19 @@ globalThis.WaffleFormat2Values = (() => {
     }
     return true;
   }
-  function checkKeyRepairs(keys, v, skipSet, coerce, repair, hasSurr, unwrapped) {
+  function checkKeyRepairs(keys, v, skipSet, coerce, repair, hasSurr) {
     if (!hasSurr) return null;
     let hasAnySurr = false;
     for (let i = 0; i < keys.length; i++) if (hasSurr(keys[i])) { hasAnySurr = true; break; }
     if (!hasAnySurr) return null;
+    const unwrapped = coerce ? new Map() : null;
     let any = false;
     for (let i = 0; i < keys.length; i++) { const k = keys[i]; if (!skipSet?.has(k) && hasSurr(k) && isActiveKey(k, v[k], coerce, unwrapped)) { any = true; break; } }
-    if (!any) return null;
+    if (!any) return unwrapped?.size ? {renamed: null, unwrapped} : null;
     const F = globalThis.WaffleFormat2;
     if (F?.repairKeys) {
       const res = F.repairKeys(keys, () => { repair("\ud800"); }, k => !skipSet?.has(k) && (unwrapped?.has(k) ? !isDroppedJson(unwrapped.get(k)) : isActiveKey(k, v[k], coerce, unwrapped)));
-      return res?.renamed.size ? res.renamed : null;
+      return {renamed: res?.renamed.size ? res.renamed : null, unwrapped};
     }
     const seen = new Set(), renamed = new Set();
     for (let i = 0; i < keys.length; i++) {
@@ -261,7 +262,7 @@ globalThis.WaffleFormat2Values = (() => {
       seen.add(name);
       if (name !== raw) renamed.add(raw);
     }
-    return renamed.size ? renamed : null;
+    return {renamed: renamed.size ? renamed : null, unwrapped};
   }
   function quantizeRaw(value, repair, coerce = false, depth = 0, key = "", hasSurr = globalThis.WaffleFormat2?.hasSurrogate, flag = null) {
     if (depth > MAX_DEPTH) tooDeep();
@@ -288,13 +289,14 @@ globalThis.WaffleFormat2Values = (() => {
       return v === value ? copy : value;
     }
     if (!coerce && !isPlainProto(v)) jsonInvalid("A native value must be JSON.");
-    const keys = Object.keys(v), unwrapped = coerce ? new Map() : null, renamed = checkKeyRepairs(keys, v, null, coerce, repair, hasSurr, unwrapped);
+    const keys = Object.keys(v), keyCheck = checkKeyRepairs(keys, v, null, coerce, repair, hasSurr);
+    const renamed = keyCheck?.renamed, unwrapped = keyCheck?.unwrapped;
     if (renamed && flag) flag.needsNativeCertify = true;
     let copy = v;
     for (let i = 0; i < keys.length; i++) {
       const name = keys[i], part = v[name];
       if (coerce) {
-        const u = unwrapped.has(name) ? unwrapped.get(name) : unwrapCoerced(part, name);
+        const u = unwrapped?.has(name) ? unwrapped.get(name) : unwrapCoerced(part, name);
         if (isDroppedJson(u)) { if (flag) flag.needsNativeCertify = true; continue; }
       }
       const q = quantizeRaw(part, repair, coerce, depth + 1, name, hasSurr, flag);
@@ -375,7 +377,8 @@ globalThis.WaffleFormat2Values = (() => {
       let copy = v;
       for (let i = 0; i < n; i++) {
         const p = v[i], pv = folds && coerce ? unwrapCoerced(p, String(i)) : p;
-        const isFold = folds && jsonObject(pv) && !reserved(pv) && typeof pv.angle === "number" && (!coerce || Number.isFinite(pv.angle));
+        const pa = folds && jsonObject(pv) && !reserved(pv) ? (coerce ? unwrapCoerced(pv.angle, "angle") : pv.angle) : undefined;
+        const isFold = typeof pa === "number" && (!coerce || Number.isFinite(pa));
         path.push(i);
         const res = quantize(p, "", path, onResidual, opts, geometry, nextStackup, false, itemCtx, depth + 1, false, isFold);
         path.pop();
@@ -387,7 +390,8 @@ globalThis.WaffleFormat2Values = (() => {
     const nextStackup = stackup || STACKUP_OWNERS.has(key) || isLayerRecord(v, path.length), curCtx = isRoot ? rootContext(key, context) : context, dictChild = isDictContext(curCtx);
     const arc = geometry && isLiveArc(v) && (!coerce || Number.isFinite(v.r) && Number.isFinite(v.start) && Number.isFinite(v.end));
     const keys = Object.keys(v), skipSet = isRoot ? skip : null;
-    const unwrapped = coerce ? new Map() : null, renamed = checkKeyRepairs(keys, v, skipSet, coerce, repair, hasSurr, unwrapped);
+    const keyCheck = checkKeyRepairs(keys, v, skipSet, coerce, repair, hasSurr);
+    const renamed = keyCheck?.renamed, unwrapped = keyCheck?.unwrapped;
     if (renamed && flag) flag.needsNativeCertify = true;
     const extraDepth = reserved(v) ? 1 : 0, nextDepth = depth + 1 + extraDepth;
     if (depth + extraDepth > MAX_DEPTH) tooDeep();
@@ -433,7 +437,7 @@ globalThis.WaffleFormat2Values = (() => {
         path.push(name); q = quantizeVector(part, "length", path, onResidual, repair, coerce, hasSurr, nextDepth + 1, flag); path.pop();
       } else {
         if (coerce && part !== null && typeof part === "object" && typeof part.toJSON === "function") {
-          const u = unwrapped.has(name) ? unwrapped.get(name) : part.toJSON(name);
+          const u = unwrapped?.has(name) ? unwrapped.get(name) : part.toJSON(name);
           if (isDroppedJson(u)) { if (flag) { flag.sawUndefined = true; flag.needsNativeCertify = true; } continue; }
         }
         path.push(name);

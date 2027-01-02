@@ -433,7 +433,7 @@ function checkQuantizeParity() {
       const qVCB = b.vcProj.documents.find(d => d.id === b.vcBoard.id);
       deq([qVCB.pcbDrawing.sourceFill, qVCB.pcbDrawing.pours[0].links, origPours[0].links], [true, [], [["p1", "pad0"]]]);
     });
-    // Rigid-flex 4-layer board with through-hole pad in 2-layer flex region: connectTarget memo must not flip authored=true during signatures
+    // Rigid-flex 4-layer board with through-hole pads in 2-layer flex region + layer-scoped clearance rule: exercises BOTH lands and authoredLands memo isolation!
     const rfProj = Waffle.project("RigidFlexSig"), rfBoard = rfProj.documents.find(d => d.kind === "pcb");
     const rfPolyId = "01900000-0000-7000-8000-000000000401";
     rfBoard.outline = rect(0, 0, 20, 20);
@@ -444,14 +444,22 @@ function checkQuantizeParity() {
     rfBoard.stackup = clone(rfSt); WaffleStackup.touch(rfBoard);
     rfBoard.items = [
       {id: "01900000-0000-7000-8000-000000000402", kind: "pad", x: 15, y: 10, w: 2, h: 2, drill: 1, shape: "circle", layer: "Multi", net: "GND"},
+      {id: "01900000-0000-7000-8000-000000000404", kind: "pad", x: 12, y: 10, w: 2, h: 2, drill: 1, shape: "circle", layer: "Multi", net: "VCC"},
       P.make(rect(1, 1, 19, 19), {id: rfPolyId, net: "GND", layer: "Top", connectStyle: "relief", removeDeadCopper: false}),
     ];
     rfProj.rules = WaffleRules.create();
-    rfProj.rules.list.push({id: "01900000-0000-7000-8000-000000000403", type: "polygonConnect", name: "DirectGND", comment: "", enabled: true, priority: 1, style: "direct",
-      scope: WaffleDesignQueryRecord.selector("net", "GND"), scope2: WaffleDesignQueryRecord.selector("all")});
+    for (const r of rfProj.rules.list) if (r.type === "clearance") r.priority = 5;
+    rfProj.rules.list.unshift(
+      {id: "01900000-0000-7000-8000-000000000405", type: "clearance", name: "OuterGap", comment: "", enabled: true, priority: 1, gap: 0.4,
+        scope: {languageVersion: 1, source: "object where outerLayer"}, scope2: WaffleDesignQueryRecord.selector("all")},
+      {id: "01900000-0000-7000-8000-000000000403", type: "polygonConnect", name: "DirectGND", comment: "", enabled: true, priority: 1, style: "direct",
+        scope: WaffleDesignQueryRecord.selector("net", "GND"), scope2: WaffleDesignQueryRecord.selector("all")},
+    );
     P.apply(rfBoard, new Map(), {project: rfProj, reuse: false});
+    const rfShared = {};
     const rfSigA = P.polygonSignatures(rfBoard, new Map(), {project: rfProj});
-    const rfSigB = P.polygonSignatures(rfBoard, new Map(), {project: rfProj, mirrorSignatures: new WeakMap(), sharedTable: {}});
+    const rfSigB = P.polygonSignatures(rfBoard, new Map(), {project: rfProj, mirrorSignatures: new WeakMap(), sharedTable: rfShared});
+    ok(rfShared.byMemo.lands.size >= 1 && rfShared.byMemo.authoredLands.size >= 1, "rigid-flex signature exercises both lands and authoredLands memo caches");
     deq([rfSigA, P.inspectCopper(rfBoard, new Map(), {project: rfProj}).state], [rfSigB, "current"]);
     // stackup.bends preserves live bendAngle untouched (and coerced boxed bendAngle on 180° fold); arcShape preserves live sweep untouched
     const bsProj = Waffle.project("BendAndSweep"), bsBoard = bsProj.documents.find(d => d.kind === "pcb");
@@ -551,14 +559,15 @@ function checkQuantizeParity() {
     ptS.items = [{id: "01900000-0000-7000-8000-000000000520", kind: "wire", points: ptsArr}];
     assert.throws(() => M.quantize(ptProj));
     deq([ptsArr[0][0], Object.is(ptsArr[0][1], -0)], [1.1111116, true]);
-    // Late manifest throw rolls back textRepairs + tableItem doc followed by throwing doc
+    // Late manifest throw rolls back direct F.textRepairs() increments from tableItem createDocument AND leaves caller doc items untouched
     const lateProj = Waffle.project("Late\ud800Throw");
-    lateProj.documents[0].items = [{id: "01900000-0000-7000-8000-000000000521", kind: "textframe", x: 0, y: 0, w: 20, h: 10, widget: {type: "table", state: WaffleTableData.create(2, 2)}}];
+    const lateTbl = {id: "01900000-0000-7000-8000-000000000521", kind: "textframe", x: 1.0000004, y: 0, w: 20, h: 10, text: "T\ud800", widget: {type: "table", state: WaffleTableData.create(2, 2)}};
+    lateProj.documents[0].items = [lateTbl];
     lateProj.documents[1].items = [{id: "01900000-0000-7000-8000-000000000522", kind: "track", layer: "Top", width: 0.2, points: [[0, 0], [1, 0]], net: "N\ud800"}];
     lateProj.savedViews = [{id: "bad-view-id", name: ""}];
     const lateRep0 = F.textRepairs();
     assert.throws(() => M.quantize(lateProj));
-    deq([F.textRepairs(), lateProj.documents[1].items[0].net], [lateRep0, "N\ud800"]);
+    deq([F.textRepairs(), lateTbl.x, lateTbl.text, lateProj.documents[1].items[0].net], [lateRep0, 1.0000004, "T\ud800", "N\ud800"]);
   }
 }
 require("../support/async-suite.cjs")(async () => {

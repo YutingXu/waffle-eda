@@ -966,14 +966,20 @@ globalThis.WaffleRules = (() => {
     const byKey=type=>byType[type].every(r=>[r.scopePlan,r.scope2Plan].every(p=>!p||p.dependencies.every(keyRead)));
     // Whether any active scope of `type` can depend on layer or span (including uncompiled, non-keyed, or Altium-above rules).
     const readsLayer=type=>{
+      if(waiting.has(type))return true;
       const rows=byType[type];
       if(!rows?.length)return false;
-      if(waiting.has(type)||!byKey(type)||type==="clearance"&&above().size>0)return true;
-      return rows.some(r=>(!allScope(r.scope)||!allScope(r.scope2))&&[r.scopePlan,r.scope2Plan].some(p=>!p||p.dependencies.some(isLayerDep)));
+      if(!byKey(type)||type==="clearance"&&above().size>0)return true;
+      return rows.some(r=>{
+        const dual=Object.hasOwn(r,"scope2");
+        if(allScope(r.scope)&&(!dual||allScope(r.scope2)))return false;
+        const plans=dual?[r.scopePlan,r.scope2Plan]:[r.scopePlan];
+        return plans.some(p=>!p||p.dependencies.some(isLayerDep));
+      });
     };
     // The key holds only the fields a rule type's keyed scopes actually read, as their readers read them:
     // subjects with one key are one subject to every scope of that type.
-    const named=(v,field)=>v&&typeof v==="object"?"\u0003"+v[field]:v;
+    const named=(v,field)=>v&&typeof v==="object"?[v[field]]:v;
     const badKeyStr=s=>typeof s!=="string"||s.indexOf("\u0001")>=0||s.indexOf("\u0002")>=0;
     function fallbackKey(o,k0,fields){
       const item=o.item||o,span=o.span,k=o.kind||item.kind;
@@ -1009,7 +1015,8 @@ globalThis.WaffleRules = (() => {
           if(n3!=null){if(badKeyStr(n3))return fallbackKey(o,k0,fields);mask|=8;s+="\u0001"+n3;}
           if(n4!=null){if(badKeyStr(n4))return fallbackKey(o,k0,fields);mask|=16;s+="\u0001"+n4;}
         }
-        const onet=o.net,n5=onet&&typeof onet==="object"?"\u0003"+onet.name:onet,n6=item.net,n7=o.pair;
+        const onet=o.net,objNet=!!(onet&&typeof onet==="object"),n5=objNet?onet.name:onet,n6=item.net,n7=o.pair;
+        if(objNet)mask|=262144;
         if(n5!=null){if(badKeyStr(n5))return fallbackKey(o,k0,fields);mask|=32;s+="\u0001"+n5;}
         if(n6!=null){if(badKeyStr(n6))return fallbackKey(o,k0,fields);mask|=64;s+="\u0001"+n6;}
         if(n7!=null){if(badKeyStr(n7))return fallbackKey(o,k0,fields);mask|=128;s+="\u0001"+n7;}
@@ -1021,7 +1028,8 @@ globalThis.WaffleRules = (() => {
         if(span){mask|=3072;s+="\u0001"+span[0]+"\u0001"+span[1];}
       }
       if(fields&F_COMP){
-        const oc=o.component,n12=oc&&typeof oc==="object"?"\u0003"+oc.ref:oc,n13=(o.part||item).ref,n14=o.designator,n15=item.designator;
+        const oc=o.component,objComp=!!(oc&&typeof oc==="object"),n12=objComp?oc.ref:oc,n13=(o.part||item).ref,n14=o.designator,n15=item.designator;
+        if(objComp)mask|=524288;
         if(n12!=null){if(badKeyStr(n12))return fallbackKey(o,k0,fields);mask|=4096;s+="\u0001"+n12;}
         if(n13!=null){if(badKeyStr(n13))return fallbackKey(o,k0,fields);mask|=8192;s+="\u0001"+n13;}
         if(n14!=null){if(badKeyStr(n14))return fallbackKey(o,k0,fields);mask|=16384;s+="\u0001"+n14;}
@@ -1034,7 +1042,7 @@ globalThis.WaffleRules = (() => {
       if(fields&F_PIN){
         const n18=o.pin??o.number??item.number;
         if(n18!=null){
-          if(typeof n18==="number"){mask|=131072;s+="\u0001\u0005"+n18;}
+          if(typeof n18==="number"){mask|=1179648;s+="\u0001"+n18;}
           else{if(badKeyStr(n18))return fallbackKey(o,k0,fields);mask|=131072;s+="\u0001"+n18;}
         }
       }
@@ -1052,6 +1060,7 @@ globalThis.WaffleRules = (() => {
       const xa=subjectKey(a,fields),xb=xa==null?null:subjectKey(b,fields);
       if(xb==null)return byType[type].find(r=>pairMatches(r,a,b))??null;
       const list=byType[type],n=list.length;
+      if(subj.size>=65536){subj.clear();pairMap.clear();}
       let ea=subj.get(xa);if(!ea)subj.set(xa,ea={id:subj.size,c:new Uint8Array(n<<1)});
       let eb=subj.get(xb);if(!eb)subj.set(xb,eb={id:subj.size,c:new Uint8Array(n<<1)});
       const lo=ea.id<eb.id?ea.id:eb.id,hi=ea.id<eb.id?eb.id:ea.id;

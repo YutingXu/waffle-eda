@@ -169,6 +169,20 @@ console.log("PASS version 2 rule records, migration, scopes, priorities, net cla
     c.list.unshift({id:"cl-net-only",type:"clearance",name:"NetOnly",comment:"",enabled:true,priority:1,gap:.4,scope:scope("net","A"),scope2:scope("all")});
   });
   assert.equal(R.kit.compile(netOnlySet,{doc:doc4}).readsLayer("clearance"),false,"net-only clearance book reports readsLayer=false");
+  // Single-scope rules (no scope2) must not false-positive readsLayer; layer-scoped single-scope rules and waiting types must return true.
+  const singleNonLayer=edited(c=>{c.list=[{id:"w-net",type:"width",name:"WNet",comment:"",enabled:true,priority:1,min:.15,preferred:.2,max:.5,scope:scope("net","A")}];});
+  assert.equal(R.kit.compile(singleNonLayer,{doc:doc4}).readsLayer("width"),false,"single-scope net width rule reports readsLayer=false");
+  const singleLayer=edited(c=>{c.list=[{id:"w-out",type:"width",name:"WOut",comment:"",enabled:true,priority:1,min:.15,preferred:.2,max:.5,scope:{languageVersion:1,source:"object where outerLayer"}}];});
+  assert.equal(R.kit.compile(singleLayer,{doc:doc4}).readsLayer("width"),true,"single-scope outerLayer width rule reports readsLayer=true");
+  {
+    const savedQ=globalThis.WaffleDesignQuery;
+    globalThis.WaffleDesignQuery=null;
+    try{
+      const waitSet=edited(c=>{c.list=[{id:"cl-wait",type:"clearance",name:"Wait",comment:"",enabled:true,priority:1,gap:.4,scope:{languageVersion:1,source:'object where net.name = "A"'},scope2:scope("all")}];});
+      const wc=R.kit.compile(waitSet,{doc:doc4});
+      assert.equal(wc.readsLayer("clearance"),true,"waiting type with uncompiled query scope must conservatively report readsLayer=true");
+    }finally{globalThis.WaffleDesignQuery=savedQ;}
+  }
   const subjects=[
     {kind:"track",layer:"Top",net:"A"},
     {kind:"track",layer:"Inner 1",net:"A"},
@@ -214,13 +228,17 @@ console.log("PASS version 2 rule records, migration, scopes, priorities, net cla
     assert.equal(rB?.id,eB?.id,"second subject matches uncached without cache pollution");
     if(mustDiverge)assert.notEqual(rA?.id,rB?.id,"bypass subjects must diverge so cache isolation is falsifiable");
   }
-  // Falsifiable delimiter injection (adjacent fields n5/n6 splicing \u0001 and \u0002), undefined vs "undefined", "" vs undefined, object vs string net/component.
+  // Falsifiable delimiter injection (\u0001/\u0002), sentinel collisions (\u0003/\u0005 in subjectKey & fallbackKey), undefined vs "undefined", "" vs undefined, object vs string net/component.
   const delimSet=edited(c=>{
     for(const r of c.list)if(r.type==="clearance")r.priority=5;
     c.list.unshift(
       {id:"cl-delim",type:"clearance",name:"Delim",comment:"",enabled:true,priority:1,gap:.7,scope:{languageVersion:1,source:'object where net.name = "A\u0001B"'},scope2:scope("all")},
+      {id:"cl-delim2",type:"clearance",name:"Delim2",comment:"",enabled:true,priority:1,gap:.68,scope:{languageVersion:1,source:'object where net.name = "A\u0002B"'},scope2:scope("all")},
+      {id:"cl-net-s3",type:"clearance",name:"NetS3",comment:"",enabled:true,priority:1,gap:.65,scope:{languageVersion:1,source:'object where net.name = "\u0003A"'},scope2:scope("all")},
       {id:"cl-undef-str",type:"clearance",name:"UndefStr",comment:"",enabled:true,priority:2,gap:.6,scope:{languageVersion:1,source:'object where kind = "undefined"'},scope2:scope("all")},
+      {id:"cl-comp-s3",type:"clearance",name:"CompS3",comment:"",enabled:true,priority:2,gap:.58,scope:{languageVersion:1,source:'object where component.designator = "\u0003U1"'},scope2:scope("all")},
       {id:"cl-comp-u1",type:"clearance",name:"CompU1",comment:"",enabled:true,priority:3,gap:.55,scope:{languageVersion:1,source:'object where component.designator = "U1"'},scope2:scope("all")},
+      {id:"cl-empty-net",type:"clearance",name:"EmptyNet",comment:"",enabled:true,priority:4,gap:.52,scope:{languageVersion:1,source:'object where net.name = ""'},scope2:scope("all")},
     );
   });
   const dc=R.kit.compile(delimSet,{doc:doc4});
@@ -228,19 +246,29 @@ console.log("PASS version 2 rule records, migration, scopes, priorities, net cla
   const sDelimMiss={kind:"track",layer:"Top",net:"A",item:{kind:"track",layer:"Top",net:"B\u0001C"}};
   assert.equal(dc.clearanceRule(sDelimHit,trk)?.id,"cl-delim");
   assert.equal(dc.clearanceRule(sDelimMiss,trk)?.id,"clearance-1","adjacent-field \\u0001 splice must not collide");
+  assert.equal(dc.clearanceRule({kind:"track",layer:"Top",net:"A\u0002B"},trk)?.id,"cl-delim2");
+  assert.equal(dc.clearanceRule({kind:"track",layer:"Top",net:"A"},{kind:"track",layer:"Top",net:"B"})?.id,"clearance-1","\\u0002 in net must not collide with pair separator");
+  // Object {net:{name:"A"}} must NEVER collide with string net:"\u0003A" (both fast subjectKey and fallbackKey paths!).
+  assert.equal(dc.clearanceRule({kind:"track",layer:"Top",net:{name:"A"},item:{net:"X"}},trk)?.id,"clearance-1");
+  assert.equal(dc.clearanceRule({kind:"track",layer:"Top",net:"\u0003A",item:{net:"X"}},trk)?.id,"cl-net-s3","object net {name:'A'} must not poison string net '\\u0003A' in subjectKey");
+  assert.equal(dc.clearanceRule({kind:"track",layer:"Top",net:{name:"A"},item:{net:"X\u0001Y"}},trk)?.id,"clearance-1");
+  assert.equal(dc.clearanceRule({kind:"track",layer:"Top",net:"\u0003A",item:{net:"X\u0001Y"}},trk)?.id,"cl-net-s3","object net {name:'A'} must not poison string net '\\u0003A' in fallbackKey");
+  assert.equal(dc.clearanceRule({kind:"pad",layer:"Top",span:[0,0],component:{ref:"U1"},item:{designator:"X"}},trk)?.id,"cl-comp-u1");
+  assert.equal(dc.clearanceRule({kind:"pad",layer:"Top",span:[0,0],component:"\u0003U1",item:{designator:"X"}},trk)?.id,"cl-comp-s3","object component {ref:'U1'} must not poison string component '\\u0003U1'");
   assert.equal(dc.clearanceRule({kind:"undefined",layer:"Top",net:"A"},trk)?.id,"cl-undef-str");
   assert.equal(dc.clearanceRule({kind:undefined,layer:"Top",net:"A"},trk)?.id,"clearance-1");
   assert.equal(dc.clearanceRule({kind:"track",layer:"Top",net:{name:"A\u0001B"}},trk)?.id,"cl-delim");
-  assert.equal(dc.clearanceRule({kind:"track",layer:"Top",net:""},trk)?.id,"clearance-1");
-  assert.equal(dc.clearanceRule({kind:"track",layer:"Top",net:undefined},trk)?.id,"clearance-1");
+  assert.equal(dc.clearanceRule({kind:"track",layer:"Top",net:""},trk)?.id,"cl-empty-net","empty-string net matches net.name=''");
+  assert.equal(dc.clearanceRule({kind:"track",layer:"Top",net:undefined},trk)?.id,"clearance-1","undefined net must not collide with empty-string net");
   assert.equal(dc.clearanceRule({kind:"pad",layer:"Top",span:[0,0],component:{ref:"U1"}},trk)?.id,"cl-comp-u1");
   assert.equal(dc.clearanceRule({kind:"pad",layer:"Top",span:[0,0],component:"U1"},trk)?.id,"cl-comp-u1");
-  // matchCachedPair: r.m2.byNet, asymmetric symmetry, cached null miss, call-count short-circuit, and per-type byPin isolation with numeric pin.
+  // matchCachedPair: r.m2.byNet, asymmetric symmetry, cached null miss, call-count short-circuit, and per-type byPin isolation with numeric pin vs "\u00051".
   const pairSet=edited(c=>{
     c.list=c.list.filter(r=>r.type!=="clearance"&&r.type!=="polygonConnect");
     c.list.push(
       {id:"cl-ab",type:"clearance",name:"AB",comment:"",enabled:true,priority:1,gap:.4,scope:scope("net","A"),scope2:scope("net","B")},
       {id:"pc-pin1",type:"polygonConnect",name:"Pin1",comment:"",enabled:true,priority:1,style:"direct",scope:{languageVersion:1,source:'object where pin.number = "1"'},scope2:scope("all")},
+      {id:"pc-pin-s5",type:"polygonConnect",name:"PinS5",comment:"",enabled:true,priority:2,style:"relief",scope:{languageVersion:1,source:'object where pin.number = "\u00051"'},scope2:scope("all")},
     );
   });
   const pc=R.kit.compile(pairSet,{doc:doc4});
@@ -257,9 +285,10 @@ console.log("PASS version 2 rule records, migration, scopes, priorities, net cla
   const callsAfterWarm=m1Calls+m2Calls;
   for(let i=0;i<20;i++){assert.equal(pc.clearanceRule(a1,b1)?.id,"cl-ab");assert.equal(pc.clearanceRule(a2,c1),null);}
   assert.equal(m1Calls+m2Calls,callsAfterWarm,"cached hits and cached null misses invoke zero extra scope evaluations");
-  // Pin-scoped polygonConnect works with numeric pin: 1 vs "1" without stranding clearance cache.
+  // Pin-scoped polygonConnect works with numeric pin: 1 vs "1" vs "\u00051" without stranding clearance cache.
   assert.equal(pc.first("polygonConnect",{kind:"pad",layer:"Top",span:[0,0],net:"A",pin:"1"})?.id,"pc-pin1");
-  assert.equal(pc.first("polygonConnect",{kind:"pad",layer:"Top",span:[0,0],net:"A",pin:1})?.id,undefined,"numeric pin 1 stays distinct from string '1'");
+  assert.equal(pc.first("polygonConnect",{kind:"pad",layer:"Top",span:[0,0],net:"A",pin:1}),null,"numeric pin 1 stays distinct from string '1'");
+  assert.equal(pc.first("polygonConnect",{kind:"pad",layer:"Top",span:[0,0],net:"A",pin:"\u00051"})?.id,"pc-pin-s5","numeric pin 1 must not collide with string '\\u00051'");
   assert.equal(pc.first("polygonConnect",{kind:"pad",layer:"Top",span:[0,0],net:"A",pin:"2"}),null);
   assert.equal(pc.clearanceRule(a1,b1)?.id,"cl-ab");
   assert.equal(m1Calls+m2Calls,callsAfterWarm,"polygonConnect pin dependency never invalidates clearance cache");

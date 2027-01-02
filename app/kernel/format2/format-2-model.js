@@ -444,7 +444,7 @@ globalThis.WaffleFormat2Model = (() => {
   const MODEL_LINK_SKIP = new Set([...MODEL_OMIT, "file"]);
   const SPECIAL_ITEM_KINDS = new Set(["image", "imageMarkup", "inkStroke", "textframe", "widget", "frame", "math", "richtext", "calculation"]);
   const ATTRIBUTION_TEXT = ["credit", "licence", "licenceText"], ATTRIBUTION_URLS = ["sourceUrl", "licenceUrl"];
-  const CERTIFY_ITEM_OMIT = new Set([...SOURCE_ITEM, "order"]), CERTIFY_UNV_OMIT = new Set([...CERTIFY_ITEM_OMIT, "copperBasis"]), CERTIFY_ITEM_KEYS = [...CERTIFY_ITEM_OMIT];
+  const CERTIFY_ITEM_OMIT = new Set([...SOURCE_ITEM, "order"]), CERTIFY_ITEM_KEYS = [...CERTIFY_ITEM_OMIT];
   const hasPourCache = d => !!d && (d.pourSignatures !== undefined || d.pourBoardSignatures !== undefined || d.pourSignatureVersion !== undefined);
   const hasLivePourCache = d => !!d && !!(d.pourSignatures || d.pourBoardSignatures);
   const POUR_CACHE_KEYS = ["pourSignatures", "pourBoardSignatures", "pourSignatureVersion"];
@@ -1201,7 +1201,7 @@ globalThis.WaffleFormat2Model = (() => {
       });
   }
   const quantizeApi = {Layers, ITEM_KINDS, DOC_SETTINGS_SKIP, SCH_SETTINGS_SKIP, MODEL_LINK_SKIP, MODEL_OMIT, DIRECT_LIB_OMIT, SPECIAL_ITEM_KINDS, ATTRIBUTION_TEXT, ATTRIBUTION_URLS, ATTRIBUTION_URL, POUR_CACHE_KEYS,
-    CERTIFY_ITEM_OMIT, CERTIFY_UNV_OMIT, CERTIFY_ITEM_KEYS, subdocuments, libraryMembers, terminalProjection, itemEnvelope, placedEnvelope, tableItem, object, fail, fields, clone, cowSet, parentAt, validOrder, ordered,
+    CERTIFY_ITEM_OMIT, CERTIFY_ITEM_KEYS, subdocuments, libraryMembers, terminalProjection, itemEnvelope, placedEnvelope, tableItem, object, fail, fields, clone, cowSet, parentAt, validOrder, ordered,
     initialOrder, documentDefaults, modelRef, modelFile, hasModelPayload, hasPourCache, hasLivePourCache, stripPourCache, refreshShapeSig, ownedTerminalId, emitMemberExact, itemRecord, itemProjection,
     createDocument, document, createLibrary, library, createBlock, block, manifest, assignMissingIds, assignRuleIds, currentCertifiedPours, assembleProject, hasCertifyWork, runCertify};
   function quantize(project, grid, adopted) {

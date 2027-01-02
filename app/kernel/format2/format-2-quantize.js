@@ -25,12 +25,12 @@ globalThis.WaffleFormat2Quantize = (() => {
     const out = {}, rKeys = Object.keys(read), lKeys = Object.keys(live);
     for (let i = 0; i < rKeys.length; i++) {
       const k = rKeys[i];
-      if (Object.hasOwn(live, k)) out[k] = asRead(live[k], read[k]);
-      else if (k === "nativeId" || k === "nativeIdOwner" || k === "copperBasis") out[k] = read[k];
+      if (Object.hasOwn(live, k)) setProp(out, k, asRead(live[k], read[k]));
+      else if (k === "nativeId" || k === "nativeIdOwner" || k === "copperBasis") setProp(out, k, read[k]);
     }
     for (let i = 0; i < lKeys.length; i++) {
       const k = lKeys[i];
-      if (!Object.hasOwn(out, k)) out[k] = live[k];
+      if (!Object.hasOwn(out, k)) setProp(out, k, live[k]);
     }
     return out;
   }
@@ -216,7 +216,7 @@ globalThis.WaffleFormat2Quantize = (() => {
     }
     const q = asRead({...doc, items: null}, back);
     q.items = live;
-    return {doc: clearSourceFillLinks(stripPourSignatures(q, A), doc, A), memberName: name, hasTable: true, unverified: new Set(G.WaffleCopper.unverified(doc.pcbDrawing)), fileSpellings: back.layerSpellings, settingsSawUndefined: false, settingsNeedsNative: true, nativeItems: null, undefinedIndices: null};
+    return {doc: clearSourceFillLinks(stripPourSignatures(q, A), doc, A), memberName: name, hasTable: true, fileSpellings: back.layerSpellings, settingsSawUndefined: false, settingsNeedsNative: true, nativeItems: null, undefinedIndices: null};
   }
 
   function quantizeDocument(doc, name, allocate, blobs, ctx) {
@@ -283,7 +283,7 @@ globalThis.WaffleFormat2Quantize = (() => {
       qDoc = syncSpellings(qDoc, doc, fileSpellings = probe.layerSpellings, A);
     }
     if (qItems !== qDoc.items) qDoc = cowSet(qDoc, doc, "items", qItems);
-    return {doc: clearSourceFillLinks(qDoc, doc, A), memberName: name, hasTable: false, unverified, fileSpellings, settingsSawUndefined, settingsNeedsNative, nativeItems, undefinedIndices};
+    return {doc: clearSourceFillLinks(qDoc, doc, A), memberName: name, hasTable: false, fileSpellings, settingsSawUndefined, settingsNeedsNative, nativeItems, undefinedIndices};
   }
 
   function quantizeFootprints(list, ctx, path) {
@@ -334,15 +334,14 @@ globalThis.WaffleFormat2Quantize = (() => {
     return {def: syncSpellings(readDef, def, fileSpellings, A), fileSpellings, sawUndefined: flag.sawUndefined, needsNativeCertify: flag.needsNativeCertify};
   }
 
-  function stripCertifyItem(x, dropBasis, A) {
-    let dirty = dropBasis && x.copperBasis !== undefined;
-    if (!dirty) for (let j = 0; j < A.CERTIFY_ITEM_KEYS.length; j++) if (Object.hasOwn(x, A.CERTIFY_ITEM_KEYS[j])) { dirty = true; break; }
-    return dirty ? A.fields(x, dropBasis ? A.CERTIFY_UNV_OMIT : A.CERTIFY_ITEM_OMIT) : x;
+  function stripCertifyItem(x, A) {
+    for (let j = 0; j < A.CERTIFY_ITEM_KEYS.length; j++) if (Object.hasOwn(x, A.CERTIFY_ITEM_KEYS[j])) return A.fields(x, A.CERTIFY_ITEM_OMIT);
+    return x;
   }
 
   function projectBoardForCertify(r, origDoc, checkCustom, blobs, silent, A) {
     if (r.settingsNeedsNative) return silent(st => A.document(A.createDocument(origDoc, {state: st, blobs}), {name: r.memberName}));
-    const {Layers, validOrder, ordered, initialOrder} = A, d = r.doc, srcItems = d.items, n = srcItems.length, unv = r.unverified;
+    const {Layers, validOrder, ordered, initialOrder} = A, d = r.doc, srcItems = d.items, n = srcItems.length;
     let raw = A.fields(d, A.DOC_SETTINGS_SKIP);
     if (r.settingsSawUndefined) raw = stripUndefined(raw);
     let anyOrder = false, allOrder = true;
@@ -357,7 +356,6 @@ globalThis.WaffleFormat2Quantize = (() => {
           nat = silent(st => {
             const src = origDoc.layerSpellings ? Layers.itemAsWritten(origDoc, origDoc.items[i]) : origDoc.items[i];
             const row = A.itemRecord(src, origDoc.id, undefined, st, undefined, blobs);
-            if (row.kind === "polygon" && unv.has(row.id)) delete row.copperBasis;
             const proj = A.itemProjection(F.written(row), {nativeAssets: true});
             return origDoc.kind === "pcb" ? Layers.read(proj, src.id, {}) : proj;
           });
@@ -365,7 +363,7 @@ globalThis.WaffleFormat2Quantize = (() => {
         return nat;
       }
       if (r.undefinedIndices?.has(i)) x = stripUndefined(x);
-      return stripCertifyItem(x, !!(unv?.size && x.kind === "polygon" && unv.has(x.id)), A);
+      return stripCertifyItem(x, A);
     });
     if (anyOrder) {
       const ord = allOrder ? null : initialOrder(n);

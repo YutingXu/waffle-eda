@@ -7906,7 +7906,7 @@ globalThis.WafflePolygonPour=(()=>{
     for(let ri=0;ri<rs.length;ri++){
       if(hasBoxes){
         const o=ri*4,bx0=rBoxes[o],by0=rBoxes[o+1],bx1=rBoxes[o+2],by1=rBoxes[o+3];
-        if((bx1<ax0||bx0>ax1||by1<ay0||by0>ay1)&&(by1<=ay0||by0>ay0||bx1<=ax0))continue;
+        if((bx1<ax0-1e-9||bx0>ax1+1e-9||by1<ay0-1e-9||by0>ay1+1e-9)&&(by1<=ay0-1e-9||by0>ay0+1e-9||bx1<=ax0-1e-9))continue;
       }
       const g=rs[ri],n=g.length>>1;if(!n)continue;
       let x1=g[2*n-2],y1=g[2*n-1];
