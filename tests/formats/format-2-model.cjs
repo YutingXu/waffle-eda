@@ -1,6 +1,6 @@
 "use strict";
 const fs = require("node:fs"), path = require("node:path"), zlib = require("node:zlib");
-const H = require("../support/format2-test.cjs"), {assert, eq, deq, ok, match, throwsAll, rejectsAll, load, utf8, str, fileText, makeRec, clone, roundTripMemory, withGlobals, PNG_1X1, STEP_MIN} = H;
+const H = require("../support/format2-test.cjs"), {assert, eq, deq, ok, match, throwsAll, rejectsAll, load, utf8, str, fileText, makeRec, clone, roundTripMemory, reopenFromEditor, withGlobals, PNG_1X1, STEP_MIN} = H;
 const {F, M, V, C, E, Z} = H.loadFormat2("revisions", "translator-provenance", "format-2-closure", "zip",
   "shared/encoding-crypto/vendor/zipjs-deflate", "format-2-models", "folder-project-engine", "import-sidecars", "project-archive");
 const idFn = b => b, verifyId = (m, r, o = {}) => C.verify(m, r, {verifyModel: idFn, ...o});
@@ -274,7 +274,7 @@ function checkQuantizeParity() {
     out.library = orig.library.map(d => asReadRef(d, rdLibs.get(d.id)));
     return out;
   };
-  const stepRef = {sha256: F.sha256(utf8("ISO-10303-21;\nEND-ISO-10303-21;\n")), mediaType: M.MEDIA.step, byteLength: 31};
+  const stepRef = {sha256: F.sha256(utf8(STEP_MIN)), mediaType: M.MEDIA.step, byteLength: utf8(STEP_MIN).byteLength};
   const buildRich = () => {
     const defId = "01900000-0000-7000-8000-000000000001", boardId = "01900000-0000-7000-8000-000000000002";
     const schId = "01900000-0000-7000-8000-000000000003", tblSchId = "01900000-0000-7000-8000-000000000004";
@@ -321,6 +321,7 @@ function checkQuantizeParity() {
         regionShape: {version: 1, contour, cutouts: [], sig: S.signature(pts)}},
       P.make(rect(1, 1, 29, 19), {id: polyId, net: "GND", layer: "Top"}),
     ];
+    proj.layoutBlocks = [{format: "atrium-block", version: 1, id: "01900000-0000-7000-8000-000000000060", name: "Blk\ud800", size: [10.0000004, 5], items: [{id: "01900000-0000-7000-8000-000000000061", kind: "track", layer: "Top", width: 0.2, points: [[0, 0], [5, 0]]}], library: []}];
     proj.rules = WaffleRules.create();
     proj.rules.list.forEach((r, idx) => { r.id = "01900000-0000-7000-8000-0000000001" + String(idx).padStart(2, "0"); });
     proj.rules.list.push({id: "01900000-0000-7000-8000-000000000051", type: "clearance", name: "R1Pin1", comment: "", enabled: true, priority: 1, gap: 0.5,
@@ -335,21 +336,21 @@ function checkQuantizeParity() {
     const a = buildRich(), origSnap = clone(a.proj), b = {proj: clone(a.proj), adopted: new Map(a.adopted), boardId: a.boardId, polyId: a.polyId};
     const repA0 = F.textRepairs(), exactQ = M.quantize(a.proj, grid, a.adopted), repQ = F.textRepairs() - repA0;
     const exactW = U.exactWriter(grid), repB0 = F.textRepairs();
-    const saved = M.fromEditor(b.proj, {exact: exactW, adopted: b.adopted});
+    const {reopened} = reopenFromEditor(b.proj, {exact: exactW, adopted: b.adopted});
     const repF = F.textRepairs() - repB0, exactF = exactW.text();
-    const files = new Map(saved.files.map(f => [f.path, F.serialize(f.file)]));
-    const reopened = M.projectOfFiles(files, saved.manifestPath);
     const expectedProj = projectRef(origSnap, reopened);
     deq([exactQ, repQ, clone(a.proj), M.fromEditor(a.proj).residuals], [exactF, repF, clone(expectedProj), []]);
     const qBoard = a.proj.documents.find(d => d.id === a.boardId), qDefs = new Map(a.proj.library.map(d => [d.id, d]));
     ok(!Object.hasOwn(qBoard, "layerSpellings"), "must not leak layerSpellings onto board without it");
     deq([a.proj.library[0].layerSpellings.staleKey, P.inspectCopper(qBoard, qDefs, {project: a.proj}).state, R.matchesSignature(qBoard, qDefs, a.proj)], [["OldLayer"], "current", true]);
   }
-  { // quantizeCertify parity: omitted outline, sourceClasses, out-of-order item.order, own undefined keys, pre-existing sourceFill links, empty-ids verifyCustom
+  { // quantizeCertify parity: omitted outline, sourceClasses, out-of-order item.order, own undefined keys, PCB layerSpellings, valuesOnly: true on corrupt zlib, non-string doc.name
     const proj = Waffle.project("CertifyEdges"), board = proj.documents.find(d => d.kind === "pcb");
     proj.id = "01900000-0000-7000-8000-000000000091"; board.id = "01900000-0000-7000-8000-000000000092";
     const polyId = "01900000-0000-7000-8000-000000000093";
     delete board.outline;
+    board.name = undefined;
+    board.layerSpellings = {"TopLayer": ["01900000-0000-7000-8000-000000000094"], staleBoard: ["Old"]};
     board.sourceClasses = [{name: "SrcCls", nets: ["GND"]}];
     board.items = [
       {id: "01900000-0000-7000-8000-000000000094", kind: "track", order: "z5", layer: "Top", net: "VCC", width: 0.2, points: [[1, 1], [5, 1]], pinNets: undefined},
@@ -360,13 +361,14 @@ function checkQuantizeParity() {
     const defs = new Map();
     P.apply(board, defs, {project: proj, reuse: false}); R.storeSignature(board, defs, proj);
     const bCopy = {format: "atrium", version: 1, id: proj.id, name: proj.name, library: [], rules: clone(proj.rules),
-      documents: proj.documents.map(d => d === board ? {...clone(d), outline: undefined, items: [{...clone(board.items[0]), pinNets: undefined}, clone(board.items[1])]} : clone(d))};
+      documents: proj.documents.map(d => d === board ? {...clone(d), name: undefined, outline: undefined, items: [{...clone(board.items[0]), pinNets: undefined}, clone(board.items[1])]} : clone(d))};
     delete bCopy.documents.find(d => d.id === board.id).outline;
     const adopted = new Map([[board.id, {ids: [polyId], stamp: true, verifyCustom: false}]]);
     M.quantize(proj, undefined, adopted);
-    const saved = M.fromEditor(bCopy, {adopted}), reopened = M.projectOfFiles(new Map(saved.files.map(f => [f.path, F.serialize(f.file)])), saved.manifestPath);
+    const {reopened} = reopenFromEditor(bCopy, {adopted});
     const qB = proj.documents.find(d => d.id === board.id), fB = reopened.documents.find(d => d.id === board.id);
-    deq([qB.sourcePourSignature, qB.items.find(i => i.id === polyId).copperBasis], [fB.sourcePourSignature, fB.items.find(i => i.id === polyId).copperBasis]);
+    deq([qB.sourcePourSignature, qB.items.find(i => i.id === polyId).copperBasis, qB.layerSpellings.staleBoard],
+      [fB.sourcePourSignature, fB.items.find(i => i.id === polyId).copperBasis, ["Old"]]);
     // Pre-existing sourceFill: true clears r.links both with verifyCustom: true (empty ids) and with no adopted map, without mutating original pours
     for (const withAdopted of [true, false]) {
       const sfProj = Waffle.project("SourceFillLinks"), sfBoard = sfProj.documents.find(d => d.kind === "pcb");
@@ -375,10 +377,11 @@ function checkQuantizeParity() {
       M.quantize(sfProj, undefined, withAdopted ? new Map([[sfBoard.id, {ids: [], stamp: false, verifyCustom: true}]]) : undefined);
       deq([sfProj.documents.find(d => d.kind === "pcb").pcbDrawing.pours[0].links, origPours[0].links], [[], [["p1", "pad0"]]]);
     }
-    // SOURCE_ITEM (sourceRecord) + annotations copperBasis parity, scalar string "0.25" reopen freshness, non-placed item with stray `at`, pcbDrawing.pourSignatureVersion preservation, and certifyCopper verifyCustom persistence
+    // SOURCE_ITEM + annotations, scalar string "0.25", stray `at`, corrupt zlib under needsNativeCertify (valuesOnly: true), pourSignatureVersion, verifyCustom via BOTH fromEditor and quantize
     const scDefId = "01900000-0000-7000-8000-000000000301", scBoardId = "01900000-0000-7000-8000-000000000302", scPolyId = "01900000-0000-7000-8000-000000000303";
     const scDef = {id: scDefId, name: "StrRatio", symbol: {pins: [], shapes: []},
-      footprint: {name: "FP", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "roundrect", roundrectRadiusRatio: "0.25", layer: "Top", nativeId: "01900000-0000-7000-8000-000000000309", nativeIdOwner: scDefId}], shapes: []}};
+      footprint: {name: "FP", model3d: {file: "bad.step", zlib: "not-valid-zlib!!!"},
+        pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "roundrect", roundrectRadiusRatio: "0.25", layer: "Top", nativeId: "01900000-0000-7000-8000-000000000309", nativeIdOwner: scDefId}], shapes: []}};
     const scProj = Waffle.project("CertifySubtle", [scDef]), scBoard = scProj.documents.find(d => d.kind === "pcb");
     scProj.id = "01900000-0000-7000-8000-000000000300"; scBoard.id = scBoardId;
     scBoard.outline = rect(0, 0, 20, 20);
@@ -393,13 +396,14 @@ function checkQuantizeParity() {
     const scDefs = new Map([[scDefId, scDef]]);
     P.apply(scBoard, scDefs, {project: scProj, reuse: false}); R.storeSignature(scBoard, scDefs, scProj);
     const scCopy = clone(scProj), scAdopted = new Map([[scBoardId, {ids: [scPolyId], stamp: true, verifyCustom: false}]]);
+    // quantize must succeed even with corrupt zlib on a needsNativeCertify library (proves silent fallback uses valuesOnly: true)
     M.quantize(scProj, undefined, scAdopted);
-    const scSaved = M.fromEditor(scCopy, {adopted: scAdopted}), scReopen = M.projectOfFiles(new Map(scSaved.files.map(f => [f.path, F.serialize(f.file)])), scSaved.manifestPath);
+    delete scCopy.library[0].footprint.model3d.zlib; delete scProj.library[0].footprint.model3d.zlib;
+    const {reopened: scReopen} = reopenFromEditor(scCopy, {adopted: scAdopted});
     const scQB = scProj.documents.find(d => d.id === scBoardId), scFB = scReopen.documents.find(d => d.id === scBoardId);
     deq([scQB.sourcePourSignature, scQB.items.find(i => i.id === scPolyId).copperBasis, scQB.items[1].at, scFB.items[1].x, scFB.items[1].y],
       [scFB.sourcePourSignature, scFB.items.find(i => i.id === scPolyId).copperBasis, [9, 9], 9, 9]);
-    // Save quantized project and reopen: copper and source signature must remain current (proves roundrectRadiusRatio "0.25" certified against native decoded value)
-    const scReSaved = M.fromEditor(scProj), scReOpen2 = M.projectOfFiles(new Map(scReSaved.files.map(f => [f.path, F.serialize(f.file)])), scReSaved.manifestPath);
+    const {reopened: scReOpen2} = reopenFromEditor(scProj);
     const scB2 = scReOpen2.documents.find(d => d.id === scBoardId), scD2 = new Map(scReOpen2.library.map(d => [d.id, d]));
     deq([P.inspectCopper(scB2, scD2, {project: scReOpen2}).state, R.matchesSignature(scB2, scD2, scReOpen2)], ["current", true]);
     // pcbDrawing.pourSignatureVersion + pourSignatures: null preserved when sibling pcbDrawing property changes
@@ -408,21 +412,27 @@ function checkQuantizeParity() {
     M.quantize(psvProj);
     const psvD = psvProj.documents.find(d => d.kind === "pcb").pcbDrawing;
     deq([psvD.pourSignatureVersion, psvD.pourSignatures, psvD.grid], [6, null, 0.25]);
-    // certifyCopper verifyCustom failure persists sourceFill: true and cleared copperRegion links into saved file
-    const vcProj = Waffle.project("VerifyCustomSave"), vcBoard = vcProj.documents.find(d => d.kind === "pcb");
-    const vcPolyId = "01900000-0000-7000-8000-000000000399";
-    vcBoard.outline = rect(0, 0, 20, 20);
-    vcBoard.items = [P.make(rect(1, 1, 19, 19), {id: vcPolyId, net: "GND", layer: "Top", removeDeadCopper: false})];
-    vcBoard.pcbDrawing = {pours: [{layer: "Top", net: "GND", polygon: vcPolyId, bounds: [1, 1, 19, 19], count: 1, data: R.region([rect(1, 1, 19, 19)], "Top", "GND").data, links: [["p1", "pad0"]]}]};
-    vcProj.rules = WaffleRules.create();
-    vcProj.rules.list.push({id: "01900000-0000-7000-8000-000000000398", type: "clearance", name: "CustomScope", comment: "", enabled: true, priority: 1, gap: 0.5,
-      scope: {languageVersion: 1, source: 'object where net.name = "GND"'}, scope2: WaffleDesignQueryRecord.selector("all")});
-    const savedQuery = globalThis.WaffleDesignQuery; let vcSaved;
-    globalThis.WaffleDesignQuery = null;
-    try { vcSaved = M.fromEditor(vcProj, {adopted: new Map([[vcBoard.id, {ids: [vcPolyId], stamp: true, verifyCustom: true}]])}); } finally { globalThis.WaffleDesignQuery = savedQuery; }
-    const vcReopen = M.projectOfFiles(new Map(vcSaved.files.map(f => [f.path, F.serialize(f.file)])), vcSaved.manifestPath);
-    const vcRB = vcReopen.documents.find(d => d.id === vcBoard.id);
-    deq([vcRB.pcbDrawing.sourceFill, vcRB.pcbDrawing.pours[0].links], [true, []]);
+    // verifyCustom failure persists sourceFill: true and cleared copperRegion links in BOTH fromEditor (certifyCopper) and quantize (quantizeCertify)
+    const makeVC = () => {
+      const vcProj = Waffle.project("VerifyCustomSave"), vcBoard = vcProj.documents.find(d => d.kind === "pcb");
+      const vcPolyId = "01900000-0000-7000-8000-000000000399";
+      vcBoard.outline = rect(0, 0, 20, 20);
+      vcBoard.items = [P.make(rect(1, 1, 19, 19), {id: vcPolyId, net: "GND", layer: "Top", removeDeadCopper: false})];
+      vcBoard.pcbDrawing = {pours: [{layer: "Top", net: "GND", polygon: vcPolyId, bounds: [1, 1, 19, 19], count: 1, data: R.region([rect(1, 1, 19, 19)], "Top", "GND").data, links: [["p1", "pad0"]]}]};
+      vcProj.rules = WaffleRules.create();
+      vcProj.rules.list.push({id: "01900000-0000-7000-8000-000000000398", type: "clearance", name: "CustomScope", comment: "", enabled: true, priority: 1, gap: 0.5,
+        scope: {languageVersion: 1, source: 'object where net.name = "GND"'}, scope2: WaffleDesignQueryRecord.selector("all")});
+      return {vcProj, vcBoard, adopted: new Map([[vcBoard.id, {ids: [vcPolyId], stamp: true, verifyCustom: true}]])};
+    };
+    withGlobals({WaffleDesignQuery: null}, () => {
+      const a = makeVC(), {reopened: vcReopen} = reopenFromEditor(a.vcProj, {adopted: a.adopted});
+      const vcRB = vcReopen.documents.find(d => d.id === a.vcBoard.id);
+      deq([vcRB.pcbDrawing.sourceFill, vcRB.pcbDrawing.pours[0].links], [true, []]);
+      const b = makeVC(), origPours = b.vcBoard.pcbDrawing.pours;
+      M.quantize(b.vcProj, undefined, b.adopted);
+      const qVCB = b.vcProj.documents.find(d => d.id === b.vcBoard.id);
+      deq([qVCB.pcbDrawing.sourceFill, qVCB.pcbDrawing.pours[0].links, origPours[0].links], [true, [], [["p1", "pad0"]]]);
+    });
     // Rigid-flex 4-layer board with through-hole pad in 2-layer flex region: connectTarget memo must not flip authored=true during signatures
     const rfProj = Waffle.project("RigidFlexSig"), rfBoard = rfProj.documents.find(d => d.kind === "pcb");
     const rfPolyId = "01900000-0000-7000-8000-000000000401";
@@ -443,16 +453,16 @@ function checkQuantizeParity() {
     const rfSigA = P.polygonSignatures(rfBoard, new Map(), {project: rfProj});
     const rfSigB = P.polygonSignatures(rfBoard, new Map(), {project: rfProj, mirrorSignatures: new WeakMap(), sharedTable: {}});
     deq([rfSigA, P.inspectCopper(rfBoard, new Map(), {project: rfProj}).state], [rfSigB, "current"]);
-    // stackup.bends preserves live bendAngle untouched; arcShape preserves live sweep untouched (matching decode + asRead)
+    // stackup.bends preserves live bendAngle untouched (and coerced boxed bendAngle on 180° fold); arcShape preserves live sweep untouched
     const bsProj = Waffle.project("BendAndSweep"), bsBoard = bsProj.documents.find(d => d.kind === "pcb");
-    bsBoard.stackup = {layers: [{key: "Top", type: "Signal", thickness: 0.035}], bends: [{angle: -90, bendAngle: 12.3456789}]};
+    bsBoard.stackup = {layers: [{key: "Top", type: "Signal", thickness: 0.035}], bends: [{angle: -90, bendAngle: 12.3456789}, {angle: 180, bendAngle: new Number(-180)}]};
     bsBoard.items = [{id: "01900000-0000-7000-8000-000000000410", kind: "track", layer: "Top", width: 0.2, points: [[0, 0], [5, 0]],
       arc: {kind: "arc", c: [2.5, 0], r: 2.5, start: 0, end: 180, ccw: true, sweep: 77.123456789}}];
     M.quantize(bsProj);
     const bsB = bsProj.documents.find(d => d.kind === "pcb");
-    deq([bsB.stackup.bends[0].bendAngle, bsB.items[0].arc.sweep], [12.3456789, 77.123456789]);
+    deq([bsB.stackup.bends[0].bendAngle, bsB.stackup.bends[1].angle, bsB.items[0].arc.sweep], [12.3456789, -180, 77.123456789]);
   }
-  { // Coerce/validation parity: doc.sheet strictness, bends/arc non-finite under coerce, boxed String/toJSON repairs, nativeId & def.name rejection
+  { // Coerce/validation & hostile inputs parity: strict sheet, bends/arc non-finite, __proto__, Object.create(null), depth 513, colliding surrogate keys, quantizeRaw unsafe ints, half-nm ties & >= 2**36, 1024-byte IDs
     const sProj = Waffle.project("StrictSheet"); sProj.documents.find(d => d.kind === "schematic").sheet = {size: "A4", width: NaN};
     assert.throws(() => M.quantize(sProj), /Invalid decimal quantity/);
     assert.throws(() => M.fromEditor(sProj, {owned: true}), /Invalid decimal quantity/);
@@ -460,19 +470,60 @@ function checkQuantizeParity() {
     assert.throws(() => M.quantize(nProj), e => e.code === "invalid-format");
     const pProj = Waffle.project("BadPinId", [{id: "01900000-0000-7000-8000-000000000082", name: "D", symbol: {pins: [{number: "1", x: 0, y: 0, nativeId: "bad\ud800id"}], shapes: []}, footprint: {pads: [], shapes: []}}]);
     assert.throws(() => M.quantize(pProj), e => e.code === "invalid-format");
-    const cProj = Waffle.project("CoerceNonFinite"), cBoard = cProj.documents.find(d => d.kind === "pcb");
-    cBoard.stackup = {layers: [{key: "Top", type: "Signal", thickness: 0.035}], bends: [{angle: NaN, bendAngle: Infinity}]};
-    cBoard.pcbDrawing = {note: new String("a\ud800b"), wrapped: {toJSON: () => "c\ud800d"}, ["k\ud800"]: {toJSON: () => undefined}};
-    cBoard.bodies3d = [{arc: {kind: "arc", c: [0, 0], r: Infinity, start: NaN, end: 90}}];
-    const r0 = F.textRepairs(); M.quantize(cProj); const rQ = F.textRepairs() - r0;
-    const cCopy = Waffle.project("CoerceNonFinite"), cB2 = cCopy.documents.find(d => d.kind === "pcb");
-    cB2.stackup = {layers: [{key: "Top", type: "Signal", thickness: 0.035}], bends: [{angle: NaN, bendAngle: Infinity}]};
-    cB2.pcbDrawing = {note: new String("a\ud800b"), wrapped: {toJSON: () => "c\ud800d"}, ["k\ud800"]: {toJSON: () => undefined}};
-    cB2.bodies3d = [{arc: {kind: "arc", c: [0, 0], r: Infinity, start: NaN, end: 90}}];
-    const r1 = F.textRepairs(); M.fromEditor(cCopy); const rF = F.textRepairs() - r1;
+    // 1024-byte document & library ID rejection matches checkHeader
+    const longId = "a".repeat(1025);
+    const lDocP = Waffle.project("LongDocId"); lDocP.documents[0].id = longId;
+    assert.throws(() => M.quantize(lDocP), e => e.code === "invalid-format");
+    const lLibP = Waffle.project("LongLibId", [{id: longId, name: "D", symbol: {pins: [], shapes: []}, footprint: {pads: [], shapes: []}}]);
+    assert.throws(() => M.quantize(lLibP), e => e.code === "invalid-format");
+    const makeCoerce = () => {
+      const p = Waffle.project("CoerceNonFinite"), b = p.documents.find(d => d.kind === "pcb");
+      b.stackup = {layers: [{key: "Top", type: "Signal", thickness: 0.035}], bends: [{angle: NaN, bendAngle: Infinity}]};
+      b.pcbDrawing = {note: new String("a\ud800b"), wrapped: {toJSON: () => "c\ud800d"}, ["k\ud800"]: {toJSON: () => undefined}};
+      b.bodies3d = [{arc: {kind: "arc", c: [0, 0], r: Infinity, start: NaN, end: 90}}];
+      return p;
+    };
+    const r0 = F.textRepairs(); M.quantize(makeCoerce()); const rQ = F.textRepairs() - r0;
+    const r1 = F.textRepairs(); M.fromEditor(makeCoerce()); const rF = F.textRepairs() - r1;
     eq(rQ, rF);
+    // Own __proto__, Object.create(null), non-colliding renamed surrogate key, half-nm ties & |exact| >= 2**36 parity
+    const makeHostile = () => {
+      const p = Waffle.project("HostileParity"), b = p.documents.find(d => d.kind === "pcb");
+      p.id = "01900000-0000-7000-8000-000000000500"; b.id = "01900000-0000-7000-8000-000000000501";
+      const extObj = Object.create(null); extObj.ok = 7; extObj["k\ud800"] = "v\ud800";
+      const protoItem = {id: "01900000-0000-7000-8000-000000000502", kind: "track", layer: "Top", width: 0.0000025, points: [[0.0000035, -0.0000025], [70000.0000004, 0]], "x-ext": extObj};
+      Object.defineProperty(protoItem, "__proto__", {value: 42, writable: true, enumerable: true, configurable: true});
+      b.items = [protoItem];
+      return p;
+    };
+    const hA = makeHostile(), hB = makeHostile();
+    const hr0 = F.textRepairs(), hExQ = M.quantize(hA), hRepQ = F.textRepairs() - hr0;
+    const hExW = U.exactWriter(), hr1 = F.textRepairs();
+    const {reopened: hRe} = reopenFromEditor(hB, {exact: hExW});
+    const hRepF = F.textRepairs() - hr1;
+    const hQI = hA.documents.find(d => d.kind === "pcb").items[0], hFI = hRe.documents.find(d => d.kind === "pcb").items[0];
+    deq([hExQ, hRepQ, hQI.width, hQI.points, Object.getOwnPropertyDescriptor(hQI, "__proto__")?.value],
+      [hExW.text(), hRepF, hFI.width, hFI.points, 42]);
+    // Colliding surrogate keys throw invalid-format
+    for (const badObj of [{["k\ud800"]: 1, ["k\ud801"]: 2}, {["k\ud800"]: 1, ["k\ufffd"]: 2}]) {
+      const bp = Waffle.project("CollideSurr"); bp.documents[0].items = [{id: "01900000-0000-7000-8000-000000000510", kind: "wire", points: [[0, 0], [1, 0]], "x-bad": badObj}];
+      assert.throws(() => M.quantize(bp), e => e.code === "invalid-format");
+    }
+    // quantizeRaw strict unsafe ints / non-finite / function / symbol & throwing toJSON
+    for (const badVal of [1.5, 2 ** 53, NaN, Infinity, () => 1, Symbol("s")]) {
+      const bp = Waffle.project("BadRaw"); bp.documents[0].items = [{id: "01900000-0000-7000-8000-000000000511", kind: "wire", points: [[0, 0], [1, 0]], "x-bad": badVal}];
+      assert.throws(() => M.quantize(bp), e => e.code === "invalid-format");
+    }
+    const tjProj = Waffle.project("ThrowToJSON"); tjProj.documents[1].pcbDrawing = {bad: {toJSON() { throw Error("boom-toJSON"); }}};
+    assert.throws(() => M.quantize(tjProj), /boom-toJSON/);
+    // MAX_DEPTH = 512 (depth 513 throws across quantize, quantizeRaw, quantizeVector, and $literal extraDepth)
+    const nest = (d, leaf) => { let cur = leaf; for (let i = 0; i < d; i++) cur = {a: cur}; return cur; };
+    for (const [field, val] of [["x-deep", nest(513, 1)], ["meta", nest(512, 1)], ["meta", nest(511, {$literal: 1})], ["points", (() => { let a = [1, 2]; for (let i = 0; i < 512; i++) a = [a]; return a; })()]]) {
+      const dp = Waffle.project("Deep"); dp.documents[0].items = [{id: "01900000-0000-7000-8000-000000000512", kind: "wire", points: [[0, 0], [1, 0]], [field]: val}];
+      assert.throws(() => M.quantize(dp), e => e.code === "invalid-format", "depth 513 must throw on " + field);
+    }
   }
-  { // Atomic rollback: zero in-place mutation of caller doc, layerSpellings, def footprint arrays, and textRepairs on throw
+  { // Atomic rollback: nested subdocuments, footprint pads, mid-points NaN, late manifest throw with textRepairs, and post-tableItem doc throw
     const cleanPcb = Waffle.project("RollbackSettings"), pDoc = cleanPcb.documents.find(d => d.kind === "pcb");
     pDoc.stackup = {layers: [{key: "Top Layer", type: "Signal", thickness: 0.035}]};
     const throwingDoc = {...Waffle.sheet("schematic", "Bad"), items: [{id: "01900000-0000-7000-8000-000000000077", kind: "wire", points: [[1.1111116, -0], [2, 0]], net: "A\ud800B", zBad: 1n}]};
@@ -482,13 +533,32 @@ function checkQuantizeParity() {
     deq([pDoc.stackup.layers[0].key, Object.hasOwn(pDoc, "layerSpellings"), badItem.net, Object.is(badItem.points[0][1], -0), F.textRepairs()],
       ["Top Layer", false, "A\ud800B", true, repBefore]);
     const cleanDef = {id: "01900000-0000-7000-8000-000000000070", name: "D",
-      symbol: {pins: [], shapes: []}, footprint: {pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "F.Cu"}], shapes: []}};
+      symbol: {pins: [], shapes: []}, footprint: {pads: [{number: "1", x: 0.0000004, y: 0, w: 1, h: 1, shape: "rect", layer: "F.Cu"}], shapes: []}};
     const throwingDef = {id: "01900000-0000-7000-8000-000000000071", name: undefined, symbol: {pins: [], shapes: []}, footprint: {pads: [], shapes: []}};
     const libProj = Waffle.project("RollbackLib", [cleanDef, throwingDef]);
     const origPads = cleanDef.footprint.pads, origPad0 = origPads[0];
     assert.throws(() => M.quantize(libProj));
-    deq([cleanDef.footprint.pads, cleanDef.footprint.pads[0], cleanDef.footprint.pads[0].layer, Object.hasOwn(cleanDef, "layerSpellings")],
-      [origPads, origPad0, "F.Cu", false]);
+    deq([cleanDef.footprint.pads, cleanDef.footprint.pads[0], cleanDef.footprint.pads[0].layer, cleanDef.footprint.pads[0].x, Object.hasOwn(cleanDef.footprint.pads[0], "nativeId"), Object.hasOwn(cleanDef, "layerSpellings")],
+      [origPads, origPad0, "F.Cu", 0.0000004, false, false]);
+    // Subdocuments rollback (bodyModels[1] throws after [0] quantized) & mid-array points NaN rollback
+    const subProj = Waffle.project("RollbackSub"), subB = subProj.documents.find(d => d.kind === "pcb");
+    const bm0 = {file: "/dir/a\ud800.step", offset: [0.0000004, 0, 0]}, bm1 = {file: "b.step", model: {sha256: "bad"}};
+    subB.bodyModels = [bm0, bm1];
+    assert.throws(() => M.quantize(subProj));
+    deq([bm0.file, bm0.offset[0]], ["/dir/a\ud800.step", 0.0000004]);
+    const ptProj = Waffle.project("RollbackPoints"), ptS = ptProj.documents[0];
+    const ptsArr = [[1.1111116, -0], [NaN, 0]];
+    ptS.items = [{id: "01900000-0000-7000-8000-000000000520", kind: "wire", points: ptsArr}];
+    assert.throws(() => M.quantize(ptProj));
+    deq([ptsArr[0][0], Object.is(ptsArr[0][1], -0)], [1.1111116, true]);
+    // Late manifest throw rolls back textRepairs + tableItem doc followed by throwing doc
+    const lateProj = Waffle.project("Late\ud800Throw");
+    lateProj.documents[0].items = [{id: "01900000-0000-7000-8000-000000000521", kind: "textframe", x: 0, y: 0, w: 20, h: 10, widget: {type: "table", state: WaffleTableData.create(2, 2)}}];
+    lateProj.documents[1].items = [{id: "01900000-0000-7000-8000-000000000522", kind: "track", layer: "Top", width: 0.2, points: [[0, 0], [1, 0]], net: "N\ud800"}];
+    lateProj.savedViews = [{id: "bad-view-id", name: ""}];
+    const lateRep0 = F.textRepairs();
+    assert.throws(() => M.quantize(lateProj));
+    deq([F.textRepairs(), lateProj.documents[1].items[0].net], [lateRep0, "N\ud800"]);
   }
 }
 require("../support/async-suite.cjs")(async () => {

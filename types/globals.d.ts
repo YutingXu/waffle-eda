@@ -726,6 +726,7 @@ declare var WaffleChangeTitles: WaffleGen<"WaffleChangeTitles">; // app/packages
 declare var WaffleFabProfilesUI: WaffleGen<"WaffleFabProfilesUI">; // app/packages/fab-outputs/fab-profiles-ui.js
 declare var WaffleFaultNotice: WaffleGen<"WaffleFaultNotice">; // app/shell/problems-diagnostics/fault-notice.js
 declare var WaffleFaults: WaffleGen<"WaffleFaults">; // app/kernel/faults/faults.js
+declare var WaffleFormat2Quantize: WaffleGen<"WaffleFormat2Quantize">; // app/kernel/format2/format-2-quantize.js
 declare var WaffleLibraryHarvest: WaffleGen<"WaffleLibraryHarvest">; // app/packages/library/library-harvest.js
 declare var WaffleLibraryHarvestUI: WaffleGen<"WaffleLibraryHarvestUI">; // app/packages/library/library-harvest-ui.js
 declare var WaffleNDJSONStream: WaffleGen<"WaffleNDJSONStream">; // app/shared/parsers/ndjson-stream.js

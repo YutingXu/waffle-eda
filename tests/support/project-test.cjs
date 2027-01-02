@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict"); const {appFile} = require("./app-source-paths.cjs"); const te = new TextEncoder(), td = new TextDecoder();
 const encode = text => te.encode(text), decode = bytes => td.decode(bytes); const clone = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
 const BUNDLES = {
-  "@format2": ["source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"],
+  "@format2": ["source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-quantize", "format-2-model"],
   "@folder": ["format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-project-engine", "folder-project"],
   "@revisions": ["@format2", "zip", "zipjs-deflate", "format-2-models", "revision-store", "revisions"],
   "@commands": ["legacy-command-contract", "proposal", "commit", "headless-keeper", "commands-headless"],

@@ -290,4 +290,91 @@ require("../support/async-suite.cjs")(async () => {
     globalThis.WaffleNavHost = prevHost;
   }
   console.log("ok - live verifying() defers synchronous signature scan off pcb draw and wakes redraw");
+
+  // 5. regionWords LRU/allBounds, signHoleSteps readsLayer, sharedTable.ink & V5/V6 non-clobber, and pcb-pours hashing boundaries.
+  {
+    const Pc = WafflePCBPours;
+    // 5a. sortKeys boundary (16 vs 17 reverse-sorted keys) and mixTaggedStr multi-digit lengths (0, 1, 9, 10, 99, 100).
+    for (const n of [0, 1, 15, 16, 17, 32]) {
+      const ks = Array.from({length: n}, (_, i) => "k" + String(n - i).padStart(2, "0")), got = ks.slice();
+      Pc.sortKeys(got);
+      assert.deepEqual(got, ks.slice().sort(), "sortKeys parity at n=" + n);
+    }
+    for (const len of [0, 1, 9, 10, 99, 100]) {
+      const s = "a".repeat(len), wA = new Int32Array([2166136261, 5381]), wB = new Int32Array([2166136261, 5381]);
+      Pc.mixTaggedStr(wA, s);
+      Pc.mixStr(wB, "s" + len + ":" + s);
+      assert.deepEqual([...wA], [...wB], "mixTaggedStr matches mixStr at length " + len);
+    }
+    // 5b. regionWords: 75 overlapping pours (past old 64-entry LRU cliff), rb[1] === ay0 vs rb[1] > ay0, old=true/false, corrupt r.data, and in-place invalidation.
+    const rProj = A.project("RegionWordsLRU"), rBoard = rProj.documents.find(d => d.kind === "pcb");
+    rBoard.outline = rect(0, 0, 120, 120);
+    const bigPoly = P.make(rect(1, 1, 119, 119), {id: "p-big", net: "GND", layer: "Top", priority: 0, removeDeadCopper: false});
+    const smallPolys = [];
+    for (let i = 0; i < 75; i++) {
+      const gx = 5 + (i % 10) * 11, gy = 5 + Math.floor(i / 10) * 11;
+      smallPolys.push(P.make(rect(gx, gy, gx + 8, gy + 8), {id: "p-s-" + i, net: "N" + (i % 3), layer: "Top", priority: i + 1, removeDeadCopper: false}));
+    }
+    // Boundary pour whose query area bottom ay0 touches a smaller region's rb[1] exactly vs strictly below.
+    const touchPoly = P.make(rect(2, 2, 118, 118), {id: "p-touch", net: "VCC", layer: "Top", priority: 80, removeDeadCopper: false});
+    rBoard.items = [bigPoly, ...smallPolys, touchPoly];
+    const rDefs = new Map();
+    P.apply(rBoard, rDefs, {project: rProj, reuse: false});
+    // Add a synthetic region with rb[1] === 5 (exact boundary) and one with corrupt data to exercise both paths.
+    const exactRegion = Pc.region([rect(6, 5, 10, 9)], "Top", "GND");
+    exactRegion.polygon = "p-big";
+    rBoard.pcbDrawing.pours.push(exactRegion);
+    const shared = {}, mirror = new WeakMap();
+    const sV6a = P.polygonSignatures(rBoard, rDefs, {project: rProj, sharedTable: shared, mirrorSignatures: mirror});
+    const sV6b = P.polygonSignatures(rBoard, rDefs, {project: rProj, sharedTable: shared, mirrorSignatures: mirror});
+    const sFresh = freshSignatures(rBoard, rDefs, {project: rProj});
+    assert.deepEqual(sV6a, sFresh, "75-pour regionWords V6 pass 1 matches fresh");
+    assert.deepEqual(sV6b, sFresh, "75-pour regionWords V6 pass 2 (warm cache) matches fresh");
+    // V5 pass (old=true) isolation from V6 full cache.
+    const sV5 = P.polygonSignatures(rBoard, rDefs, {project: rProj, signatureVersion: 5});
+    assert.deepEqual(sV5, freshSignatures(rBoard, rDefs, {project: rProj, signatureVersion: 5}), "regionWords V5 matches fresh V5");
+    // In-place mutation of region invalidates regionHashes entry.
+    const origNet = exactRegion.net;
+    exactRegion.net = "MUTATED_NET";
+    const sMut = P.polygonSignatures(rBoard, rDefs, {project: rProj});
+    assert.deepEqual(sMut, freshSignatures(rBoard, rDefs, {project: rProj}), "in-place region mutation invalidates regionWords cache");
+    exactRegion.net = origNet;
+    // Corrupt r.data falls back cleanly.
+    const corruptRegion = {layer: "Top", net: "GND", polygon: "p-big", bounds: [6, 6, 10, 10], count: 1, data: "not-valid-base64!!!"};
+    rBoard.pcbDrawing.pours.push(corruptRegion);
+    assert.deepEqual(P.polygonSignatures(rBoard, rDefs, {project: rProj}), freshSignatures(rBoard, rDefs, {project: rProj}), "corrupt region data matches fresh");
+    rBoard.pcbDrawing.pours.pop();
+    // 5c. heldSteps V5/V6 non-clobber on sharedTable (V6 populates sharedMix.version=6; V5 fallback in heldSteps must not overwrite it to 5).
+    const mixedBoard = clone(rBoard);
+    mixedBoard.pcbDrawing.pourSignatures = {"p-s-0": sV5["p-s-0"], "p-s-1": sV6a["p-s-1"]};
+    mixedBoard.pcbDrawing.pourSignatureVersion = 5;
+    const sharedMix = {};
+    const mixPass1 = P.polygonSignatures(mixedBoard, rDefs, {project: rProj, sharedTable: sharedMix});
+    assert.notEqual(sharedMix.version, 5, "V5 fallback inside heldSteps must not overwrite sharedTable.version to 5");
+    const mixPass2 = P.polygonSignatures(mixedBoard, rDefs, {boardOnly: true, sharedTable: sharedMix});
+    assert.deepEqual(mixPass1, freshSignatures(mixedBoard, rDefs, {project: rProj}), "mixed V5/V6 pass 1 matches fresh");
+    assert.deepEqual(mixPass2, freshSignatures(mixedBoard, rDefs, {boardOnly: true}), "mixed V5/V6 boardOnly pass 2 matches fresh");
+    // 5d. signHoleSteps readsLayer (net-only vs layer-scoped rules on board with drilled pad) + sharedTable.ink (static vs dynamic copper text).
+    for (const dynamicText of [false, true]) {
+      for (const layerRule of [false, true]) {
+        const hProj = A.project("HoleAndInk"), hBoard = hProj.documents.find(d => d.kind === "pcb");
+        hBoard.outline = rect(0, 0, 30, 30);
+        hBoard.items = [
+          {id: "pad-h", kind: "pad", x: 10, y: 10, w: 2, h: 2, drill: 1, shape: "circle", layer: "Multi", net: "VCC"},
+          {id: "txt-1", kind: "graphic", shape: "text", layer: "Top", x: 15, y: 15, size: 1.5, text: dynamicText ? "${PROJECT_NAME}" : "STATIC"},
+          P.make(rect(1, 1, 29, 29), {id: "poly-h", net: "GND", layer: "Top", removeDeadCopper: false}),
+        ];
+        hProj.rules = R.create();
+        for (const r of hProj.rules.list) if (r.type === "clearance") r.priority = 5;
+        hProj.rules.list.unshift({id: "cl-test", type: "clearance", name: "Test", comment: "", enabled: true, priority: 1, gap: 0.4,
+          scope: layerRule ? {languageVersion: 1, source: "object where outerLayer"} : Q.selector("net", "VCC"), scope2: Q.selector("all")});
+        const sh = {}, mir = new WeakMap();
+        const sigProj = P.polygonSignatures(hBoard, new Map(), {project: hProj, sharedTable: sh, mirrorSignatures: mir});
+        const sigBoard = P.polygonSignatures(hBoard, new Map(), {boardOnly: true, sharedTable: sh, mirrorSignatures: mir});
+        assert.deepEqual(sigProj, freshSignatures(hBoard, new Map(), {project: hProj}), "hole/ink project parity dyn=" + dynamicText + " layer=" + layerRule);
+        assert.deepEqual(sigBoard, freshSignatures(hBoard, new Map(), {boardOnly: true}), "hole/ink boardOnly parity dyn=" + dynamicText + " layer=" + layerRule);
+      }
+    }
+    console.log("ok - regionWords LRU/allBounds, heldSteps V5/V6 non-clobber, signHoleSteps readsLayer, sharedTable.ink, and hashing boundaries");
+  }
 });

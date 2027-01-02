@@ -3602,11 +3602,11 @@ globalThis.WafflePolygonPour=(()=>{
   // A same-net pad or via of a polygon on its layer as a decide() input, or null: its land there, or its barrel where it
   // has none (`bare`, which an earlier pour did not join). With `reached`
   // (the polygon outline flattened), only a pad the outline reaches (centre or a corner of the pad box).
-  function connectTarget(doc,P,p,parent,id,slot,index,fp,def,reached,memo){
+  function connectTarget(doc,P,p,parent,id,slot,index,fp,def,reached,memo,authored){
     const layer=P.layer,net=P.net;if(!net)return null;
     if(!reachesLayer(p,WaffleLayers.padLayer(parent,p),layer))return null;
     const nets=parent?.pinNets,itemNet=parent&&own(nets,p.number)?nets[p.number]:p.net||"";if(itemNet!==net)return null;
-    const land=runLand(memo,doc,p,parent,layer,index);let pc=land;if(!pc||pc.holeOnly&&!pc.bare)return null;
+    const land=runLand(memo,doc,p,parent,layer,index,authored);let pc=land;if(!pc||pc.holeOnly&&!pc.bare)return null;
     const {bare}=land;if(bare)pc=barrelLand(p,pc);
     if(P.powerPlane&&pc.drill>0)pc=drilledShape(p,pc,P.powerPlane[p.kind==="via"?"via":"pad"]?.expansion||0);
     // The outline before the pad's own fields: it leaves out most pads of a net with many polygons.
@@ -4110,16 +4110,17 @@ globalThis.WafflePolygonPour=(()=>{
     return b;
   }
   // What a run's index remembers besides the lists (byLayer.memo): pours on one layer ask the same of
-  // the same pads and texts (copperTexts). runLand: a pad's land on a layer (padOnLayer, never changed by its readers);
-  // runPads: a footprint's pads as prepareSteps and connectTargets read them (a signature pass holds no lands, and reads
-  // the authored ones: padOnLayer).
-  const padMemo=(texts=new WeakMap())=>({lands:new Map(),pads:new WeakMap(),texts});
-  function runLand(memo,doc,p,parent,layer,index){
-    if(!memo?.lands||parent&&index==null)return padOnLayer(doc,p,parent,layer,memo?.authored);
-    let owners=memo.lands.get(layer);if(!owners)memo.lands.set(layer,owners=new WeakMap());
+  // the same pads and texts (copperTexts). runLand: a pad's land on a layer (padOnLayer, never changed by its readers),
+  // with separate maps for placed lands (lands) and authored lands (authoredLands); runPads: a footprint's pads as
+  // prepareSteps and connectTargets read them.
+  const padMemo=(texts=new WeakMap(),lands=new Map(),authoredLands=new Map(),pads=new WeakMap())=>({lands,authoredLands,pads,texts});
+  function runLand(memo,doc,p,parent,layer,index,authored=!!memo?.authored){
+    const map=authored?memo?.authoredLands:memo?.lands;
+    if(!map||parent&&index==null)return padOnLayer(doc,p,parent,layer,authored);
+    let owners=map.get(layer);if(!owners)map.set(layer,owners=new WeakMap());
     const owner=parent||p,k=parent?index:0;
     let list=owners.get(owner);if(!list)owners.set(owner,list=[]);
-    let land=list[k];if(land===undefined)land=list[k]=padOnLayer(doc,p,parent,layer,memo.authored)||null;
+    let land=list[k];if(land===undefined)land=list[k]=padOnLayer(doc,p,parent,layer,authored)||null;
     return land;
   }
   function runPads(memo,fp){
@@ -4503,7 +4504,7 @@ globalThis.WafflePolygonPour=(()=>{
         // meet the copper: it connects by its own rule too.
         let d=decided.get(key);
         if(!d&&connect){
-          const def=parent?defs?.get?.(parent.def):undefined,fp=parent?partFp(defs,parent,doc):null,o=connectTarget(doc,P,p,parent,link[0],link[1],index,fp,def,null,!options.byLayer?.memo?.authored?options.byLayer?.memo:undefined);
+          const def=parent?defs?.get?.(parent.def):undefined,fp=parent?partFp(defs,parent,doc):null,o=connectTarget(doc,P,p,parent,link[0],link[1],index,fp,def,null,options.byLayer?.memo,false);
           if(o){d=connect.decide(o);decided.set(key,d);}
         }
         d||={style:isVia?"direct":"relief",spokeWidth:P.reliefConductorWidth,entries:P.reliefEntries,angle:P.reliefAngle,airGap:P.reliefAirGap};
@@ -7475,11 +7476,7 @@ globalThis.WafflePolygonPour=(()=>{
       for(let i=0;i<len;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,0x9e3779b1);a^=a>>>15;b=Math.imul(b+c|0,0x85ebca6b);b=b<<13|b>>>19;}
       h0=a;h1=b;
     }
-    function sortKeys(ks){
-      const kn=ks.length;if(kn<=1)return;
-      if(kn<=16){for(let i=1;i<kn;i++){const cur=ks[i];if(ks[i-1]<=cur)continue;let j=i-1;while(j>=0&&ks[j]>cur){ks[j+1]=ks[j];j--;}ks[j+1]=cur;}}
-      else ks.sort();
-    }
+    const sortKeys=WafflePCBPours.sortKeys;
     function value(v){
       const t=typeof v;
       if(t==="number"){
@@ -7885,23 +7882,36 @@ globalThis.WafflePolygonPour=(()=>{
     if(!entry||entry.data!==dataKey(r)||entry.count!==r.count||entry.layer!==r.layer||entry.net!==r.net){
       entry={data:dataKey(r),count:r.count,layer:r.layer,net:r.net,areas:new Map(),allBounds:null,full:null,full5:null};regionHashes.set(r,entry);
     }
-    const ax0=area[0],ay0=area[1],ax1=area[2],ay1=area[3],rb=entry.allBounds;
-    if(rb&&rb[0]>=ax0&&rb[2]<=ax1&&rb[1]>ay0&&rb[3]<=ay1){const f=old?entry.full5:entry.full;if(f)return f;}
+    const ax0=area[0],ay0=area[1],ax1=area[2],ay1=area[3];
+    // Strict b[1] > ay0 guarantees every edge lies above the y = ay0 ray, so occupied is provably false.
+    const enclosed=b=>!!b&&b[0]>=ax0&&b[2]<=ax1&&b[1]>ay0&&b[3]<=ay1;
+    if(enclosed(entry.allBounds)){const f=old?entry.full5:entry.full;if(f)return f;}
     const m=entry.areas;
     let w=m.get(key);
     if(w){m.delete(key);m.set(key,w);return w;}
     const h=fastHasher(false,null,old);h.value(r.layer||"");h.value(r.net||"");
-    let rs,decoded=true;try{rs=rings(r);}catch{decoded=false;rs=[];h.value(r.data||"");}
+    let rs,rBoxes=null,decoded=true;try{rs=rings(r);rBoxes=WafflePCBPours.ringBoxes(r);}catch{decoded=false;rs=[];h.value(r.data||"");}
+    if(decoded&&!entry.allBounds&&rBoxes?.length>=4){
+      let rx0=Infinity,ry0=Infinity,rx1=-Infinity,ry1=-Infinity;
+      for(let j=0;j<rBoxes.length;j+=4){
+        if(rBoxes[j]<rx0)rx0=rBoxes[j];if(rBoxes[j+1]<ry0)ry0=rBoxes[j+1];
+        if(rBoxes[j+2]>rx1)rx1=rBoxes[j+2];if(rBoxes[j+3]>ry1)ry1=rBoxes[j+3];
+      }
+      if(rx0<=rx1)entry.allBounds=[rx0,ry0,rx1,ry1];
+    }
     // Order-free sum of per-edge hashes: ring start and ring order vary
     // between pours of the same copper.
-    const E=old?new Int32Array(2):null,needBounds=decoded&&!entry.allBounds;
-    let s1=0,s2=0,occupied=false,rx0=Infinity,ry0=Infinity,rx1=-Infinity,ry1=-Infinity;
+    const E=old?new Int32Array(2):null,hasBoxes=rBoxes&&rBoxes.length===rs.length*4;
+    let s1=0,s2=0,occupied=false;
     for(let ri=0;ri<rs.length;ri++){
+      if(hasBoxes){
+        const o=ri*4,bx0=rBoxes[o],by0=rBoxes[o+1],bx1=rBoxes[o+2],by1=rBoxes[o+3];
+        if((bx1<ax0||bx0>ax1||by1<ay0||by0>ay1)&&(by1<=ay0||by0>ay0||bx1<=ax0))continue;
+      }
       const g=rs[ri],n=g.length>>1;if(!n)continue;
       let x1=g[2*n-2],y1=g[2*n-1];
       for(let i=0;i<n;i++){
         const x2=g[2*i],y2=g[2*i+1];
-        if(needBounds){if(x2<rx0)rx0=x2;if(y2<ry0)ry0=y2;if(x2>rx1)rx1=x2;if(y2>ry1)ry1=y2;}
         // Local edges alone cannot distinguish a surrounding island from a surrounding hole.
         if((y1>ay0)!==(y2>ay0)&&ax0<x1+(ay0-y1)*(x2-x1)/(y2-y1))occupied=!occupied;
         if(!((x1<x2?x2:x1)<ax0||(x1<x2?x1:x2)>ax1||(y1<y2?y2:y1)<ay0||(y1<y2?y1:y2)>ay1)){
@@ -7926,11 +7936,9 @@ globalThis.WafflePolygonPour=(()=>{
         x1=x2;y1=y2;
       }
     }
-    if(needBounds&&rx0<=rx1)entry.allBounds=[rx0,ry0,rx1,ry1];
     h.mix(s1);h.mix(s2);h.value(occupied);w=h.words();
-    const bnd=entry.allBounds;
-    if(bnd&&!occupied&&bnd[0]>=ax0&&bnd[2]<=ax1&&bnd[1]>ay0&&bnd[3]<=ay1){if(old)entry.full5=w;else entry.full=w;}
-    if(m.size>=64)m.delete(m.keys().next().value);
+    if(!occupied&&enclosed(entry.allBounds)){if(old)entry.full5=w;else entry.full=w;return w;}
+    if(m.size>=512)m.delete(m.keys().next().value);
     m.set(key,w);
     return w;
   }
@@ -7989,7 +7997,7 @@ globalThis.WafflePolygonPour=(()=>{
   // Those of these signatures ([pour, signature], of whichever version) that the build which wrote them would find true.
   // deep(row): whether an un-narrowed fallback pass (over written names, or tracing every scope) is due for row.
   function* heldSteps(doc,defs,options,open,chunk,deep=()=>true){
-    const held=new Set(),named=WaffleLayers.named(doc,defs,copperProject(doc,options)),whole={...options,area:undefined,keepBasis:undefined,keepItemHashes:undefined,earlier:undefined};
+    const held=new Set(),named=WaffleLayers.named(doc,defs,copperProject(doc,options)),whole={...options,area:undefined,keepBasis:undefined,keepItemHashes:undefined,sharedTable:undefined,earlier:undefined};
     const waits=(version,extra)=>open.some(row=>!held.has(row)&&row[1].startsWith(version+":")&&(!extra||extra(row)));
     const take=was=>{for(const row of open)if(was?.[row[0]]===row[1])held.add(row);};
     if(named&&waits(SIGNATURE_VERSION,deep))take(yield* writtenSteps(doc,defs,whole,chunk));
@@ -8030,25 +8038,18 @@ globalThis.WafflePolygonPour=(()=>{
   // a clearance rule whose scope is a query gives other gaps now, or a rule from Altium at a hole without a land, or a
   // rule by layer at a hole with one land or with its lands apart, and the word holds those. Every other pour signs as
   // it did, and so does copper that came with the board (regionSignatureSteps).
-  const LAYER_DEPS=new Set(["relation:layer","field:layer","field:layer.name","field:multilayer","field:multiLayer","field:signalLayer","field:signallayer","field:innerLayer","field:innerlayer","field:outerLayer","field:outerlayer","field:side"]);
   const holeWords=new WeakMap(); // by a pour's words, the same object while nothing near it changed, with the regions they were read for
   function* signHoleSteps(basis,doc,defs,options,chunk){
-    const regions=boardRegions(doc,defs)?.regions,holes=[...basis.holes.values()].flat();if(!holes.length&&!regions)return;
-    const h=fastHasher(true,null,basis.version<6),K=globalThis.WaffleRules?.kit,rows=list=>[...new Set(list.map(q=>q.row))];let asks,layerScoped;
+    const regions=boardRegions(doc,defs)?.regions;if(!basis.holes.size&&!regions)return;
+    const h=fastHasher(true,null,basis.version<6),K=globalThis.WaffleRules?.kit,rows=list=>[...new Set(list.map(q=>q.row))];let holes,asks,layerScoped;
     const padsAsk=()=>{if(asks==null){const C=compiledFor(doc,defs,options);asks=(C?.byType.clearance||[]).some(r=>C.altium().has(r.id)&&["pad","via"].some(kind=>K.wallGap(r,{kind})>K.clearanceGap(r,"poly","hole")));}return asks;};
-    const scoped=()=>{
-      if(layerScoped!=null)return layerScoped;
-      const C=compiledFor(doc,defs,options);
-      if(!C||!C.byType.clearance.length)return layerScoped=false;
-      if(!C.clearanceReady||!C.byKey("clearance")||C.above().size)return layerScoped=true;
-      return layerScoped=C.byType.clearance.some(r=>(!K.allScope(r.scope)||!K.allScope(r.scope2))&&[r.scopePlan,r.scope2Plan].some(p=>!p||p.dependencies.some(k=>LAYER_DEPS.has(k))));
-    };
+    const scoped=()=>{if(layerScoped==null){const C=compiledFor(doc,defs,options);layerScoped=!!C?.readsLayer?.("clearance");}return layerScoped;};
     // (The last reading is of the lands the board's regions leave, as the copper is: padOnLayer.)
-    const shared=options.sharedTable,placedLands=shared&&shared.memoDoc===doc?(shared.placedLands||=new Map()):new Map();
-    const placed={...options,byLayer:{memo:{...options.byLayer.memo,authored:false,lands:placedLands}}};
+    const placed={...options,byLayer:{memo:{...options.byLayer.memo,authored:false}}};
     for(const b of basis)if(b.words)try{
       let word=holeWords.get(b.words);
       if(!word||word.regions!==regions){
+        holes??=[...basis.holes.values()].flat();
         const within=holes.filter(q=>!missesSignatureArea(q.box,0,b.area)),reached=within.filter(q=>q.bare),near=reached.filter(q=>q.layer!==null),S=sumOf();
         // (Text and footprint copper as before in these readings: b.words does not tell when they change.)
         if(b.regionGap&&near.length)yield* addGapChange(S,h,[...new Set(near.map(q=>q.row))],doc,defs,b.p,options,BEFORE_HOLES,BEFORE_INK,chunk);
@@ -8089,7 +8090,7 @@ globalThis.WafflePolygonPour=(()=>{
   function* bareTerms(h,polygon,reached,doc,defs,options){
     const holes=[];
     for(const {row,index} of reached){
-      const parent=row.kind==="part"?row:null,p=parent?runPads(options.byLayer.memo,partFp(defs,row,doc))[index]:row,pc=padOnLayer(doc,p,parent,polygon.layer,true);
+      const parent=row.kind==="part"?row:null,p=parent?runPads(options.byLayer.memo,partFp(defs,row,doc))[index]:row,pc=runLand(options.byLayer.memo,doc,p,parent,polygon.layer,index,true);
       if(pc&&(pc.holeOnly||pc.wall||p.plated===false))holes.push({p,parent,index:parent?index:null,pc});
     }
     if(!holes.length)return null;
@@ -8211,9 +8212,9 @@ globalThis.WafflePolygonPour=(()=>{
   function* signInkSteps(basis,doc,defs,options,chunk){
     const area=options.area,ids=basis.changed,lettering=globalThis.WafflePCBText?.lettering(),kept=ids&&area?.basis?.get(SIGNED_INK);
     const shared=options.sharedTable,proj=copperProject(doc,options);
-    const sharedInk=!area&&shared&&shared.memoDoc===doc&&shared.ink&&shared.ink.lettering===lettering&&(shared.ink.project===proj||!shared.ink.fields)?shared.ink:null;
+    const sharedInk=!area&&shared&&shared.memoDoc===doc&&shared.memoDefs===defs&&shared.ink&&shared.ink.lettering===lettering&&(shared.ink.project===proj||!shared.ink.fields)?shared.ink:null;
     const held=!!kept&&kept.lettering===lettering,rows=sharedInk?sharedInk.rows:held?kept.rows:new Map();
-    const memo=sharedInk?{...options.byLayer.memo,texts:sharedInk.texts}:{...padMemo(held?kept.texts:undefined),authored:true};
+    const memo=sharedInk?{...options.byLayer.memo,texts:sharedInk.texts}:held?{...options.byLayer.memo,texts:kept.texts}:options.byLayer.memo;
     const read=row=>{memo.texts.delete(row);const ink=row.kind==="label"||row.kind==="part"?inkOf(row,doc,defs,options,memo):[];if(ink.length)rows.set(row.id,ink);else rows.delete(row.id);};
     if(sharedInk){
       // reused across board-only / project signature passes on the same immutable board
@@ -8228,7 +8229,7 @@ globalThis.WafflePolygonPour=(()=>{
         scanInkSlice(list,start,Math.min(list.length,start+chunk),doc,defs,options,memo,rows,fpInk,app);
       }
       area?.basis?.set(SIGNED_INK,{lettering,rows,texts:memo.texts});
-      if(!area&&shared&&shared.memoDoc===doc)shared.ink={lettering,project:proj,fields:showsFields(doc,defs),rows,texts:memo.texts};
+      if(!area&&shared&&shared.memoDoc===doc&&shared.memoDefs===defs)shared.ink={lettering,project:proj,fields:showsFields(doc,defs),rows,texts:memo.texts};
     }
     if(!rows.size)return;
     const h=fastHasher(true,null,basis.version<6);
@@ -8261,12 +8262,15 @@ globalThis.WafflePolygonPour=(()=>{
       return polygons(doc).map(p=>({p,words:null}));
     }
   }
+  function sharedMemo(shared,doc,defs){
+    if(shared&&shared.memoDoc===doc&&shared.memoDefs===defs)return padMemo(new WeakMap(),shared.byMemo.lands,shared.byMemo.authoredLands,shared.byMemo.pads);
+    const m=padMemo();
+    if(shared&&!shared.memoDoc){shared.memoDoc=doc;shared.memoDefs=defs;shared.byMemo=m;}
+    return m;
+  }
   function* signedBasisSteps(doc,defs,options,chunk){
     options=heldRules(doc,options);
-    const shared=options.sharedTable;
-    let byMemo;
-    if(shared&&shared.memoDoc===doc)byMemo={authored:true,lands:shared.byMemo.lands,pads:shared.byMemo.pads,texts:new WeakMap()};
-    else{byMemo={authored:true,lands:new Map(),pads:new WeakMap(),texts:new WeakMap()};if(shared&&!shared.memoDoc){shared.memoDoc=doc;shared.byMemo=byMemo;}}
+    const byMemo={...sharedMemo(options.sharedTable,doc,defs),authored:true};
     options={...options,ruleReach:ruleReach(doc,pourRules(doc,options),options),byLayer:{memo:byMemo}};
     const basis=yield* rowBasisSteps(doc,defs,options,chunk);
     if(!basis.length||options.sourceInputs)return basis; // (those sign an import, with the copper it brought)
@@ -8508,7 +8512,7 @@ globalThis.WafflePolygonPour=(()=>{
     const genBefore=held?held.gen||0:0;
     if(held){held.gen=genBefore+1;for(let q=0;q<marked.length;q++)held.items[marked[q]]=rowsNow[q];}
     const shared=mirrored&&!held&&!mine&&options.sharedTable;
-    const reuseShared=!!(shared&&shared.doc===doc&&shared.version===version&&shared.items);
+    const reuseShared=!!(shared&&shared.doc===doc&&shared.defs===defs&&shared.version===version&&shared.items);
     const items=reuseShared?shared.items:held?held.items:(doc.items||[]).filter(i=>{const {kind}=i;return kind!=="netlabel"&&!(kind==="polygon"&&!i.cutout);});
     // The words of each footprint: read in this pass, but for the ones the editor's kept signing
     // hands over (keptSigning: footprints of the project's own library, whose every change the
@@ -8555,7 +8559,7 @@ globalThis.WafflePolygonPour=(()=>{
         const o=4*(start/pageSize);pages[o]=x0;pages[o+1]=y0;pages[o+2]=x1;pages[o+3]=y1;
       }
     }else if(paged)pages=yield* signaturePages(boxes,items.length,pageSize,chunk);
-    if(shared&&!reuseShared)Object.assign(shared,{doc,version,items,boxes,words,layerOf,holes,pages,pageSize});
+    if(shared&&!reuseShared)Object.assign(shared,{doc,defs,version,items,boxes,words,layerOf,holes,pages,pageSize});
     if(mine&&!held){
       // at: each row's place in the table by its place in doc.items (-1: not a row of the table).
       const at=new Int32Array(doc.items.length).fill(-1);

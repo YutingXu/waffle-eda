@@ -81,14 +81,31 @@ globalThis.WafflePCBPours = (() => {
 
   // ---- board signature & memoised hashing ----
   const zoneFields = ["outline", "priority", "pourIndex", "clearance", "clearanceMode", "pourOverSameNet", "removeDeadCopper", "connectStyle", "viaConnectStyle", "connectOverrides", "reliefConductorWidth", "reliefEntries", "reliefAngle", "reliefAirGap", "minPrimLength", "arcApproximation", "islandAreaThreshold", "boardClearance", "cutout", "shelved", "fillMode", "hatchPitch", "hatchWidth", "hatchAngle", "powerPlane"];
+  const FNV_PRIME = 16777619, COPPER_LABEL_RE = /^(?:Top|Bottom|Multi|Inner \d+)$/;
   const hashWords = new Int32Array(2), TEXT_SPAN = 65536, TEXT_PAGE = 1 << 18, DIGITS = new Uint8Array(32), TENS = Array.from({length: 16}, (_, p) => Number("1e" + p));
   const COPPER_RULES = new Set(["clearance", "polygonConnect", "width"]), NEAR = /\bnear\s+(?:origin\s+of\s+)?\S+\s+within\b/i;
   let projectProvider = null, sourceScopeProvider = null, resigning = false;
   const setProjectProvider = fn => { projectProvider = typeof fn === "function" ? fn : null; }, setSourceScopeProvider = p => { sourceScopeProvider = p || null; };
   const projectOf = doc => globalThis.Waffle?.projectOf?.(doc) || globalThis.WaffleSignals?.projectOf?.(doc) || (p => p?.documents?.includes(doc) ? p : null)(projectProvider?.(doc));
   function signalScope(doc, p) { const S = globalThis.WaffleSignals; try { if (S?.toLegacy && S.canonicalLegacy) return S.canonicalLegacy(S.toLegacy(p || null, doc)); } catch { /* silent: probe: raw store below */ } return p?.signals ?? null; }
-  function hashKept(s) { let a = hashWords[0], b = hashWords[1]; for (let i = 0, n = s.length; i < n; i++) { const c = s.charCodeAt(i);
-      a = Math.imul(a ^ c, 16777619); b = Math.imul(b, 33) ^ c; } hashWords[0] = a; hashWords[1] = b; }
+  function mixStr(words, s) { let a = words[0], b = words[1]; for (let i = 0, m = s.length; i < m; i++) { const c = s.charCodeAt(i);
+      a = Math.imul(a ^ c, FNV_PRIME); b = Math.imul(b, 33) ^ c; } words[0] = a; words[1] = b; }
+  function mixTaggedStr(words, s) {
+    let a = Math.imul(words[0] ^ 115, FNV_PRIME), b = Math.imul(words[1], 33) ^ 115;
+    const m = s.length;
+    if (m < 10) { const c = 48 + m; a = Math.imul(a ^ c, FNV_PRIME); b = Math.imul(b, 33) ^ c; }
+    else {
+      let len = m, at = DIGITS.length;
+      while (len > 0) { const q = (len / 10) | 0; DIGITS[--at] = 48 + len - q * 10; len = q; }
+      for (let i = at; i < DIGITS.length; i++) { const c = DIGITS[i]; a = Math.imul(a ^ c, FNV_PRIME); b = Math.imul(b, 33) ^ c; }
+    }
+    a = Math.imul(a ^ 58, FNV_PRIME); b = Math.imul(b, 33) ^ 58;
+    for (let i = 0; i < m; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, FNV_PRIME); b = Math.imul(b, 33) ^ c; }
+    words[0] = a; words[1] = b;
+  }
+  function mixBuf(words, buf, at, end = buf.length) { let a = words[0], b = words[1]; for (let i = at; i < end; i++) { const c = buf[i];
+      a = Math.imul(a ^ c, FNV_PRIME); b = Math.imul(b, 33) ^ c; } words[0] = a; words[1] = b; }
+  const hashKept = s => mixStr(hashWords, s);
   function keepText(memo, t) {
     const n = t.length; if (n >= TEXT_SPAN) return t;
     const pool = memo.pool || (memo.pool = {pages: [], used: 0}); let o = pool.used % TEXT_PAGE, page = (pool.used - o) / TEXT_PAGE; if (o + n > TEXT_PAGE) { page++; o = 0; }
@@ -97,9 +114,8 @@ globalThis.WafflePCBPours = (() => {
     pool.used = start + n; return start * TEXT_SPAN + n;
   }
   function hashKeptBytes(pool, at) {
-    const n = at % TEXT_SPAN, start = (at - n) / TEXT_SPAN, o = start % TEXT_PAGE, u = pool.pages[(start - o) / TEXT_PAGE]; let a = hashWords[0], b = hashWords[1];
-    for (let i = o, end = o + n; i < end; i++) { const c = u[i]; a = Math.imul(a ^ c, 16777619); b = Math.imul(b, 33) ^ c; }
-    hashWords[0] = a; hashWords[1] = b; return n;
+    const n = at % TEXT_SPAN, start = (at - n) / TEXT_SPAN, o = start % TEXT_PAGE;
+    mixBuf(hashWords, pool.pages[(start - o) / TEXT_PAGE], o, o + n); return n;
   }
   function numberDigits(x, out = DIGITS) {
     const size = Math.abs(x); if (!(size < 1e9) || size < 1e-6 && x !== 0) return 0;
@@ -144,24 +160,7 @@ globalThis.WafflePCBPours = (() => {
     ({doc, project} = baseBoard(doc, project));
     const H = new Int32Array(2); H[0] = 2166136261; H[1] = 5381;
     let published = null, sink = null, live = 0;
-    const numberText = new Map(), digest = (a, b) => (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0"), FNV_PRIME = 16777619;
-    function mixStr(words, s) { let a = words[0], b = words[1]; for (let i = 0, m = s.length; i < m; i++) { const c = s.charCodeAt(i);
-        a = Math.imul(a ^ c, FNV_PRIME); b = Math.imul(b, 33) ^ c; } words[0] = a; words[1] = b; }
-    function mixTaggedStr(words, s) {
-      let a = Math.imul(words[0] ^ 115, FNV_PRIME), b = Math.imul(words[1], 33) ^ 115;
-      const m = s.length;
-      if (m < 10) { const c = 48 + m; a = Math.imul(a ^ c, FNV_PRIME); b = Math.imul(b, 33) ^ c; }
-      else {
-        let len = m, at = DIGITS.length;
-        while (len > 0) { const q = (len / 10) | 0; DIGITS[--at] = 48 + len - q * 10; len = q; }
-        for (let i = at; i < DIGITS.length; i++) { const c = DIGITS[i]; a = Math.imul(a ^ c, FNV_PRIME); b = Math.imul(b, 33) ^ c; }
-      }
-      a = Math.imul(a ^ 58, FNV_PRIME); b = Math.imul(b, 33) ^ 58;
-      for (let i = 0; i < m; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, FNV_PRIME); b = Math.imul(b, 33) ^ c; }
-      words[0] = a; words[1] = b;
-    }
-    function mixBuf(words, buf, at) { let a = words[0], b = words[1]; for (let i = at, m = buf.length; i < m; i++) { const c = buf[i];
-        a = Math.imul(a ^ c, FNV_PRIME); b = Math.imul(b, 33) ^ c; } words[0] = a; words[1] = b; }
+    const numberText = new Map(), digest = (a, b) => (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0");
     function mixChar(c) { H[0] = Math.imul(H[0] ^ c, FNV_PRIME); H[1] = Math.imul(H[1], 33) ^ c;
       if (published) { published[0] = Math.imul(published[0] ^ c, FNV_PRIME); published[1] = Math.imul(published[1], 33) ^ c; } }
     const text = s => { if (sink) { sink.push(s); return; } mixStr(H, s); if (published) mixStr(published, s); };
@@ -171,14 +170,7 @@ globalThis.WafflePCBPours = (() => {
       const q = projectNumber ? projectNumber(v) : v;
       if (!sink) {
         const m = numberDigits(q);
-        if (m) {
-          const at = DIGITS.length - m;
-          let a = H[0], b = H[1];
-          for (let i = at; i < 32; i++) { const c = DIGITS[i]; a = Math.imul(a ^ c, FNV_PRIME); b = Math.imul(b, 33) ^ c; }
-          H[0] = a; H[1] = b;
-          if (published) mixBuf(published, DIGITS, at);
-          return;
-        }
+        if (m) { const at = DIGITS.length - m; mixBuf(H, DIGITS, at); if (published) mixBuf(published, DIGITS, at); return; }
       }
       let tok = numberText.get(v); if (tok === undefined) numberText.set(v, tok = String(q) + ",");
       text(tok);
@@ -191,7 +183,7 @@ globalThis.WafflePCBPours = (() => {
         if (!sink) mixChar(91); else sink.push("[");
         for (let k = 0, len = v.length; k < len; k++) {
           const el = v[k];
-          if (!sink && !published && Array.isArray(el) && el.length === 2 && typeof el[0] === "number" && typeof el[1] === "number") {
+          if (!sink && Array.isArray(el) && el.length === 2 && typeof el[0] === "number" && typeof el[1] === "number") {
             mixChar(91); num(el[0]); num(el[1]); mixChar(93);
           } else value(el);
         }
@@ -231,12 +223,15 @@ globalThis.WafflePCBPours = (() => {
       const m = packed ? readPtsFn(i, flat) : -1;
       if (m >= 0) {
         text("points");
-        if (!sink) mixChar(91); else sink.push("[");
-        for (let k = 0, end = 2 * m; k < end; k += 2) {
-          if (!sink) { mixChar(91); num(flat[k]); num(flat[k + 1]); mixChar(93); }
-          else { sink.push("["); num(flat[k]); num(flat[k + 1]); sink.push("]"); }
+        if (!sink) {
+          mixChar(91);
+          for (let k = 0, end = 2 * m; k < end; k += 2) { mixChar(91); num(flat[k]); num(flat[k + 1]); mixChar(93); }
+          mixChar(93);
+        } else {
+          sink.push("[");
+          for (let k = 0, end = 2 * m; k < end; k += 2) { sink.push("["); num(flat[k]); num(flat[k + 1]); sink.push("]"); }
+          sink.push("]");
         }
-        if (!sink) mixChar(93); else sink.push("]");
       } else prop("points", i.points);
       prop("w", i.w); prop("h", i.h); prop("width", i.width); prop("diameter", i.diameter); prop("drill", i.drill);
       prop("shape", i.shape); prop("layer", i.layer); prop("fromLayer", i.fromLayer); prop("toLayer", i.toLayer); prop("plated", i.plated);
@@ -264,7 +259,6 @@ globalThis.WafflePCBPours = (() => {
       const pool = typeof s === "number" ? memo.pool : null;
       live += feed(H, pool, s); if (published) feed(published, pool, s);
     };
-    const COPPER_LABEL_RE = /^(?:Top|Bottom|Multi|Inner \d+)$/;
     function hashItemSlice(items, start, end) {
       for (let idx = start; idx < end; idx++) {
         const i = items[idx];
@@ -1072,7 +1066,7 @@ globalThis.WafflePCBPours = (() => {
     }
     return false;
   }
-  const api = {settings, DEFAULTS, SETTINGS, STYLES, FIXED, outlineOf, regionFromBytes, numberDigits, signalScope, signScopeLayers, measuredCopper, signature, signatureSteps, textDigest, artworkSignature, heldArtwork, matchesSignature, heldStamp, heldStampSteps, storeSignature, keepSigned, contours, storedRings, edgeBands, contourEdges, contourSegments, contourRings, contourRingsSteps, nativeContours, contoursTouch, regionsTouch, hasLinkedPours, warm, release, region, regionLike, regionAgain, copperChange, pourIndexOf, pourOrder,
+  const api = {settings, DEFAULTS, SETTINGS, STYLES, FIXED, outlineOf, regionFromBytes, numberDigits, sortKeys, mixStr, mixTaggedStr, mixBuf, signalScope, signScopeLayers, measuredCopper, signature, signatureSteps, textDigest, artworkSignature, heldArtwork, matchesSignature, heldStamp, heldStampSteps, storeSignature, keepSigned, contours, storedRings, edgeBands, contourEdges, contourSegments, contourRings, contourRingsSteps, nativeContours, contoursTouch, regionsTouch, hasLinkedPours, warm, release, region, regionLike, regionAgain, copperChange, pourIndexOf, pourOrder,
     table, runsOf, ringBoxes, eachRing, holdsAny, cached, copperOf, withCopper, isCopper, heldField, heldFields, dataKey, sameData, dataLength, hasData, fieldsOf, runLookup, runIds, fromRuns, runMessage, runRecord, copperRuns, copperArcs, copperBytes, copperRunSizes, copperDelta, copperText, arcsText,
     runEntries, ringsOf, sameGeometry, verticesOf, listCopy, unedited, forEachCachedRun, onRunDrop, onRelease, setWarm, setPainter, painter, setProjectProvider, setSourceScopeProvider, setDisplaySlot, displaySlot, setPaintStats,
     runStats: () => ({runs: runCache.size, vertices: runVertices, ...(paintStatsHook ? paintStatsHook() : {pathVertices: 0, lodVertices: 0, regionPaths: 0})})};
