@@ -27,7 +27,7 @@ function operations({board, sheet}) {
   return {"query-search": {query: "track", documentId, limit: 20, fields: ["width"]}, "query-selection": {query: "part", documentId}, "query-warm": {documentId},
     "query-saved": {}, "query-fields": {kind: "part", prefix: ""}, "query-lint": {query: "track where width < 1", documentId},
     "find-search": {key: "a", options: find}, "find-replace": {key: "a", options: find, replacement: "Z", all: true},
-    "eco-compare": {boardId: documentId}, "pcb-creepage-evidence": {docId: documentId, locale: "en"}, "schematic-navigator": {}, "schematic-nets": {docId: sheet.id},
+    "eco-compare": {boardId: documentId}, "pcb-creepage-evidence": {docId: documentId, locale: "en"}, "schematic-navigator": {}, "schematic-nets": {docId: sheet.id}, "schematic-wires": {docId: sheet.id},
     "schematic-connections": {}, "schematic-live": {check: true}, "schematic-insights": {docId: sheet.id, locale: "en", options: {}}};
 }
 const ended = (promise, ms = 20000) => Promise.race([promise.then(value => ({value}), error => ({error})),
@@ -43,7 +43,7 @@ require("../support/async-suite.cjs")(async () => {
     whole[op] = error ? error.message : plain(value);
   }
   assert.equal(threads.started.length, 1);
-  assert.ok(Object.values(whole).filter(v => typeof v === "object").length >= 13, "the operations answer");
+  assert.ok(Object.values(whole).filter(v => typeof v === "object").length >= 14, "the operations answer");
   for (const [op, args] of Object.entries(all)) for (const how of ["asked", "answered"]) {
     const before = threads.started.length, rows = F.record().length;
     lose(run(op), how, answer);

@@ -449,9 +449,10 @@ function cases(page) {
     await page.locator("#geometry-altium-files").setInputFiles(["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"].map(name => path.join(dir, name)));
     await page.evaluate(() => { window.geometryAltium = WaffleNavHost.openFiles([...document.getElementById("geometry-altium-files").files]); });
     const report = page.locator(".import-report:visible"), here = button(dialog("Open project"), "Open here");
-    await report.or(here).first().waitFor();
+    // The import itself takes about 5 s on a slow machine, the time that a dialog has to open.
+    await report.or(here).first().waitFor({timeout:20000});
     if (await here.isVisible()) await here.click();
-    await report.waitFor();
+    await report.waitFor({timeout:20000});
     await page.evaluate(() => document.getElementById("geometry-altium-files").remove());
     await action("library-harvest");
     await dialog("Add components to a library").locator("tbody tr").first().waitFor();

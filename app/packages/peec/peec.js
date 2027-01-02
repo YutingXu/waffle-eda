@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleElectricalMaterial && typeof require === "function") require("../../shared/geometry-graphics/electrical-material.js");
+if (!globalThis.WaffleElectricalMaterial && typeof require === "function") require("../../shared/engineering-constants/electrical-material.js");
 if (!globalThis.WaffleCopperSolver && typeof require === "function") require("../../shared/geometry-graphics/copper-solver.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleLayers && typeof require === "function") require("../../kernel/model/layers.js");

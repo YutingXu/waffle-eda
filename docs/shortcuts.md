@@ -453,7 +453,7 @@ These keys of Altium Designer's schematic editor are left off, because Waffle ha
 | Jump to object… | `J` `C` | Always |
 |  | `Mod+Shift+O` | Always |
 | Jump to location… | `J` `L` | Always |
-| Net colour override | `F5` | On boards |
+| Net colour override | `F5` | On boards or on schematics |
 | Next layer | `+` | On boards |
 | Previous layer | `-` | On boards |
 | Next signal layer | `*` | On boards |

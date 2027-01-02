@@ -756,6 +756,23 @@ globalThis.WaffleCanvas = (() => {
     const c=opts.netColors.get(i.net);if(!c)return null;
     return opts.layerMode==="dim"&&!WaffleLayers.onLayer(boardLayer(i),opts.layer||"Top",i)?null:c;
   }
+  // The path of a wire with its hop-overs; falsy when it has none.
+  const hopPath=(path,i,doc,hops)=>globalThis.WaffleSchObjects?.hopPath(path,i,doc,hops);
+  // The wires of a coloured net lie on a band of its colour, as Altium shows them (opts.wireColors: wire id → colour).
+  // items: what one level of the sheet draws, in order. The bands go under all of it, so that none covers another wire,
+  // but over a filled shape that is behind their wires.
+  const WIRE_BAND=.9;
+  function drawWireBands(ctx,items,from,doc,opts) {
+    let k=from;
+    for(;k<items.length&&!items[k].fill;k++){
+      const raw=items[k],band=raw.kind==="wire"&&opts.wireColors.get(raw.id);
+      if(!band)continue;
+      const i=doc.schRestored && SCH?SCH.displayItem(doc,raw):raw;
+      if(!hopPath(ctx,i,doc,opts.wireHops) && !drawItemPath(ctx,i))continue;
+      ctx.strokeStyle=band;ctx.lineWidth=schematicStrokeWidth(i)+WIRE_BAND;ctx.stroke();
+    }
+    return k+1; // where the next bands go: after that shape
+  }
   const schematicStrokeWidth=i=>i.width||i.schPaint?.width||(i.kind==="wire"?.254:.2);
   function drawItem(ctx,i,doc,defs,scale,opts,substrate,regions) {
     if(opts.hideRegionGuides&&i.cutout)return;
@@ -796,7 +813,7 @@ globalThis.WaffleCanvas = (() => {
     } else if (i.points) {
       const stroke=pcb?PCB.boardStrokeWidth(i):schematicStrokeWidth(i);
       const exact=pcb&&i.regionShape&&drawRegionPath(ctx,i);
-      if (!exact && !(i.kind==="wire"&&schObj&&schObj.hopPath(ctx,i,doc,opts.wireHops)) && !drawItemPath(ctx,i)) return;
+      if (!exact && !(i.kind==="wire"&&schObj&&hopPath(ctx,i,doc,opts.wireHops)) && !drawItemPath(ctx,i)) return;
       if(i.fill){ctx.fillStyle=pcb?PCB.ink(boardLayer(i),i,opts,selected||lit):i.schPaint?.fill||"#ffffb0";if(exact)ctx.fill("evenodd");else ctx.fill();}
       if(stroke!==null){
         const dashed=pcb&&i.cutout;
@@ -1175,7 +1192,7 @@ globalThis.WaffleCanvas = (() => {
         last=[x+r*Math.cos(end),y+r*Math.sin(end)];
       }
     };
-    return globalThis.WaffleSchObjects?.hopPath(path,i,doc,wireHops)?distance:null;
+    return hopPath(path,i,doc,wireHops)?distance:null;
   }
   let bodyHit=false;
   function hitDistance(i, p, defs, doc, tol, scale, opts) {
@@ -2870,9 +2887,17 @@ globalThis.WaffleCanvas = (() => {
           opts={...opts,leaderDrawn:true,noteIndexes:new Map(),drawnGestures:new Set(),notesPolicy:WaffleMarkup.policy(doc,opts),notesDark:WaffleMarkup.darkPaper(opts)};
           WaffleMarkup.drawLeaders(ctx,doc,defs,opts,viewport);
         }
+        const bands=!!opts.wireColors?.size;
+        if(bands)candidates=query(doc,defs,expand(viewport,WIRE_BAND),undefined,false,opts?.project);
         const levels=[[],[],[],[],[],[]];
         for(const i of candidates)if(visible(i,opts.hidden)&&!opts.hide?.has(i))levels[drawingOrder(i)].push(i);
-        for(const level of levels)for(const i of level)drawItem(ctx,i,doc,defs,scale,opts,false);
+        for(const level of levels){
+          let next=bands?0:-1;
+          for(let k=0;k<level.length;k++){
+            if(k===next)next=drawWireBands(ctx,level,k,doc,opts);
+            drawItem(ctx,level[k],doc,defs,scale,opts,false);
+          }
+        }
       }
       // During a physical move, the copper graph is unsettled. Recompute once the
       // move commits; panning, zooming and highlighting reuse the same graph.

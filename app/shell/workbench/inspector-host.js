@@ -568,7 +568,7 @@ globalThis.WaffleInspectorHost = (() => {
           if (!parts) s.append(inspectorButton("Define board shape…", "board-wizard"));
           s.append(inspectorButton("Enter coordinates…", () => h.outlineDialog(d)));
         }
-        const parentSheet = !pcb && G.WaffleHierarchy?.parentOf(project, d.id);
+        const parentSheet = !pcb && G.WaffleHierarchy?.parentOf(project, d.id, G.WaffleNavCommon.paletteInstance(navHost, d.id));
         if (parentSheet) s.append(inspectorButton("Up to " + parentSheet.doc.name + " · " + parentSheet.symbol.name, "sch-hierarchy-up"));
       }
       if (!item && pcb && G.WaffleBoardShape && d.outline.length) {

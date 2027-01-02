@@ -486,6 +486,11 @@ globalThis.WaffleAltiumRecords = (() => {
   }
   // "#rrggbb" of an Altium colour (0x00BBGGRR), null when it is none, and back.
   const colorHex = v => { const n = v === "" ? NaN : Number(v); return Number.isInteger(n) && n >= 0 && n <= 0xffffff ? "#" + [n, n >> 8, n >> 16].map(c => (c & 255).toString(16).padStart(2, "0")).join("") : null; };
+  // The same of a colour as Altium's project file writes it: $00BBGGRR, a number, or the name of a Delphi colour.
+  const NAMED = {black: 0, maroon: 0x80, green: 0x8000, olive: 0x8080, navy: 0x800000, purple: 0x800080, teal: 0x808000, gray: 0x808080, silver: 0xc0c0c0, red: 0xff, lime: 0xff00,
+    yellow: 0xffff, blue: 0xff0000, fuchsia: 0xff00ff, aqua: 0xffff00, white: 0xffffff, moneygreen: 0xc0dcc0, skyblue: 0xf0caa6, cream: 0xf0fbff, medgray: 0xa4a0a0};
+  const colorText = text => { const [, hex, number, name] = /^(?:\$([0-9a-f]{1,8})|(\d+)|cl([a-z]+))$/i.exec(text.trim()) || [];
+    return colorHex(hex ? parseInt(hex, 16) : number ?? NAMED[name?.toLowerCase()] ?? ""); };
   function colorRef(hex, fallback) {
     const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || "");
     return m ? parseInt(m[1], 16) | parseInt(m[2], 16) << 8 | parseInt(m[3], 16) << 16 : fallback;
@@ -1096,7 +1101,7 @@ globalThis.WaffleAltiumRecords = (() => {
     frame, properties, propertyRecord, asciiPropertyRecord, decodeAsciiUtf8Line, textLine,
     cleanField, record, encodeWideText, decodeWideText, wideStringRows, wideStrings, encodeParamText, decodeParamText,
     concatBytes, u32Bytes, binaryFrame, textBlock, shortStringBytes, shortStringBlock, readShortString,
-    schLibSectionKeys, pcbLibSectionKeys, parseSwapIdPart, formatSwapIdPart, pinAlternates, pinFunctions, readBinaryPin, writeBinaryPin, modelRecords, readOptions, componentValue, componentParameters, placedPart, pinLeads, colorHex, colorRef, lineWidthCode, justCode, textOrient, strokeFields, fillFields, fontTable,
+    schLibSectionKeys, pcbLibSectionKeys, parseSwapIdPart, formatSwapIdPart, pinAlternates, pinFunctions, readBinaryPin, writeBinaryPin, modelRecords, readOptions, componentValue, componentParameters, placedPart, pinLeads, colorHex, colorText, colorRef, lineWidthCode, justCode, textOrient, strokeFields, fillFields, fontTable,
     uniqueId, guid,
     pcbLayerFromAltium, highMechanical, pcbLayerToName, pcbLayerToByte, pcbCopperCode, pcbCopperStackIndex,
     V7_LAYER_BY_BYTE, v7LayerId,
