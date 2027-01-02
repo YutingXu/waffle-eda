@@ -4503,7 +4503,7 @@ globalThis.WafflePolygonPour=(()=>{
         // meet the copper: it connects by its own rule too.
         let d=decided.get(key);
         if(!d&&connect){
-          const def=parent?defs?.get?.(parent.def):undefined,fp=parent?partFp(defs,parent,doc):null,o=connectTarget(doc,P,p,parent,link[0],link[1],index,fp,def,null);
+          const def=parent?defs?.get?.(parent.def):undefined,fp=parent?partFp(defs,parent,doc):null,o=connectTarget(doc,P,p,parent,link[0],link[1],index,fp,def,null,options.byLayer?.memo);
           if(o){d=connect.decide(o);decided.set(key,d);}
         }
         d||={style:isVia?"direct":"relief",spokeWidth:P.reliefConductorWidth,entries:P.reliefEntries,angle:P.reliefAngle,airGap:P.reliefAirGap};
@@ -7468,6 +7468,18 @@ globalThis.WafflePolygonPour=(()=>{
       }
       h0=a;h1=b;
     }
+    function mixStr(s){
+      const len=s.length,tag=0x73000000|len;
+      if(old){mix(tag);for(let i=0;i<len;i++)mix(s.charCodeAt(i));return;}
+      let a=Math.imul(h0^tag,0x9e3779b1),b=Math.imul(h1+tag|0,0x85ebca6b);a^=a>>>15;b=b<<13|b>>>19;
+      for(let i=0;i<len;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,0x9e3779b1);a^=a>>>15;b=Math.imul(b+c|0,0x85ebca6b);b=b<<13|b>>>19;}
+      h0=a;h1=b;
+    }
+    function sortKeys(ks){
+      const kn=ks.length;if(kn<=1)return;
+      if(kn<=16){for(let i=1;i<kn;i++){const cur=ks[i];if(ks[i-1]<=cur)continue;let j=i-1;while(j>=0&&ks[j]>cur){ks[j+1]=ks[j];j--;}ks[j+1]=cur;}}
+      else ks.sort();
+    }
     function value(v){
       const t=typeof v;
       if(t==="number"){
@@ -7478,15 +7490,7 @@ globalThis.WafflePolygonPour=(()=>{
           x=U32[1];a=Math.imul(a^x,0x9e3779b1);b=Math.imul(b+x|0,0x85ebca6b);h0=a^a>>>15;h1=b<<13|b>>>19;
         }
       }
-      else if(t==="string"){
-        const len=v.length,tag=0x73000000|len;
-        if(old){mix(tag);for(let i=0;i<len;i++)mix(v.charCodeAt(i));}
-        else{
-          let a=Math.imul(h0^tag,0x9e3779b1),b=Math.imul(h1+tag|0,0x85ebca6b);a^=a>>>15;b=b<<13|b>>>19;
-          for(let i=0;i<len;i++){const c=v.charCodeAt(i);a=Math.imul(a^c,0x9e3779b1);a^=a>>>15;b=Math.imul(b+c|0,0x85ebca6b);b=b<<13|b>>>19;}
-          h0=a;h1=b;
-        }
-      }
+      else if(t==="string")mixStr(v);
       else if(Array.isArray(v)){
         if(old){mix(0x5b5b5b5b);for(let i=0,n=v.length;i<n;i++)value(v[i]);mix(0x5d5d5d5d);}
         else{
@@ -7511,24 +7515,8 @@ globalThis.WafflePolygonPour=(()=>{
       }
       else if(v!==null&&t==="object"){
         mix(0x7b7b7b7b);
-        const ks=Object.keys(v),kn=ks.length;
-        if(kn>1){
-          if(kn<=16){for(let i=1;i<kn;i++){const cur=ks[i];if(ks[i-1]<=cur)continue;let j=i-1;while(j>=0&&ks[j]>cur){ks[j+1]=ks[j];j--;}ks[j+1]=cur;}}
-          else ks.sort();
-        }
-        for(let i=0;i<kn;i++){
-          const k=ks[i];
-          if(k!=="sourceDrillTool"){
-            if(old)value(k);
-            else{
-              const len=k.length,tag=0x73000000|len;
-              let a=Math.imul(h0^tag,0x9e3779b1),b=Math.imul(h1+tag|0,0x85ebca6b);a^=a>>>15;b=b<<13|b>>>19;
-              for(let j=0;j<len;j++){const c=k.charCodeAt(j);a=Math.imul(a^c,0x9e3779b1);a^=a>>>15;b=Math.imul(b+c|0,0x85ebca6b);b=b<<13|b>>>19;}
-              h0=a;h1=b;
-            }
-            value(v[k]);
-          }
-        }
+        const ks=Object.keys(v);sortKeys(ks);
+        for(let i=0,kn=ks.length;i<kn;i++){const k=ks[i];if(k!=="sourceDrillTool"){mixStr(k);value(v[k]);}}
         mix(0x7d7d7d7d);
       }
       else mix(v===true?1:v===false?2:v===null?3:4);
@@ -7895,48 +7883,55 @@ globalThis.WafflePolygonPour=(()=>{
     if(old)key="5|"+key;
     let entry=regionHashes.get(r);
     if(!entry||entry.data!==dataKey(r)||entry.count!==r.count||entry.layer!==r.layer||entry.net!==r.net){
-      entry={data:dataKey(r),count:r.count,layer:r.layer,net:r.net,areas:new Map()};regionHashes.set(r,entry);
+      entry={data:dataKey(r),count:r.count,layer:r.layer,net:r.net,areas:new Map(),allBounds:null,full:null,full5:null};regionHashes.set(r,entry);
     }
+    const ax0=area[0],ay0=area[1],ax1=area[2],ay1=area[3],rb=entry.allBounds;
+    if(rb&&rb[0]>=ax0&&rb[2]<=ax1&&rb[1]>ay0&&rb[3]<=ay1){const f=old?entry.full5:entry.full;if(f)return f;}
     const m=entry.areas;
     let w=m.get(key);
-    if(!w){
-      const h=fastHasher(false,null,old);h.value(r.layer||"");h.value(r.net||"");
-      let rs;try{rs=rings(r);}catch{rs=[];h.value(r.data||"");}
-      // Order-free sum of per-edge hashes: ring start and ring order vary
-      // between pours of the same copper.
-      const ax0=area[0],ay0=area[1],ax1=area[2],ay1=area[3];
-      const E=old?new Int32Array(2):null;let s1=0,s2=0,occupied=false;
-      for(let ri=0;ri<rs.length;ri++){
-        const g=rs[ri],n=g.length>>1;if(!n)continue;
-        let x1=g[2*n-2],y1=g[2*n-1];
-        for(let i=0;i<n;i++){
-          const x2=g[2*i],y2=g[2*i+1];
-          // Local edges alone cannot distinguish a surrounding island from a surrounding hole.
-          if((y1>ay0)!==(y2>ay0)&&ax0<x1+(ay0-y1)*(x2-x1)/(y2-y1))occupied=!occupied;
-          if(!((x1<x2?x2:x1)<ax0||(x1<x2?x1:x2)>ax1||(y1<y2?y2:y1)<ay0||(y1<y2?y1:y2)>ay1)){
-            // (the four coordinates in turn, without a list of them for each edge)
-            if(old){
-              E[0]=2166136261;E[1]=5381;
-              for(let q=0;q<4;q++){F64[0]=q===0?x1:q===1?y1:q===2?x2:y2;foldWord5(E,U32[0]);foldWord5(E,U32[1]);}
-              s1=(s1+(E[0]>>>0))>>>0;s2=(s2+(E[1]>>>0))>>>0;
-            }else{
-              let a=HASH_SEED0,b=HASH_SEED1;
-              F64[0]=x1;let u=U32[0];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
-              u=U32[1];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
-              F64[0]=y1;u=U32[0];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
-              u=U32[1];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
-              F64[0]=x2;u=U32[0];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
-              u=U32[1];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
-              F64[0]=y2;u=U32[0];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
-              u=U32[1];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
-              s1=(s1+(a>>>0))>>>0;s2=(s2+(b>>>0))>>>0;
-            }
+    if(w){m.delete(key);m.set(key,w);return w;}
+    const h=fastHasher(false,null,old);h.value(r.layer||"");h.value(r.net||"");
+    let rs,decoded=true;try{rs=rings(r);}catch{decoded=false;rs=[];h.value(r.data||"");}
+    // Order-free sum of per-edge hashes: ring start and ring order vary
+    // between pours of the same copper.
+    const E=old?new Int32Array(2):null,needBounds=decoded&&!entry.allBounds;
+    let s1=0,s2=0,occupied=false,rx0=Infinity,ry0=Infinity,rx1=-Infinity,ry1=-Infinity;
+    for(let ri=0;ri<rs.length;ri++){
+      const g=rs[ri],n=g.length>>1;if(!n)continue;
+      let x1=g[2*n-2],y1=g[2*n-1];
+      for(let i=0;i<n;i++){
+        const x2=g[2*i],y2=g[2*i+1];
+        if(needBounds){if(x2<rx0)rx0=x2;if(y2<ry0)ry0=y2;if(x2>rx1)rx1=x2;if(y2>ry1)ry1=y2;}
+        // Local edges alone cannot distinguish a surrounding island from a surrounding hole.
+        if((y1>ay0)!==(y2>ay0)&&ax0<x1+(ay0-y1)*(x2-x1)/(y2-y1))occupied=!occupied;
+        if(!((x1<x2?x2:x1)<ax0||(x1<x2?x1:x2)>ax1||(y1<y2?y2:y1)<ay0||(y1<y2?y1:y2)>ay1)){
+          // (the four coordinates in turn, without a list of them for each edge)
+          if(old){
+            E[0]=2166136261;E[1]=5381;
+            for(let q=0;q<4;q++){F64[0]=q===0?x1:q===1?y1:q===2?x2:y2;foldWord5(E,U32[0]);foldWord5(E,U32[1]);}
+            s1=(s1+(E[0]>>>0))>>>0;s2=(s2+(E[1]>>>0))>>>0;
+          }else{
+            let a=HASH_SEED0,b=HASH_SEED1;
+            F64[0]=x1;let u=U32[0];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+            u=U32[1];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+            F64[0]=y1;u=U32[0];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+            u=U32[1];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+            F64[0]=x2;u=U32[0];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+            u=U32[1];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+            F64[0]=y2;u=U32[0];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+            u=U32[1];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+            s1=(s1+(a>>>0))>>>0;s2=(s2+(b>>>0))>>>0;
           }
-          x1=x2;y1=y2;
         }
+        x1=x2;y1=y2;
       }
-      h.mix(s1);h.mix(s2);h.value(occupied);w=h.words();if(m.size>16)m.clear();m.set(key,w);
     }
+    if(needBounds&&rx0<=rx1)entry.allBounds=[rx0,ry0,rx1,ry1];
+    h.mix(s1);h.mix(s2);h.value(occupied);w=h.words();
+    const bnd=entry.allBounds;
+    if(bnd&&!occupied&&bnd[0]>=ax0&&bnd[2]<=ax1&&bnd[1]>ay0&&bnd[3]<=ay1){if(old)entry.full5=w;else entry.full=w;}
+    if(m.size>=64)m.delete(m.keys().next().value);
+    m.set(key,w);
     return w;
   }
   // Fingerprints of board inputs at the precision of a saved project (sums over each pour's rows:
@@ -8035,14 +8030,22 @@ globalThis.WafflePolygonPour=(()=>{
   // a clearance rule whose scope is a query gives other gaps now, or a rule from Altium at a hole without a land, or a
   // rule by layer at a hole with one land or with its lands apart, and the word holds those. Every other pour signs as
   // it did, and so does copper that came with the board (regionSignatureSteps).
+  const LAYER_DEPS=new Set(["relation:layer","field:layer","field:layer.name","field:multilayer","field:multiLayer","field:signalLayer","field:signallayer","field:innerLayer","field:innerlayer","field:outerLayer","field:outerlayer","field:side"]);
   const holeWords=new WeakMap(); // by a pour's words, the same object while nothing near it changed, with the regions they were read for
   function* signHoleSteps(basis,doc,defs,options,chunk){
     const regions=boardRegions(doc,defs)?.regions,holes=[...basis.holes.values()].flat();if(!holes.length&&!regions)return;
-    const h=fastHasher(true,null,basis.version<6),K=globalThis.WaffleRules?.kit,rows=list=>[...new Set(list.map(q=>q.row))];let asks;
+    const h=fastHasher(true,null,basis.version<6),K=globalThis.WaffleRules?.kit,rows=list=>[...new Set(list.map(q=>q.row))];let asks,layerScoped;
     const padsAsk=()=>{if(asks==null){const C=compiledFor(doc,defs,options);asks=(C?.byType.clearance||[]).some(r=>C.altium().has(r.id)&&["pad","via"].some(kind=>K.wallGap(r,{kind})>K.clearanceGap(r,"poly","hole")));}return asks;};
-    const scoped=()=>(compiledFor(doc,defs,options)?.byType.clearance||[]).some(r=>!K.allScope(r.scope)||!K.allScope(r.scope2));
+    const scoped=()=>{
+      if(layerScoped!=null)return layerScoped;
+      const C=compiledFor(doc,defs,options);
+      if(!C||!C.byType.clearance.length)return layerScoped=false;
+      if(!C.clearanceReady||!C.byKey("clearance")||C.above().size)return layerScoped=true;
+      return layerScoped=C.byType.clearance.some(r=>(!K.allScope(r.scope)||!K.allScope(r.scope2))&&[r.scopePlan,r.scope2Plan].some(p=>!p||p.dependencies.some(k=>LAYER_DEPS.has(k))));
+    };
     // (The last reading is of the lands the board's regions leave, as the copper is: padOnLayer.)
-    const placed={...options,byLayer:{memo:{...options.byLayer.memo,authored:false}}};
+    const shared=options.sharedTable,placedLands=shared&&shared.memoDoc===doc?(shared.placedLands||=new Map()):new Map();
+    const placed={...options,byLayer:{memo:{...options.byLayer.memo,authored:false,lands:placedLands}}};
     for(const b of basis)if(b.words)try{
       let word=holeWords.get(b.words);
       if(!word||word.regions!==regions){
@@ -8207,9 +8210,14 @@ globalThis.WafflePolygonPour=(()=>{
   }
   function* signInkSteps(basis,doc,defs,options,chunk){
     const area=options.area,ids=basis.changed,lettering=globalThis.WafflePCBText?.lettering(),kept=ids&&area?.basis?.get(SIGNED_INK);
-    const held=!!kept&&kept.lettering===lettering,rows=held?kept.rows:new Map(),memo={...padMemo(held?kept.texts:undefined),authored:true};
+    const shared=options.sharedTable,proj=copperProject(doc,options);
+    const sharedInk=!area&&shared&&shared.memoDoc===doc&&shared.ink&&shared.ink.lettering===lettering&&(shared.ink.project===proj||!shared.ink.fields)?shared.ink:null;
+    const held=!!kept&&kept.lettering===lettering,rows=sharedInk?sharedInk.rows:held?kept.rows:new Map();
+    const memo=sharedInk?{...options.byLayer.memo,texts:sharedInk.texts}:{...padMemo(held?kept.texts:undefined),authored:true};
     const read=row=>{memo.texts.delete(row);const ink=row.kind==="label"||row.kind==="part"?inkOf(row,doc,defs,options,memo):[];if(ink.length)rows.set(row.id,ink);else rows.delete(row.id);};
-    if(held){
+    if(sharedInk){
+      // reused across board-only / project signature passes on the same immutable board
+    }else if(held){
       for(const id of ids)rows.delete(id);
       if(ids.size&&typeof area.position==="function")for(const id of ids){const at=area.position(id);if(at!=null)read(doc.items[at]);}
       else if(ids.size)for(const row of doc.items)if(ids.has(row.id))read(row);
@@ -8220,6 +8228,7 @@ globalThis.WafflePolygonPour=(()=>{
         scanInkSlice(list,start,Math.min(list.length,start+chunk),doc,defs,options,memo,rows,fpInk,app);
       }
       area?.basis?.set(SIGNED_INK,{lettering,rows,texts:memo.texts});
+      if(!area&&shared&&shared.memoDoc===doc)shared.ink={lettering,project:proj,fields:showsFields(doc,defs),rows,texts:memo.texts};
     }
     if(!rows.size)return;
     const h=fastHasher(true,null,basis.version<6);
@@ -8254,7 +8263,11 @@ globalThis.WafflePolygonPour=(()=>{
   }
   function* signedBasisSteps(doc,defs,options,chunk){
     options=heldRules(doc,options);
-    options={...options,ruleReach:ruleReach(doc,pourRules(doc,options),options),byLayer:{memo:{authored:true,pads:new WeakMap(),texts:new WeakMap()}}};
+    const shared=options.sharedTable;
+    let byMemo;
+    if(shared&&shared.memoDoc===doc)byMemo=shared.byMemo;
+    else{byMemo={authored:true,lands:new Map(),pads:new WeakMap(),texts:new WeakMap()};if(shared&&!shared.memoDoc){shared.memoDoc=doc;shared.byMemo=byMemo;}}
+    options={...options,ruleReach:ruleReach(doc,pourRules(doc,options),options),byLayer:{memo:byMemo}};
     const basis=yield* rowBasisSteps(doc,defs,options,chunk);
     if(!basis.length||options.sourceInputs)return basis; // (those sign an import, with the copper it brought)
     yield* signHoleSteps(basis,doc,defs,options,chunk);

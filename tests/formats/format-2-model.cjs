@@ -248,37 +248,70 @@ async function checkQuantizeAndPhaseA() {
 }
 function checkQuantizeParity() {
   const U = WaffleFormat2Units, P = WafflePolygonPour, R = WafflePCBPours, S = WaffleBoardShape, rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
-  const tickGrid = {numerator: 127, denominator: 50};
+  const tickGrid = {numerator: 127, denominator: 50}, fileFields = new Set(["nativeId", "nativeIdOwner", "copperBasis"]);
+  const asReadRef = (live, read) => {
+    const lc = live !== null && typeof live === "object", rc = read !== null && typeof read === "object";
+    if (!lc || !rc) return !lc && !rc && typeof live === typeof read ? read : live;
+    if (Array.isArray(live) || Array.isArray(read)) return Array.isArray(live) && Array.isArray(read) ? live.map((v, i) => asReadRef(v, read[i])) : live;
+    const out = {};
+    for (const k of Object.keys(read)) if (Object.hasOwn(live, k)) out[k] = asReadRef(live[k], read[k]); else if (fileFields.has(k)) out[k] = read[k];
+    for (const k of Object.keys(live)) if (!Object.hasOwn(out, k)) out[k] = live[k];
+    return out;
+  };
+  const projectRef = (orig, reopened) => {
+    const byId = list => new Map(list.map(x => [x.id, x])), rdDocs = byId(reopened.documents), rdLibs = byId(reopened.library);
+    const out = asReadRef({...orig, documents: null, library: null}, {...reopened, documents: null, library: null});
+    out.documents = orig.documents.map(d => {
+      const r = rdDocs.get(d.id), rItems = byId(r.items);
+      const q = asReadRef({...d, items: null}, {...r, items: null});
+      q.items = d.items.map(it => asReadRef(it, rItems.get(it.id)));
+      if (q.pcbDrawing?.pourSignatures || q.pcbDrawing?.pourBoardSignatures) {
+        const {pourSignatures, pourBoardSignatures, pourSignatureVersion, ...rest} = q.pcbDrawing; void pourSignatures; void pourBoardSignatures; void pourSignatureVersion; q.pcbDrawing = rest;
+      }
+      if (q.pcbDrawing?.sourceFill === true && Array.isArray(q.pcbDrawing.pours)) q.pcbDrawing.pours = q.pcbDrawing.pours.map(p => Array.isArray(p?.links) && p.links.length ? {...p, links: []} : p);
+      return q;
+    });
+    out.library = orig.library.map(d => asReadRef(d, rdLibs.get(d.id)));
+    return out;
+  };
+  const stepRef = {sha256: F.sha256(utf8("ISO-10303-21;\nEND-ISO-10303-21;\n")), mediaType: M.MEDIA.step, byteLength: 31};
   const buildRich = () => {
     const defId = "01900000-0000-7000-8000-000000000001", boardId = "01900000-0000-7000-8000-000000000002";
     const schId = "01900000-0000-7000-8000-000000000003", tblSchId = "01900000-0000-7000-8000-000000000004";
     const polyId = "01900000-0000-7000-8000-000000000010", partId = "01900000-0000-7000-8000-000000000011";
     const def = {id: defId, name: "Part\ud800A", source: {credit: "Auth\ud800or", path: "/keep-local"},
+      layerSpellings: {staleKey: "OldLayer", "footprint/pads/0": {layer: "F.Cu"}},
       symbol: {pins: [{number: "1", x: -2.5400004, y: -0, nativeId: "01900000-0000-7000-8000-000000000021", nativeIdOwner: defId}],
         shapes: [{kind: "line", points: [[0.1234567, 0], [1, 1]], width: 0.15}]},
-      footprint: {name: "FP", model3d: {file: "C:\\dir\\box.step", offset: [0.00000254, -0, 0], rotation: [-90, 0, 0]},
+      footprint: {name: "FP", model3d: {file: "C:\\dir\ud800\\box.step", offset: [0.00000254, -0, 0], rotation: [-90, 0, 0]},
         pads: [{number: "1", x: -0.75, y: 0, w: 0.8000004, h: 0.9, shape: "rect", layer: "Top", nativeId: "01900000-0000-7000-8000-000000000022", nativeIdOwner: defId},
           {number: "2", x: 0.75, y: 0, w: 0.8, h: 0.9, shape: "rect", layer: "Top", nativeId: "01900000-0000-7000-8000-000000000023", nativeIdOwner: defId}],
         shapes: [{kind: "path", layer: "Silk", width: 0.1200003, points: [[0.0000635, 0], [1, 1]]}],
-        bodyModels: [{id: "bm-1", file: "/local/body.step"}]},
-      footprints: [{name: "AltFP", model3d: {file: "/tmp/alt.step", offset: [0, 0, 0], rotation: [0, 0, 0]},
-        pads: [], shapes: [{kind: "path", layer: "Silk", width: 0.1, points: [[0, 0], [1, 0]]}]}]};
+        bodyModels: [{id: "bm-1", file: "/dir\ud800/body\ud800.step"}, {file: "/dir\ud800/alias.step", model: stepRef, offset: [0.00000254, 0, 0]}]},
+      footprints: [{name: "AltFP", model3d: {file: "/tmp\ud800/alt.step", offset: [0, 0, 0], rotation: [0, 0, 0]},
+        bodyModels: [{file: "/dir/bm\ud800.step"}],
+        pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}],
+        shapes: [{kind: "path", layer: "Silk", width: 0.1, points: [[0, 0], [1, 0]]}]}]};
     const proj = Waffle.project("QuantizeParity", [def]);
     proj.id = "01900000-0000-7000-8000-000000000099";
     const [sch, board] = proj.documents; sch.id = schId; board.id = boardId;
     sch.sheet = {size: "A4", infinite: false};
     sch.items = [
       {id: "01900000-0000-7000-8000-000000000031", kind: "wire", points: [[0.0000635, -0], [5.08, 0]]},
-      {id: "01900000-0000-7000-8000-000000000032", kind: "textframe", x: 1.0000004, y: 2, w: 10, h: 4, text: "\\frac12", math: true, size: 1.1000004},
-      {id: "01900000-0000-7000-8000-000000000033", kind: "textframe", x: 0, y: 0, w: 12, h: 5, text: "Group\ud800", role: "frame"},
+      {id: "01900000-0000-7000-8000-000000000032", kind: "math", x: 1.0000004, y: 2, w: 10, h: 4, tex: "\\frac12", em: 1.1000004},
+      {id: "01900000-0000-7000-8000-000000000033", kind: "frame", x: 0, y: 0, w: 12, h: 5, name: "Group\ud800"},
       {id: "01900000-0000-7000-8000-000000000034", kind: "inkStroke", points: [[0.5000004, -0.25, 128], [1.5, 0.75, 220]], width: 0.2},
       {id: "01900000-0000-7000-8000-000000000035", kind: "offsheet", io: "unspecified", text: "SIG", x: 2, y: 3},
+      {id: "01900000-0000-7000-8000-000000000037", kind: "widget", x: 1, y: 2, w: 5, h: 4, widget: {type: "custom", state: {width: 0.1234567, at: [1.1, 2.2]}}},
+      {id: "01900000-0000-7000-8000-000000000038", kind: "richtext", x: 2, y: 3, w: 8, h: 4, text: "Rich\ud800"},
+      {id: "01900000-0000-7000-8000-000000000039", kind: "calculation", x: 3, y: 4, w: 8, h: 4, text: "1+1"},
+      {id: "01900000-0000-7000-8000-00000000003a", kind: "label", x: 1.5, y: 2.5, at: [9, 9], text: "BothAtAndXY"},
     ];
     const tblSch = {...Waffle.sheet("schematic", "WithTable"), id: tblSchId,
       items: [{id: "01900000-0000-7000-8000-000000000036", kind: "textframe", x: 0, y: 0, w: 20, h: 10, widget: {type: "table", state: WaffleTableData.create(2, 2)}}]};
     proj.documents.push(tblSch);
     board.outline = rect(0, 0, 30.00000254, 20);
-    board.stackup = {layers: [{key: "Top", type: "Signal", thickness: 0.035}], bends: [{angle: -180}, {angle: 180}]};
+    board.stackup = {layers: [{key: "Top", type: "Signal", thickness: 0.035}], bends: [{angle: -180, bendAngle: 90.0000004, radius: 1.5}, {angle: 180}]};
     const contour = S.fromPolygon([[2, 2], [8.00000254, 2], [8, 8], [2, 8]]).contour, pts = S.flattenContour(contour);
     board.items = [
       {id: partId, kind: "part", def: defId, ref: "R1", x: 15.00000254, y: 10, angle: -90, layer: "Top", pinNets: {1: "VCC", 2: "GND"}, kicadSourceId: "keep-src"},
@@ -299,31 +332,80 @@ function checkQuantizeParity() {
     return {proj, adopted, boardId, polyId};
   };
   for (const grid of [undefined, tickGrid]) {
-    const a = buildRich(), b = {proj: clone(a.proj), adopted: new Map(a.adopted), boardId: a.boardId, polyId: a.polyId};
+    const a = buildRich(), origSnap = clone(a.proj), b = {proj: clone(a.proj), adopted: new Map(a.adopted), boardId: a.boardId, polyId: a.polyId};
     const repA0 = F.textRepairs(), exactQ = M.quantize(a.proj, grid, a.adopted), repQ = F.textRepairs() - repA0;
     const exactW = U.exactWriter(grid), repB0 = F.textRepairs();
     const saved = M.fromEditor(b.proj, {exact: exactW, adopted: b.adopted});
     const repF = F.textRepairs() - repB0, exactF = exactW.text();
     const files = new Map(saved.files.map(f => [f.path, F.serialize(f.file)]));
     const reopened = M.projectOfFiles(files, saved.manifestPath);
-    const qBoard = a.proj.documents.find(d => d.id === a.boardId), fBoard = reopened.documents.find(d => d.id === b.boardId);
-    const qPoly = qBoard.items.find(i => i.id === a.polyId), fPoly = fBoard.items.find(i => i.id === b.polyId);
-    deq([exactQ, repQ, qBoard.sourcePourSignature, qPoly.copperBasis, qBoard.stackup.bends, qBoard.pcbDrawing.pourSignatures,
-      qBoard.items[0].kicadSourceId, qBoard.items[0].angle, qBoard.items[1]["x-meta"], a.proj.library[0].source.credit, a.proj.library[0].source.path,
-      a.proj.library[0].footprint.model3d.file, a.proj.library[0].footprints[0].model3d.file, M.fromEditor(a.proj).residuals],
-    [exactF, repF, fBoard.sourcePourSignature, fPoly.copperBasis, fBoard.stackup.bends, undefined,
-      "keep-src", 270, "note\ufffd", "Auth\ufffdor", "/keep-local", "box.step", "alt.step", []]);
-    const qDefs = new Map(a.proj.library.map(d => [d.id, d]));
-    deq([P.inspectCopper(qBoard, qDefs, {project: a.proj}).state, R.matchesSignature(qBoard, qDefs, a.proj)], ["current", true]);
+    const expectedProj = projectRef(origSnap, reopened);
+    deq([exactQ, repQ, clone(a.proj), M.fromEditor(a.proj).residuals], [exactF, repF, clone(expectedProj), []]);
+    const qBoard = a.proj.documents.find(d => d.id === a.boardId), qDefs = new Map(a.proj.library.map(d => [d.id, d]));
+    ok(!Object.hasOwn(qBoard, "layerSpellings"), "must not leak layerSpellings onto board without it");
+    deq([a.proj.library[0].layerSpellings.staleKey, P.inspectCopper(qBoard, qDefs, {project: a.proj}).state, R.matchesSignature(qBoard, qDefs, a.proj)], ["OldLayer", "current", true]);
   }
-  // Atomic rollback: surrogate earlier in object must not leak textRepairs when later field throws.
-  const badProj = Waffle.project("RollbackOrder");
-  const badDoc = badProj.documents.find(d => d.kind === "pcb");
-  const badItem = {id: "01900000-0000-7000-8000-000000000077", kind: "track", layer: "Top", net: "A\ud800B", width: 0.2500004, points: [[1.1111116, -0], [2, 0]], zBad: 1n};
-  badDoc.items = [badItem];
-  const repBefore = F.textRepairs();
-  assert.throws(() => M.quantize(badProj));
-  deq([badItem.net, badItem.width, Object.is(badItem.points[0][1], -0), F.textRepairs()], ["A\ud800B", 0.2500004, true, repBefore]);
+  { // quantizeCertify parity: omitted outline, sourceClasses, out-of-order item.order, own undefined keys, pre-existing sourceFill links, empty-ids verifyCustom
+    const proj = Waffle.project("CertifyEdges"), board = proj.documents.find(d => d.kind === "pcb");
+    proj.id = "01900000-0000-7000-8000-000000000091"; board.id = "01900000-0000-7000-8000-000000000092";
+    const polyId = "01900000-0000-7000-8000-000000000093";
+    delete board.outline;
+    board.sourceClasses = [{name: "SrcCls", nets: ["GND"]}];
+    board.items = [
+      {id: "01900000-0000-7000-8000-000000000094", kind: "track", order: "z5", layer: "Top", net: "VCC", width: 0.2, points: [[1, 1], [5, 1]], pinNets: undefined},
+      P.make(rect(0, 0, 20, 20), {id: polyId, order: "a1", net: "GND", layer: "Top", removeDeadCopper: false}),
+    ];
+    proj.rules = WaffleRules.create();
+    proj.rules.list.forEach((r, idx) => { r.id = "01900000-0000-7000-8000-0000000002" + String(idx).padStart(2, "0"); });
+    const defs = new Map();
+    P.apply(board, defs, {project: proj, reuse: false}); R.storeSignature(board, defs, proj);
+    const bCopy = {format: "atrium", version: 1, id: proj.id, name: proj.name, library: [], rules: clone(proj.rules),
+      documents: proj.documents.map(d => d === board ? {...clone(d), outline: undefined, items: [{...clone(board.items[0]), pinNets: undefined}, clone(board.items[1])]} : clone(d))};
+    delete bCopy.documents.find(d => d.id === board.id).outline;
+    const adopted = new Map([[board.id, {ids: [polyId], stamp: true, verifyCustom: false}]]);
+    M.quantize(proj, undefined, adopted);
+    const saved = M.fromEditor(bCopy, {adopted}), reopened = M.projectOfFiles(new Map(saved.files.map(f => [f.path, F.serialize(f.file)])), saved.manifestPath);
+    const qB = proj.documents.find(d => d.id === board.id), fB = reopened.documents.find(d => d.id === board.id);
+    deq([qB.sourcePourSignature, qB.items.find(i => i.id === polyId).copperBasis], [fB.sourcePourSignature, fB.items.find(i => i.id === polyId).copperBasis]);
+    // Pre-existing sourceFill: true clears r.links on every board even when not in adopted, without mutating original pours
+    const sfProj = Waffle.project("SourceFillLinks"), sfBoard = sfProj.documents.find(d => d.kind === "pcb");
+    const origPours = [{layer: "Top", net: "GND", bounds: [0, 0, 5, 5], count: 1, data: R.region([rect(0, 0, 5, 5)], "Top", "GND").data, links: [["p1", "pad0"]]}];
+    sfBoard.pcbDrawing = {sourceFill: true, pours: origPours};
+    M.quantize(sfProj, undefined, new Map([[sfBoard.id, {ids: [], stamp: false, verifyCustom: true}]]));
+    deq([sfProj.documents.find(d => d.kind === "pcb").pcbDrawing.pours[0].links, origPours[0].links], [[], [["p1", "pad0"]]]);
+  }
+  { // Coerce/validation parity: doc.sheet strictness, bends/arc non-finite under coerce, boxed String/toJSON repairs, nativeId & def.name rejection
+    const sProj = Waffle.project("StrictSheet"); sProj.documents.find(d => d.kind === "schematic").sheet = {size: "A4", width: NaN};
+    assert.throws(() => M.quantize(sProj), /Invalid decimal quantity/);
+    assert.throws(() => M.fromEditor(sProj, {owned: true}), /Invalid decimal quantity/);
+    const nProj = Waffle.project("BadDefName", [{id: "01900000-0000-7000-8000-000000000081", name: undefined, symbol: {pins: [], shapes: []}, footprint: {pads: [], shapes: []}}]);
+    assert.throws(() => M.quantize(nProj), e => e.code === "invalid-format");
+    const pProj = Waffle.project("BadPinId", [{id: "01900000-0000-7000-8000-000000000082", name: "D", symbol: {pins: [{number: "1", x: 0, y: 0, nativeId: "bad\ud800id"}], shapes: []}, footprint: {pads: [], shapes: []}}]);
+    assert.throws(() => M.quantize(pProj), e => e.code === "invalid-format");
+    const cProj = Waffle.project("CoerceNonFinite"), cBoard = cProj.documents.find(d => d.kind === "pcb");
+    cBoard.stackup = {layers: [{key: "Top", type: "Signal", thickness: 0.035}], bends: [{angle: NaN, bendAngle: Infinity}]};
+    cBoard.pcbDrawing = {note: new String("a\ud800b"), wrapped: {toJSON: () => "c\ud800d"}, ["k\ud800"]: {toJSON: () => undefined}};
+    cBoard.bodies3d = [{arc: {kind: "arc", c: [0, 0], r: Infinity, start: NaN, end: 90}}];
+    const r0 = F.textRepairs(); M.quantize(cProj); const rQ = F.textRepairs() - r0;
+    const cCopy = Waffle.project("CoerceNonFinite"), cB2 = cCopy.documents.find(d => d.kind === "pcb");
+    cB2.stackup = {layers: [{key: "Top", type: "Signal", thickness: 0.035}], bends: [{angle: NaN, bendAngle: Infinity}]};
+    cB2.pcbDrawing = {note: new String("a\ud800b"), wrapped: {toJSON: () => "c\ud800d"}, ["k\ud800"]: {toJSON: () => undefined}};
+    cB2.bodies3d = [{arc: {kind: "arc", c: [0, 0], r: Infinity, start: NaN, end: 90}}];
+    const r1 = F.textRepairs(); M.fromEditor(cCopy); const rF = F.textRepairs() - r1;
+    eq(rQ, rF);
+  }
+  { // Atomic rollback: zero in-place mutation of caller doc, layerSpellings, def footprint arrays, and textRepairs on throw
+    const badDef = {id: "01900000-0000-7000-8000-000000000070", name: "D", layerSpellings: {"footprint/pads/0": {layer: "F.Cu"}},
+      symbol: {pins: [], shapes: []}, footprint: {pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}], shapes: []}};
+    const badProj = Waffle.project("RollbackOrder", [badDef]), badDoc = badProj.documents.find(d => d.kind === "pcb");
+    const badItem = {id: "01900000-0000-7000-8000-000000000077", kind: "track", layer: "Top", net: "A\ud800B", width: 0.2500004, points: [[1.1111116, -0], [2, 0]], zBad: 1n};
+    badDoc.layerSpellings = {"stackup/layers/0": {key: "F.Cu"}};
+    badDoc.items = [badItem];
+    const origPads = badDef.footprint.pads, origPad0 = origPads[0], origDocSpellings = clone(badDoc.layerSpellings), repBefore = F.textRepairs();
+    assert.throws(() => M.quantize(badProj));
+    deq([badItem.net, badItem.width, Object.is(badItem.points[0][1], -0), F.textRepairs(), badDef.footprint.pads, badDef.footprint.pads[0], badDoc.layerSpellings],
+      ["A\ud800B", 0.2500004, true, repBefore, origPads, origPad0, origDocSpellings]);
+  }
 }
 require("../support/async-suite.cjs")(async () => {
   await savedNamesAndValues(); nativeSchematicFields();

@@ -775,7 +775,8 @@ globalThis.WaffleRules = (() => {
   // value, an xSignal, a room, a pad, a polygon, a sheet, any other field, a part type) reads more.
   const NET_READS = new Set(["field:net.name","field:net","relation:net","relation:netclass","relation:diffpair","relation:diffpairclass","relation:signal","relation:tag","kind:object"]);
   const KEY_READS = new Set([...NET_READS,"field:hasnet","field:hasNet","field:signal","field:signal.name","field:polarity","field:paired","derived:signals",
-    "relation:layer","field:layer","field:layer.name","relation:component","relation:componentclass","field:component","field:component.designator","field:designator","field:ref","field:pin","field:pin.number"]);
+    "relation:layer","field:layer","field:layer.name","field:multilayer","field:multiLayer","field:signalLayer","field:signallayer","field:innerLayer","field:innerlayer","field:outerLayer","field:outerlayer","field:kind",
+    "relation:component","relation:componentclass","field:component","field:component.designator","field:designator","field:ref","field:pin","field:pin.number"]);
   const PART_TYPE_KINDS = new Set(["kind:resistor","kind:capacitor","kind:inductor","kind:led"]);
   const netRead = k => k.startsWith("reference:") || NET_READS.has(k);
   // What it reads of an object that states its net as a name and no pair (extract's features): the net alone, with its signal.
@@ -942,7 +943,7 @@ globalThis.WaffleRules = (() => {
     // The pad number is in the keys once a keyed scope reads one: the pads of a net share a key otherwise.
     const answers=new Map();
     let byPin=false;
-    function keyed(type,question){
+    function keyedGroup(type){
       let m=answers.get(type);
       // (Scopes that read nothing, All, answer at once: a key would cost more than it saves.)
       if(m===undefined){
@@ -950,8 +951,9 @@ globalThis.WaffleRules = (() => {
         answers.set(type,m=plans.some(p=>p.dependencies.length)&&plans.every(p=>p.dependencies.every(keyRead))?{first:new Map(),either:new Map(),pair:new Map(),subj:new Map(),unmeasured:!byType[type].some(r=>r.measured)}:null);
         if(m&&!byPin)byPin=plans.some(p=>p.dependencies.some(k=>k==="field:pin"||k==="field:pin.number"));
       }
-      return m&&m[question];
+      return m;
     }
+    const keyed=(type,question)=>keyedGroup(type)?.[question]??null;
     // Whether every scope of a type reads only what a subject key holds: none reads an outline, a place or a measurement.
     const byKey=type=>byType[type].every(r=>[r.scopePlan,r.scope2Plan].every(p=>!p||p.dependencies.every(keyRead)));
     // The key holds each field a keyed scope reads, as its readers read it: the query context (its raw
@@ -959,6 +961,9 @@ globalThis.WaffleRules = (() => {
     // and the relations above (o.net, o.pair, o.component, o.span) read different fields, so each is
     // held as it is, never one in place of another. Subjects with one key are one subject to them all.
     const named=(v,field)=>v&&typeof v==="object"?"\u0003"+v[field]:v;
+    const badKeyStr=s=>typeof s!=="string"||s.indexOf("\u0001")>=0||s.indexOf("\u0002")>=0;
+    const fallbackKey=(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18)=>
+      "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);
     function subjectKey(o){
       const item=o.item||o,k=o.kind||item.kind,span=Array.isArray(o.span)?o.span:null;
       if(!span&&(k==="pad"||k==="via"))return null;
@@ -968,23 +973,23 @@ globalThis.WaffleRules = (() => {
       const oc=o.component,n12=oc&&typeof oc==="object"?"\u0003"+oc.ref:oc,n13=(o.part||item).ref;
       const n14=o.designator,n15=item.designator,n16=o.xSignal,n17=o.package,n18=byPin?o.pin??o.number??item.number:null;
       let mask=0,s=k0+"\u0001"+k;
-      if(n2!=null){if(typeof n2!=="string"||n2.indexOf("\u0001")>=0||n2.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=1;s+="\u0001"+n2;}
-      if(n3!=null){if(typeof n3!=="string"||n3.indexOf("\u0001")>=0||n3.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=2;s+="\u0001"+n3;}
-      if(n4!=null){if(typeof n4!=="string"||n4.indexOf("\u0001")>=0||n4.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=4;s+="\u0001"+n4;}
-      if(n5!=null){if(typeof n5!=="string"||n5.indexOf("\u0001")>=0||n5.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=8;s+="\u0001"+n5;}
-      if(n6!=null){if(typeof n6!=="string"||n6.indexOf("\u0001")>=0||n6.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=16;s+="\u0001"+n6;}
-      if(n7!=null){if(typeof n7!=="string"||n7.indexOf("\u0001")>=0||n7.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=32;s+="\u0001"+n7;}
-      if(n8!=null){if(typeof n8!=="string"||n8.indexOf("\u0001")>=0||n8.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=64;s+="\u0001"+n8;}
-      if(n9!=null){if(typeof n9!=="string"||n9.indexOf("\u0001")>=0||n9.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=128;s+="\u0001"+n9;}
-      if(n10!=null){if(typeof n10!=="number")return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=256;s+="\u0001"+n10;}
-      if(n11!=null){if(typeof n11!=="number")return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=512;s+="\u0001"+n11;}
-      if(n12!=null){if(typeof n12!=="string"||n12.indexOf("\u0001")>=0||n12.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=1024;s+="\u0001"+n12;}
-      if(n13!=null){if(typeof n13!=="string"||n13.indexOf("\u0001")>=0||n13.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=2048;s+="\u0001"+n13;}
-      if(n14!=null){if(typeof n14!=="string"||n14.indexOf("\u0001")>=0||n14.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=4096;s+="\u0001"+n14;}
-      if(n15!=null){if(typeof n15!=="string"||n15.indexOf("\u0001")>=0||n15.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=8192;s+="\u0001"+n15;}
-      if(n16!=null){if(typeof n16!=="string"||n16.indexOf("\u0001")>=0||n16.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=16384;s+="\u0001"+n16;}
-      if(n17!=null){if(typeof n17!=="string"||n17.indexOf("\u0001")>=0||n17.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=32768;s+="\u0001"+n17;}
-      if(n18!=null){if(typeof n18!=="string"||n18.indexOf("\u0001")>=0||n18.indexOf("\u0002")>=0)return "\u0004"+JSON.stringify([k0,k,n2,n3,n4,named(onet,"name"),n6,n7,n8,n9,n10,n11,named(oc,"ref"),n13,n14,n15,n16,n17,n18]);mask|=65536;s+="\u0001"+n18;}
+      if(n2!=null){if(badKeyStr(n2))return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=1;s+="\u0001"+n2;}
+      if(n3!=null){if(badKeyStr(n3))return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=2;s+="\u0001"+n3;}
+      if(n4!=null){if(badKeyStr(n4))return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=4;s+="\u0001"+n4;}
+      if(n5!=null){if(badKeyStr(n5))return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=8;s+="\u0001"+n5;}
+      if(n6!=null){if(badKeyStr(n6))return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=16;s+="\u0001"+n6;}
+      if(n7!=null){if(badKeyStr(n7))return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=32;s+="\u0001"+n7;}
+      if(n8!=null){if(badKeyStr(n8))return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=64;s+="\u0001"+n8;}
+      if(n9!=null){if(badKeyStr(n9))return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=128;s+="\u0001"+n9;}
+      if(n10!=null){if(typeof n10!=="number")return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=256;s+="\u0001"+n10;}
+      if(n11!=null){if(typeof n11!=="number")return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=512;s+="\u0001"+n11;}
+      if(n12!=null){if(badKeyStr(n12))return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=1024;s+="\u0001"+n12;}
+      if(n13!=null){if(badKeyStr(n13))return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=2048;s+="\u0001"+n13;}
+      if(n14!=null){if(badKeyStr(n14))return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=4096;s+="\u0001"+n14;}
+      if(n15!=null){if(badKeyStr(n15))return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=8192;s+="\u0001"+n15;}
+      if(n16!=null){if(badKeyStr(n16))return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=16384;s+="\u0001"+n16;}
+      if(n17!=null){if(badKeyStr(n17))return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=32768;s+="\u0001"+n17;}
+      if(n18!=null){if(badKeyStr(n18))return fallbackKey(k0,k,n2,n3,n4,onet,n6,n7,n8,n9,n10,n11,oc,n13,n14,n15,n16,n17,n18);mask|=65536;s+="\u0001"+n18;}
       return mask+"\u0001"+s;
     }
     const pairKey=(a,b)=>{const x=subjectKey(a),y=x==null?null:subjectKey(b);return y==null?null:x<y?x+"\u0002"+y:y+"\u0002"+x;};
@@ -1076,7 +1081,7 @@ globalThis.WaffleRules = (() => {
       let r;
       if(k&&!k.kinds.has(queryContext.kindOf(a))&&!k.kinds.has(queryContext.kindOf(b)))r=k.rule;
       else{
-        const m=keyed(type,"pair"),all=answers.get(type);
+        const all=keyedGroup(type),m=all&&all.pair;
         r=all?.unmeasured?matchCachedPair(type,a,b,m,all.subj):rememberMap(m,m&&pairKey(a,b),()=>byType[type].find(r=>pairMatches(r,a,b))??null);
       }
       if(type==="clearance"&&r&&above().size)r=leastAbove(r,a,b);

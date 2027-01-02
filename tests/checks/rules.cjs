@@ -147,5 +147,29 @@ console.log("PASS version 2 rule records, migration, scopes, priorities, net cla
   assert.match(R.describe(set.list.find(r=>r.type==="flexVias")),/^Flex Via Keepout Constraint \(Allow vias in flex regions=No Keepout from bend zones=1mm\) \(All\)$/);
   // Without the stack-up module a profile link falls back to the rule's own values.
   w.impedanceProfile="se50";assert.equal(R.resolver({kind:"pcb",items:[]},{rules:set})("width",{net:"A",layer:"Top"}).min,.15);
+  // Layer boolean fields (multilayer, signalLayer, innerLayer, outerLayer) and kind stay keyed and match uncached evaluation.
+  const layerSet=edited(c=>{
+    c.list.unshift(
+      {id:"cl-multi",type:"clearance",name:"Multi",comment:"",enabled:true,priority:1,gap:.45,scope:{languageVersion:1,source:"object where multilayer"},scope2:scope("all")},
+      {id:"cl-inner",type:"clearance",name:"Inner",comment:"",enabled:true,priority:2,gap:.35,scope:{languageVersion:1,source:"object where innerLayer"},scope2:scope("all")},
+      {id:"cl-outer",type:"clearance",name:"Outer",comment:"",enabled:true,priority:3,gap:.3,scope:{languageVersion:1,source:'object where outerLayer and kind = "track"'},scope2:scope("all")},
+      {id:"cl-sig",type:"clearance",name:"Sig",comment:"",enabled:true,priority:4,gap:.25,scope:{languageVersion:1,source:"object where signalLayer"},scope2:scope("all")},
+    );
+  });
+  const doc4={kind:"pcb",stackup:{layers:[{key:"Top",type:"Signal"},{key:"Inner 1",type:"Signal"},{key:"Inner 2",type:"Signal"},{key:"Bottom",type:"Signal"}]},items:[]};
+  const comp=R.kit.compile(layerSet,{doc:doc4});
+  assert.equal(comp.byKey("clearance"),true,"layer boolean and kind clearance scopes must stay keyed");
+  const subjects=[
+    {kind:"track",layer:"Top",net:"A"},
+    {kind:"track",layer:"Inner 1",net:"A"},
+    {kind:"pad",layer:"Top",span:[0,0],net:"A"},
+    {kind:"pad",layer:"Multi",span:[0,3],net:"A"},
+    {kind:"via",layer:"Multi",span:[0,3],net:"B"},
+    {kind:"via",layer:"Top",span:[0,1],net:"B"},
+  ];
+  for(const a of subjects)for(const b of subjects){
+    const got=comp.clearanceRule(a,b),expected=comp.byType.clearance.find(r=>r.scopePlan.matches(a)&&r.scope2Plan.matches(b)||r.scopePlan.matches(b)&&r.scope2Plan.matches(a))||null;
+    assert.equal(got?.id,expected?.id,"cached clearanceRule matches uncached scope plans for layer/kind predicates");
+  }
   console.log("PASS impedance profile links and rigid-flex rule types");
 }
