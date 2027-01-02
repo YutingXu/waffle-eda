@@ -1,7 +1,7 @@
 "use strict";
 // Annotate mode (review-annotate.js): labels, target hierarchy, anchors, nearby order, drawing helpers, mode UI.
 const {ok, eq, deq, throws, match, load, evalApp, saveGlobals, makeReviewProject, makeRecordingDOM} = require("../support/history-test.cjs");
-load("model", "project-session", "sch-objects", "nav-common", "keymap", "shell/ui/shortcut", "crossprobe", "review-comments", "review-annotate");
+load("model", "project-session", "sch-objects", "nav-common", "keymap", "shell/ui/shortcut", "counterparts", "crossprobe", "review-comments", "review-annotate");
 const C = WaffleReviewComments, N = WaffleReviewAnnotate; globalThis.WaffleReviewCommentsUI = {};
 const project = () => makeReviewProject({name: "Annotate", withSheet: false, withRooms: true});
 for (const [ref, v, want] of [["R12", "10k", "10 kΩ"], ["R1", "4k7", "4.7 kΩ"], ["R1", "100", "100 Ω"], ["C3", "100n", "100 nF"],

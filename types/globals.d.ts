@@ -988,8 +988,9 @@ declare var WaffleConstraints: WaffleGen<"WaffleConstraints">; // app/constraint
 declare var WaffleContextMenu: WaffleGen<"WaffleContextMenu">; // app/context-menu.js
 declare var WaffleCopper: WaffleGen<"WaffleCopper">; // app/kernel/geometry/copper.js
 declare var WaffleCopperSolver: WaffleGen<"WaffleCopperSolver">; // app/shared/geometry-graphics/copper-solver.js
+declare var WaffleCounterparts: WaffleGen<"WaffleCounterparts">; // app/kernel/model/counterparts.js
 declare var WaffleCreepage: WaffleGen<"WaffleCreepage">; // app/creepage.js
-declare var WaffleCrossProbe: WaffleGen<"WaffleCrossProbe">; // app/crossprobe.js
+declare var WaffleCrossProbe: WaffleGen<"WaffleCrossProbe">; // app/shell/navigation/crossprobe.js
 declare var WaffleDesignatorPlan: WaffleGen<"WaffleDesignatorPlan">; // app/designator-plan.js
 declare var WaffleDesignators: WaffleGen<"WaffleDesignators">; // app/designator-place.js
 declare var WaffleDesignQuery: WaffleGen<"WaffleDesignQuery">;

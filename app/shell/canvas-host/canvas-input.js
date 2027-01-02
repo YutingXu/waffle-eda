@@ -268,8 +268,8 @@ globalThis.WaffleCanvasInput = (() => {
       // After the release has run, as a right-click menu opens after its mouse-up.
       time.later(() => {
         const loader = globalThis.WaffleLazy, context = globalThis.WaffleContextMenu;
-        if (context && (!loader || globalThis.WaffleCrossProbe)) open(context);
-        else loader?.need(["WaffleContextMenu", "WaffleCrossProbe"]).then(([m]) => open(m), h.info);
+        if (context && (!loader || globalThis.WaffleCounterparts)) open(context);
+        else loader?.need(["WaffleContextMenu", "WaffleCounterparts"]).then(([m]) => open(m), h.info);
       },0);
     }
     // The undo or redo step a gesture is about to run, for its status line.

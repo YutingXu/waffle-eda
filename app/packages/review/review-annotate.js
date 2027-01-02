@@ -29,7 +29,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 //
 // The target model (levels, labels, anchors) is DOM-free and tested in tests/review-annotate.cjs.
 globalThis.WaffleReviewAnnotate = (() => {
-  const A = () => globalThis.Waffle, RC = () => globalThis.WaffleReviewComments, RCUI = () => globalThis.WaffleReviewCommentsUI, XP = () => globalThis.WaffleCrossProbe;
+  const A = () => globalThis.Waffle, RC = () => globalThis.WaffleReviewComments, RCUI = () => globalThis.WaffleReviewCommentsUI, XP = () => globalThis.WaffleCounterparts;
   // Motion tokens (WaffleMotion): the box eases in --motion-fast, the pulse takes --motion-slow.
   const ms = n => Math.max(1, globalThis.WaffleMotion?.duration?.(n) ?? {fast: 140, slow: 320}[n]);
   const NEAR_PX = 56, MAX_NEAR = 12;

@@ -415,10 +415,9 @@ for (const name of [
   tr.finish();
 }
 
-// ---- 6. crossprobe.js targetForSelection / netsOf Set-indexed parity ---------------------------
+// ---- 6. counterparts.js targetForSelection / netsOf Set-indexed parity -------------------------
 {
-  require(appFile("nav-common.js"));
-  require(appFile("crossprobe.js"));
+  require(appFile("counterparts.js"));
   const pcb = Waffle.sheet("pcb", "CrossProbeBatch");
   const defs = new Map();
   const selIds = [];
@@ -430,10 +429,10 @@ for (const name of [
   const part = {id: "p_mid", kind: "part", def: "d0", ref: "U1", value: "IC", x: 10, y: 10, layer: "Top"};
   pcb.items.push(part);
   selIds.push(part.id);
-  const target = WaffleCrossProbe.targetForSelection(pcb, defs, selIds);
+  const target = WaffleCounterparts.targetForSelection(pcb, defs, selIds);
   assert.equal(target.kind, "part");
   assert.equal(target.partId, "p_mid");
-  const nets = WaffleCrossProbe.netsOf(pcb, defs, selIds);
+  const nets = WaffleCounterparts.netsOf(pcb, defs, selIds);
   assert.equal(nets.length, 25, "even-indexed tracks cover 25 distinct nets");
   assert.equal(nets[0], "NET_0");
   assert.equal(nets[24], "NET_48");

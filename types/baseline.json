@@ -212,6 +212,7 @@
     "app/packages/drc/creepage.js",
     "app/packages/drc/constraints.js",
     "app/packages/drc/constraints-view.js",
+    "app/kernel/model/counterparts.js",
     "app/shell/navigation/crossprobe.js",
     "app/packages/review/design-review.js",
     "app/packages/pcb-placement/designator-place.js",
@@ -402,9 +403,6 @@
     "app/shared/geometry-graphics/path-record.js": {
       "TS2322": 1,
       "TS2339": 2
-    },
-    "app/shell/navigation/crossprobe.js": {
-      "TS2345": 2
     },
     "app/shell/palette-search/search-index.js": {
       "TS2345": 2,

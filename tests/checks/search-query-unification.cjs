@@ -8,7 +8,7 @@ for (const name of ["uuid-v7","model","source-file","format-2-codec","format-2-u
   "format-2-model","parts","pcb-draw","altium-rules","component-classes","stackup","board-shape","net-intent",
   "signals","rules","project-rules","dfa","length-tuning","sch-objects","hierarchy","multichannel","net-ties",
   "messages","erc","design-query","undo-store","proposal","query","butter-query-service","viastack","z-clearance",
-  "search-index","pcb-edit","pcb-appearance","nav-common","crossprobe","variants","bom"])
+  "search-index","pcb-edit","pcb-appearance","nav-common","counterparts","crossprobe","variants","bom"])
   require(appFile(name + ".js"));
 
 const M = WaffleFormat2Model, S = WaffleQueryService, F = WaffleQuery;
@@ -117,7 +117,7 @@ async function terminals() {
     const filter = await F.runIndexed(flipped,doc,source,opts), query = await S.search(source,opts);
     assert.equal(filter.complete && query.complete,true);
     assert.deepEqual(filter.subs.map(r=>[r.id,r.padIndex,r.ownerId]),query.rows.map(r=>[r.id,r.padIndex,r.ownerId]));
-    const row = query.rows.find(entry=>entry.padIndex===1), hit = WaffleCrossProbe.resolveLocal(doc,defs,row);
+    const row = query.rows.find(entry=>entry.padIndex===1), hit = WaffleCounterparts.resolveLocal(doc,defs,row);
     const [x,y]=geometry[1].at;
     assert.deepEqual([(hit.box[0]+hit.box[2])/2,(hit.box[1]+hit.box[3])/2],[x,y]);
   }
@@ -128,7 +128,7 @@ async function terminals() {
   const [first,second] = (await S.search("pin",{project:schematic,enabled:true,revision:1,documentId:sheet.id})).rows;
   assert.equal(first.pin,second.pin);
   assert.notEqual(first.id,second.id);
-  const local = WaffleCrossProbe.resolveLocal(sheet,definitions(schematic),second);
+  const local = WaffleCounterparts.resolveLocal(sheet,definitions(schematic),second);
   assert.equal((local.box[0]+local.box[2])/2,40,"exact repeated schematic pin frames its own geometry");
 }
 

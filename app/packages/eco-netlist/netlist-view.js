@@ -21,11 +21,11 @@ globalThis.WaffleNetlistView = (() => {
           const pin = A.pins(p,defs.get(p.def),doc.kind).find(x => String(x.number) === t.value);
           if (!pin) continue;
           ids.add(p.id); box = C.union(box,[pin.at[0]-1,pin.at[1]-1,pin.at[0]+1,pin.at[1]+1]);
-          highlight = t.net || G.WaffleCrossProbe.pinNet(doc,defs,p,t.value); break;
+          highlight = t.net || G.WaffleCounterparts.pinNet(doc,defs,p,t.value,{project:h.project()}); break;
         }
       } else if (netNames.size) {
         if (netNames.size === 1) {
-          const hit = G.WaffleCrossProbe.netObjects(doc,defs,highlight);
+          const hit = G.WaffleCounterparts.netObjects(doc,defs,highlight,undefined,h.project());
           for (const id of hit.ids) ids.add(id); box = hit.box;
         }
         if (doc.kind === "pcb") {

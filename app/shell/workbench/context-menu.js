@@ -18,7 +18,7 @@
 globalThis.WaffleContextMenu = (() => {
   const G = globalThis;
   const NC = () => G.WaffleNavCommon;
-  const XP = () => G.WaffleCrossProbe;
+  const XP = () => G.WaffleCrossProbe, CP = () => G.WaffleCounterparts;
   const docOf = n => G.WaffleHostDocuments?.docOf ? G.WaffleHostDocuments.docOf(n) : (n?.ownerDocument || (n?.nodeType === 9 ? n : G.document) || null);
   const winOf = n => G.WaffleHostDocuments?.winOf ? G.WaffleHostDocuments.winOf(n) : (docOf(n)?.defaultView || G.window || G);
   const isEl = n => G.WaffleHostDocuments?.isElement ? G.WaffleHostDocuments.isElement(n) : (!!n && n.nodeType === 1);
@@ -55,8 +55,8 @@ globalThis.WaffleContextMenu = (() => {
   const net = ctx => !!ctx.net;
   const PROPERTIES = ["Properties", "toggle-right", {borrowed:true, run:showProperties}];
   const SIMILAR = ["find-similar"];
-  const PROBE = ["Cross probe", "cross-probe", {enabled:ctx => !!ctx.target, label:ctx => ctx.kind === "pcb" ? "Show in schematic" : "Show on board", run:ctx => XP()?.probe(ctx.target)}];
-  const CROSS_SELECT = ["cross-select", {check:() => !!XP()?.crossSelect?.()}];
+  const PROBE = ["Cross probe", "cross-probe", {enabled:ctx => !!ctx.target, label:ctx => ctx.kind === "pcb" ? "Show in schematic" : "Show on board", run:ctx => XP() ? XP().probe(ctx.target) : G.WaffleLazy.need("WaffleCrossProbe").then(X => X.probe(ctx.target), ctx.host.info)}];
+  const CROSS_SELECT = ["cross-select", {check:() => XP() ? XP().crossSelect() : NC().crossSelectEnabled()}];
   const COMMENT = ["comment-add", {run:addComment}];
   const ASK_AGENT = ["Ask agent…", "agent-toggle", {borrowed:true, when:ctx => !!(ctx.item || ctx.net), label:ctx => { const shown = ctx.item && NC().asShown(ctx.host, ctx.doc, ctx.item); return t("ctx.ask_agent", {target:shown?.ref || shown?.net || ctx.net || "selection"}); }, run:askAgent}];
   // Filter panel (query-view.js): the query that matches this object and objects like it.
@@ -346,9 +346,9 @@ globalThis.WaffleContextMenu = (() => {
     const doc = host.doc(), defs = host.defs(), sel = host.selection(), hit = opts.hit || null;
     let item = hit?.item && hit.doc === doc ? hit.item : null;
     if (!item && !opts.hit && sel.length) item = doc.items.find(i => i.id === sel[0]) || null;
-    const target = opts.target || (item ? XP()?.targetAt?.(doc, defs, item, hit?.point || null) : XP()?.targetForSelection?.(doc, defs, sel, ""));
+    const target = opts.target || (item ? CP()?.targetAt?.(doc, defs, item, hit?.point || null, {project: host.project(), revisionHost: host}) : CP()?.targetForSelection?.(doc, defs, sel, "", {project: host.project(), revisionHost: host}));
     const marker = doc.kind === "pcb" && hit?.pane && opts.clientX != null ? globalThis.WaffleDRCView?.markerAt(hit.pane, opts.clientX, opts.clientY) : null;
-    const netName = target?.net || (item ? XP()?.netOf?.(doc, defs, item) : "") || "";
+    const netName = target?.net || (item ? CP()?.netOf?.(doc, defs, item, {project: host.project(), revisionHost: host}) : "") || "";
     const type = marker ? "marker" : item ? kindOfItem(item) : sel.length ? "object" : "canvas";
     return {host, doc, defs, isCurrent:canvasTarget(host), kind:doc.kind, sel, item, def:item?.def ? defs.get(item.def) : null, target, marker, net:netName, type, point:hit?.point || null};
   }
@@ -992,7 +992,7 @@ globalThis.WaffleContextMenu = (() => {
   // The net of the selection (or the highlight) when an action runs from the palette or a key.
   const menuNet = host => lastCtx?.net && lastCtx.doc === host.doc() ? lastCtx.net : "";
   function netNow(host) {
-    return menuNet(host) || XP()?.netsOf(host.doc(), host.defs(), host.selection())[0] || host.highlight() || "";
+    return menuNet(host) || CP()?.netsOf(host.doc(), host.defs(), host.selection(), {project: host.project(), revisionHost: host})[0] || host.highlight() || "";
   }
   function markerNow(host) {
     if (lastCtx?.marker) return lastCtx.marker;
@@ -1001,7 +1001,7 @@ globalThis.WaffleContextMenu = (() => {
   function highlightNet(host) {
     const n = netNow(host);
     const on = host.highlight() !== n; host.setHighlight(on ? n : "");
-    const rest = XP().netsOf(host.doc(), host.defs(), host.selection()).filter(other => other !== n).join(", ");
+    const rest = CP().netsOf(host.doc(), host.defs(), host.selection(), {project: host.project(), revisionHost: host}).filter(other => other !== n).join(", ");
     host.info(!on ? tx("Net highlight cleared.") : rest ? t("ctx.net_highlight_one", {net:n, rest}) : t("ctx.net_highlight", {net:n}));
   }
   function netProperties(host) {

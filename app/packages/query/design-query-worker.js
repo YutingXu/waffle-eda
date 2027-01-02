@@ -82,7 +82,7 @@ globalThis.WaffleDesignQueryWorker = (() => {
       if (nets.length && doc) {
         const defs = definitionsOf(project);
         const occurrence = instanceId ?? result.rows.find(r => r.kind === "net")?.instanceId ?? result.rows[0]?.instanceId;
-        for (const {ids:members} of G.WaffleCrossProbe.netObjectsBatch(doc,defs,nets,{project,instanceId:occurrence,idsOnly:true}).values())
+        for (const {ids:members} of G.WaffleCounterparts.netObjectsBatch(doc,defs,nets,{project,instanceId:occurrence,idsOnly:true}).values())
           for (const id of members) ids.add(id);
       }
       return {status:"complete",complete:true,ids:[...ids],documentName:doc?.name ?? "Project",snapshotId:result.snapshotId};

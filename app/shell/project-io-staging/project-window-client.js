@@ -624,14 +624,14 @@ globalThis.WaffleProjectWindowClient = (() => {
       if (kind === "selection") return shareSelection(data);
       if (kind === "edit") return guardedEdit(session, data, packet.from);
       if (kind === "probe") {
-        const C = await G.WaffleLazy.need("WaffleCrossProbe");
+        const C = await G.WaffleLazy.need("WaffleCrossProbe"), M = G.WaffleCounterparts;
         checkWriter(session);
         await session.requireClosure({purpose:"project"});
         checkWriter(session);
         // A pin or net reads the design worker's compiled project, never a compile on this thread.
         return C.withHierarchy("probe", data.document, hierarchy => {
-          const result = C.resolve(editor.project(), editor.defs(), data.document, data.target, hierarchy);
-          return !!result && C.go(result, !!data.keyboard, C.compiledHighlightScope(editor.project(), editor.defs(), result.net, hierarchy));
+          const result = M.resolve(editor.project(), editor.defs(), data.document, data.target, hierarchy);
+          return !!result && C.go(result, !!data.keyboard, M.compiledHighlightScope(editor.project(), editor.defs(), result.net, hierarchy));
         }, data.target?.kind !== "part", editor);
       }
       if (kind === "save" && assigned(packet.from)?.includes(data.document))

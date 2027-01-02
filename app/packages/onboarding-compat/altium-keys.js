@@ -141,7 +141,7 @@ globalThis.WaffleAltiumKeys = (() => {
   // ------------------------------------------------------------------ highlight mask
   // World-space cut-outs for one net: fills (pads, vias, pours, labels, pins) and strokes by width.
   function maskShapes(doc, defs, net, graph, members) {
-    const fills = [], strokes = new Map(), X = globalThis.WaffleCrossProbe, C = globalThis.WaffleNavCommon;
+    const fills = [], strokes = new Map(), X = globalThis.WaffleCounterparts, C = globalThis.WaffleNavCommon;
     const stroke = (w, pts) => {const k = Math.round(w * 1e4) / 1e4; if (!strokes.has(k)) strokes.set(k, []); strokes.get(k).push(pts);};
     const rect = (b, pad = 0) => fills.push({rect:[b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad]});
     const corners = (w, h, at) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => at([sx * w / 2, sy * h / 2]));
@@ -166,7 +166,7 @@ globalThis.WaffleAltiumKeys = (() => {
       }
     } else {
       if (members && !members.ids.size && !members.pins.length) return {fills, strokes:[]};
-      const n = members ? null : graph || X?.schematicNets?.(doc, defs) || A().connectivity(doc, defs);
+      const n = members ? null : graph || X?.schematicNets?.(doc, defs, {revisionHost: host}) || A().connectivity(doc, defs);
       const wireMatches = members ? id => members.ids.has(id) : id => n.byWire.get(id) === net;
       if (members) for (const {pin} of members.pins) fills.push({circle:[pin.at[0], pin.at[1], 1.1]});
       let wirePoints;
@@ -193,7 +193,7 @@ globalThis.WaffleAltiumKeys = (() => {
   }
   const cache = new WeakMap();
   function pathsFor(doc, defs, net, revision, members, transient) {
-    const graph = !members && doc.kind === "schematic" && globalThis.WaffleCrossProbe?.schematicNets?.(doc, defs);
+    const graph = !members && doc.kind === "schematic" && globalThis.WaffleCounterparts?.schematicNets?.(doc, defs, {revisionHost: host});
     const version = members || graph || revision;
     let c = cache.get(doc);
     if (!transient && c && c.net === net && c.items === doc.items && c.length === doc.items.length && c.version === version && c.defs === defs) return c.paths;
@@ -304,7 +304,7 @@ globalThis.WaffleAltiumKeys = (() => {
   }
 
   // ------------------------------------------------------------------ net highlight, Select Net, layers, properties
-  const X = () => globalThis.WaffleCrossProbe;
+  const X = () => globalThis.WaffleCounterparts;
   // Ctrl/⌘+click on a board (editor.js sets the pointer): highlight the net under it, or clear on empty canvas.
   function netClick() {
     const p = host.pointer(), d = host.doc(), hit = p && host.hitAt(p), net = hit ? X()?.targetAt(d, host.defs(), hit, p)?.net || "" : "";
@@ -326,8 +326,9 @@ globalThis.WaffleAltiumKeys = (() => {
     return nets.length || !lit ? nets : [lit];
   }
   function selectNet(...nets) {
-    const d = host.doc(), selectable = new Set(host.selectableItems().map(i => i.id)), ids = new Set();
-    for (const row of X().netObjectsBatch(d, host.defs(), nets).values()) for (const id of row.ids) if (selectable.has(id)) ids.add(id);
+    const d = host.doc(), defs = host.defs(), selectable = new Set(host.selectableItems().map(i => i.id)), ids = new Set();
+    const cacheKey = !host.drag?.()?.before ? host.revision?.() : null;
+    for (const row of X().netObjectsBatch(d, defs, nets, {project: host.project(), cacheKey, revisionHost: host}).values()) for (const id of row.ids) if (selectable.has(id)) ids.add(id);
     host.select([...ids]); host.info((nets.length === 1 ? "Net " : "Nets ") + nets.join(", ") + ": " + ids.size + " object" + (ids.size === 1 ? "" : "s") + " selected.");
   }
   // Select Net (S N, Ctrl+H on boards): the nets of the selection or highlight, else click an object on one.

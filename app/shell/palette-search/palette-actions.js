@@ -41,7 +41,7 @@ globalThis.WafflePaletteActions = (() => {
     const around = view.query(doc, host.defs(), [point[0] - radius, point[1] - radius, point[0] + radius, point[1] + radius]);
     if (doc.kind === "pcb") {
       const hit = host.hitAt(point), at = host.snapAt(point);
-      const target = hit && G.WaffleCrossProbe?.targetAt(doc, host.defs(), hit, point);
+      const target = hit && G.WaffleCounterparts?.targetAt(doc, host.defs(), hit, point, {project: host.project(), revisionHost: host});
       const primary = ctx.selection?.[0], selected = primary && doc.items.find(i => i.id === primary);
       return {current, net:target?.net || host.netAt?.(at)?.net || hit?.net || selected?.net || host.highlight() || "",
         track:around.some(i => i.kind === "track" && i.points.some((p, k) => k && model().nearSegment(point, i.points[k - 1], p) <= radius))};
@@ -430,8 +430,8 @@ globalThis.WafflePaletteActions = (() => {
       await G.WaffleLazy.need(["WaffleLibrary", "WaffleEditorWorkflows"]); if (!current()) return;
       h.act("library"); G.WaffleLibraryPanelUI.reveal(def, rec?.library);
     });
-    const X = G.WaffleCrossProbe, target = item && X?.targetAt(doc, defs, item);
-    if (target && X.resolve(project, defs, doc.id, target)) include("crossprobe", doc.kind === "pcb" ? "Show in schematic" : "Show on board", () => X.probe(target));
+    const M = G.WaffleCounterparts, X = G.WaffleCrossProbe, target = item && M?.targetAt(doc, defs, item, null, {project});
+    if (target && M.resolve(project, defs, doc.id, target)) include("crossprobe", doc.kind === "pcb" ? "Show in schematic" : "Show on board", () => X?.probe(target));
     const mpn = P.fieldOf(parameters).mpn || item?.mpn || def.mpn;
     if (mpn && G.navigator?.clipboard?.writeText) include("mpn", "Copy MPN", async () => {await G.navigator.clipboard.writeText(mpn); h.info("Copied " + mpn);});
     return out;
