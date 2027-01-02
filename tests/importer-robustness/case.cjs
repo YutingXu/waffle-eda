@@ -141,7 +141,7 @@ async function design(input, format, mode, publicSource) {
     if (publicSource) {
       const expected = {schdoc: "schematic", pcbdoc: "pcb", schlib: "symbol", pcblib: "footprint"}[publicSource.suffix];
       assert.ok(docs.some(d => d.kind === expected) || library.some(d => d[expected]), "the selected document or library was read");
-    } else if (format === "altium-schlib" || format === "kicad-symbol" || format === "orcad-olb") assert.ok(library.length > 0 && library.some(d => d.symbol?.pins.length));
+    } else if (format === "altium-schlib" || format === "kicad-symbol" || format === "orcad-olb") assert.ok(library.some(d => d.symbol?.pins.length));
     else if (format === "altium-pcblib" || format === "kicad-footprint") assert.ok(library.some(d => d.footprint?.pads.length));
     else assert.ok(docs.some(d => d.items.length), "the fixture imported editable objects");
   }

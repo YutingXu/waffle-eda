@@ -398,7 +398,7 @@ globalThis.WaffleImportFormats = (() => {
       }
       const importer = importerFor(f.name, bytes, format);
       try {
-        const r = importer.read(baseName(f.name), bytes, {utf8, unzip, base64, fidelity, file: f, files: together});
+        const r = importer.read(baseName(f.name), bytes, {utf8, unzip, base64, fidelity, file: f, files: together, scrub: false});
         results.push(scrub(r, fidelity));
         if ("link" in importer && !hooks.includes(importer)) hooks.push(importer);
       } catch (error) {
@@ -421,6 +421,6 @@ globalThis.WaffleImportFormats = (() => {
     return results;
   }
   const decodeText = bytes => globalThis.WaffleZip.decodeText(bytes);
-  return {handles, read, readSet, decodeText, base64, inflate, inflateZlib, inflateStepBytes, stepBytes, stepText, stepZlib, unzip, utf8, stem, baseName, dict, put, wildcard, scrub, fatal, spend, resetBudget, explain, guard,
+  return {handles, read, readSet, decodeText, base64, inflate, inflateZlib, inflateStepBytes, stepBytes, stepText, stepZlib, unzip, utf8, stem, baseName, dict, forbiddenKey, put, wildcard, scrub, fatal, spend, resetBudget, explain, guard,
     geom: {circle3, through3, arcPoints: projectArc, arc3, arcFrom3, arcFromChord, chordCircle, arcByAngle, circlePoints, area, setOutline, padOutline, hull, P, r6}, notebook, ownLayers, spareLayers, definitions, rulesFrom, setClassRules, classRuleEvidence, importerRules, sourceClassDefaults};
 })();

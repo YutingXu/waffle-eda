@@ -101,6 +101,23 @@ const xlsxInlineSheet = rows => '<?xml version="1.0"?><worksheet><sheetData>' + 
   `<row r="${r + 1}">` + cells.map((v, c) => `<c r="${String.fromCharCode(65 + c)}${r + 1}" t="inlineStr"><is><t>${v}</t></is></c>`).join("") + "</row>"
 ).join("") + "</sheetData></worksheet>";
 const rectPad = (number, x, y) => ({number, x, y, w: 1, h: 1, drill: 0, layer: "Top", shape: "rect"});
+const makeFile = (name, bytes) => ({
+  name, size: bytes.length,
+  slice: (start = 0, end = bytes.length) => ({async arrayBuffer() { return bytes.slice(start, end).buffer; }}),
+  async arrayBuffer() { return bytes.slice().buffer; }
+});
+async function withTranslatorClient(fn) {
+  const prevClient = globalThis.WaffleTranslatorClient;
+  globalThis.WaffleTranslatorClient = {
+    pathOf: f => f.name,
+    open: async f => ({name: f.name, bytes: new Uint8Array(await f.arrayBuffer())}),
+    detect: async (name, bytes) => WaffleTranslatorRegistry.detect(name, bytes),
+    import: async (input, opts) => WaffleTranslators.import(input, opts)
+  };
+  try { return await fn({check() {}, cancelled: false}); }
+  finally { globalThis.WaffleTranslatorClient = prevClient; }
+}
+const beeOlbBytes = new Uint8Array(fs.readFileSync(path.join(__dirname, "../fixtures/orcad/beesafe/GU-MICROPROCESSOR.OLB")));
 
 async function run() {
   // ------------------------------------------------------------------
@@ -600,11 +617,10 @@ async function run() {
     ]]]);
     const intBytes = altiumBinary([["Version.Txt", enc("\x00\x02\x00\x00\x00")], ["SchLib/0.schlib", zlib02(schLibInt)]]);
     const lbrXml = '<?xml version="1.0"?><eagle version="9.6"><drawing><library><packages><package name="P1"><smd name="1" x="0" y="0" dx="1" dy="1" layer="1"/></package></packages><symbols><symbol name="S1"><pin name="A" x="0" y="0" length="middle"/></symbol></symbols><devicesets><deviceset name="D1" prefix="U"><gates><gate name="G$1" symbol="S1" x="0" y="0"/></gates><devices><device name="" package="P1"><connects><connect gate="G$1" pin="A" pad="1"/></connects></device></devices></deviceset></devicesets></library></drawing></eagle>';
-    const olbLazyBytes = new Uint8Array(fs.readFileSync(path.join(__dirname, "../fixtures/orcad/beesafe/GU-MICROPROCESSOR.OLB")));
     const prov = S.providers.memory(new Map([
       ["Lazy.IntLib", {data: intBytes, mtime: 1}],
       ["Lazy.lbr", {data: enc(lbrXml), mtime: 1}],
-      ["Lazy.OLB", {data: olbLazyBytes, mtime: 1}]
+      ["Lazy.OLB", {data: beeOlbBytes, mtime: 1}]
     ]));
     S.addFolder({id: "lazy-test-folder", name: "LazyFolder"});
     try {
@@ -692,20 +708,7 @@ async function run() {
     assert.deepEqual(D.parseXlsx(xlsxRelBytes, {sheet: "UpRel"}).rows, [{"Part Number": "UP_OK"}]);
 
     // 6d. File > Open selection (WaffleDesignReader.read + WaffleTranslatorRegistry.detect)
-    const makeFile = (name, bytes) => ({
-      name, size: bytes.length,
-      slice: (start = 0, end = bytes.length) => ({async arrayBuffer() { return bytes.slice(start, end).buffer; }}),
-      async arrayBuffer() { return bytes.slice().buffer; }
-    });
-    const prevClient = globalThis.WaffleTranslatorClient;
-    globalThis.WaffleTranslatorClient = {
-      pathOf: f => f.name,
-      open: async f => ({name: f.name, bytes: new Uint8Array(await f.arrayBuffer())}),
-      detect: async (name, bytes) => WaffleTranslatorRegistry.detect(name, bytes),
-      import: async (input, opts) => WaffleTranslators.import(input, opts)
-    };
-    try {
-      const work = {check() {}, cancelled: false};
+    await withTranslatorClient(async work => {
       const ini = "[DatabaseLinks]\r\nKey=Part Number\r\n[FieldMappings]\r\nSymRef=[Library Ref]\r\nFpRef=[Footprint Ref]\r\n";
       const csvFile = makeFile("Parts.csv", enc("Part Number,SymRef,FpRef\r\nR_OPEN,STUB_RES,STUB_FP\r\n"));
       const tsvFile = makeFile("Parts.tsv", enc("Part Number\tSymRef\tFpRef\r\nR_TSV\tSTUB_RES\tSTUB_FP\r\n"));
@@ -728,9 +731,7 @@ async function run() {
       assert.equal(WaffleTranslatorRegistry.detect("Parts.xlsx", xlsxOpen)?.id, "altium-dblib");
       assert.equal(WaffleTranslatorRegistry.detect("bad.xlsx", enc("not-a-zip")), null);
       await assert.rejects(WaffleDesignReader.read([makeFile("rates.csv", enc("Date,Rate\n2026-01-01,1\n"))], work, () => {}), /Choose a Waffle project/);
-    } finally {
-      globalThis.WaffleTranslatorClient = prevClient;
-    }
+    });
 
     // 6e. De Morgan pin.alt filtering in pinText(), canvas objectBox(), and KiCad schematic export
     const dmMovedLib = schBinLib([["DM_MOVED", [
@@ -819,7 +820,7 @@ async function run() {
   // ------------------------------------------------------------------
   {
     const symlibBytes = new Uint8Array(fs.readFileSync(path.join(__dirname, "../fixtures/orcad/clay/SYMLIB.OLB")));
-    const beeBytes = new Uint8Array(fs.readFileSync(path.join(__dirname, "../fixtures/orcad/beesafe/GU-MICROPROCESSOR.OLB")));
+    const beeBytes = beeOlbBytes;
 
     const symRes = WaffleOrcadImport.readLibrary("SYMLIB.OLB", symlibBytes);
     assert.equal(symRes.documents.length, 0);
@@ -862,9 +863,9 @@ async function run() {
     const scan = await WaffleLibrarySources.refresh({id: "olb-f", name: "OrcadFolder"}, WaffleLibrarySources.providers.memory(olbMap), {});
     assert.equal(scan.library.defs.length, 46, "folder scan indexes 39 + 7 .OLB symbols");
     const firstSym = symRes.library[0];
-    const symStub = scan.library.defs.find(d => d.stub?.files?.[0] === "SYMLIB.OLB" && (d.stub.entry === firstSym.source.entry || d.name === firstSym.name));
+    const symStub = scan.library.defs.find(d => d.stub?.files?.[0] === "SYMLIB.OLB" && d.stub.entry === firstSym.source.entry);
     assert.ok(symStub?.stub && symStub.stub.kind === "olb", "SYMLIB.OLB folder entry is an olb stub");
-    const matSym = await WaffleLibrarySources.materialise(symStub, new Map([["SYMLIB.OLB", symlibBytes]]), {}, scan.library);
+    const matSym = WaffleLibrarySources.materialise(symStub, new Map([["SYMLIB.OLB", symlibBytes]]), {}, scan.library);
     assert.equal(matSym.name, firstSym.name);
     assert.equal(matSym.source?.kind, "orcad-olb");
     assert.equal(matSym.state, "draft");
@@ -874,7 +875,7 @@ async function run() {
 
     const frdmStub = scan.library.defs.find(d => d.stub?.files?.[0] === "GU-MICROPROCESSOR.OLB" && d.name === "FRDM-KL25Z-Arduino");
     assert.ok(frdmStub?.stub && frdmStub.stub.kind === "olb");
-    const matFrdm = await WaffleLibrarySources.materialise(frdmStub, new Map([["GU-MICROPROCESSOR.OLB", beeBytes]]), {}, scan.library);
+    const matFrdm = WaffleLibrarySources.materialise(frdmStub, new Map([["GU-MICROPROCESSOR.OLB", beeBytes]]), {}, scan.library);
     assert.equal(matFrdm.symbol?.alternate, true, "materialised FRDM-KL25Z-Arduino preserves .Convert alternate view");
     assert.ok(WaffleLibrarySources.matchesProvenance(scan.library, frdm, frdmStub), "matchesProvenance matches FRDM-KL25Z-Arduino");
 
@@ -915,20 +916,7 @@ async function run() {
     }
 
     // File > Open selection (WaffleDesignReader.read)
-    const makeFile = (name, bytes) => ({
-      name, size: bytes.length,
-      slice: (start = 0, end = bytes.length) => ({async arrayBuffer() { return bytes.slice(start, end).buffer; }}),
-      async arrayBuffer() { return bytes.slice().buffer; }
-    });
-    const prevClient = globalThis.WaffleTranslatorClient;
-    globalThis.WaffleTranslatorClient = {
-      pathOf: f => f.name,
-      open: async f => ({name: f.name, bytes: new Uint8Array(await f.arrayBuffer())}),
-      detect: async (name, bytes) => WaffleTranslatorRegistry.detect(name, bytes),
-      import: async (input, opts) => WaffleTranslators.import(input, opts)
-    };
-    try {
-      const work = {check() {}, cancelled: false};
+    await withTranslatorClient(async work => {
       const readSym = await WaffleDesignReader.read([makeFile("SYMLIB.OLB", symlibBytes)], work, () => {});
       assert.equal(readSym.model.library.length, 39, "WaffleDesignReader.read imports SYMLIB.OLB");
       const readBee = await WaffleDesignReader.read([makeFile("GU-MICROPROCESSOR.OLB", beeBytes)], work, () => {});
@@ -937,9 +925,7 @@ async function run() {
         WaffleDesignReader.read([makeFile("bad.olb", enc("not a compound file"))], work, () => {}),
         /not an OrCAD Capture library/i
       );
-    } finally {
-      globalThis.WaffleTranslatorClient = prevClient;
-    }
+    });
 
     console.log("PASS 7: OrCAD Capture .OLB import, validateDef, health, folder indexing/materialise/provenance, and File>Open");
   }

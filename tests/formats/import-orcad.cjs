@@ -1945,11 +1945,6 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     assert.equal(lpc.prefix, "U");
     assert.equal(lpc.symbol.pins.find(p => p.number === "4")?.name, "T\\R\\S\\T\\", "overbar pin name preserved");
     assert.equal(lpc.symbol.pins.find(p => p.number === "17")?.name, "R\\E\\S\\E\\T\\", "RESET overbar preserved");
-    // Routing via peekKind when filename does not end in .olb
-    const viaPeek = readLib("SYMLIB.bin", raw);
-    assert.equal(viaPeek.library.length, 39, "read() routes .OLB by header even without .olb extension");
-    const direct = readLibDirect("SYMLIB.OLB", raw);
-    assert.equal(direct.library.length, 39, "readLibrary() imports all 39 packages");
   }
 
   // 2. Real fixture: BeeSafe GU-MICROPROCESSOR.OLB (MIT, itsBelinda/ENG5220-2020-Team13) — 7 packages + .Convert alternate
@@ -1990,6 +1985,11 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
       assert.equal(def.symbol.pins[0].electrical, 7);
       assert.equal(def.symbol.pins[0].connectTo, def.name);
     }
+    // Routing via peekKind when filename does not end in .olb + direct readLibrary() dispatch
+    const viaPeek = readLib("POWER.bin", raw);
+    assert.equal(viaPeek.library.length, 2, "read() routes .OLB by header even without .olb extension");
+    const direct = readLibDirect("POWER.OLB", raw);
+    assert.equal(direct.library.length, 2, "readLibrary() imports all 2 power symbols");
   }
 
   // 4. Synthetic .OLB binary builder + comprehensive edge-case tests
@@ -2012,17 +2012,17 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
       const body = Buffer.concat([i32(x1), i32(y1), i32(x2), i32(y2), u32(0), u32(0), u32(1), u32(0)]);
       return Buffer.concat([u8(40), u8(0), u32(body.length), u32(0), body]);
     };
-    const encPin = ({name, start, hot, shape = 0x20, type = 4, bus = false, pairs = []}) =>
-      frame(bus ? 27 : 26, Buffer.concat([str(name), i32(start[0]), i32(start[1]), i32(hot[0]), i32(hot[1]), u16(shape), u16(0), u32(type), u32(0), u16(0)]), pairs);
-    const encSymbol = ({type = R.VIEW, name, box = [0, 0, 40, 40], pins = [], primitives = [encRect(0, 0, 40, 40)], prefix = "U", value = "", flags = 1, pairs = [], colour = 48}) => {
+    const encPin = ({name, start, hot, shape = 0x20, type = 4}) =>
+      frame(26, Buffer.concat([str(name), i32(start[0]), i32(start[1]), i32(hot[0]), i32(hot[1]), u16(shape), u16(0), u32(type), u32(0), u16(0)]));
+    const encSymbol = ({type = R.VIEW, name, pins = [], primitives = [encRect(0, 0, 40, 40)], value = "", pairs = []}) => {
       const base = Buffer.concat([
-        str(name), str(""), u32(colour),
+        str(name), str(""), u32(48),
         u16(primitives.length), ...primitives,
-        i16(box[0]), i16(box[1]), i16(box[2]), i16(box[3]),
+        i16(0), i16(0), i16(40), i16(40),
         u16(pins.length), ...pins.map(p => p ? encPin(p) : u8(0)),
         u16(0) // displays
       ]);
-      const tail = type === R.VIEW ? Buffer.concat([str(""), str(""), str(prefix), str(value), u16(flags)]) : Buffer.alloc(0);
+      const tail = type === R.VIEW ? Buffer.concat([str(""), str(""), str("U"), str(value), u16(1)]) : Buffer.alloc(0);
       return frame(type, Buffer.concat([base, tail]), pairs);
     };
     const encDevice = ({unit = "A", cell, pins = []}) => {
@@ -2038,7 +2038,13 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
       ...cells.flatMap(({name, views}) => [encPartCell({name, views: views.map(v => v.name)}), u16(views.length), ...views.map(encSymbol)]),
       encPackage(pkg)
     ]);
-    const encLibraryStream = ({header = "OrCAD Windows Library          \0", major = 3, minor = 2, strings = [""], aliases = []}) => {
+    const mkPin = (name, y, extra) => ({name, start: [0, y], hot: [-20, y], ...extra});
+    const singlePkg = (name, {cell = name, prefix = "U", pins = [], nums = pins.map((_, i) => ({number: String(i + 1)})), pairs, primitives} = {}) =>
+      encPkgStream({
+        cells: [{name: cell, views: [{name: cell + ".Normal", pins, ...(pairs && {pairs}), ...(primitives && {primitives})}]}],
+        pkg: {name, prefix, devices: [{unit: "A", cell, pins: nums}]}
+      });
+    const encLibraryStream = ({header = "OrCAD Windows Library          \0", major = 3, minor = 2, strings = [""], aliases = []} = {}) => {
       const head = Buffer.alloc(32); head.write(header, 0, "latin1");
       return Buffer.concat([
         head, u16(major), u16(minor),
@@ -2052,7 +2058,8 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
         u16(aliases.length), ...aliases.flatMap(([a, t]) => [str(a), str(t)])
       ]);
     };
-    const buildOlb = (libStream, extraStreams = {}) => {
+    const buildOlb = (libOpts = {}, extraStreams = {}) => {
+      const libStream = Buffer.isBuffer(libOpts) || libOpts instanceof Uint8Array ? libOpts : encLibraryStream(libOpts);
       const c = CFB.utils.cfb_new();
       CFB.utils.cfb_add(c, "/Library", libStream);
       for (const [p, data] of Object.entries(extraStreams)) CFB.utils.cfb_add(c, "/" + p, data);
@@ -2063,18 +2070,16 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     // PACK_SHORT, duplicate pin numbers, non-power Symbols/*, _pDboPackage_Copy_, and a corrupt sibling stream.
     const strings = ["", "PACK_SHORT", "(GND,GND2)", "Description", "Quad NAND", "Maker", "ACME\u00e9"];
     const S_PACK_SHORT = 1, S_SHORT_VAL = 2, S_DESC = 3, S_DESC_VAL = 4, S_MAKER = 5, S_MAKER_VAL = 6;
-    const SHOWN = 0x20, GLOBAL = 0x80, POWER = 7;
+    const GLOBAL = 0x80, POWER = 7;
 
     // A. Homogeneous 4-section package with shared hidden global VCC (14) and GND (7)
     const quadView = {
-      name: "QUAD_NAND.Normal", value: "74HC00", prefix: "U",
+      name: "QUAD_NAND.Normal", value: "74HC00",
       pairs: [[S_DESC, S_DESC_VAL], [S_MAKER, S_MAKER_VAL]],
       pins: [
-        {name: "A", start: [0, 10], hot: [-20, 10]},
-        {name: "B", start: [0, 30], hot: [-20, 30]},
-        {name: "Y", start: [40, 20], hot: [60, 20]},
-        {name: "VCC", start: [20, 0], hot: [20, 0], shape: GLOBAL, type: POWER},
-        {name: "GND", start: [20, 40], hot: [20, 40], shape: GLOBAL, type: POWER}
+        mkPin("A", 10), mkPin("B", 30), mkPin("Y", 20, {start: [40, 20], hot: [60, 20]}),
+        mkPin("VCC", 0, {start: [20, 0], hot: [20, 0], shape: GLOBAL, type: POWER}),
+        mkPin("GND", 40, {start: [20, 40], hot: [20, 40], shape: GLOBAL, type: POWER})
       ]
     };
     const quadPkg = encPkgStream({
@@ -2091,8 +2096,8 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     });
 
     // B. Heterogeneous 2-section package with cells in REVERSE order of devices + case-insensitive cell match
-    const hetCellA = {name: "HET_A.Normal", pins: [{name: "IN", start: [0, 10], hot: [-20, 10]}]};
-    const hetCellB = {name: "HET_B.Normal", pins: [{name: "OUT", start: [40, 10], hot: [60, 10]}, {name: "EN", start: [40, 30], hot: [60, 30]}]};
+    const hetCellA = {name: "HET_A.Normal", pins: [mkPin("IN", 10)]};
+    const hetCellB = {name: "HET_B.Normal", pins: [mkPin("OUT", 10, {start: [40, 10], hot: [60, 10]}), mkPin("EN", 30, {start: [40, 30], hot: [60, 30]})]};
     const hetPkg = encPkgStream({
       cells: [{name: "HET_B", views: [hetCellB]}, {name: "HET_A", views: [hetCellA]}],
       pkg: {
@@ -2105,61 +2110,34 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     });
 
     // C. 0xffff empty pin slot in device(c) preserving positional alignment with view.pins
-    const emptySlotPkg = encPkgStream({
-      cells: [{name: "EMPTY_SLOT", views: [{
-        name: "EMPTY_SLOT.Normal",
-        pins: [
-          {name: "P1", start: [0, 10], hot: [-20, 10]},
-          {name: "GAP", start: [0, 20], hot: [-20, 20]},
-          {name: "P3", start: [0, 30], hot: [-20, 30]}
-        ]
-      }]}],
-      pkg: {
-        name: "EMPTY_SLOT", prefix: "J",
-        devices: [{unit: "A", cell: "EMPTY_SLOT", pins: [{number: "1"}, null, {number: "3"}]}]
-      }
+    const emptySlotPkg = singlePkg("EMPTY_SLOT", {
+      prefix: "J",
+      pins: [mkPin("P1", 10), mkPin("GAP", 20), mkPin("P3", 30)],
+      nums: [{number: "1"}, null, {number: "3"}]
     });
 
     // D. PACK_SHORT joining ignored pin GND2 to drawn pin GND
-    const shortPkg = encPkgStream({
-      cells: [{name: "SHORT_PART", views: [{
-        name: "SHORT_PART.Normal", pairs: [[S_PACK_SHORT, S_SHORT_VAL]],
-        pins: [
-          {name: "GND", start: [0, 10], hot: [-20, 10]},
-          {name: "GND2", start: [0, 20], hot: [-20, 20]},
-          {name: "OUT", start: [40, 10], hot: [60, 10]}
-        ]
-      }]}],
-      pkg: {
-        name: "SHORT_PART", prefix: "U",
-        devices: [{unit: "A", cell: "SHORT_PART", pins: [{number: "1"}, {number: "2", ignored: true}, {number: "3"}]}]
-      }
+    const shortPkg = singlePkg("SHORT_PART", {
+      pairs: [[S_PACK_SHORT, S_SHORT_VAL]],
+      pins: [mkPin("GND", 10), mkPin("GND2", 20), mkPin("OUT", 10, {start: [40, 10], hot: [60, 10]})],
+      nums: [{number: "1"}, {number: "2", ignored: true}, {number: "3"}]
     });
 
     // E. Duplicate pin number in same section (deduplicated so validateDef passes)
-    const dupPinPkg = encPkgStream({
-      cells: [{name: "DUP_PIN", views: [{
-        name: "DUP_PIN.Normal",
-        pins: [
-          {name: "A", start: [0, 10], hot: [-20, 10]},
-          {name: "B", start: [0, 30], hot: [-20, 30]}
-        ]
-      }]}],
-      pkg: {
-        name: "DUP_PIN", prefix: "U",
-        devices: [{unit: "A", cell: "DUP_PIN", pins: [{number: "1"}, {number: "1"}]}]
-      }
+    const dupPinPkg = singlePkg("DUP_PIN", {
+      pins: [mkPin("A", 10), mkPin("B", 30)],
+      nums: [{number: "1"}, {number: "1"}]
     });
 
     const synthOlb = buildOlb(
-      encLibraryStream({
+      {
         strings,
         aliases: [
           ["74LS00", "quad_nand"],   // target has distinct value "74HC00" -> keeps "74HC00"
           ["EMPTY_COPY", "EMPTY_SLOT"], // target has value === name -> updated to "EMPTY_COPY"
           ["ORPHAN_ALIAS", "NO_SUCH_PKG"]
         ]
-      }),
+      },
       {
         "Packages/QUAD_NAND": quadPkg,
         "Packages/HET_IC": hetPkg,
@@ -2253,13 +2231,13 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     assert.ok(rows.some(r => r.kind === "Text" && r.status === "approximated"), "non-ASCII text in .OLB reported");
 
     // Error handling: password-protected, v2, truncated Library stream, corrupt CFB
-    const enc1 = buildOlb(encLibraryStream({header: "FILE_FMT_SYENCRYPT             \0"}));
-    const enc2 = buildOlb(encLibraryStream({header: "0123456789012345678901FILE_FMT_S"}));
+    const enc1 = buildOlb({header: "FILE_FMT_SYENCRYPT             \0"});
+    const enc2 = buildOlb({header: "0123456789012345678901FILE_FMT_S"});
     assert.throws(() => readLib("LOCKED.OLB", enc1), /protected by a password/);
     assert.throws(() => readLib("LOCKED.OLB", enc2), /protected by a password/);
-    const v2 = buildOlb(encLibraryStream({major: 2, minor: 0}));
+    const v2 = buildOlb({major: 2, minor: 0});
     assert.throws(() => readLib("OLD.OLB", v2), /old version of OrCAD Capture \(file format 2\.0\)/);
-    const trunc = buildOlb(encLibraryStream({}).subarray(0, 60));
+    const trunc = buildOlb(encLibraryStream().subarray(0, 60));
     assert.throws(() => readLib("TRUNC.OLB", trunc), /OrCAD library is damaged/);
     assert.throws(() => readLib("NOT.OLB", new Uint8Array([1, 2, 3, 4])), /not an OrCAD Capture library/);
     assert.throws(() => readLib("BADCFB.OLB", synthOlb.subarray(0, 512)), /OrCAD library is damaged/);
@@ -2282,7 +2260,7 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
       const badCell = Buffer.concat([u16(1), encSymbol({type: R.VIEW, name: "NOT_A_CELL"}), u16(0), encPackage({name: "BAD_CELL_PKG"})]);
       const badView = Buffer.concat([u16(1), encPartCell({name: "V", views: ["V.Normal"]}), u16(1), encPackage({name: "NOT_A_VIEW"}), encPackage({name: "BAD_VIEW_PKG", devices: [{unit: "A", cell: "V", pins: []}]})]);
       const badSym = encPackage({name: "NOT_A_SYM"});
-      const badOlb = buildOlb(encLibraryStream({strings: [""]}), {
+      const badOlb = buildOlb({}, {
         "Packages/WRONG_PKG": badPkg, "Packages/WRONG_CELL": badCell, "Packages/WRONG_VIEW": badView, "Symbols/WRONG_SYM": badSym
       });
       const {rows: rb, sink: sb} = makeSink();
@@ -2292,50 +2270,40 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
         assert.ok(rb.some(r => r.kind === "Record" && r.status === "dropped" && r.ref.object === p), p + " counted in lost");
     }
 
-    // 4. Out-of-range i32 coordinate scrubbed by readLibrary() directly and passes validateDef()
+    // 4. Out-of-range i32 coordinate scrubbed by readLibrary() directly (with default options) and passes validateDef()
     {
-      const hugePkg = encPkgStream({
-        cells: [{name: "HUGE_COORD", views: [{
-          name: "HUGE_COORD.Normal",
-          primitives: [encRect(0, 0, 40, 40), encRect(0, 0, 0x40000000, 40)],
-          pins: [
-            {name: "OK", start: [0, 10], hot: [-20, 10]},
-            {name: "FAR", start: [0, 20], hot: [0x40000000, 20]}
-          ]
-        }]}],
-        pkg: {name: "HUGE_COORD", prefix: "U", devices: [{unit: "A", cell: "HUGE_COORD", pins: [{number: "1"}, {number: "2"}]}]}
+      const hugePkg = singlePkg("HUGE_COORD", {
+        primitives: [encRect(0, 0, 40, 40), encRect(0, 0, 0x40000000, 40)],
+        pins: [mkPin("OK", 10), mkPin("FAR", 20, {hot: [0x40000000, 20]})]
       });
-      const resHuge = readLibDirect("HUGE.OLB", buildOlb(encLibraryStream({strings: [""]}), {"Packages/HUGE_COORD": hugePkg}));
+      const hugeOlb = buildOlb({}, {"Packages/HUGE_COORD": hugePkg});
+      const resHuge = Waffle.withRevisionIds("a".repeat(64), () => WaffleOrcadImport.readLibrary("HUGE.OLB", hugeOlb));
       assertAllValid(resHuge.library, "HUGE.OLB");
-      assert.deepEqual(resHuge.library[0].symbol.pins.map(p => p.number), ["1"], "out-of-range pin scrubbed");
+      assert.deepEqual(resHuge.library[0].symbol.pins.map(p => p.number), ["1"], "out-of-range pin scrubbed by default");
       assert.ok(resHuge.notes.some(n => /invalid coordinates/.test(n)), "scrub note recorded");
     }
 
     // 5. Collisions across Packages/*, Aliases, and Symbols/* + approximated alias inheritance + dedupPins + cleanups
     {
       const s = ["", "PACK_SHORT", "(GND,GND2)", "Value", "10k_PROP", "   ", "BLANK_VAL"];
-      const gndPkg = name => encPkgStream({
-        cells: [{name: "G", views: [{name: "G.Normal", pins: [{name: "P", start: [0, 10], hot: [-20, 10]}]}]}],
-        pkg: {name, prefix: "U", devices: [{unit: "A", cell: "G", pins: [{number: "1"}]}]}
-      });
+      const gndPkg = name => singlePkg(name, {cell: "G", pins: [mkPin("P", 10)]});
       // PACK_SHORT hidden pin before visible pin with same number "1" -> schDrawing.pins stays synchronized
-      const shortDupPkg = encPkgStream({
-        cells: [{name: "SD", views: [{
-          name: "SD.Normal", pairs: [[1, 2], [3, 4], [5, 6]],
-          pins: [
-            {name: "GND2", start: [0, 20], hot: [-20, 20]},
-            {name: "GND", start: [0, 10], hot: [-20, 10]}
-          ]
-        }]}],
-        pkg: {name: "   ", prefix: "U", devices: [{unit: "A", cell: "SD", pins: [{number: "1", ignored: true}, {number: "1"}]}]}
+      const shortDupPkg = singlePkg("   ", {
+        cell: "SD", pairs: [[1, 2], [3, 4], [5, 6]],
+        pins: [mkPin("GND2", 20), mkPin("GND", 10)],
+        nums: [{number: "1", ignored: true}, {number: "1"}]
+      });
+      // Stacked visible duplicate pins sharing exact coordinates -> each pin's paired text updates accurately
+      const stackedDupPkg = singlePkg("STACKED_DUP", {
+        pins: [mkPin("A", 10), mkPin("B", 10), mkPin("C", 10)],
+        nums: [{number: "1"}, {number: "1"}, {number: "1"}]
       });
       // Multi-section .Normal + .Convert with duplicate pin "1" in Gate A and shared power pin "1_2"
       const multiNorm = {
         name: "M.Normal",
         pins: [
-          {name: "A", start: [0, 10], hot: [-20, 10]},
-          {name: "B", start: [0, 30], hot: [-20, 30]},
-          {name: "VCC", start: [20, 0], hot: [20, 0], shape: GLOBAL, type: POWER}
+          mkPin("A", 10), mkPin("B", 30),
+          mkPin("VCC", 0, {start: [20, 0], hot: [20, 0], shape: GLOBAL, type: POWER})
         ]
       };
       const multiConv = {...multiNorm, name: "M.Convert"};
@@ -2352,23 +2320,24 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
       // Heterogeneous package where section A has only .Normal and section B has only .Convert -> hasAlt must be false
       const splitAltPkg = encPkgStream({
         cells: [
-          {name: "SA", views: [{name: "SA.Normal", pins: [{name: "A", start: [0, 10], hot: [-20, 10]}]}]},
-          {name: "SB", views: [{name: "SB.Convert", pins: [{name: "B", start: [0, 10], hot: [-20, 10]}]}]}
+          {name: "SA", views: [{name: "SA.Normal", pins: [mkPin("A", 10)]}]},
+          {name: "SB", views: [{name: "SB.Convert", pins: [mkPin("B", 10)]}]}
         ],
         pkg: {name: "SPLIT_ALT", prefix: "U", devices: [{unit: "A", cell: "SA", pins: [{number: "1"}]}, {unit: "B", cell: "SB", pins: [{number: "2"}]}]}
       });
       const colOlb = buildOlb(
-        encLibraryStream({
+        {
           strings: s,
           aliases: [
             ["MULTI_ALIAS", "MULTI_DUP"],
             ["GND", "SPLIT_ALT"] // collides with Packages/GND
           ]
-        }),
+        },
         {
           "Packages/GND": gndPkg("GND"),
           "Packages/GND_DUP": gndPkg("gnd"),
           "Packages/SHORT_DUP": shortDupPkg,
+          "Packages/STACKED_DUP": stackedDupPkg,
           "Packages/MULTI_DUP": multiDupPkg,
           "Packages/SPLIT_ALT": splitAltPkg,
           "Symbols/GND": encSymbol({type: R.GLOBAL, name: "GND", pins: [{name: "GND", start: [0, 10], hot: [0, 0]}]})
@@ -2393,6 +2362,11 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
       assert.equal(visPin.number, "1_2", "visible pin renamed to 1_2");
       assert.deepEqual(sd.schDrawing.pins.map(t => t.number), ["1_2"], "schDrawing.pins stays synchronized with visible pin");
 
+      // Stacked duplicate pins sharing coordinates update each pin's own paired text accurately
+      const stk = resCol.library.find(d => d.name === "STACKED_DUP");
+      assert.deepEqual(stk.symbol.pins.map(p => [p.name, p.number]), [["A", "1"], ["B", "1_2"], ["C", "1_3"]], "stacked duplicate pins renamed in order");
+      assert.deepEqual(stk.schDrawing.pins.map(t => [t.name, t.number]), [["A", "1"], ["B", "1_2"], ["C", "1_3"]], "stacked duplicate pin texts paired accurately");
+
       // Multi-section duplicate avoids shared pin "1_2" and stays identical across .Normal and .Convert
       const md = resCol.library.find(d => d.name === "MULTI_DUP");
       const gateANorm = md.symbol.pins.filter(p => p.part === 1 && p.alt === false).map(p => p.number);
@@ -2413,15 +2387,13 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
 
     // 6. Alias budget enforcement stops extreme alias amplification
     {
-      const manyPins = Array.from({length: 500}, (_, i) => ({name: "P" + i, start: [0, i * 10], hot: [-20, i * 10]}));
-      const manyRects = Array.from({length: 500}, (_, i) => encRect(0, i * 10, 40, i * 10 + 5));
-      const bigPkg = encPkgStream({
-        cells: [{name: "BIG", views: [{name: "BIG.Normal", primitives: manyRects, pins: manyPins}]}],
-        pkg: {name: "BIG", prefix: "U", devices: [{unit: "A", cell: "BIG", pins: manyPins.map((_, i) => ({number: String(i + 1)}))}]}
-      });
-      const aliases = Array.from({length: 750}, (_, i) => ["BIG_A_" + i, "BIG"]);
-      const bombOlb = buildOlb(encLibraryStream({strings: [""], aliases}), {"Packages/BIG": bigPkg});
+      const manyPins = Array.from({length: 20}, (_, i) => mkPin("P" + i, i * 10));
+      const manyRects = Array.from({length: 20}, (_, i) => encRect(0, i * 10, 40, i * 10 + 5));
+      const bigPkg = singlePkg("BIG", {primitives: manyRects, pins: manyPins});
+      const aliases = Array.from({length: 100}, (_, i) => ["BIG_A_" + i, "BIG"]);
+      const bombOlb = buildOlb({aliases}, {"Packages/BIG": bigPkg});
       WaffleImportFormats.resetBudget();
+      WaffleImportFormats.spend(1_990_000);
       try {
         assert.throws(() => readLibDirect("BOMB.OLB", bombOlb), /more geometry than Waffle imports/);
       } finally {

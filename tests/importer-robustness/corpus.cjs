@@ -161,52 +161,26 @@ function build(format, mode, seed, round) {
     entries.set(inner, data);
     return [file("Demo.epro", WaffleZip.create(Array.from(entries, ([name, data]) => ({name, data})), {date: new Date(2000, 0, 1)}))];
   }
-  if (format === "orcad-design") {
+  if (format === "orcad-design" || format === "orcad-olb") {
     // Fixtures: CutiePi (github.com/cutiepi-io/cutiepi-board, BSD-3-Clause), BeeSafe
-    // (github.com/itsBelinda/ENG5220-2020-Team13, MIT), and Clay R6 (github.com/ah-cog/Clay, MIT);
+    // (github.com/itsBelinda/ENG5220-2020-Team13, MIT), Clay R6 (github.com/ah-cog/Clay, MIT),
+    // and Power (github.com/17doee/Orcad-Allegro-Library, MIT);
     // see tests/fixtures/orcad/*/LICENSE.txt and NOTICE.
-    const sets = [
-      {files: [["Demo.dsn", "orcad/cutiepi/CutiePi_V2.3-20210409.DSN"]], token: "10K", next: () => 11 + rand(89) + "K"},
-      {files: [["BEESAFE.DSN", "orcad/beesafe/BEESAFE.DSN"]], token: "100k", next: () => 101 + rand(899) + "k"},
-      {files: ["CLAYR6.DSN", "ESP8266EX.DSN", "PIEZO.DSN"].map(n => [n, "orcad/clay/" + n]), token: "10k", next: () => 11 + rand(89) + "k"}
+    const isOlb = format === "orcad-olb";
+    const sets = isOlb ? [
+      {files: [["SYMLIB.OLB", "orcad/clay/SYMLIB.OLB"]], stream: "Library", token: "1/4W", next: () => (2 + rand(8)) + "/4W"},
+      {files: [["GU-MICROPROCESSOR.OLB", "orcad/beesafe/GU-MICROPROCESSOR.OLB"]], stream: "Packages/MBED", token: "GU-DIP40-900", next: () => "GU-DIP40-" + (100 + rand(800))},
+      {files: [["POWER.OLB", "orcad/power/POWER.OLB"]], stream: "Symbols/GND_POWER", token: "GND_POWER", next: () => "GND_PWR" + (10 + rand(89))}
+    ] : [
+      {files: [["Demo.dsn", "orcad/cutiepi/CutiePi_V2.3-20210409.DSN"]], stream: "Library", token: "10K", next: () => 11 + rand(89) + "K"},
+      {files: [["BEESAFE.DSN", "orcad/beesafe/BEESAFE.DSN"]], stream: "Library", token: "100k", next: () => 101 + rand(899) + "k"},
+      {files: ["CLAYR6.DSN", "ESP8266EX.DSN", "PIEZO.DSN"].map(n => [n, "orcad/clay/" + n]), stream: "Library", token: "10k", next: () => 11 + rand(89) + "k"}
     ];
     const chosen = sets[round % sets.length], loaded = chosen.files.map(([name, rel]) => [name, bytes(rel)]);
     if (mode === "original") return loaded.map(([name, data]) => file(name, data));
-    const pick = mode === "variation" ? 0 : rand(loaded.length);
+    const pick = mode === "variation" || isOlb ? 0 : rand(loaded.length);
     if (mode === "truncated") return loaded.map(([name, data], i) => file(name, i === pick ? prefix(data, rand) : data));
     const c = CFB.read(loaded[pick][1], {type: "buffer"});
-    if (mode === "variation") {
-      replaceStream(c, "Library", b => {
-        const text = b.toString("latin1"), out = text.replaceAll(chosen.token, chosen.next());
-        assert.notEqual(out, text, "structure-aware edit changed a field");
-        return Buffer.from(out, "latin1");
-      });
-    } else {
-      // Rotate stream corruption across Library, Cache, Schematic, Pages/*, and Hierarchy/Hierarchy.
-      const streams = c.FullPaths.filter((p, i) => c.FileIndex[i].type === 2).map(p => p.split("/").slice(1).join("/"));
-      const targets = [/^Library$/, /^Cache$/, /^Views\/[^/]+\/Schematic$/, /^Views\/[^/]+\/Pages\/[^/]+$/, /^Views\/[^/]+\/Hierarchy\/Hierarchy$/];
-      const matches = streams.filter(s => targets[round % targets.length].test(s));
-      assert.ok(matches.length, "missing target stream for round " + round);
-      const target = matches[rand(matches.length)];
-      replaceStream(c, target, b => { if (rand(2)) return prefix(b, rand); b[rand(b.length)] ^= 1 + rand(255); return b; });
-    }
-    const mutated = Buffer.from(CFB.write(c, {type: "buffer"}));
-    return loaded.map(([name, data], i) => file(name, i === pick ? mutated : data));
-  }
-  if (format === "orcad-olb") {
-    // Fixtures: Clay R6 SYMLIB.OLB (github.com/ah-cog/Clay, commit 31a84237, MIT), BeeSafe
-    // GU-MICROPROCESSOR.OLB (github.com/itsBelinda/ENG5220-2020-Team13, commit 91da5e6f, MIT), and Power
-    // POWER.OLB (https://github.com/17doee/Orcad-Allegro-Library, commit 3a4f336b, MIT);
-    // see tests/fixtures/orcad/{clay,beesafe,power}/LICENSE.txt and NOTICE.
-    const sets = [
-      {name: "SYMLIB.OLB", rel: "orcad/clay/SYMLIB.OLB", stream: "Library", token: "1/4W", next: () => (2 + rand(8)) + "/4W"},
-      {name: "GU-MICROPROCESSOR.OLB", rel: "orcad/beesafe/GU-MICROPROCESSOR.OLB", stream: "Packages/MBED", token: "GU-DIP40-900", next: () => "GU-DIP40-" + (100 + rand(800))},
-      {name: "POWER.OLB", rel: "orcad/power/POWER.OLB", stream: "Symbols/GND_POWER", token: "GND_POWER", next: () => "GND_PWR" + (10 + rand(89))}
-    ];
-    const chosen = sets[round % sets.length], data = bytes(chosen.rel);
-    if (mode === "original") return [file(chosen.name, data)];
-    if (mode === "truncated") return [file(chosen.name, prefix(data, rand))];
-    const c = CFB.read(data, {type: "buffer"});
     if (mode === "variation") {
       replaceStream(c, chosen.stream, b => {
         const text = b.toString("latin1"), out = text.replaceAll(chosen.token, chosen.next());
@@ -214,15 +188,16 @@ function build(format, mode, seed, round) {
         return Buffer.from(out, "latin1");
       });
     } else {
-      // Rotate stream corruption across Library and Packages/* or Symbols/* streams.
       const streams = c.FullPaths.filter((p, i) => c.FileIndex[i].type === 2).map(p => p.split("/").slice(1).join("/"));
-      const targets = [/^Library$/, /^(?:Packages\/[^/]+|Symbols\/(?!\$Types\$)[^/]+)$/];
+      const targets = isOlb
+        ? [/^Library$/, /^(?:Packages\/[^/]+|Symbols\/(?!\$Types\$)[^/]+)$/]
+        : [/^Library$/, /^Cache$/, /^Views\/[^/]+\/Schematic$/, /^Views\/[^/]+\/Pages\/[^/]+$/, /^Views\/[^/]+\/Hierarchy\/Hierarchy$/];
       const matches = streams.filter(s => targets[round % targets.length].test(s));
       assert.ok(matches.length, "missing target stream for round " + round);
-      const target = matches[rand(matches.length)];
-      replaceStream(c, target, b => { if (rand(2)) return prefix(b, rand); b[rand(b.length)] ^= 1 + rand(255); return b; });
+      replaceStream(c, matches[rand(matches.length)], b => { if (rand(2)) return prefix(b, rand); b[rand(b.length)] ^= 1 + rand(255); return b; });
     }
-    return [file(chosen.name, Buffer.from(CFB.write(c, {type: "buffer"})))];
+    const mutated = Buffer.from(CFB.write(c, {type: "buffer"}));
+    return loaded.map(([name, data], i) => file(name, i === pick ? mutated : data));
   }
   if (format === "step-reference") {
     const name = "kicad/Lab_Package.pretty/R_0603_Test.kicad_mod", source = bytes(name).toString();
