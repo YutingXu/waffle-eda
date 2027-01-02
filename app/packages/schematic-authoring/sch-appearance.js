@@ -866,10 +866,51 @@ globalThis.WaffleSchAppearance = (() => {
     ctx.edit(()=>{doc.schRestored=appearance;},undefined,[{doc,items:[],fields:["schRestored"]}]);
     ctx.info("Restored sheet appearance · "+matched+(matched===1?" matched object":" matched objects")+(custom?" · "+custom+(custom===1?" custom symbol placement":" custom symbol placements")+" kept":""));
   }
+  const extMap=Object.create(null);
+  function registerExt(name,api){if(name&&api)extMap[name]=api;}
+  function ext(name){return extMap[name]||null;}
+  // Title block, zone letters and imported frame text without filling paper or grid (for hybrid GPU compositing).
+  function pageChrome(ctx,doc,scale,viewport,project,extent,projectParameters){
+    if(isInfinite(doc)){
+      const style=sheetOf(doc).titleBlock,title=templateOf(style,doc);
+      if(!title)return;
+      const b=extent||drawingBounds(doc);
+      if(!viewport||viewport[2]>=b[2]-title.width&&viewport[3]>=b[3]-title.height&&viewport[0]<=b[2]&&viewport[1]<=b[3])
+        titleBlock(ctx,doc,project,style,b[2],b[3],scale,1,projectParameters);
+      return;
+    }
+    const p=doc.schDrawing||doc.schRestored?.sheet,[left,top,right,bottom]=pageBounds(doc);
+    const sheet=p?null:sheetOf(doc),zl=zoneLayout(p,sheet,[left,top,right,bottom]),inner=zl?zl.inner:[left,top,right,bottom];
+    ctx.save();
+    if(zl&&zl.zones){
+      const [x,y,r,b]=inner,{inset,cols,rows,ansi}=zl;
+      const paint={family:system,size:Math.min(fontSize*inset/5.08,inset*.55),align:"center",baseline:"middle",ink:border};
+      for(let i=0;i<cols;i++){
+        const x0=x+(r-x)*i/cols,mid=x0+(r-x)/(2*cols),name=String(ansi?cols-i:i+1);
+        for(const y0 of [top+inset*.5,bottom-inset*.5])glyph(ctx,name,mid,y0,paint,scale);
+      }
+      for(let i=0;i<rows;i++){
+        const y0=y+(b-y)*i/rows,mid=y0+(b-y)/(2*rows),name=zoneLetter(ansi?rows-1-i:i,ansi);
+        for(const x0 of [left+inset*.5,right-inset*.5])glyph(ctx,name,x0,mid,paint,scale);
+      }
+    }
+    if(sheet)titleBlock(ctx,doc,project,sheet.titleBlock,inner[2],inner[3],scale,{5.08:1,7.62:1.25,10.16:1.5}[sheet.margin]||1,projectParameters);
+    if(templateVisible(p?.frame,viewport))for(const shape of p.frame)if(shape.kind==="text")glyph(ctx,shape.text,shape.x,shape.y,shape,scale);
+    ctx.restore();
+  }
+  function titleBlockBounds(doc,defs,project,extent){
+    const style=sheetOf(doc).titleBlock,t=templateOf(style,doc);
+    if(!t)return null;
+    if(isInfinite(doc)){
+      const b=extent||drawingBounds(doc,defs);
+      return [b[2]-t.width,b[3]-t.height,b[2],b[3]];
+    }
+    return pageBounds(doc);
+  }
   WaffleKernelHost.when("model", W => W.registerValidator("schAppearance", {
     document(d, {lenient}) { if (d.sheet != null) validateSheet(d.sheet, lenient); }
   }), "validator:schAppearance");
   WaffleKernelHost.when("apiCalls", C => C.registerDocumentField("sheet", setSheetSetup), "docField:sheet");
   // canvas.js paints junctions and free graphics in `body`; Altium draws both in navy.
-  return {sheetSizes:SIZES,importedGrid,visibleGrid,isInfinite,drawingBounds,sheetOf,validateSheet,sheetSetup,setSheetSetup,resolveSpecialStrings,convertSpecialStrings,displayText,captioned,setProject,sheetSettings,pageBounds,zoneOf,page,shape,glyph,textQuad,textAdvance,upright,negation,singleNegation,refs,pinText,label,labelBox,fontStack,baselineShift,crossReferences,drawCrossRefText,selection,grip,wire,body:wire,component,select,get workspace(){return palette.workspace;},get paper(){return palette.paper;},get marquee(){return palette.marquee;},setTheme,fontSize,eligible,sourceKey,planRestore,restore,displayItem,displayDef};
+  return {sheetSizes:SIZES,importedGrid,visibleGrid,isInfinite,drawingBounds,sheetOf,validateSheet,sheetSetup,setSheetSetup,resolveSpecialStrings,convertSpecialStrings,displayText,captioned,setProject,sheetSettings,pageBounds,zoneOf,page,pageChrome,titleBlockBounds,shape,glyph,textQuad,textAdvance,upright,negation,singleNegation,refs,pinText,label,labelBox,fontStack,baselineShift,crossReferences,drawCrossRefText,selection,grip,wire,body:wire,component,select,get workspace(){return palette.workspace;},get paper(){return palette.paper;},get grid(){return palette.grid;},get marquee(){return palette.marquee;},setTheme,fontSize,eligible,sourceKey,planRestore,restore,displayItem,displayDef,registerExt,ext};
 })();

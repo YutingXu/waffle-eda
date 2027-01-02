@@ -78,8 +78,8 @@ globalThis.WaffleAgentSnip = (() => {
   }
 
   /** The region as a small picture for its chip: the board layer under the drawing, as they stand on screen. */
-  function thumbnail(srcCanvas, gpuCanvas, rectCss) {
-    const cssW = Math.max(1, srcCanvas.clientWidth || srcCanvas.width), cssH = Math.max(1, srcCanvas.clientHeight || srcCanvas.height);
+  function thumbnail(srcCanvas, gpuCanvas, rectCss, viewW, viewH) {
+    const cssW = Math.max(1, viewW || srcCanvas.clientWidth || srcCanvas.width), cssH = Math.max(1, viewH || srcCanvas.clientHeight || srcCanvas.height);
     const d = srcCanvas.ownerDocument, out = d.createElement("canvas"), g = out.getContext("2d");
     out.width = out.height = 64;
     g.fillStyle = G.getComputedStyle(d.documentElement).getPropertyValue("--canvas-bg").trim() || "#111111";
@@ -108,8 +108,12 @@ globalThis.WaffleAgentSnip = (() => {
   function capture(host, rectCss) {
     const canvas = host?.canvas?.(), view = host?.view?.(), doc = host?.doc?.();
     if (!canvas || !view || !doc) return null;
-    const gpuCanvas = canvas.parentElement?.querySelector?.("canvas.atrium-gpu-board") || null;
-    const thumb = thumbnail(canvas, gpuCanvas, rectCss);
+    const I = view.internals?.();
+    const composite = G.WaffleCanvasGPU?.composite?.(I) || G.WaffleCanvasGPUSchematic?.composite?.(I) || null;
+    const gpuCanvas = composite ? null : ([...(canvas.parentElement?.querySelectorAll?.("canvas.atrium-gpu-board") || [])].find(c => c.style.display !== "none") || null);
+    const viewW = canvas.clientWidth || canvas.width, viewH = canvas.clientHeight || canvas.height;
+    const thumb = composite ? thumbnail(composite, null, rectCss, viewW, viewH) : thumbnail(canvas, gpuCanvas, rectCss, viewW, viewH);
+    if (composite) { composite.width = composite.height = 1; }
     const bounds = worldBoundsForRect(view, rectCss);
     const unit = host.units?.() || "mm";
     const hit = bounds ? regionOf(host, doc, bounds) : {parts: [], nets: []};

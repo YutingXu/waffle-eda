@@ -4706,7 +4706,7 @@
   "prefs.automatically_live_pours": "Automatically (live pours)",
   "prefs.autosave_interval": "Autosave interval",
   "prefs.autosave_recovery_snapshots_while_editing": "Autosave recovery snapshots while editing",
-  "prefs.board_view": "Board view",
+  "prefs.board_and_schematic_views": "Board and schematic views",
   "prefs.buttons": "Buttons",
   "prefs.camera": "Camera",
   "prefs.camera_keys": "Camera keys",

@@ -398,5 +398,7 @@ globalThis.WaffleMarkup = (() => {
   }
   WaffleKernelHost.when("notebook", api => registerNotebook(api), "notebook:markup");
   registerForeign(G.WaffleNotebookForeign);
-  return Object.freeze({kind,valid,colours,paint,darkPaper,body,card,stroke,points,maxVertices,rect,reference,locate,localView,saveView,policy,read,draw,drawLeaders,hit,registerNotebook,notebookScene,registerForeign});
+  const exported = Object.freeze({kind,valid,colours,paint,darkPaper,body,card,stroke,points,maxVertices,rect,reference,locate,localView,saveView,policy,read,draw,drawLeaders,hit,registerNotebook,notebookScene,registerForeign});
+  if (G.WaffleSchAppearance) WaffleSchAppearance.registerExt("markup", exported);
+  return exported;
 })();

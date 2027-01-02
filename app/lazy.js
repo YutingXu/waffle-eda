@@ -197,8 +197,9 @@ globalThis.WaffleLazy = (() => {
     WaffleCanvasBoardBatches: {scripts: ["shell/canvas-host/canvas-board-batches.js"]},
     WaffleCanvasFast: {scripts: ["shell/canvas-host/canvas-fast.js"]},
     WafflePCBNetLabels: {scripts: ["shell/canvas-host/pcb-net-labels.js"]},
-    // Preferences registers the renderer choice. A visible PCB view asks for the WebGL2 renderer.
+    // Preferences registers the renderer choice. Visible PCB and schematic views ask for their WebGL2 renderers.
     WaffleCanvasGPU: {scripts: ["shell/canvas-host/canvas-gpu.js"], deps: ["WaffleCanvasGPUPref", "WafflePCBPours", "WafflePourPaint", "WaffleGeometryCurves"]},
+    WaffleCanvasGPUSchematic: {scripts: ["shell/canvas-host/canvas-gpu-schematic.js"], deps: ["WaffleCanvasGPUPref", "WaffleSchClusters"]},
     WaffleCanvasGPUPref: {scripts: ["shell/canvas-host/canvas-gpu-pref.js"]},
     WaffleDRCBodiesLive: {scripts: ["packages/drc/drc-bodies-live.js"], deps: ["WaffleChecks", "WaffleVariants"]},
     WaffleDRCFixes: {scripts: ["packages/drc/drc-fixes.js"], deps: ["WaffleRules", "WaffleEditSummary", "WafflePCBEdit"]},

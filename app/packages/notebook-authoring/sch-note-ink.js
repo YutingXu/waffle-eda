@@ -127,5 +127,7 @@ globalThis.WaffleSchNoteInk = (() => {
     }
     return false;
   }
-  return Object.freeze({capture, draw, drawPaths, bounds, hit, highlighterAlpha: HIGHLIGHT_ALPHA});
+  const exported = Object.freeze({capture, draw, drawPaths, bounds, hit, highlighterAlpha: HIGHLIGHT_ALPHA});
+  if (globalThis.WaffleSchAppearance) WaffleSchAppearance.registerExt("ink", exported);
+  return exported;
 })();

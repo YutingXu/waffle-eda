@@ -205,6 +205,7 @@
       for(const d of docs)pane.view.invalidate?.(d);
       globalThis.WaffleCanvasFast?.evictDocuments?.(pane.view.internals(),docs);
       globalThis.WaffleCanvasGPU?.evictDocuments?.(pane.view.internals(),docs);
+      globalThis.WaffleCanvasGPUSchematic?.evictDocuments?.(pane.view.internals(),docs);
     }
   }
   function parkActiveProject(){
@@ -973,11 +974,22 @@
   const visibleBoard=()=>viewportVisible&&panes.some(renderedBoard);
   const visibleBoardForPaint=p=>!p.covered&&renderedBoard(p);
   const needsBoardRenderer=()=>viewportVisible&&panes.some(visibleBoardForPaint);
+  function renderedSchematic(pane){
+    if(!pane.canvas?.isConnected||in3D(pane))return null;
+    const root=pane===activePane?doc():docById(pane.docId);
+    return root?.kind==="schematic"?root:null;
+  }
+  const visibleSchematicForPaint=p=>!p.covered&&renderedSchematic(p);
+  const needsSchematicRenderer=()=>viewportVisible&&panes.some(visibleSchematicForPaint);
   function requestBoardRenderer(){
-    if(globalThis.WaffleCanvasGPU||!needsBoardRenderer())return;
+    const needBoard=!globalThis.WaffleCanvasGPU&&needsBoardRenderer();
+    const needSch=!globalThis.WaffleCanvasGPUSchematic&&needsSchematicRenderer();
+    if(!needBoard&&!needSch)return;
     const p=globalThis.WaffleCanvasGPUPref;
-    if(p&&globalThis.WafflePrefs)p.request(needsBoardRenderer);
-    else rendererPref??=globalThis.WaffleLazy?.need?.(["WafflePrefs","WaffleCanvasGPUPref"]).then(requestBoardRenderer,()=>{});
+    if(p&&globalThis.WafflePrefs){
+      if(needBoard)p.request(needsBoardRenderer);
+      if(needSch)p.requestSchematic(needsSchematicRenderer);
+    }else rendererPref??=globalThis.WaffleLazy?.need?.(["WafflePrefs","WaffleCanvasGPUPref"]).then(requestBoardRenderer,()=>{/* silent: optional-cache */});
   }
   function draw(){activeDirty=true;prepareDraw();schedule();}
   function prepareDraw(){pointerOnly=false;for(const p of panes)p.view?.settle?.();}
@@ -4170,7 +4182,7 @@
       const node=kind==="3d"?activePane.stage:canvas;
       const presentation=starter?"not-applicable":activePane.covered?"covered":viewportVisible&&node?.isConnected?"foreground":"hidden";
       return {kind,presentation,width:node?.clientWidth,height:node?.clientHeight,
-        gpu:globalThis.WaffleCanvasGPU?.diagnosticState(view?.internals())??{
+        gpu:(kind==="schematic"?globalThis.WaffleCanvasGPUSchematic:globalThis.WaffleCanvasGPU)?.diagnosticState(view?.internals())??{
           state:viewportVisible?"2d":"paused",contexts:0,losses:0,activeBytes:0,parkedScenes:0,warmupPending:false}};
     },
     ownsPane:owner=>!!paneOwner(owner),activatePane(owner){const p=paneOwner(owner);if(!p)return false;activatePane(p);return true;},repaintPane(owner){const p=paneOwner(owner);if(p)paneRepaint(p);},

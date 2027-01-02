@@ -1220,6 +1220,7 @@ globalThis.WaffleSchObjects = (() => {
     fitSymbol, syncEntries, handles, command, live, click, preview, finish, rotatable, upright, turnable, floatingTurns, cancel, active, dblclick, inspector,
     partParameters, directives, toolHost, owns:i => KINDS.has(i?.kind)};
   WaffleKernelHost.provide("schObjects", exported);
+  SCH()?.registerExt?.("objects", exported);
   WaffleKernelHost.when("model", W => W.registerValidator("schObjects", {
     item(i, _d, {invalid, lenient}) { validateItem(i, invalid, lenient); }
   }), "validator:schObjects");

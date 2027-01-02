@@ -248,6 +248,7 @@ globalThis.WafflePaneHost = (() => {
       adoptFloats(first.stage);
       paneObserver.unobserve?.(p.canvas); paneObserver.unobserve?.(p.stage);
       G.WaffleCanvasGPU?.release?.(p.view.internals());
+      G.WaffleCanvasGPUSchematic?.release?.(p.view.internals());
       p.view.dispose(); p.stage.remove(); $("canvas-sash")?.remove();
       p.view = null; panes.length = 1; splitState = null; applySplitLayout();
       // Close 3D after detaching p.stage and shrinking panes so Waffle3D.close's focus restore cannot re-enter activatePane(p).
