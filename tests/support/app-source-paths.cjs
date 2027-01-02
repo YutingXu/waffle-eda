@@ -3,7 +3,6 @@
 // The checkout owns canonical app paths. Walk it once per process; JavaScriptCore
 // receives that same inventory and does not enumerate the directory itself.
 // Aliases are historical names whose basename is not the current file.
-// butter-catalog.js stays pointed at the generated, untracked command catalog.
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -12,7 +11,6 @@ const aliases = {
   "butter-ai-ui.js": "packages/ai-assistant/ai-ui.js",
   "butter-ai.js": "packages/ai-assistant/ai-service.js",
   "butter-ai.json": "shell/commands-keymap/descriptors/ai.json",
-  "butter-catalog.js": "shell/commands-keymap/command-catalog.js",
   "butter-datasheets.js": "packages/datasheets/datasheet-commands.js",
   "butter-datasheets.json": "shell/commands-keymap/descriptors/datasheets.json",
   "butter-drop.js": "shell/commands-keymap/design-drop-service.js",

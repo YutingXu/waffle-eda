@@ -90,7 +90,7 @@ MODULES = ModuleTable({
     "slides": _app("packages/slides-views/slides", "saved-views", "sch-objects"),
     "canvas-input": _app("shell/canvas-host/canvas-input"),
     "base64": _app("shared/encoding-crypto/base64"),
-    "import-sidecars": _app("packages/translator-worker/import-sidecars", "source-file", "format-2-units"),
+    "import-sidecars": _app("kernel/format2/import-sidecars", "kernel-host", "source-file", "format-2-units"),
     "format-2-closure": _app("kernel/format2/format-2-closure", "format-2-model", "import-sidecars"),
     "folder-project-mcp": (HERE / "folder-project.js", ("headless", "table-format", "format-2-closure", "format-2-models"), False),
     "collab-crdt": _app("packages/collab-ui/collab-crdt", "order-keys", "geometry", "layers", "copper", "revision-record"),

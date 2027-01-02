@@ -131,7 +131,7 @@ def native_registry():
     if result.returncode:
         raise SystemExit("gen-schema: could not read native record kinds\n" + result.stdout + result.stderr)
     inventory = json.loads(result.stdout)
-    sidecars = (ROOT / "app/packages/translator-worker/import-sidecars.js").read_text(encoding="utf-8")
+    sidecars = (ROOT / "app/kernel/format2/import-sidecars.js").read_text(encoding="utf-8")
     header = re.search(r'\bHEADER_KIND\s*=\s*"([^"]+)"', sidecars)
     writer = sidecars.split("function* prepareSteps(", 1)[1].split("\n  async function prepare(", 1)[0]
     rows = sorted(set(re.findall(r'\{\s*kind\s*:\s*"([^"]+)"', writer)))

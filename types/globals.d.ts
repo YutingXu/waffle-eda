@@ -793,6 +793,7 @@ declare var WaffleDatasheets: WaffleGen<"WaffleDatasheets">; // app/datasheets.j
 declare var WaffleDatasheetWorkerSource: WaffleGen<"WaffleDatasheetWorkerSource">; // app/datasheet-worker-source.js
 declare var WaffleDesignQueryWorker: WaffleGen<"WaffleDesignQueryWorker">; // app/packages/query/design-query-worker.js
 declare var WaffleDesignWorker: WaffleGen<"WaffleDesignWorker">; // app/shell/loader-workers/design-worker-client.js
+declare var WaffleDesignWorkerModules: WaffleGen<"WaffleDesignWorkerModules">; // app/design-worker-modules.js
 declare var WaffleDesignWorkerSource: WaffleGen<"WaffleDesignWorkerSource">; // app/design-worker-source.js
 declare var WaffleDocsFamily: WaffleGen<"WaffleDocsFamily">; // app/shell/navigation/docs-family.js
 declare var WaffleDraftTitles: WaffleGen<"WaffleDraftTitles">; // app/packages/ai-assistant/draft-titles.js
@@ -1084,6 +1085,7 @@ declare var WaffleFolderProject: WaffleGen<"WaffleFolderProject">; // app/folder
 declare var WaffleFolderProjectEngine: WaffleGen<"WaffleFolderProjectEngine">; // app/shell/project-io-staging/folder-project-engine.js
 declare var WaffleFolderProjectUI: WaffleGen<"WaffleFolderProjectUI">; // app/folder-project-ui.js
 declare var WaffleFolderProjectWorkerSource: WaffleGen<"WaffleFolderProjectWorkerSource">; // app/folder-project-worker-source.js
+declare var WaffleFolderWorkerModules: WaffleGen<"WaffleFolderWorkerModules">; // app/folder-worker-modules.js
 declare var WaffleFootprintEditor: WaffleGen<"WaffleFootprintEditor">; // app/footprint-editor.js
 declare var WaffleFootprintPackages: WaffleGen<"WaffleFootprintPackages">; // app/footprint-packages.js
 declare var WaffleFootprintWizard: WaffleGen<"WaffleFootprintWizard">; // app/footprint-wizard.js
@@ -1148,7 +1150,7 @@ declare var WaffleImportReports: WaffleGen<"WaffleImportReports">;
 declare var WaffleImportRules: WaffleGen<"WaffleImportRules">; // app/import-rules.js
 declare var WaffleImportSaveView: WaffleGen<"WaffleImportSaveView">; // app/import-save-view.js
 declare var WaffleImportScrub: WaffleGen<"WaffleImportScrub">; // app/packages/translator-worker/import-scrub.js
-declare var WaffleImportSidecars: WaffleGen<"WaffleImportSidecars">; // app/import-sidecars.js
+declare var WaffleImportSidecars: WaffleGen<"WaffleImportSidecars">; // app/kernel/format2/import-sidecars.js
 declare var WaffleInsights: WaffleGen<"WaffleInsights">; // app/insights.js
 declare var WaffleInsightsIntent: WaffleGen<"WaffleInsightsIntent">; // app/insights-intent.js
 declare var WaffleInsightsPCB: WaffleGen<"WaffleInsightsPCB">; // app/insights-pcb.js
