@@ -11,8 +11,12 @@ function page({renderer = "Apple M2", caveat = false, webgl2 = true, prefs = {},
   const values = {...prefs}, listeners = [], power = [], pages = [], need = [], requests = [];
   globalThis.WafflePrefs = {get: k => values[k], set: (k, v) => { values[k] = v; for (const f of listeners) f({key: k, value: v}); }, reset: ks => { for (const k of ks) delete values[k]; },
     on: (k, f) => listeners.push(f), registerPage: p => pages.push(p)};
-  globalThis.WaffleLazy = {need: name => { need.push(name); return Promise.resolve(); }};
+  globalThis.WaffleLazy = {
+    need: name => { need.push(name); return Promise.resolve(); },
+    forAction: (a, k) => a === "gpu-renderer" ? [k === "schematic" ? "WaffleCanvasGPUSchematic" : "WaffleCanvasGPU"] : null
+  };
   globalThis.WafflePower = {visible: () => visible, onChange: f => power.push(f)};
+  globalThis.WaffleCanvas = {registerRenderer() {}, rendererFor: () => null, renderers: () => [], resizeBacking(c, w, h) { c.width = w; c.height = h; }};
   globalThis.WaffleIdle = idle;
   globalThis.WebGL2RenderingContext = webgl2 ? function () {} : undefined;
   const contexts = [];
@@ -140,18 +144,70 @@ for (const failure of [{lost:true},{queryError:true}]) {
 // A loaded renderer still does not probe from status, preference changes or non-editor paints.
 {
   const {requests} = page();
+  const coreSource = fs.readFileSync(path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu-core.js"), "utf8");
   const gpuSource = fs.readFileSync(path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu.js"), "utf8");
   require("../../app/kernel/model/layers.js");
   globalThis.WafflePCBAppearance = {};
+  new Function(coreSource)();
   new Function(gpuSource)();
   const gpu = globalThis.WaffleCanvasGPU;
-  gpu.status();
+  assert.equal(gpu.status().shown, false, "PCB status() includes shown flag");
   globalThis.WafflePrefs.set("display.renderer", "gpu");
   assert.equal(gpu.render({}, {kind:"schematic"}, new Map(), {editorPane:true}), false);
   assert.equal(gpu.render({}, {kind:"pcb"}, new Map(), {print:true}), false);
   assert.deepEqual(requests, []);
   delete globalThis.WaffleCanvasGPU;
+  delete globalThis.WaffleCanvasGPUCore;
   delete globalThis.WafflePCBAppearance;
+}
+// Schematic requestSchematic(), cancel on hide/pref change, load-failure reporting & retry, and describe() precedence.
+{
+  const jobs = new Map(); let id = 0;
+  const idle = {idle(fn) { jobs.set(++id, fn); return id; }, cancel(token) { jobs.delete(token); }};
+  const {P, need, show} = page({idle});
+  let sch = true;
+  P.requestSchematic(() => sch);
+  assert.equal(jobs.size, 1, "requestSchematic schedules idle load");
+  show(false);
+  assert.equal(jobs.size, 0, "hide cancels pending schematic request");
+  show(true);
+  P.requestSchematic(() => sch);
+  const run = jobs.get(id); jobs.delete(id); run();
+  assert.equal(need.includes("WaffleCanvasGPUSchematic"), P.autoGPU, "requestSchematic loads WaffleCanvasGPUSchematic");
+
+  // describe() selects active doc renderer status and does not let schematic errors shadow active PCB GPU.
+  let activeKind = "pcb", boardRefreshed = 0, schRefreshed = 0;
+  const boardR = {kinds: ["pcb"], status: () => ({renderer: "gpu", reason: "", device: "Apple M2", shown: true}), refresh: () => { boardRefreshed++; }};
+  const schR = {kinds: ["schematic"], status: () => ({renderer: "2d", reason: "schematic error", device: "Apple M2", shown: false}), refresh: () => { schRefreshed++; }};
+  globalThis.WaffleCanvas = {rendererFor: k => k === "schematic" ? schR : boardR, renderers: () => [boardR, schR]};
+  globalThis.WaffleNavHost = {doc: () => ({kind: activeKind}), redraw() {}};
+  assert.match(P.describe(), /^GPU \(WebGL2, Apple M2\)$/, "active GPU PCB is not shadowed by schematic fallback reason");
+  activeKind = "schematic";
+  assert.equal(P.describe(), "2D: schematic error", "active schematic reports its own fallback reason");
+  globalThis.WafflePrefs.set("display.renderer", "gpu");
+  assert.deepEqual([boardRefreshed, schRefreshed], [1, 1], "preference change refreshes both registered renderers once");
+  delete globalThis.WaffleCanvas;
+  delete globalThis.WaffleNavHost;
+}
+// Load failure records 2D reason in describe() and allows retry on preference change.
+{
+  const {P} = page();
+  let failLoad = true, calls = 0;
+  globalThis.WaffleLazy = {
+    forAction: (a, k) => a === "gpu-renderer" ? [k === "schematic" ? "WaffleCanvasGPUSchematic" : "WaffleCanvasGPU"] : null,
+    need: () => {
+      calls++;
+      return {then(ok) { return {catch(err) { if (failLoad) err(Error("offline")); else ok(); }}; }};
+    }
+  };
+  globalThis.WaffleNavHost = {doc: () => ({kind: "schematic"}), redraw() {}};
+  P.requestSchematic(() => true);
+  assert.match(P.describe(), /^2D:.*offline/, "failed lazy load surfaces reason instead of claiming GPU");
+  failLoad = false;
+  globalThis.WafflePrefs.set("display.renderer", "gpu");
+  P.requestSchematic(() => true);
+  assert.equal(calls, 2, "load failure resets requested flag so retry succeeds");
+  delete globalThis.WaffleNavHost;
 }
 // With a full WafflePower API, the Energy section registers alongside Display and renders cleanly.
 {

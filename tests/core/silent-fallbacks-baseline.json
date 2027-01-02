@@ -520,7 +520,7 @@
   "shell/canvas-host/canvas-gpu-pref.js|catch": 5,
   "shell/canvas-host/canvas-gpu-pref.js|dependency": 5,
   "shell/canvas-host/canvas-gpu.js|.catch": 1,
-  "shell/canvas-host/canvas-gpu.js|catch": 23,
+  "shell/canvas-host/canvas-gpu.js|catch": 18,
   "shell/canvas-host/canvas-gpu.js|dependency": 14,
   "shell/canvas-host/canvas-hover.js|dependency": 1,
   "shell/canvas-host/canvas-input.js|catch": 2,

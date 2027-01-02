@@ -22,11 +22,11 @@
 //   Robustness. Lost contexts are restored on a fresh canvas and re-uploaded (the 2D path draws meanwhile); boards over the
 //     GPU memory cap, too many views and any error fall back to 2D, with the reason in status().
 globalThis.WaffleCanvasGPU = (() => {
-  const G = globalThis, PCB = G.WafflePCBAppearance;
+  const G = globalThis, PCB = G.WafflePCBAppearance, Core = G.WaffleCanvasGPUCore;
   const now = () => G.performance?.now?.() ?? Date.now();
   const rad = a => (a || 0) * Math.PI / 180;
   // GPU memory a view may use (instances, pours, the union texture), and how many views may hold a context.
-  const CAP_MB = 768, MAX_VIEWS = 6, MAX_LOSSES = 4;
+  const CAP_MB = 768, MAX_VIEWS = Core.MAX_VIEWS, MAX_LOSSES = Core.MAX_LOSSES;
   const TRACK_CHORD_ERROR = .002; // mm of sagitta in GPU centerlines
   const POUR_ALTERNATE_BYTES = 16 * 1048576;
   const GESTURE_POUR_ERROR_PX = 4; // max chordal error (device px) kept during an active zoom gesture before upgrading
@@ -96,36 +96,13 @@ globalThis.WaffleCanvasGPU = (() => {
   });
 
   // ------------------------------------------------------------------ colours
-  const rgbCache = new Map();
-  let parser = null;
-  function rgb(c) {
-    let v = rgbCache.get(c);
-    if (v) return v;
-    const s = String(c || "").trim();
-    let m, r = 0, g = 0, b = 0;
-    if ((m = /^#([0-9a-f]{3,8})$/i.exec(s))) {
-      let h = m[1]; if (h.length <= 4) h = [...h].map(x => x + x).join("");
-      r = parseInt(h.slice(0, 2), 16) / 255; g = parseInt(h.slice(2, 4), 16) / 255; b = parseInt(h.slice(4, 6), 16) / 255;
-    } else if ((m = /^rgba?\(([^)]+)\)$/i.exec(s))) {
-      const p = m[1].split(/[\s,/]+/).filter(Boolean).map(parseFloat); r = p[0] / 255; g = p[1] / 255; b = p[2] / 255;
-    } else {
-      try {
-        parser ??= (typeof OffscreenCanvas === "function" ? new OffscreenCanvas(1, 1) : G.document.createElement("canvas")).getContext("2d");
-        parser.fillStyle = "#000"; parser.fillStyle = s; const t = parser.fillStyle;
-        if (t !== s && /^(#|rgb)/.test(t)) { v = rgb(t); rgbCache.set(c, v); return v; }
-      } catch {}
-    }
-    v = [r, g, b];
-    if (rgbCache.size > 512) rgbCache.clear();
-    rgbCache.set(c, v);
-    return v;
-  }
+  const rgb = Core.rgba;
 
   // The point inside each pixel (window pixels from its lower-left corner) that the pour area pass refers to. It
   // is off every simple fraction, so an edge of round coordinates does not pass exactly through it.
   const AREA_REF = [.3183, .2718];
   // ------------------------------------------------------------------ shaders
-  const HEAD = "#version 300 es\nprecision highp float;\nprecision highp int;\n";
+  const HEAD = Core.HEAD;
   // u_cam = (cx, cy, device px per mm, x sign), u_res = device size: world to clip space.
   const CLIP = "uniform vec4 u_cam;uniform vec2 u_res;uniform float u_scale;\n" +
     "vec4 clip(vec2 w){vec2 d=vec2(u_cam.w*(w.x-u_cam.x),w.y-u_cam.y)*u_cam.z+u_res*.5;return vec4(d.x/u_res.x*2.-1.,1.-d.y/u_res.y*2.,0.,1.);}\n";
@@ -469,29 +446,7 @@ void main(){
   o=c;
 }`]
   };
-  function program(gl, [vs, fs]) {
-    const p = gl.createProgram(), shaders = [];
-    try {
-      for (const [type, source] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
-        const shader = gl.createShader(type);
-        shaders.push(shader);
-        gl.shaderSource(shader, source); gl.compileShader(shader);
-        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost())
-          throw Error("GPU shader: " + gl.getShaderInfoLog(shader));
-        gl.attachShader(p, shader);
-      }
-      gl.linkProgram(p);
-      if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw Error("GPU program: " + gl.getProgramInfoLog(p));
-      const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) || 0;
-      for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name; u[name] = gl.getUniformLocation(p, name); }
-      return {p, u, frame: -1, offset: 0, width: 0, height: 0};
-    } catch (error) {
-      gl.deleteProgram(p);
-      throw error;
-    } finally {
-      for (const shader of shaders) gl.deleteShader(shader);
-    }
-  }
+  const program = Core.program;
 
   // ------------------------------------------------------------------ instance buffers
   // kind: "seg" (8 floats an instance), "blob" (12), "tri" (4 a vertex). own[slot] is the object the slot
@@ -2641,27 +2596,25 @@ void main(){
     if (!st) return;
     cancelSettle(st); cancelDriverMemoryProbe(st);
     if (!st.shown) return;
-    st.canvas.style.display = "none";
-    I.canvas.style.position = st.position;
+    Core.hideSurface(I, st);
     releaseOverlayCopy(st); releaseCanvas(st, "overlayWorld"); releaseRevealCopy(st); freeWide(st); releaseCanvas(st, "wideCanvas");
     freeUnion(st);
     dropExact(st);
-    st.shown = false;
   }
   function destroy(I) {
-    cancelPreparation(I);
-    const st = views.get(I);
-    if (!st) return;
-    views.delete(I);
-    hide(I, st);
-    freeViewport(st);
-    freeBoard(st);
-    const gl = st.gl;
-    for (const p of Object.values(st.prog || {})) gl.deleteProgram(p.p);
-    if (st.empty) gl.deleteVertexArray(st.empty);
-    st.canvas.remove();
-    G.WaffleCanvas.resizeBacking(st.canvas,1,1);
-    try { gl.getExtension("WEBGL_lose_context")?.loseContext(); } catch {}
+    Core.destroyView(I, views, {
+      cancelPrep: cancelPreparation,
+      onHide: (V, st) => hide(V, st),
+      freeGl(st) {
+        freeViewport(st); freeBoard(st);
+        const gl = st.gl;
+        if (gl) {
+          for (const p of Object.values(st.prog || {})) gl.deleteProgram(p.p);
+          if (st.empty) gl.deleteVertexArray(st.empty);
+        }
+        st.prog = null; st.empty = null;
+      }
+    });
   }
   // Programs and per-context objects; again after a lost context is restored (everything is re-uploaded).
   function init(st) {
@@ -2705,62 +2658,39 @@ void main(){
     return {tex, fb, w, h};
   }
   // A WebGL2 canvas of its own under the view's 2D canvas, or null.
-  function glCanvas(doc, powerPreference, strict, alpha = false) {
-    const canvas = doc.createElement("canvas");
-    canvas.width = canvas.height = 1;
-    canvas.className = "atrium-gpu-board"; canvas.setAttribute("aria-hidden", "true");
-    canvas.style.cssText = "position:absolute;pointer-events:none;display:none";
-    const gl = canvas.getContext("webgl2", {alpha: !!alpha, antialias: true, stencil: true, depth: false, premultipliedAlpha: true, preserveDrawingBuffer: false,
-      powerPreference, failIfMajorPerformanceCaveat: strict});
-    return gl ? {canvas, gl} : null;
-  }
-  // Context loss. A restored context comes back on a fresh canvas: after a GPU process restart
-  // (memory pressure, a driver reset) Chrome never composites the canvas whose context was restored
-  // again, so the view showed the overlays over an empty board. Every 2D surface the GPU process held
-  // (the view's board copies, zoom layers) lost its pixels with it: canvas.js drops them
-  // (I.surfacesLost) and the next frame is drawn in full.
-  function listen(I, st) {
-    const canvas = st.canvas;
-    canvas.addEventListener("webglcontextlost", e => {
-      if (views.get(I) !== st || st.canvas !== canvas) return;
-      e.preventDefault(); st.lost = true; st.losses++; hide(I);
-      if (st.losses > MAX_LOSSES) { st.off = "the WebGL context was lost " + st.losses + " times"; }
-      I.surfacesLost?.(); G.WaffleCanvasFast?.invalidate(I);
-      repaint(I);
-    });
-    canvas.addEventListener("webglcontextrestored", () => {
-      if (views.get(I) !== st || st.canvas !== canvas || st.off) return;
-      st.lost = false;
-      st.restoring = true; // A new canvas, programs and buffers are made only when this view renders again.
-      repaint(I);
-    });
-  }
-  function replaceCanvas(I, st) {
-    const old = st.canvas, made = glCanvas(old.ownerDocument, st.powerPreference, st.strict);
-    if (!made) throw Error("no WebGL2 context");
-    try { st.gl.getExtension("WEBGL_lose_context")?.loseContext(); } catch {}
-    old.replaceWith(made.canvas); G.WaffleCanvas.resizeBacking(old,1,1);
-    st.canvas = made.canvas; st.gl = made.gl; st.shown = false; st.place = ""; st.drawnBaseKey = null; st.baseReused = false; st.redrawBase = null;
-    listen(I, st);
-  }
+  const glCanvas = (doc, powerPreference, strict, alpha = false) =>
+    Core.createCanvas(doc, powerPreference, strict, {alpha, stencil: true, className: "atrium-gpu-board"});
+  const listenOpts = {views, maxLosses: MAX_LOSSES, onLost: (I, st) => hide(I, st), onDisable: (I, st) => { freeViewport(st); freeBoard(st); }, repaint};
+  const listen = (I, st) => Core.listen(I, st, listenOpts);
   function state(I, choice) {
     let st = views.get(I);
     if (st) {
       if (st.lost || st.off) return null;
       if (st.restoring) {
-        try { replaceCanvas(I, st); init(st); st.stats.restored++; }
-        catch (e) { st.off = "restoring the WebGL context failed: " + (e?.message || e); return null; }
+        try {
+          Core.restoreCanvas(I, st, {
+            canvasOpts: {alpha: false, stencil: true, className: "atrium-gpu-board"},
+            listenOpts,
+            clearOldState(s) { s.scene = null; s.parked?.clear(); s.pours?.clear(); s.pourAlternates?.clear(); s.prog = null; s.empty = null; dropExact(s); },
+            init
+          });
+          st.stats.restored++;
+        } catch (e) {
+          st.restoring = false;
+          st.off = "restoring the WebGL context failed: " + (e?.message || e);
+          return null;
+        }
         st.restoring = false;
       }
       return st;
     }
-    const doc = G.document, host = I.canvas?.parentNode;
+    const doc = I.canvas?.ownerDocument || G.document, host = I.canvas?.parentNode;
     // A detached/offscreen canvas (e.g. a reference probe) falls back to 2D on its own without disabling WebGL2 globally.
     if (!host || !I.canvas?.isConnected) return null;
     if (!doc || typeof G.WebGL2RenderingContext !== "function") { failed = true; failReason = "WebGL2 is not available"; return null; }
     // Views whose canvas left the page (a closed split pane) give their context back first.
     for (const V of [...views.keys()]) if (!V.canvas?.isConnected) destroy(V);
-    if (views.size >= MAX_VIEWS) return null;
+    if (Core.activeContextCount() >= MAX_VIEWS) return null;
     // Automatic asks for a hardware context; Renderer: GPU (or a forced session) takes whatever WebGL2 there is.
     const strict = force !== true && choice?.mode !== "gpu";
     const powerPreference = choice?.powerPreference || "low-power";
@@ -2774,7 +2704,8 @@ void main(){
         driverMemoryChecks: 0, driverMemoryCheckMs: 0, setupMs: 0, last: null, restored: 0,
         settleWorkMs: 0, wideWorkMs: 0, revealCopies: 0,
         acc: {n: 0, update: 0, gl: 0, overlay: 0, board: 0, gesture: 0}}};
-    listen(I, st);
+    Core.registerContext(st);
+    Core.listen(I, st, listenOpts);
     views.set(I, st);
     try { init(st); }
     catch (e) {
@@ -2783,38 +2714,10 @@ void main(){
     }
     return st;
   }
-  // The view (the 2D canvas's device size) is drawn in the bottom-left corner of the board layer's backing.
-  // A resizing pane (camera-only frames) keeps a backing that holds it and grows one with room to spare:
-  // reallocating a multisampled backing costs about a frame (14 ms for a Retina pane on Apple M5 Pro).
-  // A frame at rest trims it to the view. The retained layers stay: a resize is drawn from them like a pan.
   function place(I, st, width, height, resizing) {
-    const c = I.canvas, g = st.canvas, W = c.width, H = c.height;
-    if (W > g.width || H > g.height || !resizing && (g.width !== W || g.height !== H)) {
-      const room = (n, max) => resizing ? Math.min(max, n + (n >> 2)) : n;
-      G.WaffleCanvas.resizeBacking(g, room(W, st.maxW), room(H, st.maxH));
-      st.backingValid = false;
-      st.drawnBaseKey = null;
-      st.baseReused = false;
-      st.redrawBase = null;
-      st.checkMemory = true;
-    }
-    if (!st.backingValid) {
-      if (st.gl.drawingBufferWidth !== g.width || st.gl.drawingBufferHeight !== g.height) return false;
-      st.backingValid = true;
-    }
-    const left = I.placedLeft ?? c.offsetLeft, top = I.placedTop ?? c.offsetTop;
-    const key = g.width + "x" + g.height + "/" + W + "x" + H + "/" + width + "x" + height + "/" + left + "," + top;
-    if (st.place !== key) {
-      // The top layer's pixels (moveOverlay, scrollOverlay) were for the old size.
-      if (st.place.split("/")[1] !== W + "x" + H) { releaseOverlayCopy(st); st.ovAt = null; st.drawnBaseKey = null; st.baseReused = false; st.redrawBase = null; }
-      st.place = key;
-      // In the 2D canvas's own CSS pixels per device pixel: the view's part lies exactly under it, the rest is clipped.
-      const kx = width / W, ky = height / H, right = (g.width - W) * kx, above = (g.height - H) * ky;
-      g.style.left = left + "px"; g.style.top = top - above + "px"; g.style.width = g.width * kx + "px"; g.style.height = g.height * ky + "px";
-      g.style.clipPath = right || above ? "inset(" + above + "px " + right + "px 0 0)" : "";
-    }
-    if (!st.shown) { g.style.display = "block"; I.canvas.style.position = "relative"; st.shown = true; }
-    return true;
+    return Core.place(I, st, width, height, resizing,
+      s => { s.drawnBaseKey = null; s.checkMemory = true; },
+      s => { releaseOverlayCopy(s); s.ovAt = null; s.drawnBaseKey = null; });
   }
   const capBytes = () => (G.__waffleGpuCapMB || CAP_MB) * 1048576;
   // The default backing alone takes at least RGBA. Driver copies, multisampling,
@@ -2864,43 +2767,13 @@ void main(){
     if (st.glyphs) { gl.deleteTexture(st.glyphs.tex); st.glyphs = null; }
     freeCamCache(gl);
   }
-  const memoryLimit = (n, cap) => "this board needs " + Math.ceil(n / 1048576) + " MB of GPU memory (limit " + Math.round(cap / 1048576) + " MB)";
-  const sameMemoryView = (over, doc, cap, w, h) => over?.doc === doc && over.cap === cap && over.w === w && over.h === h;
+  const memoryLimit = (n, cap) => Core.memoryLimit(n, cap, "this board");
   function rejectMemory(I, st, doc, reason, kind = "cap") {
-    hide(I);
-    st.driverOutOfMemory = false; st.driverMemoryPending = false;
-    const cap = capBytes(), {width:w, height:h} = I.canvas, c = I.cache;
-    const prior = sameMemoryView(st.memoryRetry, doc, cap, w, h) ? st.memoryRetry : null;
-    const delay = Math.min(8000, (prior?.delay || 250) * 2);
-    st.over = {doc, cap, w, h, kind, reason, rev:c?.rev, to:c?.rev, items:c?.all?.length || 0,
-      shrink:0, delay, retryAt:now() + delay, triedShrink:prior?.triedShrink};
-    st.memoryRetry = null;
-    freeViewport(st);
-    freeBoard(st);
-    G.WaffleCanvas.resizeBacking(st.canvas,1,1);
-    st.backingValid = false;
-    return false;
+    return Core.rejectMemory(I, st, doc, reason, capBytes(), kind, (V, s) => {
+      hide(V); s.driverOutOfMemory = false; s.driverMemoryPending = false; freeViewport(s); freeBoard(s);
+    });
   }
-  function retryMemory(st, c, cap, w, h, time, transient) {
-    const over = st.over;
-    if (!over) return true;
-    const same = sameMemoryView(over, c.doc, cap, w, h);
-    if (same) {
-      if (transient || over.kind === "viewport") return false;
-      const shrank = over.items - c.all.length >= Math.max(1, over.items / 8) ||
-        c.rev === over.to && over.shrink >= 32;
-      // One prompt retry for a clear drop in geometry. Snapshot lengths are
-      // a cheap hint, so other changes can still retry after a failed estimate.
-      if (time < over.retryAt) {
-        if (!shrank || over.triedShrink) return false;
-        over.triedShrink = true;
-      } else if (over.kind === "cap" && over.rev === c.rev && !shrank) return false;
-    }
-    // A later render supplies demand for this retry. Never queue work while blocked.
-    st.memoryRetry = same ? over : null;
-    st.over = null; st.checkMemory = true;
-    return true;
-  }
+  const retryMemory = (st, c, cap, w, h, time, transient) => Core.retryMemory(st, c, cap, w, h, time, transient);
   // Retained alternates and parked scenes give way before a live board falls back to 2D.
   function memory(I, st, doc, replacingViewport = false) {
     if (st.driverOutOfMemory) return rejectMemory(I, st, doc, "the GPU ran out of memory", "driver");
@@ -4228,50 +4101,19 @@ void main(){
     // The 2D renderer keeps drawing until GPU preparation can use a quiet interval.
     // Exact renders (noReuse: tests, benchmarks) build at once.
     if (!views.has(I) && !opts.noReuse) {
-      if (!preparing.has(I)) {
-        const host = G.WaffleNavHost, idle = G.WaffleIdle;
-        const active = () => {
-          if (!visible() || !I.canvas?.isConnected || I.cache?.doc !== doc || !wanted()) return false;
-          const panes = host?.panes?.();
-          // A covered pane (the 3D view over it) does not prepare: the next 2D frame, once it shows again, queues it anew.
-          return !panes || panes.some(p => p.canvas === I.canvas && !p.covered && p.docId === (I.cache?.panel?.root.id ?? doc.id));
-        };
-        // since: when this preparation was first asked for. moved: the last camera gesture frame since.
-        const wait = {since: now(), moved: -Infinity};
-        const queue = () => {
-          const id = idle ? idle.idle(prepare) : setTimeout(prepare, 0);
-          preparing.set(I, {doc, wait, cancel: idle ? () => idle.cancel(id) : () => clearTimeout(id)});
-        };
-        const prepare = deadline => {
-          preparing.delete(I);
-          if (!active()) return;
-          const folder = host?.folderProject?.();
-          // Do not keep requesting idle callbacks while the native writer runs.
-          if (folder?.pendingWrites > 0) {
-            const isCurrent = () => active() && host.folderProject() === folder;
-            const offSave = folder.on(event => {
-              if (event !== "saving" || folder.pendingWrites > 0) return;
-              cancelPreparation(I);
-              if (isCurrent()) queue();
-            });
-            const checkPane = () => { if (!isCurrent()) cancelPreparation(I); };
-            const offPane = ["document", "panes", "replace"].map(event => host.on?.(event, checkPane));
-            preparing.set(I, {doc, wait, cancel() { offSave(); for (const off of offPane) off?.(); }});
-            return;
+      Core.queuePrepare(preparing, I, doc, {
+        visible, wanted, decision: () => decision(!failed && force == null),
+        docIdOf: (V, d) => V.cache?.panel?.root.id ?? d.id,
+        prepare(curChoice) {
+          const s = state(I, curChoice);
+          if (s) {
+            const c = I.sync(doc, defs, opts?.project);
+            update(s, c, opts.layer || "Top", !!opts.transientGeometry, opts.netNames !== false, I.variantSig?.(c.project) || "");
           }
-          // A deadline can expire during input. Wait for a real idle interval, but not without end: a page
-          // that never offers one (an animation that keeps drawing frames in WebKit, whose idle stand-in
-          // counts every frame as busy, or a saturated headless browser) would stay on the 2D renderer.
-          // After START_WAIT_MS the first expired deadline outside a camera gesture or a drag prepares.
-          if (deadline?.didTimeout) {
-            const t = now();
-            if (t - wait.since < START_WAIT_MS || t - wait.moved < START_GESTURE_MS || host?.drag?.()) { queue(); return; }
-          }
-          try { const s = state(I, choice); if (s) { const c = I.sync(doc, defs, opts?.project); update(s, c, opts.layer || "Top", !!opts.transientGeometry, opts.netNames !== false, I.variantSig?.(c.project) || ""); } } catch {}
-          repaint(I);
-        };
-        queue();
-      }
+          return true;
+        },
+        repaint
+      });
       return false;
     }
     if (preparing.has(I)) cancelPreparation(I);
@@ -4453,21 +4295,9 @@ void main(){
       queueDriverMemoryProbe(I, st, doc);
     }
   }
-  // What draws the board views and why: {renderer: "gpu" | "2d", reason, device, mode}.
+  // What draws the board views and why: {renderer: "gpu" | "2d", reason, device, mode, shown}.
   function status(I) {
-    const d = decision() || {mode: "auto", use: false, reason: "", device: ""};
-    const st = I ? views.get(I) : [...views.values()].find(s => s.shown) || views.values().next().value;
-    const onScreen = visible();
-    let reason = d.reason;
-    if (!onScreen) reason = "the editor window is hidden";
-    else if (failed) reason = failReason;
-    else if (force === false) reason = "turned off for this session";
-    else if (st?.off) reason = st.off;
-    else if (st?.lost || st?.restoring) reason = "the WebGL context was lost; it is being restored";
-    else if (st?.over) reason = st.over.reason;
-    else if (!st && views.size >= MAX_VIEWS) reason = "more than " + MAX_VIEWS + " board views";
-    const gpu = onScreen && wanted() && !st?.off && !st?.lost && !st?.restoring && !st?.over && (!!st?.shown || !st);
-    return {renderer: gpu ? "gpu" : "2d", reason: gpu ? "" : reason, device: d.device || (onScreen && st ? stats(I)?.renderer : "") || "", mode: d.mode, forced: force};
+    return Core.status(I, views, {decision, visible, wanted, failed, failReason, force, maxViews: MAX_VIEWS, noun: "board views", deviceOf: V => stats(V)?.renderer});
   }
   // reset: restart the per-frame averages (acc: frames, and main-thread ms in update, GL calls, the 2D layer).
   function stats(I, reset) {
@@ -4515,21 +4345,17 @@ void main(){
       parkedScenes: st?.parked.size ?? 0, work: st ? resourceCounters(I) : null};
   }
   // Forces the GPU to finish (benchmarks only: a readback stalls the pipeline).
-  function finish(I) { const st = I ? views.get(I) : views.values().next().value; if (st && !st.lost && !st.baseReused) st.gl.readPixels(0, 0, 1, 1, st.gl.RGBA, st.gl.UNSIGNED_BYTE, new Uint8Array(4)); }
+  const finish = I => Core.finish(I, views);
   // The two canvases composited, for pixel comparisons (benchmarks and tests), right after a render.
   function composite(I) {
-    const [V, st] = I ? [I, views.get(I)] : [...views].find(([, s]) => s.shown) || [...views][0] || [];
-    if (!st || !st.shown) return null;
-    if (st.baseReused && st.redrawBase && st.scene && !st.lost) {
-      const keptKey = st.exact?.baseKey || null;
-      st.redrawBase();
-      st.baseReused = false;
-      st.drawnBaseKey = keptKey;
-    }
-    const c = G.document.createElement("canvas"), W = c.width = V.canvas.width, H = c.height = V.canvas.height;
-    // The view is the bottom-left corner of the board layer's backing (place).
-    const g = c.getContext("2d"); g.drawImage(st.canvas, 0, st.canvas.height - H, W, H, 0, 0, W, H); g.drawImage(V.canvas, 0, 0);
-    return c;
+    return Core.composite(I, views, st => {
+      if (st.baseReused && st.redrawBase && st.scene && !st.lost) {
+        const keptKey = st.exact?.baseKey || null;
+        st.redrawBase();
+        st.baseReused = false;
+        st.drawnBaseKey = keptKey;
+      }
+    });
   }
   // ------------------------------------------------------------------ CAM (Gerber / Excellon) GPU engine
   function ringArea2(flat) {
@@ -5325,13 +5151,7 @@ void main(){
     for (const s of camSurfaces) { destroyCamSurfaceGl(s); s.onChange?.(); }
   }
   // Tests: lose (and restore) a view's context as a driver reset would.
-  function loseContext(I, restoreAfterMs) {
-    const st = I ? views.get(I) : views.values().next().value, x = st?.gl.getExtension("WEBGL_lose_context");
-    if (!x) return false;
-    x.loseContext();
-    if (restoreAfterMs != null) setTimeout(() => { try { x.restoreContext(); } catch {} }, restoreAfterMs);
-    return true;
-  }
+  const loseContext = (I, restoreAfterMs) => Core.loseContext(I, views, restoreAfterMs);
   // Surgical eviction of a closed project's documents (including projected panel views)
   // without disturbing parked scenes of other open projects.
   function evictDocuments(I, docs) {
@@ -5388,10 +5208,11 @@ void main(){
     }
     if (st.pourList && evictedRegions.size && st.pourList.some(r => evictedRegions.has(r))) st.pourList = null;
   }
-  return Object.freeze({render, damage, stats, resourceCounters, canDeferPourLODRedraw, diagnosticState, status, finish, finishMove, composite, reset, release: destroy, evictDocuments, refresh, pause, loseContext, overlays: () => overlays,
+  return Object.freeze({render, damage, stats, resourceCounters, canDeferPourLODRedraw, diagnosticState, status, finish, finishMove, composite, reset, release: destroy, hide, evictDocuments, refresh, pause, loseContext, kinds: ["pcb"], overlays: () => overlays,
     createCamSurface, setCamOverlay, hasActiveCamOverlay,
     hasView: I => views.has(I), enabled: () => wanted(), failed: () => failed,
     // enable(true / false) overrides the preference for this session (tests and benchmarks); enable(null) follows it again.
     enable(v) { failed = false; failReason = ""; force = v == null ? null : !!v; refresh(); },
     mode(m) { if (m === "journal" || m === "prints") { mode = m; for (const st of views.values()) { freeScene(st, st.scene); st.scene = null; for (const S of st.parked.values()) freeScene(st, S); st.parked.clear(); } } return mode; }});
 })();
+WaffleCanvas.registerRenderer(WaffleCanvasGPU);

@@ -8,9 +8,11 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "pcb-appearance"]) require(appFile(m + ".js"));
+const coreCode = fs.readFileSync(path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu-core.js"), "utf8");
 const code = fs.readFileSync(path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu.js"), "utf8"), sceneExport = "{render, damage, stats,";
 assert.ok(code.includes(sceneExport));
-const context = vm.createContext({Waffle, WaffleLayers, WafflePCBAppearance});
+const context = vm.createContext({Waffle, WaffleLayers, WafflePCBAppearance, WaffleCanvas: {registerRenderer() {}, resizeBacking(c, w, h) { c.width = w; c.height = h; }}});
+vm.runInContext(coreCode, context);
 vm.runInContext(code.replace(sceneExport, "{buffer, push, writeSlot, mark, kill, reorder, upload, trimBuffer, render, damage, stats,"), context);
 const gpu = context.WaffleCanvasGPU;
 

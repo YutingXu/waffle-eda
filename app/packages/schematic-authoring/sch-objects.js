@@ -734,16 +734,9 @@ globalThis.WaffleSchObjects = (() => {
         else redrawWhenLoaded("WaffleSchHarness");
         break;
       case "noerc": {
-        const r = .8, specific = Array.isArray(i.checks) && i.checks.length > 0;
-        const c = ink(i.color || (specific ? "#d97706" : INK.noerc)), sym = i.symbol || (specific ? "triangle" : "cross");
-        const w = Math.max(thin, sym === "thinCross" ? .14 : .25);
-        const x = s => { stroke(ctx, [[i.x - s, i.y - s], [i.x + s, i.y + s]], false, c, w); stroke(ctx, [[i.x - s, i.y + s], [i.x + s, i.y - s]], false, c, w); };
-        if (sym === "circle") { ctx.beginPath(); ctx.arc(i.x, i.y, r, 0, Math.PI * 2); ctx.strokeStyle = c; ctx.lineWidth = w; ctx.stroke(); x(r * .5); }
-        else if (sym === "triangle") stroke(ctx, [[i.x, i.y - r * 1.15], [i.x + r * 1.05, i.y + r * .8], [i.x - r * 1.05, i.y + r * .8]], true, c, w);
-        else if (sym === "checkbox") {
-          ctx.beginPath(); ctx.rect(i.x - r, i.y - r, r * 2, r * 2); ctx.strokeStyle = c; ctx.lineWidth = w; ctx.stroke();
-          stroke(ctx, [[i.x - r * .55, i.y], [i.x - r * .1, i.y + r * .45], [i.x + r * .6, i.y - r * .45]], false, c, w);
-        } else x(r);
+        const g = noErcGeometry(i), c = ink(g.color), w = Math.max(thin, g.width);
+        for (const [pts, closed] of g.lines) stroke(ctx, pts, closed, c, w);
+        for (const [cx, cy, r] of g.circles) { ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.strokeStyle = c; ctx.lineWidth = w; ctx.stroke(); }
         break;
       }
       case "compilemask": {
@@ -1222,13 +1215,25 @@ globalThis.WaffleSchObjects = (() => {
   function partParameters(panel, part, def, c) {
     addControls(panel, (ui, target) => ui.partParameters(target, part, def, c, toolHost), c.info);
   }
-  const exported = {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, LABELS, kindLabel, isBus, busGroup:group, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busSlots, busNetworks,
-    isFrame, frameBounds, frameContents, maskedIds, maskCaptionAt, maskedExport, blanketContains, blanketPerimeter, blanketNets, grips, hasEntries, reflow, resizeAt, withEntryWires, editEntries, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
+  function noErcGeometry(i) {
+    const r = .8, specific = Array.isArray(i.checks) && i.checks.length > 0;
+    const color = i.color || (specific ? "#d97706" : INK.noerc), sym = i.symbol || (specific ? "triangle" : "cross");
+    const width = sym === "thinCross" ? .15 : .25, lines = [], circles = [];
+    const cross = s => { lines.push([[[i.x - s, i.y - s], [i.x + s, i.y + s]], false], [[[i.x - s, i.y + s], [i.x + s, i.y - s]], false]); };
+    if (sym === "circle") { circles.push([i.x, i.y, r]); cross(r * .5); }
+    else if (sym === "triangle") lines.push([[[i.x, i.y - r * 1.15], [i.x + r * 1.05, i.y + r * .8], [i.x - r * 1.05, i.y + r * .8]], true]);
+    else if (sym === "checkbox") {
+      lines.push([[[i.x - r, i.y - r], [i.x + r, i.y - r], [i.x + r, i.y + r], [i.x - r, i.y + r]], true]);
+      lines.push([[[i.x - r * .55, i.y], [i.x - r * .1, i.y + r * .45], [i.x + r * .6, i.y - r * .45]], false]);
+    } else cross(r);
+    return {color, width, lines, circles};
+  }
+  const exported = {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, LABELS, kindLabel, isBus, busGroup:group, busMembers, busWidth, busStrokeWidth, busKind, busRange, busMalformed, busAlias, busSlots, busNetworks,
+    isFrame, frameBounds, frameContents, maskedIds, maskRoomy, maskCaptionAt, maskedExport, blanketContains, blanketEdges, blanketLabel, blanketPerimeter, blanketNets, grips, hasEntries, reflow, resizeAt, withEntryWires, editEntries, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd, noErcGeometry,
     hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, text, textWidth, hops, hopPath, shownParams, drawParams, make, powerStyleFor, isPort, portsOf, layoutEntries,
     fitSymbol, syncEntries, handles, command, live, click, preview, finish, rotatable, upright, turnable, floatingTurns, cancel, active, dblclick, inspector,
     partParameters, directives, toolHost, owns:i => KINDS.has(i?.kind)};
   WaffleKernelHost.provide("schObjects", exported);
-  SCH()?.registerExt?.("objects", exported);
   WaffleKernelHost.when("model", W => W.registerValidator("schObjects", {
     item(i, _d, {invalid, lenient}) { validateItem(i, invalid, lenient); }
   }), "validator:schObjects");

@@ -21,6 +21,7 @@ const folder = {
 };
 const world = {
   Waffle, WaffleGeometryCurves, WaffleLayers, WafflePCBAppearance,
+  WaffleCanvas: {registerRenderer() {}, resizeBacking(c, w, h) { c.width = w; c.height = h; }},
   WaffleCanvasGPUPref: {decision: () => ({use: true})},
   WafflePower: {visible: () => visible, onChange(run) { powerChanged = run; }},
   WaffleIdle: {
@@ -37,11 +38,13 @@ const world = {
     return {style: {}, setAttribute() {}, getContext() { contexts++; return null; }};
   }},
 };
+const coreCode = fs.readFileSync(path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu-core.js"), "utf8");
 const file = process.argv[2] || path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu.js");
 const sandbox = vm.createContext(world);
 // Expose the production scene updater inside this Node VM only. The idle
 // cases still use render(), including its normal GPU preparation path.
-const gpuCode = fs.readFileSync(file, "utf8"), sceneExport = "{render, damage, stats,";
+const preamble = "globalThis.WaffleCanvas ||= {resizeBacking(c, w, h) { c.width = w; c.height = h; }};\nglobalThis.WaffleCanvas.registerRenderer ||= () => {};\nglobalThis.WafflePower ||= {visible: () => true, onChange() {}};\n";
+const gpuCode = preamble + coreCode + "\n" + fs.readFileSync(file, "utf8"), sceneExport = "{render, damage, stats,";
 assert.ok(gpuCode.includes(sceneExport));
 vm.runInContext(gpuCode.replace(sceneExport, "{render, damage, stats, views, update, states, buffer, push, upload,"), sandbox);
 const gpu = sandbox.WaffleCanvasGPU;
@@ -156,6 +159,7 @@ console.log("GPU preparation yields to input and waits once for the final folder
   let next = 0, clock = 1000, contexts = 0, paints = 0, dragging = null;
   const local = vm.createContext({
     Waffle, WaffleGeometryCurves, WaffleLayers, WafflePCBAppearance,
+  WaffleCanvas: {registerRenderer() {}, resizeBacking(c, w, h) { c.width = w; c.height = h; }},
     performance: {now: () => clock},
     WaffleCanvasGPUPref: {decision: () => ({use: true})},
     WafflePower: {visible: () => true, onChange() {}},
@@ -1324,7 +1328,8 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   const canvasStub = sliceVM.WaffleCanvas;
   sliceVM.Waffle = Waffle;
   vm.runInContext(fs.readFileSync(appFile("shell/canvas-host/canvas.js"),"utf8"),sliceVM);
-  const createView = sliceVM.WaffleCanvas.create;
+  const realCanvas = sliceVM.WaffleCanvas;
+  const createView = realCanvas.create;
   sliceVM.WaffleCanvas = canvasStub;
   for (const kind of ["queued movement", "programmatic camera", "unowned motion", "changed revision"]) {
     const job = viewForSlices(kind), pane = {view:createView(job.I.canvas), version:0};
@@ -1354,10 +1359,12 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     job.I.canvas.getBoundingClientRect=()=>({width:200,height:80});
     const view=createView(job.I.canvas), pane={view,version:0};
     const current = sliceVM.WaffleCanvasGPU;
-    sliceVM.WaffleCanvasGPU = {
+    const mockGpu = {
       render:(_I,_doc,_defs,_opts,gesture)=>{paints.push(gesture);return true;},
       finishMove:slices.finishMove
     };
+    sliceVM.WaffleCanvasGPU = mockGpu;
+    realCanvas.registerRenderer(mockGpu);
     const internals=view.internals();
     slices.views.set(internals,job.st);
     const host=hostForInterrupt({pane,inactive:kind==="inactive",clock:run=>task(()=>{
@@ -1380,6 +1387,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     } finally {
       slices.views.delete(internals);
       slices.views.delete(job.I);
+      realCanvas.unregisterRenderer(mockGpu);
       sliceVM.WaffleCanvasGPU=current;
     }
   }
@@ -1434,7 +1442,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     const {I,st} = viewForSlices("display LOD "+kind);
     st.exact = {doc:board, rev:1};
     const defer = kind === "gesture", active = {doc:kind==="different board"?other:board, covered:kind==="covered"};
-    const view = {internals:()=>I,settle(){}};
+    const view = {internals:()=>I,settle(){},canDeferPourLODRedraw:d=>slices.canDeferPourLODRedraw(I,d)};
     let redraws = 0;
     const panes = kind==="split" ? [active,{}] : [active];
     const host = sliceVM.WaffleNavHost = hostForLOD({view,panes,activePane:active,schedule(){redraws++;}});

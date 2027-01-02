@@ -291,7 +291,5 @@ globalThis.WaffleSchClusters = (() => {
     return sortSections(sections);
   }
 
-  const exported = Object.freeze({cluster, itemBox, headingInfo, isPowerNetName});
-  SCH()?.registerExt?.("clusters", exported);
-  return exported;
+  return Object.freeze({cluster, itemBox, headingInfo, isPowerNetName});
 })();

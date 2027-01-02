@@ -82,7 +82,5 @@ globalThis.WaffleSchCurves = (() => {
     return true;
   }
 
-  const exported = Object.freeze({trace, ellipse, ellipsePoint, bezier, bezierPoints, arc});
-  if (globalThis.WaffleSchAppearance) WaffleSchAppearance.registerExt("curves", exported);
-  return exported;
+  return Object.freeze({trace, ellipse, ellipsePoint, bezier, bezierPoints, arc});
 })();

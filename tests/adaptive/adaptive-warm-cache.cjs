@@ -149,15 +149,18 @@ try {
 
   // 2. GPU parked scenes (cap = 2)
   for (const m of ["../../app/kernel/model/model.js", "../../app/packages/pcb-editing/pcb-appearance.js", "../../app/kernel/geometry/resolved-geometry-curves.js"]) require(m);
+  const gpuCoreCode = fs.readFileSync(path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu-core.js"), "utf8");
   const gpuCode = fs.readFileSync(path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu.js"), "utf8");
   function createGpuSandbox(adaptiveObj, panelObj) {
     const sandbox = vm.createContext({
       Waffle: globalThis.Waffle, WaffleGeometryCurves: globalThis.WaffleGeometryCurves,
       WaffleLayers: globalThis.WaffleLayers, WafflePCBAppearance: globalThis.WafflePCBAppearance,
       WaffleAdaptive: adaptiveObj, WafflePanel: panelObj,
+      WaffleCanvas: {registerRenderer() {}, resizeBacking(c, w, h) { c.width = w; c.height = h; }},
       WaffleCanvasGPUPref: {decision: () => ({use: true})}, WafflePower: {visible: () => true, onChange: () => () => {}},
       WebGL2RenderingContext() {},
     });
+    vm.runInContext(gpuCoreCode, sandbox);
     vm.runInContext(gpuCode.replace("{render, damage, stats,", "{render, damage, stats, views, update,"), sandbox);
     const gpu = sandbox.WaffleCanvasGPU, I = {id: "view-1"};
     const st = {gl: {deleteBuffer() {}, deleteVertexArray() {}}, scene: null, parked: new Map(), stats: {builds: 0, buildMs: 0}, lean: false};

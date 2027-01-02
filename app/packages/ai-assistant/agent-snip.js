@@ -108,8 +108,7 @@ globalThis.WaffleAgentSnip = (() => {
   function capture(host, rectCss) {
     const canvas = host?.canvas?.(), view = host?.view?.(), doc = host?.doc?.();
     if (!canvas || !view || !doc) return null;
-    const I = view.internals?.();
-    const composite = G.WaffleCanvasGPU?.composite?.(I) || G.WaffleCanvasGPUSchematic?.composite?.(I) || null;
+    const composite = view.composite?.() || null;
     const gpuCanvas = composite ? null : ([...(canvas.parentElement?.querySelectorAll?.("canvas.atrium-gpu-board") || [])].find(c => c.style.display !== "none") || null);
     const viewW = canvas.clientWidth || canvas.width, viewH = canvas.clientHeight || canvas.height;
     const thumb = composite ? thumbnail(composite, null, rectCss, viewW, viewH) : thumbnail(canvas, gpuCanvas, rectCss, viewW, viewH);

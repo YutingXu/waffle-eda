@@ -14,11 +14,13 @@ const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "pcb-appearance", "resolved-geometry-curves", "spatial", "undo-store", "edit-summary"]) require(appFile(m + ".js"));
 const PCB = WafflePCBAppearance, U = WaffleUndoStore, J = WaffleJournal, quick = process.argv.includes("--quick");
 function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const coreCode = fs.readFileSync(path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu-core.js"), "utf8");
 const gpuCode = fs.readFileSync(path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu.js"), "utf8"), sceneExport = "{render, damage, stats,";
 assert.ok(gpuCode.includes(sceneExport));
 // The renderer's own scope(), with the real change summary and journal.
 function renderer() {
-  const context = vm.createContext({Waffle, WaffleLayers, WafflePCBAppearance, WaffleSpatial, WaffleEditSummary, WaffleJournal});
+  const context = vm.createContext({Waffle, WaffleLayers, WafflePCBAppearance, WaffleSpatial, WaffleEditSummary, WaffleJournal, WaffleCanvas: {registerRenderer() {}, resizeBacking(c, w, h) { c.width = w; c.height = h; }}});
+  vm.runInContext(coreCode, context);
   vm.runInContext(gpuCode.replace(sceneExport, "{scope, render, damage, stats,"), context);
   return context.WaffleCanvasGPU.scope;
 }

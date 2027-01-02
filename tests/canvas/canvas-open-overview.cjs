@@ -111,7 +111,9 @@ assert.equal(repaints,0,"an old board cannot request a replacement frame after a
 assert.equal(switched.I.frame()[0],tiny);
 {
   const fs=require("node:fs"), vm=require("node:vm"), {appFile}=require("../support/app-source-paths.cjs");
-  const source=fs.readFileSync(appFile("canvas-gpu.js"),"utf8"), fixture=vm.createContext({WaffleLayers, WafflePCBAppearance});
+  const coreSrc=fs.readFileSync(appFile("canvas-gpu-core.js"),"utf8");
+  const source=fs.readFileSync(appFile("canvas-gpu.js"),"utf8"), fixture=vm.createContext({WaffleLayers, WafflePCBAppearance, WaffleCanvas: {registerRenderer() {}, resizeBacking(c, w, h) { c.width = w; c.height = h; }}});
+  vm.runInContext(coreSrc,fixture);
   vm.runInContext(source.replace("Object.freeze({render, damage,","Object.freeze({render, damage, views,"),fixture);
   const gpu=fixture.WaffleCanvasGPU, retained=renderer(), previous=globalThis.WaffleCanvasGPU;
   retained.view.fit(tiny,defs);retained.view.render(tiny,defs,opts);
@@ -123,7 +125,9 @@ assert.equal(switched.I.frame()[0],tiny);
   gpu.stats(retained.I);
   assert.deepEqual([driverReads,bufferWalks],[2,1],"control exercises renderer stats");
   driverReads=bufferWalks=0;
-  globalThis.WaffleCanvasGPU={...gpu,render:()=>false};
+  const fakeGpu={...gpu,render:()=>false};
+  globalThis.WaffleCanvasGPU=fakeGpu;
+  WaffleCanvas.registerRenderer(fakeGpu);
   try {
     retained.view.onRepaint(()=>{});
     retained.view.fit(big,defs);retained.strokes.length=0;
@@ -131,6 +135,6 @@ assert.equal(switched.I.frame()[0],tiny);
     assert.equal(retained.I.openingOverview(),false,"a retained GPU view bypasses the coarse overview");
     assert.deepEqual(retained.strokes,oracle.strokes,"the cold document renders the same exact pixels");
     assert.deepEqual([driverReads,bufferWalks],[0,0],"view existence needs no GPU stats or driver reads");
-  } finally { globalThis.WaffleCanvasGPU=previous; }
+  } finally { WaffleCanvas.unregisterRenderer(fakeGpu); globalThis.WaffleCanvasGPU=previous; }
 }
 console.log("PASS dense progressive artwork, exact final paint and first hit, covered report, and stale frame cancellation");

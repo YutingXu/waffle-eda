@@ -152,30 +152,22 @@ rust_build() {
 gpu_harness() {
   native/tests/macos-harness/gpu-pixels.sh $scratch/gpu-pixels   # app bundle: ~/Library/Caches (not /tmp or /var)
 }
-gpu_pour_lod() {
+gpu_node_suite() {
+  local name=$1 script=$2; shift 2
   local node_bin ci_modules
-  local -a args
+  local -a args=("$@")
   [[ -n $gh ]] && args+=(--require-hardware)
   node_bin=$(pinned_node) || {
-    [[ -n $gh ]] && { print -u2 "GPU pour regression requires Node"; return 1; }
-    print "SKIP browser-gpu-pour-lod: Node is unavailable."
+    [[ -n $gh ]] && { print -u2 "$name requires Node"; return 1; }
+    print "SKIP $name: Node is unavailable."
     return 0
   }
   ci_modules=$(ensure_ci_node_modules) || return 1
   NODE_PATH="${NODE_PATH:+$NODE_PATH:}$root/scripts/ci/node_modules:$ci_modules" \
-    "$node_bin" tests/canvas/browser-gpu-pour-lod.cjs "${args[@]}"
+    "$node_bin" "$script" "${args[@]}"
 }
-gpu_schematic() {
-  local node_bin ci_modules
-  node_bin=$(pinned_node) || {
-    [[ -n $gh ]] && { print -u2 "GPU schematic regression requires Node"; return 1; }
-    print "SKIP browser-gpu-schematic: Node is unavailable."
-    return 0
-  }
-  ci_modules=$(ensure_ci_node_modules) || return 1
-  NODE_PATH="${NODE_PATH:+$NODE_PATH:}$root/scripts/ci/node_modules:$ci_modules" \
-    "$node_bin" tests/canvas/browser-gpu-schematic.cjs
-}
+gpu_pour_lod() { gpu_node_suite browser-gpu-pour-lod tests/canvas/browser-gpu-pour-lod.cjs; }
+gpu_schematic() { gpu_node_suite browser-gpu-schematic tests/canvas/browser-gpu-schematic.cjs; }
 perf_view_feel() {
   local node_bin ci_modules
   if [[ -n $gh ]]; then

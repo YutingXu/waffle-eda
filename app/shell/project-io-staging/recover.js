@@ -270,7 +270,7 @@ globalThis.WaffleRecover = (() => {
     const area = Number.isSafeInteger(width) && width > 0 && Number.isSafeInteger(height) && height > 0 ? width * height : null;
     const native = await nativeState();
     const platform = oneOf(field(native, "platform"), ["macos", "windows", "linux"]);
-    const renderState = kind !== "pcb" ? "not-applicable" : presentation === "covered" ? "covered" :
+    const renderState = kind !== "pcb" && kind !== "schematic" && kind !== "panel" ? "not-applicable" : presentation === "covered" ? "covered" :
       presentation === "hidden" ? "paused" : oneOf(field(gpu, "state"),
         ["gpu", "2d", "paused", "context-lost", "memory-limit", "disabled", "error"]);
     return reportText({
