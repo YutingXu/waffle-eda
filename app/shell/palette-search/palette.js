@@ -455,7 +455,8 @@ globalThis.WafflePalette = (() => {
     if (!doc) return;
     if (t.type === "netclass") {
       if (t.docId !== host.currentId()) host.selectDocument(t.docId);
-      const nets = t.nets || [], found = globalThis.WaffleCrossProbe?.netObjectsBatch(doc,defs,nets), ids = [];
+      const nets = t.nets || [], cacheKey = !host.drag?.()?.before && host.defs?.() === defs ? host.revision?.() : null;
+      const found = globalThis.WaffleCounterparts?.netObjectsBatch(doc,defs,nets,{project:p,cacheKey,revisionHost:host}), ids = [];
       let box = null;
       for (const n of nets) {
         const row = found?.get(n);
@@ -772,7 +773,8 @@ globalThis.WafflePalette = (() => {
       }
     } else if (target.type === "net" && target.net) {
       badge = isPcb ? t("palette.badge_board_net") : t("palette.badge_schematic_net");
-      const found = globalThis.WaffleCrossProbe?.netObjects?.(doc, defs, target.net);
+      const cacheKey = !host.drag?.()?.before && host.defs?.() === defs ? host.revision?.() : null;
+      const found = globalThis.WaffleCounterparts?.netObjects?.(doc, defs, target.net, undefined, project, {cacheKey, revisionHost: host});
       netBox = found?.box || null;
       rows.push({label:t("palette.meta_net"), value:target.net, swatch:netColor(target.net), dot:true});
       rows.push({label:t("palette.meta_document"), value:doc.name});
@@ -800,9 +802,9 @@ globalThis.WafflePalette = (() => {
     }
     const actions = [];
     if (entry.run) actions.push({label:t(target.type === "doc" ? "palette.open_item" : "palette.goto_item", {name:entry.label}), primary:true, run:() => runEntry(entry)});
-    const X = globalThis.WaffleCrossProbe;
-    const cpTarget = item ? X?.targetAt?.(doc, defs, item) : target.type === "net" ? {kind:"net", net:target.net, docId:doc.id} : null;
-    if (cpTarget && X?.resolve?.(project, defs, doc.id, cpTarget)) {
+    const M = globalThis.WaffleCounterparts, X = globalThis.WaffleCrossProbe;
+    const cpTarget = item ? M?.targetAt?.(doc, defs, item, null, {project}) : target.type === "net" ? {kind:"net", net:target.net, docId:doc.id} : null;
+    if (cpTarget && M?.resolve?.(project, defs, doc.id, cpTarget)) {
       actions.push({label:t(isPcb ? "palette.show_in_schematic" : "palette.show_on_board"), run:() => {close(false); X.probe(cpTarget);}});
     }
     const hasScene = (isPcb || isSch) && (item || target.type === "net" || target.type === "doc");

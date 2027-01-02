@@ -56,7 +56,7 @@ globalThis.WaffleNetsPanel = {
   ensureSchematicProject: () => null
 };
 let crossProbeNets = [];
-globalThis.WaffleCrossProbe = {
+globalThis.WaffleCounterparts = {
   netsOf: () => crossProbeNets,
   compiledNetMembers: net => new Map([["s1", new Map([["inst-1", {doc: schDoc, instance: "inst-1", ids: new Set(["w1"]), pins: [], net}]])]])
 };

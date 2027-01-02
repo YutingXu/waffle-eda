@@ -7,7 +7,7 @@ const WaffleCommandsHeadless = require("../support/command-host.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of [
   "model", "project-session", "connectivity", "parts", "sch-objects", "hierarchy", "spatial", "placement",
-  "undo-store", "pcb-appearance", "sch-appearance", "canvas", "nav-common", "crossprobe",
+  "undo-store", "pcb-appearance", "sch-appearance", "canvas", "counterparts", "nav-common", "crossprobe",
   "paste-plan", "edit-selection", "paste-special", "selection-clipboard",
   "sch-place", "wire-edit", "auto-wire", "sch-author", "sch-similar", "dynamic-symbol", "prefs",
   "smart-guides", "pcb-list", "query", "palette-actions", "legacy-command-contract", "commands-headless",
@@ -17,7 +17,7 @@ for (const name of [
 
 const A = Waffle, U = WaffleUndoStore, J = WaffleJournal, ES = WaffleEditSelection, PS = WafflePasteSpecial, SC = WaffleSelectionClipboard;
 const SP = WaffleSchPlace, WE = WaffleWireEdit, SA = WaffleSchAuthor, SS = WaffleSchSimilar, DS = WaffleDynamicSymbol;
-const Prefs = WafflePrefs, G = WaffleGuides, PL = WafflePCBList, Q = WaffleQuery, XP = WaffleCrossProbe;
+const Prefs = WafflePrefs, G = WaffleGuides, PL = WafflePCBList, Q = WaffleQuery, XP = WaffleCounterparts;
 const PA = WafflePaletteActions, CH = WaffleCommandsHeadless, SW = WaffleSwap, Lib = WaffleLibrary;
 const GP = WaffleGenericParts, ECO = WaffleECO, PinSwap = WafflePinSwap;
 const R_DEF = WaffleParts.catalogue.find(d => d.id === "std-r");

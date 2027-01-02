@@ -473,7 +473,7 @@ globalThis.WaffleAskUI = (() => {
   /** A net by its name on the sheet, as the tab of a channel has it. */
   function netShown(net, doc) {
     const h = host(), channel = net && doc && G.WaffleNavCommon.paletteInstance(h, doc.id);
-    return channel ? G.WaffleCrossProbe.netCandidates(h.project(), h.defs(), doc, net, channel)[0] : net;
+    return channel ? G.WaffleCounterparts.netCandidates(h.project(), h.defs(), doc, net, channel)[0] : net;
   }
   /** net: a net, or the one at the pin that was pointed at. */
   function attachObject(item, net, docId) {

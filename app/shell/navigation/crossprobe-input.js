@@ -47,7 +47,6 @@ WaffleNavCommon.ready(host => {
     if (hit?.item && hit.doc.id === host.currentId() && !host.selection().includes(hit.item.id))
       host.select(host.picked(hit.item), hit.item.id, {afterMenu:!!globalThis.WaffleCrossProbe && !!globalThis.WaffleContextMenu});
     use(hit, X => X.openMenu(clientX, clientY, {
-      target: hit?.item ? X.targetAt(hit.doc, host.defs(), hit.item, hit.point) : null,
       returnFocus, hit, clientX, clientY, pointer:true
     }), () => menuRequest === request && returnFocus.isConnected && host.tool() === "select");
   });

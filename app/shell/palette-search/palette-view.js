@@ -265,7 +265,7 @@ globalThis.WafflePaletteView = (() => {
     } else if (item) {
       focusBox = art.box(item, doc, defs, project) || C.itemBox(doc, defs, item);
     } else if (target?.type === "net" && target.net) {
-      focusBox = netBox || globalThis.WaffleCrossProbe?.netObjects?.(doc, defs, target.net)?.box || null;
+      focusBox = netBox || globalThis.WaffleCounterparts?.netObjects?.(doc, defs, target.net, undefined, project)?.box || null;
       if (!focusBox) {
         for (const it of doc.items || []) {
           if (it.net === target.net || (it.kind === "netlabel" && it.text === target.net)) {

@@ -1,11 +1,5 @@
 {
  "comment": "Silent fallbacks per app file and rule (dependency, catch, .catch). May only shrink, and may not grow since origin/main (tests/support/ratchet.cjs): call a loaded module directly, rethrow or report the error, or give a // silent: reason, then lower the counts (node tests/core/silent-fallbacks.cjs --update). view3d.js and worker-pool.js were counted when the release worker, which ran them without the page, was deleted: their tests are as old as that worker.",
- "moved": {
-  "packages/connectivity/nets-panel.js": "shell/navigation/nets-panel.js",
-  "packages/connectivity/nets-table.js": "shell/navigation/nets-table.js",
-  "packages/editor-tools/navigator-panel.js": "shell/navigation/navigator-panel.js",
-  "packages/editor-tools/palette-actions.js": "shell/palette-search/palette-actions.js"
- },
  "counts": {
   "index.html|.catch": 4,
   "index.html|catch": 2,
@@ -145,7 +139,7 @@
   "packages/editor-tools/selection-memory.js|dependency": 7,
   "packages/editor-tools/signals-panel-ui.js|.catch": 1,
   "packages/editor-tools/signals-panel-ui.js|catch": 1,
-  "packages/editor-tools/signals-panel-ui.js|dependency": 5,
+  "packages/editor-tools/signals-panel-ui.js|dependency": 4,
   "packages/editor-tools/signals-panel.js|catch": 1,
   "packages/editor-tools/variants-ui.js|catch": 4,
   "packages/editor-tools/variants-ui.js|dependency": 3,
@@ -585,8 +579,6 @@
   "shell/loader-workers/power.js|catch": 1,
   "shell/loader-workers/worker-pool.js|.catch": 1,
   "shell/loader-workers/worker-pool.js|catch": 11,
-  "shell/navigation/crossprobe.js|catch": 2,
-  "shell/navigation/crossprobe.js|dependency": 1,
   "shell/navigation/doc-tabs.js|.catch": 1,
   "shell/navigation/doc-tabs.js|dependency": 6,
   "shell/navigation/doc-views.js|catch": 5,

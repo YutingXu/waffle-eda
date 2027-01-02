@@ -3,12 +3,13 @@ const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/packages/schematic-authoring/sch-objects.js");
 require("../../app/kernel/model/hierarchy.js");
+require("../../app/kernel/model/counterparts.js");
 require("../../app/shell/workbench/nav-common.js");
 require("../../app/shell/navigation/crossprobe.js");
 require("../../app/packages/onboarding-compat/altium-keys.js");
 require("../../app/kernel/transactions/undo-store.js");
 
-const A = Waffle, X = WaffleCrossProbe, K = WaffleAltiumKeys, U = WaffleUndoStore, J = WaffleJournal;
+const A = Waffle, X = WaffleCounterparts, XP = WaffleCrossProbe, K = WaffleAltiumKeys, U = WaffleUndoStore, J = WaffleJournal;
 const full = A.connectivity, mapDefs = lib => new Map(lib.map(d => [d.id, d]));
 function sheet(id) {
   return {id, kind:"schematic", name:id, items:[
@@ -31,7 +32,7 @@ const history = [], future = [], listeners = new Map(), renderers = [], builds =
 const host = {project:() => project, doc:() => active, drag:() => drag, defs:() => defs, revision:() => rev, highlight:() => highlight,
   on(name, f) {if (!listeners.has(name)) listeners.set(name, []); listeners.get(name).push(f);},
   registerAction() {}, addRenderer(f) {renderers.push(f);}};
-X.attach(host); K.attach(host);
+WaffleKernelHost.provide("editor", host); XP.attach(host); K.attach(host);
 const renderMask = renderers.at(-1);
 U.mark(project);
 A.connectivity = (doc, ds) => {if (project.documents.includes(doc)) builds.push(doc.id); return full(doc, ds);};
@@ -75,11 +76,11 @@ function referenceMask(d, ds, graph, net) {
 }
 function check(doc) {
   const copy = A.clone(doc), ds = mapDefs(A.clone(project.library)), wanted = full(copy, ds);
-  assert.deepEqual(X.schematicNets(doc, defs), wanted, doc.name + " matches a new full solve");
+  assert.deepEqual(X.schematicNets(doc, defs, {revisionHost: host}), wanted, doc.name + " matches a new full solve");
   for (const {name} of wanted.nets) {
     const expectedItems = copy.items.filter(i => (i.kind === "wire" && wanted.byWire.get(i.id) === name) ||
       (i.kind === "netlabel" && i.text === name)).map(i => i.id);
-    assert.deepEqual(X.netObjects(doc, defs, name).ids, expectedItems);
+    assert.deepEqual(X.netObjects(doc, defs, name, undefined, undefined, {revisionHost: host}).ids, expectedItems);
     assert.deepEqual(K.maskShapes(doc, defs, name), referenceMask(copy, ds, wanted, name));
   }
 }
@@ -211,11 +212,11 @@ assert.equal(X.pinNet(project.documents[1], preview, placed, "preview"), "", "a 
     setHighlight:n => {litNet = n;}, clearHighlight:() => {const had = !!litNet; litNet = ""; return had;},
     info:m => {infoMsg = m;}, on() {}, registerAction() {}, addRenderer() {}
   };
-  X.attach(prevHost);
-  assert.equal(X.highlightHit({doc:sch, item:sch.items[1]}), true);
+  XP.attach(prevHost);
+  assert.equal(XP.highlightHit({doc:sch, item:sch.items[1]}), true);
   assert.equal(litNet, "VCC_3V3");
   assert.match(infoMsg, /VCC_3V3/);
-  X.attach(host);
+  XP.attach(host);
 }
 
 // Multi-channel part cross-probe and cross-select without hierarchy/multichannel loaded, plus underscore/number edge cases.
@@ -298,5 +299,5 @@ assert.equal(X.pinNet(project.documents[1], preview, placed, "preview"), "", "a 
   assert.deepEqual(X.netObjects(sch, mdefs, "ALT_NET").ids, ["net-fallback"]);
 }
 
-A.connectivity = full; U.reset();
+A.connectivity = full; U.reset(); WaffleKernelHost.provide("editor", null);
 console.log("PASS schematic navigation: per-sheet graph and mask reuse, fresh solve parity, undo/redo, library pins and journal gaps");

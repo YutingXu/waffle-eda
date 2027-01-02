@@ -109,7 +109,7 @@ async function main() {
       h.act("cross-probe");
     });
     await doc("control"); await pin.locator("button[data-item=ground0]").waitFor();
-    assert.equal(await page.evaluate(()=>compilerCalls.filter(stack=>stack.includes("/crossprobe.js")).length),0,
+    assert.equal(await page.evaluate(()=>compilerCalls.filter(stack=>/\/(?:crossprobe|counterparts)\.js/.test(stack)).length),0,
       "a cold board-to-sheet probe does not compile on the UI thread");
     assert.ok(await page.evaluate(()=>{const h=WaffleNavHost;return h.highlight()==="GND" && h.highlightMembers(h.doc()).ids.has("earth");}),
       "the worker's compiled nets scope the probe's highlight");
@@ -153,10 +153,11 @@ async function main() {
       sch.items.find(i=>i.kind==="wire"&&i.points.some(([,y])=>y===label.y)&&i.points.some(([x])=>x>label.x)).net="VOUT";
       sch.items.splice(sch.items.indexOf(label),1); // the wire alone names VOUT
       WafflePower.setMode("off");await h.replaceProject(p,{force:true,dirty:false});
-      const X=await WaffleLazy.need("WaffleCrossProbe"),defs=h.defs(),r2=board.items.find(i=>i.ref==="R2");
+      await WaffleLazy.need("WaffleCrossProbe");
+      const M=WaffleCounterparts,defs=h.defs(),r2=board.items.find(i=>i.ref==="R2");
       const pad=Waffle.pins(r2,defs.get(r2.def),"pcb").find(pin=>pin.number==="2");
-      window.probeTargets={part:X.targetAt(board,defs,r2,null),pin:X.targetAt(board,defs,r2,pad.at),net:{kind:"net",net:"VOUT",docId:board.id}};
-      return Object.fromEntries(Object.entries(probeTargets).map(([kind,t])=>[kind,X.resolve(h.project(),defs,board.id,t)])
+      window.probeTargets={part:M.targetAt(board,defs,r2,null),pin:M.targetAt(board,defs,r2,pad.at),net:{kind:"net",net:"VOUT",docId:board.id}};
+      return Object.fromEntries(Object.entries(probeTargets).map(([kind,t])=>[kind,M.resolve(h.project(),defs,board.id,t)])
         .map(([kind,{docId,ids,net}])=>[kind,{docId,ids,highlight:net||""}]));
     });
     assert.equal(expected.net.ids.length,1,"the net's wire on the sheet");
@@ -168,7 +169,7 @@ async function main() {
       await page.waitForFunction(({docId,ids})=>WaffleNavHost.currentId()===docId&&WaffleNavHost.selection().join()===ids.join(),expected[kind]);
       assert.deepEqual(await page.evaluate(()=>{const h=WaffleNavHost;return {docId:h.currentId(),ids:h.selection(),highlight:h.highlight()};}),expected[kind],
         "a "+kind+" probe selects what resolve() finds");
-      assert.equal(await page.evaluate(()=>compilerCalls.filter(stack=>stack.includes("/crossprobe.js")).length),0,
+      assert.equal(await page.evaluate(()=>compilerCalls.filter(stack=>/\/(?:crossprobe|counterparts)\.js/.test(stack)).length),0,
         "a "+kind+" probe does not compile on the UI thread");
     }
     assert.deepEqual(errors,[]);

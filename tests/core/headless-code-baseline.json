@@ -1,9 +1,5 @@
 {
  "comment": "Uses of page code per app script that MCP or a worker loads (tests/core/headless-code.cjs). May only shrink, and may not grow since origin/main (tests/support/ratchet.cjs). The uses of WaffleWorkerPool and Waffle3D were counted when the release worker, which loaded both without the page, was deleted: they are as old as that worker.",
- "moved": {
-  "packages/connectivity/nets-panel.js": "shell/navigation/nets-panel.js",
-  "packages/editor-tools/navigator-panel.js": "shell/navigation/navigator-panel.js"
- },
  "counts": {
   "packages/ai-assistant/ai-service.js|WaffleAIProvidersDesktop": 4,
   "packages/annotate/annotate.js|WaffleECOView": 2,
@@ -485,15 +481,6 @@
   "shell/extension-host/extensions.js|document": 1,
   "shell/extension-host/extensions.js|localStorage": 6,
   "shell/extension-host/extensions.js|requestAnimationFrame": 2,
-  "shell/navigation/crossprobe.js|WaffleCamera": 1,
-  "shell/navigation/crossprobe.js|WaffleConnectionPreview": 7,
-  "shell/navigation/crossprobe.js|WaffleContextMenu": 1,
-  "shell/navigation/crossprobe.js|WaffleLiveSchematic": 2,
-  "shell/navigation/crossprobe.js|WaffleNavCommon": 1,
-  "shell/navigation/crossprobe.js|WaffleProjectWindowClient": 2,
-  "shell/navigation/crossprobe.js|WaffleSplitFollow": 1,
-  "shell/navigation/crossprobe.js|document": 3,
-  "shell/navigation/crossprobe.js|localStorage": 1,
   "shell/prefs-theme-i18n/i18n-core.js|WaffleI18nDOM": 3,
   "shell/prefs-theme-i18n/i18n-core.js|WaffleNavHost": 2,
   "shell/prefs-theme-i18n/i18n-core.js|WafflePref": 1,

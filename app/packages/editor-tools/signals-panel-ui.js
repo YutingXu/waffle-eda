@@ -173,7 +173,7 @@ globalThis.WaffleSignalsPanelUI = (() => {
       if (e.ctrlKey || e.metaKey) { ui.second = r.id || null; host.info(r.name ? r.name + " marked as the second signal" : ""); return; }
       sel = r; ui.second = null; const net = r.nets?.[0] || r.positive || r.net; if (net) host.setHighlight?.(net); paint();
     };
-    li.ondblclick = () => { const net = r.nets?.[0] || r.positive; const d = host.doc(); const found = net && G.WaffleCrossProbe?.netObjects?.(d, host.defs(), net); if (found?.box) host.zoomTo(found.box); };
+    li.ondblclick = () => { const net = r.nets?.[0] || r.positive; const d = host.doc(); const found = net && G.WaffleCounterparts.netObjects(d, host.defs(), net, undefined, host.project()); if (found?.box) host.zoomTo(found.box); };
     return li;
   }
   // ------------------------------------------------------------------ Create from nets (inline)

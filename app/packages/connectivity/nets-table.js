@@ -2,7 +2,7 @@
 // The table is created the first time the Nets panel opens. Its menu, shortcuts and board colours are available at startup.
 globalThis.WaffleNetsTable = (() => {
   const C = globalThis.WaffleNavCommon, N = globalThis.WaffleNetsPanel;
-  const A = () => globalThis.Waffle, CP = globalThis.WaffleCrossProbe;
+  const A = () => globalThis.Waffle, CP = globalThis.WaffleCounterparts;
   const {PALETTE, summary, filterRows, classColours, owner, colors, setOverride} = N;
   let host, panel = null, ui = null, rows = [], view = [], active = -1, dirty = true, timer = 0;
   const state = {query:"", cls:"", sort:"name", dir:1};
@@ -304,7 +304,7 @@ globalThis.WaffleNetsTable = (() => {
       if (local) {
         for (const item of doc.items) if (local.ids.has(item.id)) box = C.union(box, C.itemBox(doc, defs, item));
         for (const {pin} of local.pins) box = C.union(box, [pin.at[0] - 1, pin.at[1] - 1, pin.at[0] + 1, pin.at[1] + 1]);
-      } else box = CP?.netObjects(doc, defs, row.name)?.box;
+      } else box = CP?.netObjects(doc, defs, row.name, undefined, host.project(), !host.drag?.()?.before ? host.revision?.() : null)?.box;
       host.setHighlight(row.name, members);
       if (box) host.zoomTo(box);
       paint();
@@ -391,7 +391,7 @@ globalThis.WaffleNetsTable = (() => {
     host = h;
     h.registerAction("net-properties", () => {
       host = h;
-      reveal(globalThis.WaffleContextMenu?.net?.(h) || CP.netsOf(h.doc(), h.defs(), h.selection())[0] || h.highlight() || "");
+      reveal(globalThis.WaffleContextMenu?.net?.(h) || CP.netsOf(h.doc(), h.defs(), h.selection(), {project: h.project(), revisionHost: h})[0] || h.highlight() || "");
     });
   }
   C?.ready?.(attach);
