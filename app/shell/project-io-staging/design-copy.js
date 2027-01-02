@@ -95,5 +95,5 @@ globalThis.WaffleDesignCopy = (() => {
     return held.project;
   }
   return Object.freeze({design, again, cut, place, take, project, worker: Object.freeze({file: "packages/translator-worker/import-worker.js",
-    source: () => (globalThis.WaffleEngine?.workerSource?.() || "") + "\n" + globalThis.WaffleImportWorkerSource})});
+    source: () => globalThis.WaffleImportWorkerSource, engine: true})});
 })();
