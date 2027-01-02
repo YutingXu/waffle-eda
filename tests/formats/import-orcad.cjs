@@ -1932,9 +1932,10 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     assert.equal(res.library.length, 39, "all 39 SYMLIB.OLB packages imported");
     assert.equal(rows.filter(r => r.kind === "Package").length, 39, "all 39 packages tracked in fidelity");
     assertAllValid(res.library, "SYMLIB.OLB");
+    const expectedSha = WaffleSourceFile.sha256(raw);
     for (const def of res.library) {
       assert.equal(def.state, "draft");
-      assert.deepEqual(def.source, {kind: "orcad-olb", file: "SYMLIB.OLB", entry: def.name});
+      assert.deepEqual(def.source, {kind: "orcad-olb", file: "SYMLIB.OLB", sha256: expectedSha, entry: def.name});
       assert.equal(def.sourceName, "SYMLIB.OLB");
     }
     const lpc = res.library.find(d => d.name === "LPC1768");
@@ -1978,11 +1979,12 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     assert.deepEqual(res.library.map(d => d.name), ["GND_POWER", "VSS"]);
     assert.equal(rows.filter(r => r.kind === "Power symbol").length, 2);
     assertAllValid(res.library, "POWER.OLB");
+    const pwrSha = WaffleSourceFile.sha256(raw);
     for (const def of res.library) {
       assert.equal(def.prefix, "PWR");
       assert.equal(def.category, "Power");
       assert.equal(def.state, "draft");
-      assert.deepEqual(def.source, {kind: "orcad-olb", file: "POWER.OLB", entry: def.name});
+      assert.deepEqual(def.source, {kind: "orcad-olb", file: "POWER.OLB", sha256: pwrSha, entry: def.name});
       assert.ok(def.symbol.shapes.length >= 3, def.name + " has graphic shapes");
       assert.equal(def.symbol.pins.length, 1, def.name + " has 1 power pin");
       assert.equal(def.symbol.pins[0].electrical, 7);
@@ -2209,7 +2211,10 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     const a1 = res.library.find(d => d.name === "74LS00");
     assert.ok(a1 && a1.id !== quad.id, "alias 74LS00 cloned with fresh id");
     assert.equal(a1.value, "74HC00", "alias keeps target's distinct value");
-    assert.deepEqual(a1.source, {kind: "orcad-olb", file: "SYNTH.OLB", entry: "74LS00"});
+    assert.equal(a1.source.kind, "orcad-olb");
+    assert.equal(a1.source.file, "SYNTH.OLB");
+    assert.equal(a1.source.entry, "74LS00");
+    assert.match(a1.source.sha256, /^[0-9a-f]{64}$/);
     const a2 = res.library.find(d => d.name === "EMPTY_COPY");
     assert.ok(a2, "alias EMPTY_COPY imported");
     assert.equal(a2.value, "EMPTY_COPY", "alias updates value when target value === target name");

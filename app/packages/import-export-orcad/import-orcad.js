@@ -1270,15 +1270,17 @@ globalThis.WaffleOrcadImport = (() => {
 
   const designs = new WeakMap(); // what `link` needs of a result
   // Reads an OrCAD Capture symbol library (.OLB) into draft Waffle library definitions.
-  function readLibrary(name, bytes, {fidelity: sink = null} = {}) {
+  function readLibrary(name, bytes, io = {}) {
+    const {fidelity: sink = null} = io;
     const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), notes = F().notebook(), lost = new Map();
     const lib = R().openLibrary(raw, where => { const k = where || ""; lost.set(k, (lost.get(k) || 0) + 1); }), text = lib.text;
     const font = makeFont(lib.fonts, lib.slots), net = netNormalizer(new Map()), omit = what => notes.add(what + " omitted"), {propertiesOf} = makeProperties(text);
     const fileLabel = F().baseName(name), category = F().stem(name) || "Imported symbols", library = [], pkgByName = new Map(), emittedNames = new Set();
+    const sha256 = io.sha256 || globalThis.WaffleSourceFile?.sha256?.(raw) || null;
+    const sourceOf = entry => ({kind: "orcad-olb", file: fileLabel, ...(sha256 ? {sha256} : {}), entry: String(entry || "")});
     const trackDef = (kind, status, objName, def, reason) => {
       const ref = {file: name, object: objName};
       if (def && sink?.track) sink.track(kind, status, ref, def, reason); else sink?.add?.(kind, status, ref, reason);
-      if (def) sink?.produced?.("library", ref, def);
     };
     for (const pkgEntry of lib.packages) {
       F().spend(1);
@@ -1301,7 +1303,7 @@ globalThis.WaffleOrcadImport = (() => {
       const {symbol, pins, seenViews, dedupReasons} = buildPackageDef({devices: rawDevices, primaryViews, altViews, hasAlt, packShort, font, net, text, notes, omit, label: defName, dedupPins: true});
       const libPrefix = primaryViews.find(v => v?.prefix)?.prefix, libValue = primaryViews.find(v => v?.value?.trim())?.value?.trim();
       const def = {id: A.id(), name: defName, ...(description && {description}), category, prefix: sanitizePrefix(pack.prefix || libPrefix), value: libValue || defName,
-        symbol, schDrawing: {pins}, footprintName: footprint, parameters: parametersOf(inherited), state: "draft", source: {kind: "orcad-olb", file: fileLabel, entry: defName}, sourceName: name};
+        symbol, schDrawing: {pins}, footprintName: footprint, parameters: parametersOf(inherited), state: "draft", source: sourceOf(defName), sourceName: name};
       library.push(def);
       const keyUp = defName.toUpperCase(); if (!pkgByName.has(keyUp)) pkgByName.set(keyUp, def); emittedNames.add(keyUp);
       const reason = reasonOf(symbolLossesOf(seenViews, rawDevices, font, propertiesOf, [...missingViews.map(c => "Its view for cell " + c + " is missing from the library."), ...dedupReasons]));
@@ -1314,7 +1316,7 @@ globalThis.WaffleOrcadImport = (() => {
       const target = pkgByName.get(targetName.toUpperCase());
       if (!target) { notes.add("Part aliases whose target package is missing: " + aliasName + " (" + targetName + ")"); sink?.add?.("Part alias", "dropped", {file: name, object: aliasName}, "Its target package " + targetName + " is missing from the library."); continue; }
       if (emittedNames.has(aliasName.toUpperCase())) { sink?.add?.("Part alias", "dropped", {file: name, object: aliasName}, "A definition named " + aliasName + " already exists in the library."); continue; }
-      const cloned = Object.assign(JSON.parse(JSON.stringify(target)), {id: A.id(), name: aliasName, value: target.value === target.name ? aliasName : target.value, source: {kind: "orcad-olb", file: fileLabel, entry: aliasName}});
+      const cloned = Object.assign(JSON.parse(JSON.stringify(target)), {id: A.id(), name: aliasName, value: target.value === target.name ? aliasName : target.value, source: sourceOf(aliasName)});
       library.push(cloned); emittedNames.add(aliasName.toUpperCase());
       trackDef("Part alias", "kept", aliasName, cloned);
     }
@@ -1345,7 +1347,7 @@ globalThis.WaffleOrcadImport = (() => {
       });
       const inherited = propertiesOf(sym), description = inherited.get("DESCRIPTION")?.[1] || "";
       const def = {id: A.id(), name: symName, ...(description && {description}), category: "Power", prefix: "PWR", value: symName, symbol: {shapes: symShapes, pins: symPins}, schDrawing: {pins: []},
-        footprintName: "", parameters: parametersOf(inherited), state: "draft", source: {kind: "orcad-olb", file: fileLabel, entry: symName}, sourceName: name};
+        footprintName: "", parameters: parametersOf(inherited), state: "draft", source: sourceOf(symName), sourceName: name};
       library.push(def); emittedNames.add(symName.toUpperCase());
       const reason = reasonOf(symbolLossesOf([sym], [], font, propertiesOf));
       trackDef("Power symbol", reason ? "approximated" : "kept", symName, def, reason);
@@ -1356,9 +1358,10 @@ globalThis.WaffleOrcadImport = (() => {
     return {documents: [], library, notes: notes.list()};
   }
 
-  function read(name, bytes, {fidelity: sink = null, file = {name, bytes}, files = [file]} = {}) {
+  function read(name, bytes, io = {}) {
+    const {fidelity: sink = null, file = {name, bytes}, files = [file]} = io;
     const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-    if (/\.olb$/i.test(name) || R().peekKind?.(raw) === "library") return readLibrary(name, raw, {fidelity: sink});
+    if (/\.olb$/i.test(name) || R().peekKind?.(raw) === "library") return readLibrary(name, raw, io);
     let cx = opened(files).get(file);
     if (!cx) { cx = prepare(file, files); settle(cx.design.root, cx.tree, cx.notes, null, null, cx); seedBuses(cx); }
     if (cx.error) throw cx.error;
