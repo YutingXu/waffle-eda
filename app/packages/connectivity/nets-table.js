@@ -387,9 +387,19 @@ globalThis.WaffleNetsTable = (() => {
     timer = setTimeout(paint, host.doc().kind === "schematic" ? 0 : 120);
   }
 
+  function attach(h) {
+    host = h;
+    h.registerAction("net-properties", () => {
+      host = h;
+      reveal(globalThis.WaffleContextMenu?.net?.(h) || CP.netsOf(h.doc(), h.defs(), h.selection(), {project: h.project(), revisionHost: h})[0] || h.highlight() || "");
+    });
+  }
+  C?.ready?.(attach);
+
   return {
     toggle(h, show) {host = h; toggle(show);},
     reveal(h, net) {host = h; reveal(net);},
+    attach,
     isOpen:() => !!panel && !panel.hidden, rows:() => rows.slice(), preview:() => previewing,
     schedule, resume() {if (dirty && panel && !panel.hidden) paint();},
     highlight() {if (panel && !panel.hidden) ui.grid.refresh();},

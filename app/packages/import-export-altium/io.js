@@ -197,7 +197,7 @@ globalThis.WaffleAltiumIO = (() => {
     if(ext==="intlib"){
       if(!signature.every((n,i)=>bytes[i]===n))throw Error("The Altium integrated library is not a compound file.");
       const container=streams(bytes,false);
-      const digest=globalThis.WaffleSourceFile?.sha256?WaffleSourceFile.sha256(bytes):(options.sha256||null);
+      const digest=options.sha256||globalThis.WaffleSourceFile?.sha256?.(bytes)||null;
       const pairInputs=[],spiceStreams=[];
       for(const [path,raw] of container.entries()){
         if(/\.(schlib|pcblib)$/i.test(path)){

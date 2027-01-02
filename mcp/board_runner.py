@@ -308,7 +308,7 @@ MODULES = ModuleTable({
     "sch-note-layer": _app("packages/notebook-authoring/sch-note-layer"),
     "review-notes-model": _app("packages/review/review-notes-model", "rich-text", "review-comments", "sheet-widgets",
                                "sch-note-ink", "sch-note-leader", "sch-note-layer"),
-    "nets-panel": _app("shell/navigation/nets-panel", "model", "hierarchy"),  # the net colours of a sheet's wires
+    "nets-panel": _app("packages/connectivity/nets-panel", "model", "hierarchy"),  # the net colours of a sheet's wires
     "print": _app("packages/fab-outputs/print", "nets-panel", "notebook-output", "pdf", "dejavu", "pdf-fonts", "pcb-text", "canvas", "fab-outputs", "sheet-connections"),
     # Embedded Unicode font for PDF output and drawing documents (draftsman).
     "dejavu": _app("shared/pdf-fonts/vendor/dejavu-sans"),
@@ -326,13 +326,14 @@ MODULES = ModuleTable({
     # KiCad symbol and footprint libraries paired into components; folder libraries (library-sources.js).
     "library-import-kicad": _app("packages/import-export-kicad/library-import-kicad", "kicad-records", "import-kicad", "library-store"),
     "catalogue": _app("packages/library/catalogue", "model", "component-families"),
-    "library-sources": _app("packages/library/library-sources", "library", "catalogue", "library-import-kicad", "altium-io", "import-eagle"),
+    "library-sources": _app("packages/library/library-sources", "library", "catalogue", "library-import-kicad", "altium-io", "import-eagle", "import-orcad"),
     "import-eagle": _app("packages/import-export-eagle-easyeda/import-eagle", "import-formats-base", "component-families"),
     "import-easyeda-log": _app("packages/import-export-eagle-easyeda/import-easyeda-log"),
     "import-easyeda": _app("packages/import-export-eagle-easyeda/import-easyeda", "import-formats-base", "import-easyeda-log", "source-file"),
     "import-easyeda-pro": _app("packages/import-export-eagle-easyeda/import-easyeda-pro", "import-easyeda"),
     "orcad-records": _app("packages/import-export-orcad/orcad-records", "source-file"),
-    "import-orcad": _app("packages/import-export-orcad/import-orcad", "import-formats-base", "orcad-records", "sch-curves", "sch-objects", "hierarchy"),
+    "orcad-cis": _app("packages/import-export-orcad/orcad-cis", "import-formats-base", "orcad-records"),
+    "import-orcad": _app("packages/import-export-orcad/import-orcad", "import-formats-base", "orcad-records", "orcad-cis", "sch-curves", "sch-objects", "hierarchy"),
     "export-eagle": _app("packages/import-export-eagle-easyeda/export-eagle", "multichannel", "model", "erc", "board-shape", "flex-transfer", "import-eagle", "source-file", "translator-provenance"),
     "export-easyeda-standard": _app("packages/import-export-eagle-easyeda/export-easyeda-standard"),
     "export-easyeda-pro": _app("packages/import-export-eagle-easyeda/export-easyeda-pro"),

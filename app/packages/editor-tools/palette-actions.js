@@ -436,6 +436,15 @@ globalThis.WafflePaletteActions = (() => {
     if (mpn && G.navigator?.clipboard?.writeText) include("mpn", "Copy MPN", async () => {await G.navigator.clipboard.writeText(mpn); h.info("Copied " + mpn);});
     return out;
   }
-  return {context, entries, placeLibrary, surface, actions};
+  const api = {context, entries, placeLibrary, surface, actions};
+  let registered = null;
+  function register() {
+    const P = G.WafflePalette;
+    if (!P || P === registered || !P.registerProvider) return;
+    registered = P;
+    P.registerProvider("builtin", api);
+  }
+  register();
+  if (typeof G.addEventListener === "function") G.addEventListener("waffle-palette-ready", register);
+  return api;
 })();
-globalThis.WafflePalette?.registerProvider?.("builtin", WafflePaletteActions.entries);

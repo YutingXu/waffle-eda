@@ -111,7 +111,7 @@ namespace Waffle.Windows
     /// Design selection policy from the bundled app/translators.json.
     public sealed class TranslatorFiles
     {
-        readonly HashSet<string> types = new HashSet<string>(Policy.NativeDocumentKinds.Keys), libraries = new HashSet<string>();
+        readonly HashSet<string> types = new HashSet<string>(Policy.NativeDocumentKinds.Keys), libraries = new HashSet<string>(), companions = new HashSet<string>();
         static readonly Regex Dotted = new Regex(@"\A\.[a-zA-Z0-9_-]{1,30}\z", RegexOptions.CultureInvariant);
 
         static List<string> Extensions(object value)
@@ -126,6 +126,13 @@ namespace Waffle.Windows
                 extensions.Add(ext.Substring(1).ToLowerInvariant());
             }
             return extensions;
+        }
+
+        static void AddSubset(Dictionary<string, object> row, string key, List<string> extensions, HashSet<string> target)
+        {
+            if (!row.TryGetValue(key, out var list)) return;
+            var supported = Extensions(list);
+            if (supported != null) foreach (var ext in supported) if (extensions.Contains(ext)) target.Add(ext);
         }
 
         public static TranslatorFiles Parse(string json)
@@ -146,11 +153,8 @@ namespace Waffle.Windows
                 if (row.TryGetValue("id", out var translator) && Equals(translator, "legacy")) continue;
                 extensions.Remove("atrium");
                 registry.types.UnionWith(extensions);
-                if (row.TryGetValue("libraryExtensions", out var list))
-                {
-                    var supported = Extensions(list);
-                    if (supported != null) foreach (var ext in supported) if (extensions.Contains(ext)) registry.libraries.Add(ext);
-                }
+                AddSubset(row, "libraryExtensions", extensions, registry.libraries);
+                AddSubset(row, "companionExtensions", extensions, registry.companions);
             }
             return registry;
         }
@@ -163,6 +167,8 @@ namespace Waffle.Windows
             return System.IO.Directory.Exists(path) || ((Policy.ProjectName(path) || Accepts(path)) && System.IO.File.Exists(path));
         }
         internal bool Library(string ext) => libraries.Contains(ext);
+        internal bool Companion(string ext) => companions.Contains(ext);
+        internal bool OpensDesign(string ext) => !libraries.Contains(ext) && !companions.Contains(ext);
 
         internal List<string> OpenTypes(object requested)
         {

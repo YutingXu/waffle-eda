@@ -53,7 +53,9 @@ eqTable((a, k) => L.forAction(a, k), [[["route", "schematic"], null], [["route",
   [["via", "pcb"], ["WaffleViaStack", "WaffleRules"]], [["via", "schematic"], null], [["viaTemplates", "pcb"], ["WaffleViaStackUI"]], [["length", "pcb"], ["WaffleLengthUI"]],
   [["length-tune", "pcb"], ["WaffleLengthUI"]], [["eco", "schematic"], ["WaffleECOView", "WaffleRooms"]], [["print", "pcb"], ["WafflePrintUI"]], [["variants", "schematic"], ["WaffleVariants"]],
   ...["cross-probe", "cross-select", "context-menu"].map(x => [[x, "schematic"], ["WaffleCrossProbe"]]),
-  ...["highlight-net", "net-properties"].map(x => [[x, "pcb"], ["WaffleCrossProbe", "WaffleContextMenu"]]),
+  [["highlight-net", "pcb"], ["WaffleCrossProbe", "WaffleContextMenu"]],
+  [["net-properties", "pcb"], ["WaffleNetsPanel", "WaffleNetsTable"]],
+  [["insert-palette", "pcb"], ["WafflePaletteActions"]],
   ...["select-net-pick", "delete-net-copper", "unroute-connection"].map(x => [[x, "pcb"], ["WaffleAltiumKeys"]]),
   ...["room-move", "rooms-fit", "rooms-lock", "rooms-show", "room-delete"].map(x => [[x, "pcb"], ["WaffleRooms"]]),
   ...["library-panel", "footprint-wizard", "footprint-editor", "symbol-editor", "edit-footprint", "edit-symbol", "library-sources"].map(x => [[x, "schematic"], ["WaffleLibrary"]])]);
@@ -64,9 +66,9 @@ for (const f of eager) if (f !== U + "workbench/editor.js" && f !== "lazy.js")
     assert.ok(!lazyGlobals.has(m[1]) || lateReads.has(f + " " + m[1]), f + " " + m[1]);
 for (const f of [U + "navigation/crossprobe-input.js", U + "project-io-staging/io-browser.js", K + "geometry/board-shape-core.js", P + "schematic-authoring/sch-objects.js"])
   assert.ok(eager.includes(f));
-for (const f of [...pref(U, "navigation/crossprobe.js", "workbench/windowed-table.js", "navigation/nets-table.js", "canvas-host/pcb-net-labels.js"),
+for (const f of [...pref(U, "navigation/crossprobe.js", "workbench/windowed-table.js", "canvas-host/pcb-net-labels.js"),
   ...pref(S, "pdf-fonts/pdf.js", "geometry-graphics/stroke-font.js", "geometry-graphics/vectorize.js"),
-  ...pref(P, "import-export-altium/io.js", "eco-netlist/eco.js", "pcb-editing/rooms.js", "drc/rules.js", "drc/altium-rules.js", "translator-worker/import-link.js",
+  ...pref(P, "connectivity/nets-table.js", "import-export-altium/io.js", "eco-netlist/eco.js", "pcb-editing/rooms.js", "drc/rules.js", "drc/altium-rules.js", "translator-worker/import-link.js",
     "pcb-stackup/stackup.js", "pcb-stackup/viastack.js", "pcb-pours/polygon-pour.js", "library/library-panel.js", "library/part-inspector.js", "library/footprint-wizard.js",
     "library/footprint-editor.js", "library/symbol-editor.js", "fab-outputs/print.js", "editor-tools/variants.js", "schematic-authoring/multichannel.js",
     "pcb-editing/board-shape-ui.js", "translator-worker/board-shape-sources.js", "pcb-editing/board-shape.js", "pcb-editing/pcb-text.js", "pcb-editing/pcb-text-rich.js",

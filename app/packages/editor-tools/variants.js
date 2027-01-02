@@ -617,7 +617,7 @@ globalThis.WaffleVariants = (() => {
   // No variants: only base do-not-populate parts are drawn not fitted. A part can be one only with a
   // fitted-state field, a parameter whose name could mark it, or a value that could; when no part of
   // the project has any of these, notFittedBoxes() returns nothing, so the overlay skips it.
-  const DNP_KEY = /dn|pop|fit|stuff|variant|assembl|status/i, DNP_VALUE = /dn[pif]|pop|fit|stuff|place|mount/i;
+  const DNP_KEY = /dn|pop|fit|stuff|variant|assembl|assy|status/i, DNP_VALUE = /dn[pif]|pop|fit|stuff|place|mount/i;
   const maybeParams = o => { if (obj(o)) for (const k in o) if (DNP_KEY.test(k)) return true; return false; };
   function mayBeDnp(project, defs) {
     const byDef = new Map();

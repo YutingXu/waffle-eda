@@ -22,14 +22,40 @@ globalThis.WaffleImportLink=(()=>{
   }
   // The Altium project's [Design] section owns this setting. A standalone sheet
   // has no project-wide scope to contribute to an existing project.
-  // The file that names a project without a manifest: the first one, or the one with the top sheet when the first has only a sheet inside a block.
+  // The file that names a project without a manifest: a file matching a top-level document's sourceName,
+  // else the first non-companion file, else the first file.
+  const COMPANION_EXT = /\.(?:lst|kicad_dru)$/i;
   function namingFile(documents, files) {
     const norm = s => String(s || "").replace(/\\/g, "/").trim().toUpperCase();
-    const below = new Set(documents.flatMap(d => (d.items || []).filter(i => i.kind === "sheetsymbol").map(i => i.sheet)));
-    const top = documents.filter(d => !below.has(d.id)), belowNorm = new Set(documents.filter(d => below.has(d.id)).map(d => norm(d.sourceName)).filter(Boolean));
-    return below.has(documents[0]?.id) && (files.find(f => f.name && top.some(d => d.sourceName === f.name)) ||
-      files.find(f => { const nf = norm(f.name); return !!nf && top.some(d => norm(d.sourceName) === nf); }) ||
-      files.find(f => { const bn = base(f.name); return !!bn && !belowNorm.has(norm(f.name)) && top.some(d => base(d.sourceName) === bn); })) || files[0];
+    const below = new Set();
+    for (const d of documents) for (const i of d.items || []) if (i.kind === "sheetsymbol") below.add(i.sheet);
+    const topExact = new Set(), topNorm = new Set(), topBase = new Set(), belowNorm = new Set();
+    for (const d of documents) {
+      const src = d.sourceName;
+      if (!src) continue;
+      const ns = norm(src);
+      if (below.has(d.id)) {
+        if (ns) belowNorm.add(ns);
+      } else {
+        topExact.add(src);
+        if (ns) topNorm.add(ns);
+        const bs = base(src);
+        if (bs) topBase.add(bs);
+      }
+    }
+    let byNorm, byBase, byKind;
+    for (const f of files) {
+      const p = f.path || f.name;
+      if (p && topExact.has(p)) return f;
+      const nf = !byNorm || !byBase ? norm(p) : "";
+      if (!byNorm && nf && topNorm.has(nf)) byNorm = f;
+      if (!byBase) {
+        const bn = base(f.name);
+        if (bn && !belowNorm.has(nf) && topBase.has(bn)) byBase = f;
+      }
+      if (!byKind && f.name && !COMPANION_EXT.test(f.name)) byKind = f;
+    }
+    return byNorm || byBase || byKind || files[0];
   }
   function manifestScope(parsed, bytes, record) {
     if (!parsed?.manifest || !bytes || parsed.manifest.netScope) return parsed;
@@ -139,8 +165,8 @@ globalThis.WaffleImportLink=(()=>{
   // those of sheets that share part ids. Altium names a part by its path: the ids of the sheet symbols above it, then its
   // own. find() gives the part that a path is for, by its designator where the path does not say it (Repeat() channels,
   // files without the symbols' ids).
-  function placements(project){
-    const H=globalThis.WaffleHierarchy,all=H?.instances(project).instances||[],parts=new Map(),get=id=>parts.get(id)||[];
+  function placements(project,all=globalThis.WaffleHierarchy?.instances(project).instances||[]){
+    const H=globalThis.WaffleHierarchy,parts=new Map(),get=id=>parts.get(id)||[];
     for(const inst of all)for(const part of inst.doc.items)if(part.kind==="part"&&part.altiumSourceId){
       if(!parts.has(part.altiumSourceId))parts.set(part.altiumSourceId,[]);
       parts.get(part.altiumSourceId).push({part,inst,link:globalThis.WaffleMultichannel.chLink(part.link,inst)});
@@ -364,10 +390,9 @@ globalThis.WaffleImportLink=(()=>{
     return s&&s.length<=VARIANT_LIMIT.name&&!UNSAFE_PARAM_KEY.test(s)?s:"";
   };
   const cleanParamVal=v=>String(v??"").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,"").slice(0,VARIANT_LIMIT.text);
-  function applyVariants(project,manifest,fidelity,fileName){
-    if(!project||!Array.isArray(manifest?.variants)||!manifest.variants.length)return {variants:0,matched:0,unmatched:0,notes:[]};
+  function variantIndex(project){
     const Ids=altiumIds(),defs=new Map((project.library||[]).map(d=>[d.id,d]));
-    const bySourceId=new Map(),byRef=new Map(),itemsByKey=new Map();
+    const bySourceId=new Map(),byRef=new Map(),itemsByKey=new Map(),baseParamsCache=new Map();
     const refer=(ref,rec)=>{if(!ref)return;if(!byRef.has(ref))byRef.set(ref,[]);byRef.get(ref).push(rec);};
     for(const doc of project.documents||[]){
       for(const item of doc.items||[]){
@@ -385,11 +410,13 @@ globalThis.WaffleImportLink=(()=>{
         if(!item.instanceRefs)refer(refKey,rec);
       }
     }
-    for(const inst of globalThis.WaffleHierarchy?.instances(project).instances||[])for(const item of inst.doc.items)if(item.kind==="part"&&(item.instanceRefs||inst.suffix)){
+    const instances=globalThis.WaffleHierarchy?.instances(project).instances||[];
+    for(const inst of instances)for(const item of inst.doc.items)if(item.kind==="part"&&(item.instanceRefs||inst.suffix)){
       const refKey=key(globalThis.WaffleHierarchy.refIn(inst,item)),k=(item.link||item.id)+"@"+inst.id;
       if(k.length<=VARIANT_LIMIT.key)refer(refKey,{item,doc:inst.doc,key:k,refKey});
     }
-    const places=placements(project),matchKeys=(uniqueId,designator)=>{
+    const places=placements(project,instances);
+    const matchKeys=(uniqueId,designator)=>{
       const refKey=key(designator);
       const sid=uniqueId&&Ids?.sourceLink?Ids.sourceLink(uniqueId):"",at=places.several(sid)&&places.find(sid,uniqueId,designator);
       if(at&&at.link.length<=VARIANT_LIMIT.key)return [at.link];
@@ -405,6 +432,7 @@ globalThis.WaffleImportLink=(()=>{
       return [...new Set(hits.map(h=>h.key))];
     };
     const baseParamsOf=k=>{
+      if(baseParamsCache.has(k))return baseParamsCache.get(k);
       const recs=itemsByKey.get(k)||[];
       const ordered=[...recs.filter(r=>r.doc.kind==="schematic"),...recs.filter(r=>r.doc.kind!=="schematic")];
       const out=new Map();
@@ -417,8 +445,14 @@ globalThis.WaffleImportLink=(()=>{
           }
         }
       }
+      baseParamsCache.set(k,out);
       return out;
     };
+    return {matchKeys,baseParamsOf};
+  }
+  function applyVariants(project,manifest,fidelity,fileName,index){
+    if(!project||!Array.isArray(manifest?.variants)||!manifest.variants.length)return {variants:0,matched:0,unmatched:0,notes:[]};
+    const {matchKeys,baseParamsOf}=index||variantIndex(project);
     const existing=Array.isArray(project.variants)?project.variants.slice(0,VARIANT_LIMIT.variants):[];
     const merged=[...existing];
     const usedIds=new Set(existing.map(v=>v?.id).filter(Boolean));
@@ -484,7 +518,7 @@ globalThis.WaffleImportLink=(()=>{
             const pk=cleanParamKey(pv.name);
             if(!pk)continue;
             const val=cleanParamVal(pv.value);
-            if(pk.toLowerCase()==="comment"){commentVal=val;continue;}
+            if(sv.commentAsValue!==false&&pk.toLowerCase()==="comment"){commentVal=val;continue;}
             if(Object.keys(altParams).length<VARIANT_LIMIT.params||altParamsCI.has(pk.toLowerCase())){
               altParams[pk]=val;
               altParamsCI.set(pk.toLowerCase(),val);
@@ -534,5 +568,19 @@ globalThis.WaffleImportLink=(()=>{
     if(project.variants!=null)globalThis.WaffleVariants?.validate?.(project.variants);
     return {variants:added,matched,unmatched:unmatchedTotal,notes};
   }
-  return {opensChild,relinked,placeholder,preferred:A.preferredDocument,reconcile,reconcileStored,manifestScope,namingFile,settleComponentClasses,applyVariants};
+  function applyImportVariants(project,manifest,manifestFile,results,files,fidelity){
+    const sources=[];
+    if(manifest?.variants?.length)sources.push([manifest,manifestFile]);
+    if(Array.isArray(results))for(let i=0;i<results.length;i++)if(results[i]?.variants?.length)sources.push([results[i],files?.[i]]);
+    if(!project||!sources.length)return {variants:0,matched:0,unmatched:0,notes:[]};
+    const index=variantIndex(project),notes=[];
+    let variants=0,matched=0,unmatched=0;
+    for(const [src,file] of sources){
+      const applied=applyVariants(project,src,fidelity,file&&(file.path||file.name),index);
+      variants+=applied.variants;matched+=applied.matched;unmatched+=applied.unmatched;
+      if(applied.notes.length)notes.push(...applied.notes);
+    }
+    return {variants,matched,unmatched,notes};
+  }
+  return {opensChild,relinked,placeholder,preferred:A.preferredDocument,reconcile,reconcileStored,manifestScope,namingFile,settleComponentClasses,applyVariants,applyImportVariants};
 })();

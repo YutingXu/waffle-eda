@@ -21,7 +21,7 @@ globalThis.WaffleStartPage = (() => {
     "start.setup_done": "{help} · {done} done",
     "start.opening_project": "Opening {name}…",
   });
-  const FOREIGN_EXTS = [".prjpcb", ".schdoc", ".pcbdoc", ".schlib", ".pcblib", ".kicad_pro", ".kicad_sch", ".kicad_pcb", ".kicad_sym", ".kicad_mod", ".dsn"];
+  const FOREIGN_EXTS = [".prjpcb", ".schdoc", ".pcbdoc", ".schlib", ".pcblib", ".kicad_pro", ".kicad_sch", ".kicad_pcb", ".kicad_sym", ".kicad_mod", ".dsn", ".olb"];
   const ORIGINS = [
     ["altium", "Altium", "Altium keys"],
     ["kicad", "KiCad", "KiCad keys"],

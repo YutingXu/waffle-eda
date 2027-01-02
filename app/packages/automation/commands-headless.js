@@ -830,7 +830,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     }},
     // The swatches of the Nets panel. A sheet's colours are the project's, a board has its own. Without colours it reads them.
     net_colours: {readWhen: a => a?.colours == null, run(p, a) {
-      const doc = docOf(p, a), defs = defsOf(p), N = need("WaffleNetsPanel", "shell/navigation/nets-panel.js");
+      const doc = docOf(p, a), defs = defsOf(p), N = need("WaffleNetsPanel", "packages/connectivity/nets-panel.js");
       const held = N.owner(doc, p) || fail("Nets have colours on a schematic sheet or a PCB layout.");
       const wrong = Object.entries(a.colours || {}).filter(([, c]) => c != null && !/^#[0-9a-f]{6}$/i.test(c)).map(([net]) => net);
       if (wrong.length) fail("A net colour is #rrggbb, or null for none: " + wrong.join(", ") + ".");

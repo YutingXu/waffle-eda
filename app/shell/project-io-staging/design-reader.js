@@ -36,9 +36,10 @@ globalThis.WaffleDesignReader = (() => {
 
   const registry = () => globalThis.WaffleTranslatorRegistry;
   function opensDesign(files) {
+    const R = registry();
     return files.some(f => {
-      const row = registry().forName(f.name);
-      return row?.group === "design" && !registry().isLibrary(f.name);
+      const row = R.forName(f.name);
+      return row?.group === "design" && !R.isLibrary(f.name) && !R.isCompanion?.(f.name);
     });
   }
 

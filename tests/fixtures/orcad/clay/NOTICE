@@ -5,7 +5,7 @@ Source:   https://github.com/ah-cog/Clay
 Commit:   31a84237d09eb93affb9b2587ff1d5b9a2b8c6a6
 Licence:  MIT, Copyright (c) 2014 Michael Gubbels; the full text is in LICENSE.txt.
 
-Files (unmodified, byte-for-byte copies from Circuit/R6 and its folders; pstxnet.dat from Circuit/R6/allegro), with sha256:
+Files (unmodified, byte-for-byte copies from Circuit/R6 and its folders, Cadence/CIS_Database/SymbolLibraries/SYMLIB.OLB, and Circuit/R6/allegro), with sha256:
 
   12RGB_IS31FL3236.DSN         2e232355460888a1d8be03e217ea1ef1f883ec8d62b2c2f2f617b620b3a3b87e
   CLAYR6.DSN                   594f2fd47827dae0b510fe6c4adad264d1791a0e48853bab5463ddab8b4dd77b
@@ -17,11 +17,14 @@ Files (unmodified, byte-for-byte copies from Circuit/R6 and its folders; pstxnet
   NRF24L01P.DSN                176590a03b67d114c6aff356c2d9f76627f12093b0eedd61c0ec6b6ef27b5b9b
   PIEZO.DSN                    817f1b01cbde7c28ec62798639ee5a50381fd8b14f2cb802208bedb9210b9fe3
   TPS61201.DSN                 cf43e621693129562202bd451b52d8abc19e946b6d58ce430be3cc04905e55ba
+  SYMLIB.OLB                   925fa27d9a979bc23678856bdda3905622b93e3fb2743a356382b083bcec18d6
   pstxnet.dat                  be92b0a89f1d60fa211b118f68eeaafcc56f9ba88ceb192778f5e7dd0b8cfdb7
 
 pstxnet.dat is the netlist OrCAD Capture itself wrote for this design.
 
-Used by tests/formats/import-orcad.cjs (netlist comparison), tests/importer-robustness/corpus.cjs,
-tests/e2e/census-orcad.cjs, and tests/formats/census-orcad-rules.cjs.
+Used by tests/formats/import-orcad.cjs (netlist comparison and .OLB import),
+tests/importer-robustness/corpus.cjs, tests/library/library-l3-importers.cjs,
+tests/library/lifecycle-states.cjs, tests/automation/mcp.py, tests/e2e/census-orcad.cjs,
+and tests/formats/census-orcad-rules.cjs.
 Waffle is not affiliated with the author or with Cadence Design Systems, Inc. Cadence®, OrCAD® and
 Allegro® are registered trademarks of Cadence Design Systems, Inc.
