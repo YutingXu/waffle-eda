@@ -1361,9 +1361,9 @@ require("../support/async-suite.cjs")(async () => {
       globalThis.WaffleReleaseSession = {open: () => ({preview: running, check: running, words: () => "", close() {}})};
       require("../../app/shell/workbench/nav-common.js");
       require("../../app/shell/ui/dialog.js");
-      require("../../app/shell/project-io-staging/release.js");
+      require("../../app/packages/release/release.js");
       require("../../app/shell/ui/kit.js");
-      require("../../app/shell/project-io-staging/release-ui.js");
+      require("../../app/packages/release/release-ui.js");
       // The one dialog builder, as far as these mock nodes go: the head actions, the toolbar, the body and the actions.
       globalThis.WaffleShell = {adoptDialog: WaffleUI.adoptDialog, dialog(o) {
         const dlg = new MockNode("dialog"), region = new MockNode("div"), row = new MockNode("div");

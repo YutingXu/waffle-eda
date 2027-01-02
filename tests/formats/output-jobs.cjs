@@ -1,5 +1,5 @@
 "use strict";
-// Output job sets (app/shell/project-io-staging/output-jobs.js): format and validation, presets with
+// Output job sets (app/packages/release/output-jobs.js): format and validation, presets with
 // board-house layouts, the headless runner, manifest checksums, DRC/ERC
 // thresholds, ZIP packaging, path safety.
 require("../support/utc.cjs");   // job folders carry the local date of a fixed instant

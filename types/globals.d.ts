@@ -1264,7 +1264,7 @@ declare var WaffleNotebookNativeInput: WaffleGen<"WaffleNotebookNativeInput">; /
 declare var WaffleNotebookOutput: WaffleGen<"WaffleNotebookOutput">; // app/notebook-output.js
 declare var WaffleNumericFields: WaffleGen<"WaffleNumericFields">; // app/numeric-fields.js
 declare var WaffleNoteFields: WaffleGen<"WaffleNoteFields">; // app/note-fields.js
-declare var WaffleOutputJobs: WaffleGen<"WaffleOutputJobs">; // app/output-jobs.js
+declare var WaffleOutputJobs: WaffleGen<"WaffleOutputJobs">; // app/packages/release/output-jobs.js
 declare var WafflePalette: WaffleGen<"WafflePalette">; // app/palette.js
 declare var WafflePaletteActions: WaffleGen<"WafflePaletteActions">; // app/palette-actions.js
 declare var WafflePalettePersonal: WaffleGen<"WafflePalettePersonal">; // app/palette-personal.js
@@ -1336,11 +1336,11 @@ declare var WaffleQueryFields: WaffleGen<"WaffleQueryFields">; // app/query-fiel
 declare var WaffleQueryFieldUI: WaffleGen<"WaffleQueryFieldUI">; // app/query-field-ui.js
 declare var WaffleRecover: WaffleGen<"WaffleRecover">; // app/recover.js
 declare var WaffleRelated: WaffleGen<"WaffleRelated">; // app/related-parts.js
-declare var WaffleRelease: WaffleGen<"WaffleRelease">; // app/release.js
-declare var WaffleReleasePreview: WaffleGen<"WaffleReleasePreview">; // app/release-preview.js
-declare var WaffleReleaseUI: WaffleGen<"WaffleReleaseUI">; // app/release-ui.js
-declare var WaffleReleaseSession: WaffleGen<"WaffleReleaseSession">; // app/shell/project-io-staging/release-session.js
-declare var WaffleReleaseJobs: WaffleGen<"WaffleReleaseJobs">; // app/shell/project-io-staging/release-jobs.js
+declare var WaffleRelease: WaffleGen<"WaffleRelease">; // app/packages/release/release.js
+declare var WaffleReleasePreview: WaffleGen<"WaffleReleasePreview">; // app/packages/release/release-preview.js
+declare var WaffleReleaseUI: WaffleGen<"WaffleReleaseUI">; // app/packages/release/release-ui.js
+declare var WaffleReleaseSession: WaffleGen<"WaffleReleaseSession">; // app/packages/release/release-session.js
+declare var WaffleReleaseJobs: WaffleGen<"WaffleReleaseJobs">; // app/packages/release/release-jobs.js
 declare var WaffleDesignCopy: WaffleGen<"WaffleDesignCopy">; // app/shell/project-io-staging/design-copy.js
 declare var WaffleDesignSession: WaffleGen<"WaffleDesignSession">; // app/shell/project-io-staging/design-session.js
 declare var WaffleEngineCalls: WaffleGen<"WaffleEngineCalls">; // app/shell/extension-host/engine-calls.js

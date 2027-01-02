@@ -742,14 +742,14 @@ globalThis.WaffleHeadless = (() => {
   // ---------------------------------------------------------------- output job sets
   // List saved output job sets and run one in the disposable translation worker.
   function outputJobs(a={}) {
-    const J = need("WaffleOutputJobs", "shell/project-io-staging/output-jobs.js"), p = project();
+    const J = need("WaffleOutputJobs", "packages/release/output-jobs.js"), p = project();
     const brief = s => ({name: s.name, description: s.description || "", folder: s.folder, zip: s.zip,
       outputs: s.outputs.map(o => ({id: o.id, kind: o.kind, enabled: o.enabled, label: o.label || J.KINDS[o.kind]?.label || o.kind, options: o.options}))});
     return {job_sets: J.list(p).map(s => brief(J.normalise(s))), presets: J.presets(a).map(brief), legacy_presets: (J.presets({legacy: true}) || []).filter(s => s.legacy).map(brief),
       kinds: Object.fromEntries(J.ORDER.filter(k=>k!=="odb"||a.odbEnabled!==false).map(k => [k, {label: J.KINDS[k].label, folder: J.KINDS[k].folder, options: J.KINDS[k].fields.map(f => f[0])}]))};
   }
   function translatedJob(a, body) {
-    const J = need("WaffleOutputJobs", "shell/project-io-staging/output-jobs.js"), p = JSON.parse(body);
+    const J = need("WaffleOutputJobs", "packages/release/output-jobs.js"), p = JSON.parse(body);
     let ref = a.definition ?? a.job ?? fail("Name a job set (job) or pass a definition.");
     if (a.board != null || a.panel != null) ref = J.resolve(p, ref, a);
     if (a.board != null) ref.board = boardId(p, a);
@@ -2458,7 +2458,7 @@ globalThis.WaffleHeadless = (() => {
   OPS.review_comments = a => need("WaffleReviewComments", "packages/review/review-comments.js").headless(a, {project, mutable, touched, page}); // review comments (review.py)
   for (const op of ["release_plan", "release_run", "release_file", "release_done", "list_releases"]) OPS[op] = a => {
     if (op === "release_plan" || op === "release_run") for (const d of project().documents) if (d.kind === "pcb") measureBodies(project(), d);
-    return need("WaffleRelease", "shell/project-io-staging/release.js").headless(op, a, {project, board, dateOf, text, state: S}); // releases (release.js)
+    return need("WaffleRelease", "packages/release/release.js").headless(op, a, {project, board, dateOf, text, state: S}); // releases (release.js)
   };
   for (const op of ["fab_presets_list", "fab_preset_apply"]) OPS[op] = a => need("WaffleFabPresets", "packages/fab-outputs/fab-presets.js").headless(op, a, {project, mutable, touched}); // fab-presets
   OPS.dfm_check = a => need("WaffleDFM", "packages/dfm-dfa/dfm.js").headless(a, {project}); // fab-presets
