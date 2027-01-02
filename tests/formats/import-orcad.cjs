@@ -388,4 +388,1128 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
   assert.throws(() => read(library(b => { b.write("FILE_FMT_SYENCRYPT", 0, "latin1"); return b; })), /protected by a password/);
   assert.throws(() => read(library(b => b.subarray(0, 60))), /damaged/);
 }
+
+// PR-A F1: Binary framing, CFB container, import-formats.js & import-scrub.js regressions
+{
+  const library = edit => changed((stream, data) => stream === "Library" ? edit(data) : null);
+
+  // 1. Full 8-byte CFB signature & WaffleSourceFile error mapping
+  assert.throws(() => WaffleOrcadRecords.open(Uint8Array.of(0xd0, 0xcf, 0, 0, 0, 0, 0, 0, 0, 0), () => {}), /not an OrCAD Capture design.*Specctra/);
+  assert.throws(() => WaffleOrcadRecords.open(Uint8Array.of(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0), () => {}), /not an OrCAD Capture design.*Specctra/);
+  assert.throws(() => WaffleOrcadRecords.open(source.subarray(0, 1024), () => {}), /This OrCAD design is damaged:/);
+
+  // 2. .OLB check happens BEFORE version/body parsing
+  assert.throws(() => read(library(b => {
+    const out = Buffer.alloc(40);
+    out.write("OrCAD Windows Library           ", 0, "latin1");
+    out.writeUInt16LE(2, 32); // old version 2 + truncated body
+    return out;
+  })), /OrCAD library, not a design/);
+
+  // 3. String-table count bound: count > (c.end - c.at) / 3
+  assert.throws(() => read(library(b => {
+    const count = Math.floor(b.length / 2); // < b.length, but > (c.end - c.at) / 3
+    // Walk to the string table count in CutiePi's Library stream (v3)
+    const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    let at = 32 + 4 + 4 + 8;
+    const fonts = Math.max(0, v.getUint16(at, true) - 1); at += 2 + fonts * 60;
+    const slots = v.getUint16(at, true); at += 2 + slots * 2 + 8;
+    for (let i = 0; i < 8; i++) at += 2 + v.getUint16(at, true) + 1;
+    at += 156;
+    b.writeUInt32LE(count, at);
+    return b;
+  })), /text table is too long/);
+
+  // 4. extension(c) bounded sub-cursor: entry size exceeding extension len cannot steal payload bytes
+  {
+    const stole = read(changed((stream, data) => {
+      const at = data.indexOf("1 9 Reference ");
+      if (!stream.includes("/Pages/") || at <= 0) return null;
+      // Extension entry starts at at - 12: [u32 size][u32 kind=2][u32 0][text...]. Oversize it past extension end.
+      data.writeUInt32LE(0x200, at - 12);
+      return data;
+    }));
+    assert.match(stole.notes.join(), /Unreadable records left out/);
+  }
+
+  // 5. occurrences(): backward rewind, OOB pastLists, and recursion depth cap
+  {
+    const rewind = changed((stream, data) => stream.endsWith("/Hierarchy/Hierarchy") ? (data.writeUInt32LE(0, 1), data) : null);
+    assert.throws(() => WaffleOrcadRecords.open(rewind, () => {}).occurrences(), /damaged/);
+    const oob = changed((stream, data) => stream.endsWith("/Hierarchy/Hierarchy") ? (data.writeUInt32LE(0x7fffffff, 1), data) : null);
+    assert.throws(() => WaffleOrcadRecords.open(oob, () => {}).occurrences(), /damaged/);
+    // Synthesize a 260-deep Hierarchy stream (each node has 0 properties, 0 lists, 1 child)
+    const emptyProps = Buffer.from([1, 11, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0xff, 0xe4, 0x5c, 0x39, 0, 0, 0, 0]);
+    const chunks = [];
+    // Root header: pastLists(1 + u32(19) + 4) -> empty text (3) + skip(7) + ports(2) + nets(2) + obj16(2) + obj32(4) = 20 bytes
+    const rootHdr = Buffer.alloc(9 + 20 + 2);
+    rootHdr.writeUInt32LE(20, 1); rootHdr.writeUInt16LE(1, 29); // 1 child
+    chunks.push(rootHdr);
+    for (let d = 0; d < 260; d++) {
+      // Child node: emptyProps (20) + skip(4) + u32 of (4) + pastLists(9) + text(3)+text(3)+u32(4)+pins(2)+nets(2)+obj16(2)+obj32(4) [=20 bytes] + childCount(2)
+      const body = Buffer.alloc(4 + 4 + 9 + 20 + 2);
+      body.writeUInt32LE(20, 9); // pastLists len = 20
+      body.writeUInt16LE(d < 259 ? 1 : 0, 37);
+      chunks.push(emptyProps, body);
+    }
+    const deepHier = changed((stream) => stream.endsWith("/Hierarchy/Hierarchy") ? Buffer.concat(chunks) : null);
+    assert.throws(() => WaffleOrcadRecords.open(deepHier, () => {}).occurrences(), /hierarchy is too deep/);
+  }
+
+  // 6. Cache: empty Cache stream & damaged type-6 (CELL) record skipped via attempt()
+  {
+    const emptyCache = changed((stream) => stream === "Cache" ? Buffer.alloc(0) : null);
+    const d = WaffleOrcadRecords.open(emptyCache, () => {});
+    assert.equal(d.symbol(0, "ANY"), null);
+
+    // Build a minimal Cache stream with 1 damaged type-6 (CELL) record in table 0, 0 in tables 1-4
+    const parts = [
+      Buffer.from([1, 0]), // table 0: 1 group
+      Buffer.from([1, 0, 65, 0]), // name "A"
+      Buffer.from([1, 0]), // 1 library entry
+      Buffer.from([1, 0, 76, 0]), // library "L"
+      Buffer.alloc(8), // skip 8
+      Buffer.from([6, 0]), // type = 6 (CELL)
+      // Framed record: type=6, len=12, zero=0; body has type=6, count=0, bad preamble=0xdeadbeef
+      Buffer.from([6, 12, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0xef, 0xbe, 0xad, 0xde, 0, 0, 0, 0, 0]),
+      Buffer.from([0, 0, 0, 0, 0, 0, 0, 0]) // tables 1..4 empty
+    ];
+    let lostCount = 0;
+    const damagedCell = changed((stream) => stream === "Cache" ? Buffer.concat(parts) : null);
+    WaffleOrcadRecords.open(damagedCell, () => { lostCount++; });
+    assert.equal(lostCount, 1, "damaged type-6 CELL record is counted via attempt() without throwing");
+  }
+
+  // 7. definitionKey case-insensitivity (.OLB vs .olb)
+  {
+    const lowerOlb = changed((stream, data) => {
+      if (stream !== "Cache") return null;
+      const s = data.toString("latin1");
+      assert.ok(s.includes(".OLB"), "fixture Cache contains .OLB");
+      return Buffer.from(s.replaceAll(".OLB", ".olb"), "latin1");
+    });
+    const m = read(lowerOlb);
+    matches(m, fixture("cutiepi", "pstxnet.dat"), 241, 5);
+    assert.deepEqual(m.notes, []);
+  }
+
+  // 8. page() fallback lookup by embedded logical name & missing page damaged error
+  {
+    const c = CFB.read(Buffer.from(source), {type: "buffer"});
+    const pageIdx = c.FullPaths.findIndex(p => /\/Pages\//i.test(p) && c.FileIndex[c.FullPaths.indexOf(p)]?.type === 2);
+    assert.ok(pageIdx > 0);
+    c.FileIndex[pageIdx].name = "MANGLED_LONG_STREAM_01";
+    const renamed = CFB.write(c, {type: "buffer"});
+    const m = read(renamed);
+    matches(m, fixture("cutiepi", "pstxnet.dat"), 241, 5);
+    assert.deepEqual(m.notes, []);
+
+    const d = WaffleOrcadRecords.open(source, () => {});
+    assert.throws(() => d.page(d.root, "NO_SUCH_PAGE_XYZ", () => {}), /a page is missing: NO_SUCH_PAGE_XYZ/);
+  }
+
+  // 9. pageSettings() & font() finite positive bounds
+  {
+    const badDims = changed((stream, data) => {
+      if (!stream.includes("/Pages/")) return null;
+      // Locate pageSettings after name & sizeName texts inside the page record
+      const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
+      let at = 0;
+      while (at + 9 <= data.length && data[at] === data[0] && v.getUint32(at + 5, true) === 0) at += 9;
+      at += 1; const pairs = v.getInt16(at, true); at += 2 + pairs * 8 + 4;
+      at += 4 + v.getUint32(at, true); // extension
+      at += 2 + v.getUint16(at, true) + 1; // name
+      at += 2 + v.getUint16(at, true) + 1; // sizeName
+      data.writeUInt32LE(0, at + 0x18); // width = 0
+      data.writeUInt32LE(0xffffffff, at + 0x1c); // height = absurd > 1e6 mm
+      return data;
+    });
+    const d = WaffleOrcadRecords.open(badDims, () => {}), pg = d.page(d.root, d.root.pages[0], () => {});
+    assert.deepEqual([pg.width, pg.height], [297, 210], "invalid page dimensions fall back to A4");
+
+    const badFont = library(b => {
+      const at = 32 + 4 + 4 + 8 + 2; // first LOGFONT lfHeight
+      b.writeInt32LE(0x7fffffff, at);
+      return b;
+    });
+    const df = WaffleOrcadRecords.open(badFont, () => {});
+    assert.equal(df.fonts[0].size, 9, "absurd LOGFONT height falls back to 9");
+  }
+
+  // 10. import-formats.js: put() prototype-pollution guards, readSet() pre-pass size limits & link() error formatting
+  {
+    const target = {};
+    for (const bad of ["__proto__", "constructor", "prototype"]) {
+      assert.equal(WaffleImportFormats.put(target, bad, "x"), false, "put rejects " + bad);
+      assert.equal(Object.hasOwn(target, bad), false);
+    }
+    assert.equal(WaffleImportFormats.put(target, "safe", "ok"), true);
+    assert.equal(target.safe, "ok");
+
+    // Pre-pass MAX_FILE check stops BEFORE any importer.read() / opened(together) runs
+    const R = WaffleOrcadRecords;
+    let openedCalls = 0;
+    globalThis.WaffleOrcadRecords = {...R, open(...args) { openedCalls++; return R.open(...args); }};
+    try {
+      const fakeHuge = Object.create(Uint8Array.prototype, {length: {value: 256 * 1024 * 1024 + 1}});
+      assert.throws(() => WaffleImportFormats.readSet([{name: "a.dsn", bytes: source}, {name: "huge.dsn", bytes: fakeHuge}]), /larger than 256 MB/);
+      assert.equal(openedCalls, 0, "MAX_FILE pre-pass rejects before opening earlier files");
+      const fakeHalfGb = Object.create(Uint8Array.prototype, {length: {value: 250 * 1024 * 1024}});
+      assert.throws(() => WaffleImportFormats.readSet([
+        {name: "a.dsn", bytes: source}, {name: "b.dsn", bytes: fakeHalfGb}, {name: "c.dsn", bytes: fakeHalfGb},
+        {name: "d.dsn", bytes: fakeHalfGb}, {name: "e.dsn", bytes: fakeHalfGb}, {name: "f.dsn", bytes: fakeHalfGb}
+      ]), /larger than 1 GB in total/);
+      assert.equal(openedCalls, 0, "MAX_SET pre-pass rejects before opening earlier files");
+    } finally { globalThis.WaffleOrcadRecords = R; }
+
+    // h.link() RangeError / TypeError converted to formatted ordinary Error
+    const origLink = WaffleOrcadImport.link;
+    try {
+      WaffleOrcadImport.link = () => { throw new TypeError("missing link field"); };
+      assert.throws(() => WaffleImportFormats.readSet([{name: "a.dsn", bytes: source}]), err => err.constructor === Error && /damaged: a required value is missing or malformed/.test(err.message));
+      WaffleOrcadImport.link = () => { throw new RangeError("too deep"); };
+      assert.throws(() => WaffleImportFormats.readSet([{name: "a.dsn", bytes: source}]), err => err.constructor === Error && /malformed or too complex \(too deep\)/.test(err.message));
+    } finally { WaffleOrcadImport.link = origLink; }
+  }
+
+  // 11. import-scrub.js: doc.schDrawing & i.schPaint validation/scrubbing
+  {
+    const doc = Object.assign(Waffle.sheet("schematic", "S1"), {
+      schDrawing: {width: 0, height: 1e7, grid: -5, frame: "not-array"},
+      items: [
+        {id: "i1", kind: "label", x: 10, y: 20, text: "hi", size: 2, schPaint: {size: 1e5, angle: NaN}},
+        {id: "i2", kind: "part", def: "d1", ref: "U1", value: "10k", x: 0, y: 0, schPaint: {
+          ref: {size: -2, text: 123},
+          value: {size: 2.5, text: "10k"},
+          parameters: {
+            good: {at: [1, 2], text: "ACME", size: 2},
+            badSize: {at: [1, 2], text: "ok", size: 2e4},
+            badText: {at: [1, 2], text: 999, size: 2},
+            badAt: {at: [NaN, 2], text: "bad", size: 2}
+          }
+        }}
+      ]
+    });
+    const lib = [{id: "d1", name: "R", symbol: {shapes: [{kind: "text", x: 0, y: 0, text: "T", schPaint: {size: 1e5}}], pins: []}}];
+    const scrubbed = WaffleImportScrub.scrub({documents: [doc], library: lib, notes: []});
+    assert.deepEqual([doc.schDrawing.width, doc.schDrawing.height, doc.schDrawing.grid, doc.schDrawing.frame], [297, 210, doc.grid, []]);
+    assert.equal(doc.items[0].schPaint.size, undefined);
+    assert.equal(doc.items[0].schPaint.angle, undefined);
+    assert.equal(doc.items[1].schPaint.ref.size, undefined);
+    assert.equal(doc.items[1].schPaint.ref.text, undefined);
+    assert.equal(doc.items[1].schPaint.value.size, 2.5);
+    assert.deepEqual(Object.keys(doc.items[1].schPaint.parameters).sort(), ["badSize", "good"]);
+    assert.equal(doc.items[1].schPaint.parameters.badSize.size, undefined);
+    assert.equal(lib[0].symbol.shapes[0].schPaint.size, undefined);
+    Waffle.validate(Object.assign(Waffle.project("Scrubbed", []), {documents: scrubbed.documents, library: scrubbed.library}));
+  }
+}
+// PR-A F3: geometry budget, BMP/picture safety, prototype guards, title block modes, bus entries, sheet bounds and sheetsymbol rounding.
+{
+  const R = WaffleOrcadRecords;
+  const placed = {displays: [], pairs: [], turns: 0, mirror: false, name: "", library: "", box: []};
+  const emptyPage = {width: 100, height: 100, nets: new Map(), ports: [], offPage: [], titleBlocks: [], wires: [], globals: [], parts: [], busEntries: [], graphics: [], checkMarks: [], titled: true, plain: true};
+  function runF3(pages, symbols = {}, packages = {}) {
+    const records = [], fidelity = {
+      add(kind, status, ref, reason) { records.push({kind, status, ref, reason}); },
+      track(kind, status, ref, items, reason) { records.push({kind, status, ref, reason}); }
+    };
+    const list = pages.map((page, n) => ({name: "Page" + n, ...emptyPage, ...page, parts: (page.parts || []).map(p => ({...p}))}));
+    const folder = {name: "S", pages: list.map(p => p.name), list};
+    const stub = {version: [R.NEWEST, 0], created: 1, fonts: [], slots: [], text: s => s, root: folder, folders: new Map([["S", folder]]),
+      page: (f, n) => f.list.find(p => p.name === n), occurrences: () => ({named: [], objects: new Map(), children: []}),
+      symbol: (_, n) => symbols[n] || null, package: (_, n) => packages[n] || null};
+    globalThis.WaffleOrcadRecords = {...R, open: () => stub};
+    try {
+      const [res] = Waffle.withRevisionIds("a".repeat(64), () => WaffleImportFormats.readSet([{name: "F3.dsn", bytes: Uint8Array.of(0)}], {fidelity}));
+      const project = Object.assign(Waffle.project("F3", []), {documents: res.documents, library: res.library});
+      Waffle.validate(project);
+      return {...res, records, items: res.documents.flatMap(d => d.items)};
+    } finally { globalThis.WaffleOrcadRecords = R; }
+  }
+  const bmpHeader = (w, h, bits, {planes = 1, colours = 0, extra = 0} = {}) => {
+    const pal = bits > 8 ? 0 : (colours || (1 << bits)) * 4;
+    const stride = Math.ceil((w * bits) / 32) * 4;
+    const b = Buffer.alloc(40 + pal + stride * Math.abs(h) + extra);
+    b.writeUInt32LE(40, 0); b.writeInt32LE(w, 4); b.writeInt32LE(h, 8);
+    b.writeUInt16LE(planes, 12); b.writeUInt16LE(bits, 14); b.writeUInt32LE(colours, 32);
+    return {b, start: 40 + pal, stride};
+  };
+  // 1. BMP stride overflow, biPlanes, vertical step, output-size pre-check, degenerate box, picture >6e6 cap, palette OOB & scalar RGB averaging.
+  {
+    const overflow = Buffer.alloc(64);
+    overflow.writeUInt32LE(40, 0); overflow.writeInt32LE(0x04000001, 4); overflow.writeInt32LE(1, 8);
+    overflow.writeUInt16LE(1, 12); overflow.writeUInt16LE(32, 14);
+    assert.equal(runF3([{graphics: [{kind: "bitmap", a: [0, 0], b: [100, 100], data: overflow}]}]).items.length, 0, "32-bit stride shift overflow is rejected");
+
+    const badPlanes = bmpHeader(2, 1, 24, {planes: 2});
+    assert.equal(runF3([{graphics: [{kind: "bitmap", a: [0, 0], b: [100, 100], data: badPlanes.b}]}]).items.length, 0, "biPlanes !== 1 is rejected");
+
+    // Tall 1-bpp BMP: step must consider vertical box inches (1 inch -> 300 px -> step 4 -> H=300, W=2).
+    const tall = bmpHeader(8, 1200, 1);
+    tall.b.set([0, 0, 0, 0, 255, 255, 255, 0], 40);
+    const tallItems = runF3([{graphics: [{kind: "bitmap", a: [0, 0], b: [100, 100], data: tall.b}]}]).items;
+    assert.equal(tallItems.length, 1);
+    const tallPng = Buffer.from(tallItems[0].src.split(",")[1], "base64"), tallView = new DataView(tallPng.buffer, tallPng.byteOffset, tallPng.byteLength);
+    assert.deepEqual([tallView.getUint32(16), tallView.getUint32(20)], [2, 300], "step downsamples using vertical inches too");
+
+    // 1-bpp BMP whose output exceeds 5.8e6 raw bytes (1600x1600x3 = 7.68 MB) is rejected before decoding/encoding.
+    const huge1bpp = bmpHeader(1600, 1600, 1);
+    // Degenerate box & oversized CI_IMAGE must also skip WaffleBase64.encode.
+    const tiny = bmpHeader(2, 1, 24);
+    const hugeCi = Buffer.alloc(14 + 7 + 6000001);
+    hugeCi.write("~~CI_IMAGE~~", 0, "latin1"); hugeCi[13] = 7; hugeCi.write("6000001", 14, "latin1"); hugeCi[21] = 0x89;
+    let encodedCalls = 0;
+    const origEncode = WaffleBase64.encode;
+    const origB64 = globalThis.WaffleBase64;
+    globalThis.WaffleBase64 = {...origB64, encode(x) { encodedCalls++; return origEncode(x); }};
+    try {
+      assert.equal(runF3([{graphics: [
+        {kind: "bitmap", a: [0, 0], b: [1000, 1000], data: huge1bpp.b},
+        {kind: "bitmap", a: [10, 10], b: [10, 50], data: tiny.b},
+        {kind: "bitmap", a: [0, 0], b: [100, 100], data: hugeCi}
+      ]}]).items.length, 0, "oversized 1-bpp BMP, zero-area box and >6 MB CI_IMAGE are rejected");
+      assert.equal(encodedCalls, 0, "WaffleBase64.encode is not called for rejected pictures");
+    } finally { globalThis.WaffleBase64 = origB64; }
+
+    // 8-bpp BMP with biClrUsed = 1 and out-of-range palette index 255 does not read out of bounds.
+    const palOob = bmpHeader(1, 1, 8, {colours: 1});
+    palOob.b.set([10, 20, 30, 0], 40); palOob.b[palOob.start] = 255;
+    const palItems = runF3([{graphics: [{kind: "bitmap", a: [0, 0], b: [100, 100], data: palOob.b}]}]).items;
+    assert.equal(palItems.length, 1);
+    const palPng = Buffer.from(palItems[0].src.split(",")[1], "base64"), palView = new DataView(palPng.buffer, palPng.byteOffset, palPng.byteLength);
+    assert.deepEqual([...WaffleZip.inflateZlib(palPng.subarray(41, 41 + palView.getUint32(33)))], [0, 30, 20, 10], "palette OOB index safely clamps to entry 0");
+  }
+  // 2. Geometry budget (F().spend) in shapes() and bitmap().
+  {
+    const origSpend = WaffleImportFormats.spend;
+    const counts = [];
+    WaffleImportFormats.spend = n => { counts.push(n); return origSpend(n); };
+    try {
+      const tinyBmp = bmpHeader(16, 8, 24);
+      runF3([{graphics: [
+        {kind: "line", a: [0, 0], b: [10, 10]},
+        {kind: "rect", a: [0, 0], b: [10, 10]},
+        {kind: "polyline", points: [[0, 0], [10, 0], [10, 10]]},
+        {kind: "polygon", points: [[0, 0], [10, 0], [10, 10]]},
+        {kind: "bezier", points: [[0, 0], [10, 0], [10, 10], [20, 10]]},
+        {kind: "text", at: [0, 0], a: [0, 0], b: [50, 30], font: 0, text: "a\nb\nc"},
+        {kind: "bitmap", a: [0, 0], b: [100, 100], data: tinyBmp.b}
+      ]}]);
+    } finally { WaffleImportFormats.spend = origSpend; }
+    assert.deepEqual(counts, [2, 5, 3, 4, 17, 3, 2], "shapes() and bitmap() spend geometry budget for every primitive kind");
+
+    // Hostile bezier exceeds budget BEFORE bezierPoints() allocates millions of points.
+    const bigBezier = Array.from({length: 125001 * 3 + 1}, (_, i) => [i, 0]);
+    assert.throws(() => runF3([{graphics: [{kind: "bezier", points: bigBezier}]}]), /more geometry than Waffle imports at once/);
+    assert.throws(() => runF3([{graphics: [{kind: "text", at: [0, 0], a: [0, 0], b: [10, 10], font: 0, text: "\n".repeat(2000000)}]}]), /more geometry than Waffle imports at once/);
+  }
+  // 3. Prototype lookup on def.parameters[key] and key guard before out.paramShow ||= {}.
+  {
+    const pin = (name, hot) => ({name, start: [hot[0] - 20, hot[1]], hot, shape: 0x20, type: 4, displays: []});
+    const sym = {box: [0, 0, 40, 20], pins: [pin("A", [60, 10])], primitives: [], flags: 1, prefix: "U", pairs: []};
+    const pack = {prefix: "U", footprint: "", devices: [{cell: "P", pins: [{number: "1", ignored: false}]}]};
+    const disp = name => ({name, at: [0, 0], font: 0, turn: 0, colour: 48, mode: 1, hold: 1});
+    const p1 = {...placed, id: 1, ref: "U1", value: "V", block: null, package: "P", device: 0, symbol: "P.Normal", at: [0, 0], box: [0, 0, 40, 20],
+      pins: [{index: 1, flagged: false, at: [60, 10], wire: 0, net: 0, displays: []}],
+      pairs: [["__proto__", "bad"], ["constructor", "bad"], ["prototype", "bad"]],
+      displays: ["toString", "valueOf", "__proto__", "constructor", "prototype"].map(disp)};
+    const res = runF3([{parts: [p1]}], {"P.Normal": sym}, {P: pack});
+    const [partItem] = res.items.filter(i => i.kind === "part");
+    assert.equal(partItem.paramShow, undefined, "invalid or prototype keys do not create an empty paramShow");
+    assert.equal(partItem.schPaint?.parameters, undefined, "prototype methods are not read from def.parameters");
+
+    // Own property named "toString" on def.parameters is still respected.
+    const symOwn = {...sym, pairs: [["toString", "custom"]]};
+    const p2 = {...p1, id: 2, pairs: [], displays: [disp("toString")]};
+    const resOwn = runF3([{parts: [p2]}], {"P.Normal": symOwn}, {P: pack});
+    assert.equal(resOwn.items.find(i => i.kind === "part").schPaint.parameters.toString.text, "custom");
+  }
+  // 4. Title block display d.mode >= 5 does not throw TypeError and records a reason.
+  {
+    const tb = {...placed, id: 9, symbol: "T", at: [0, 0], pairs: [["Title", "Board"]],
+      displays: [{name: "Title", at: [0, 0], font: 0, turn: 0, colour: 48, mode: 1, hold: 1},
+        {name: "Title", at: [0, 10], font: 0, turn: 0, colour: 48, mode: 5, hold: 1},
+        {name: "Title", at: [0, 20], font: 0, turn: 0, colour: 48, mode: 255, hold: 1}]};
+    const res = runF3([{titleBlocks: [tb]}], {T: {box: [0, 0, 100, 50], pins: [], primitives: [], flags: 1, prefix: "", pairs: []}});
+    assert.deepEqual(res.items.filter(i => i.kind === "label").map(i => i.text), ["Board"]);
+    const tbRec = res.records.find(r => r.kind === "Title block");
+    assert.equal(tbRec.status, "approximated");
+    assert.match(tbRec.reason, /unknown display mode/);
+  }
+  // 5. Zero-length busentry skipped with reason & duplicate e.a source IDs stay unique.
+  {
+    const res = runF3([{busEntries: [{a: [300, 400], b: [300, 400]}, {a: [300, 400], b: [310, 410]}, {a: [300, 400], b: [290, 410]}]}]);
+    const entries = res.items.filter(i => i.kind === "busentry");
+    assert.equal(entries.length, 2, "zero-length bus entry is omitted");
+    assert.ok(entries.every(e => e.size > 0));
+    const busRecs = res.records.filter(r => r.kind === "Bus entry");
+    assert.equal(busRecs.length, 3);
+    assert.equal(new Set(busRecs.map(r => r.ref.object)).size, 3, "bus entries sharing e.a have distinct source IDs");
+    assert.equal(busRecs[0].status, "dropped");
+    assert.equal(busRecs[0].reason, "The bus entry has zero length.");
+  }
+  // 6. blank() clamps/falls back corrupt pageSettings dimensions so Waffle.validate() passes.
+  {
+    const res = runF3([{width: 0, height: -50}, {width: NaN, height: Infinity}, {width: 1e9, height: 1e-9}, {width: 200, height: 150}]);
+    assert.deepEqual(res.documents.map(d => [d.schDrawing.width, d.schDrawing.height]),
+      [[279.4, 215.9], [279.4, 215.9], [279.4, 215.9], [200, 150]], "corrupt page dimensions fall back to default A-size");
+  }
+  // 7. sheetsymbol w/h are rounded via r6() so IEEE-754 subtraction noise is eliminated.
+  {
+    const blk = {...placed, id: 60, ref: "B1", value: "", package: "", device: 0, symbol: "", at: [200, 200], box: [200, 200, 300, 300],
+      file: "", schematic: "", block: {box: [0, 0, 100, 100], pins: [], primitives: [], flags: 1, prefix: "", pairs: []}, pins: []};
+    const [sym] = runF3([{parts: [blk]}]).items.filter(i => i.kind === "sheetsymbol");
+    assert.strictEqual(sym.w, 25.4, "sheetsymbol w has no IEEE-754 noise");
+    assert.strictEqual(sym.h, 25.4, "sheetsymbol h has no IEEE-754 noise");
+  }
+}
+// PR-A F4:
+{
+  const R = WaffleOrcadRecords, placed = {displays: [], pairs: [], turns: 0, mirror: false, name: "", library: "", box: []};
+  const HIDDEN = 0, GLOBAL = 0x80, SHOWN = 0x20, SIGNAL = 4, POWER = 7;
+  const pin = (name, hot, shape = SHOWN, type = SIGNAL) => ({name, start: [hot[0] - 20, hot[1]], hot, shape, type, displays: []});
+  const symbol = (box, ...pins) => ({box, pins, primitives: [], flags: 1, prefix: "U", pairs: []});
+  const pack = (cell, ...sections) => ({prefix: "U", footprint: "", devices: sections.map(numbers => ({cell, pins: numbers.map(n => ({number: n.replace("!", ""), ignored: n.startsWith("!")}))}))});
+  const wire = (id, a, b, more) => ({id, net: id, a, b, dots: 0, aliases: [], displays: [], pairs: [], width: 3, style: 5, ...more});
+  const label = (text, at) => ({aliases: [{text, at, turn: 0, font: 0}]});
+  const part = (id, ref, name, at, wires, device = 0) => ({...placed, id, ref, value: "", block: null, package: name, device, symbol: name + ".Normal", at, box: [...at, at[0] + 40, at[1] + 20],
+    pins: wires.map((w, n) => ({index: n + 1, flagged: !w, at: [at[0] + 60, at[1] + 10 + n * 10], wire: w, net: w, displays: []}))});
+  const pair = symbol([0, 0, 40, 20], pin("A", [60, 10]), pin("B", [60, 20]));
+  const conn = (id, name, [x, y], wireId, sym = "PORT") => ({...placed, id, name, symbol: sym, at: [x, y], wire: wireId, type: 0});
+  const block = (id, ref, schematic, wires, pinName, file = "") => ({...part(id, ref, "", [0, id * 10], wires), block: symbol([0, 0, 60, 20], pin(pinName, [60, 10])), file, schematic});
+  const occurrence = (of, ref, ...children) => ({of, ref, values: [], numbers: new Map(), pinNames: [], named: [], objects: new Map(), children});
+  function design(pages, symbols = {}, packages = {}, {created = 1, below = {}, tree = [], named = [], objects = new Map(), ...more} = {}) {
+    const empty = {width: 100, height: 100, nets: new Map(), ports: [], offPage: [], titleBlocks: [], wires: [], globals: [], parts: [], busEntries: [], graphics: [], checkMarks: [], titled: true, plain: true};
+    const folders = new Map(Object.entries({S: pages, ...below}).map(([n, list]) => [n, {name: n, pages: list.map((_, k) => "Page" + k), list: list.map((p, k) => ({name: "Page" + k, ...empty, ...p, parts: (p.parts || []).map(x => ({...x}))}))}]));
+    return {version: [R.NEWEST, 0], created, fonts: [], slots: [], text: s => s, root: folders.get("S"), folders, page: (f, n) => f.list.find(p => p.name === n), occurrences: () => ({named, objects, children: tree.map(o => o)}),
+      symbol: (_, n) => symbols[n] || null, package: (_, n) => packages[n] || null, ...more};
+  }
+  function opened(designs) {
+    const reasons = new Map(), tell = (kind, reason) => { if (reason) reasons.set(kind, [...reasons.get(kind) || [], reason]); }, fidelity = {add: (k, s, r, why) => tell(k, why), track: (k, s, r, i, why) => tell(k, why), reject() {}};
+    const files = Object.keys(designs).map((n, k) => ({name: n, bytes: Uint8Array.of(k)}));
+    globalThis.WaffleOrcadRecords = {...R, open: bytes => designs[files[bytes[0]].name]};
+    try {
+      const results = Waffle.withRevisionIds("a".repeat(64), () => WaffleImportFormats.readSet(files, {fidelity}));
+      const m = {documents: results.flatMap(r => r.documents), library: results.flatMap(r => r.library), notes: results.flatMap(r => r.notes)}, items = m.documents.flatMap(d => d.items);
+      Waffle.validate(Object.assign(Waffle.project("F4", []), {documents: m.documents, library: m.library}));
+      return {...m, reasons: {get: kind => reasons.get(kind)?.join(" ")}, of: kind => items.filter(i => i.kind === kind), nets: Object.fromEntries(netsOf(m).map(n => [n.name, pinsOf(n)]))};
+    } finally { globalThis.WaffleOrcadRecords = R; }
+  }
+  const imported = (...args) => opened({"F4.dsn": design(...args)});
+  const PORT = symbol([0, 0, 10, 10], pin("P", [0, 0]));
+
+  // 1. Shared cross-file spelling map (GND/Gnd and SDA/sda fold across .DSN files).
+  {
+    const syms = {"DUO.Normal": pair, PORT, GND: symbol([0, 0, 10, 10], pin("GND", [0, 0]))}, pkgs = {DUO: pack("DUO", ["1", "2"])};
+    const top = design([{nets: new Map([[1, ["GND"]], [2, ["SDA"]]]),
+      wires: [wire(1, [60, 10], [90, 10]), wire(2, [60, 20], [90, 20], label("SDA", [70, 20])), wire(3, [60, 1010], [90, 1010], label("SDA", [70, 1010]))],
+      globals: [conn(10, "GND", [90, 10], 1, "GND")],
+      parts: [part(20, "U1", "DUO", [0, 0], [1, 2]), block(100, "SUB1", "S", [3], "SDA", "SUB.DSN")]}], syms, pkgs, {created: 1, tree: [occurrence(20, "U1"), occurrence(100, "SUB1", occurrence(30, "U2"))]});
+    const sub = design([{nets: new Map([[1, ["Gnd"]], [2, ["sda"]]]),
+      wires: [wire(1, [60, 10], [90, 10]), wire(2, [60, 20], [90, 20])],
+      globals: [conn(11, "Gnd", [90, 10], 1, "GND")], ports: [conn(12, "sda", [90, 20], 2)],
+      parts: [part(30, "U2", "DUO", [0, 0], [1, 2])]}], syms, pkgs, {created: 2, tree: [occurrence(30, "U2")]});
+    const {nets} = opened({"TOP.DSN": top, "SUB.DSN": sub});
+    assert.equal(nets.GND, "U1.1 U2.1", "cross-file power symbols GND and Gnd share one spelling and join");
+    assert.equal(nets.SDA, "U1.2 U2.2", "cross-file block entry SDA and port sda share one spelling and join");
+  }
+
+  // 2. Compound/spaced buses, bus/tap case canonicalization (both orders), and font() size bound.
+  {
+    const busWires = [
+      wire(1, [0, 10], [100, 10], {bus: true, ...label("A[31:0],B[7:0]", [10, 10])}),
+      wire(2, [0, 20], [100, 20], {bus: true, ...label("A[7:0], WR, RD", [10, 20])}),
+      wire(3, [0, 30], [100, 30], {bus: true, ...label("CLK,DATA", [10, 30])}),
+      wire(4, [0, 40], [100, 40], {bus: true, ...label("D[7 : 0]", [10, 40])}),
+      wire(5, [0, 50], [100, 50], {bus: true, ...label("E[ 3 - 0 ]", [10, 50])}),
+      wire(6, [0, 60], [100, 60], {bus: true, ...label("F[ 1 .. 0 ]", [10, 60])})
+    ];
+    const {of} = imported([{wires: busWires, graphics: [{kind: "text", at: [0, 80], a: [0, 80], b: [50, 90], font: 1, text: "huge"}]}], {}, {}, {fonts: [{family: "Arial", size: 1e9}, {family: "Arial", size: 0}]});
+    assert.deepEqual(of("netlabel").map(l => l.text), ["{A[31..0],B[7..0]}", "{A[7..0],WR,RD}", "{CLK,DATA}", "D[7..0]", "E[3..0]", "F[1..0]"], "compound and spaced OrCAD buses convert to Waffle syntax");
+    assert.equal(of("label")[0].size, 2.286, "out-of-range LOGFONT size clamps to 9 OrCAD units");
+  }
+  {
+    // Bus first (data[7:0]), tap DATA0 and sub-bus DATA[3:0] later -> all fold to lowercase "data".
+    const syms = {"DUO.Normal": pair, PORT}, pkgs = {DUO: pack("DUO", ["1", "2"])};
+    const p0 = {nets: new Map([[1, ["data[7:0]"]], [2, ["DATA0"]], [3, ["DATA[3:0]"]]]),
+      wires: [wire(1, [0, 10], [90, 10], {bus: true, ...label("data[7:0]", [10, 10])}), wire(2, [60, 110], [90, 110], label("DATA0", [70, 110])), wire(3, [0, 50], [90, 50], {bus: true, ...label("DATA[3:0]", [10, 50])})],
+      offPage: [conn(10, "data[7:0]", [90, 10], 1)], parts: [part(20, "U1", "DUO", [0, 100], [2, 0])]};
+    const p1 = {nets: new Map([[1, ["DATA[7:0]"]], [2, ["Data0"]]]),
+      wires: [wire(1, [0, 10], [90, 10], {bus: true}), wire(2, [60, 110], [90, 110], label("Data0", [70, 110]))],
+      offPage: [conn(11, "DATA[7:0]", [90, 10], 1)], parts: [part(21, "U2", "DUO", [0, 100], [2, 0])]};
+    const m1 = imported([p0, p1], syms, pkgs);
+    assert.equal(m1.of("netlabel").find(l => l.text.toLowerCase() === "data[3..0]").text, "data[3..0]", "sub-bus adopts bus prefix case");
+    assert.equal(m1.nets.data0, "U1.1 U2.1", "tap wire DATA0 connects across pages through bus data[7:0]");
+    // Tap first (ADDR0), bus addr[3:0] and compound bus addr[3:0],wr later -> pre-seeded bus declarations unify spelling across all taps.
+    const q0 = {nets: new Map([[1, ["ADDR0"]], [2, ["WR"]], [3, ["addr[3:0],wr"]]]),
+      wires: [wire(1, [60, 10], [90, 10], label("ADDR0", [70, 10])), wire(2, [60, 20], [90, 20], label("WR", [70, 20])), wire(3, [0, 80], [90, 80], {bus: true})],
+      offPage: [conn(12, "addr[3:0],wr", [90, 80], 3)], parts: [part(22, "U1", "DUO", [0, 0], [1, 2])]};
+    const q1 = {nets: new Map([[1, ["addr0"]], [2, ["wr"]], [3, ["ADDR[3:0],WR"]]]),
+      wires: [wire(1, [60, 10], [90, 10], label("addr0", [70, 10])), wire(2, [60, 20], [90, 20], label("wr", [70, 20])), wire(3, [0, 80], [90, 80], {bus: true})],
+      offPage: [conn(13, "ADDR[3:0],WR", [90, 80], 3)], parts: [part(23, "U2", "DUO", [0, 0], [1, 2])]};
+    const m2 = imported([q0, q1], syms, pkgs);
+    assert.equal(m2.nets.addr0, "U1.1 U2.1", "pre-seeded bus addr[3:0] unifies earlier tap ADDR0 and later addr0");
+    assert.equal(m2.nets.wr, "U1.2 U2.2", "compound bus member wr joins WR across pages");
+  }
+
+  // 3. clear() wire-label fixes: zero-length, 5-unit, <5-unit, and extreme i32 wire cap.
+  {
+    const t0 = Date.now();
+    const {of} = imported([{wires: [
+      wire(1, [100, 100], [100, 100], label("ZERO", [100, 100])),
+      wire(2, [100, 200], [105, 200], label("FIVE", [100, 200])),
+      wire(3, [100, 190], [100, 210]),
+      wire(4, [200, 200], [203, 200], label("THREE", [200, 200])),
+      wire(5, [200, 190], [200, 210]),
+      wire(6, [-2e9, 500], [2e9, 500], label("HUGE", [0, 500])),
+      wire(7, [0, 490], [0, 510])
+    ]}]);
+    assert.ok(Date.now() - t0 < 2000, "clear() caps iterations on huge wires");
+    const byText = Object.fromEntries(of("netlabel").map(l => [l.text, l]));
+    assert.ok(Number.isFinite(byText.ZERO.x) && Number.isFinite(byText.ZERO.y), "zero-length wire produces finite label coordinates");
+    assert.ok(byText.FIVE.x > 25.4, "5-unit wire moves label off crossing despite IEEE-754 rounding");
+    assert.ok(byText.THREE.x > 50.8, "<5-unit wire moves label off crossing using fallback steps");
+    assert.ok(byText.HUGE.x !== 0, "huge wire moves label off crossing without hanging");
+  }
+
+  // 4. Multi-section packages: shared power pins, .Normal+.Convert alt views, heterogeneous props, out-of-range device, ownPins hidden override, dotless symbol.
+  {
+    // Homogeneous 2-section op-amp with shared hidden VCC (pin 8) and GND (pin 4) + .Normal and .Convert views.
+    const opNorm = {...symbol([0, 0, 40, 20], pin("IN", [60, 10]), pin("OUT", [60, 20]), pin("VCC", [0, 0], GLOBAL, POWER), pin("GND", [0, 20], GLOBAL, POWER)), primitives: [{kind: "rect", a: [0, 0], b: [40, 20], fill: 1}]};
+    const opConv = {...symbol([0, 0, 40, 20], pin("IN", [60, 10]), pin("OUT", [60, 20]), pin("VCC", [0, 0], GLOBAL, POWER), pin("GND", [0, 20], GLOBAL, POWER)), primitives: [{kind: "line", a: [0, 0], b: [40, 20]}]};
+    const opPack = pack("OP", ["1", "2", "8", "4"], ["5", "6", "8", "4"]);
+    const pA = part(10, "U1", "OP", [0, 0], [1, 0], 0), pB = {...part(11, "U1", "OP", [0, 100], [2, 0], 1), symbol: "OP.Convert"};
+    const m = imported([{nets: new Map([[1, ["SIGA"]], [2, ["SIGB"]]]), wires: [wire(1, [60, 10], [90, 10], label("SIGA", [70, 10])), wire(2, [60, 110], [90, 110], label("SIGB", [70, 110]))], parts: [pA, pB]}],
+      {"OP.Normal": opNorm, "OP.Convert": opConv}, {OP: opPack});
+    assert.equal(m.library.length, 1, ".Normal and .Convert of one package share a single library definition");
+    const def = m.library[0], [u1a, u1b] = m.of("part");
+    assert.equal(def.symbol.alternate, true, "definition marks alternate display mode");
+    assert.ok(!u1a.alt && u1b.alt === true, ".Convert placement sets alt: true while .Normal omits it");
+    // Shared pins 8 and 4 appear once per mode with no part property (no duplicate pin numbers in same mode!).
+    const normPins = def.symbol.pins.filter(p => p.alt === false), convPins = def.symbol.pins.filter(p => p.alt === true);
+    assert.deepEqual(normPins.map(p => [p.number, p.part]), [["1", 1], ["2", 1], ["8", undefined], ["4", undefined], ["5", 2], ["6", 2]], "shared power pins emitted once without part");
+    assert.deepEqual(convPins.map(p => [p.number, p.part]), [["1", 1], ["2", 1], ["8", undefined], ["4", undefined], ["5", 2], ["6", 2]], ".Convert shares the same pin structure");
+    assert.equal(new Set(normPins.map(p => p.number)).size, normPins.length, "no duplicate pin numbers in Normal mode");
+    assert.equal(new Set(convPins.map(p => p.number)).size, convPins.length, "no duplicate pin numbers in Convert mode");
+    assert.deepEqual(Waffle.gate(def.symbol, u1a).pins.map(p => p.number), ["1", "2", "8", "4"], "unit 1 Normal gate exposes its pins plus shared power");
+    assert.deepEqual(Waffle.gate(def.symbol, u1b).pins.map(p => p.number), ["8", "4", "5", "6"], "unit 2 Convert gate exposes its pins plus shared power");
+    assert.equal(m.nets.VCC, "U1.8"); assert.equal(m.nets.GND, "U1.4");
+    assert.equal(m.nets.SIGA, "U1.1"); assert.equal(m.nets.SIGB, "U1.5");
+  }
+  {
+    // Heterogeneous package: section 0 has .Normal + .Convert + footprint/value/props; section 1 has only .Normal + extra prop; visited section 1 first!
+    const hetA = {...pair, value: "MCU", pairs: [["PCB Footprint", "LQFP64"], ["Maker", "Acme"], ["Rev", "A"]]};
+    const hetAConv = {...pair, primitives: [{kind: "line", a: [0, 0], b: [40, 20]}]};
+    const hetB = {...pair, value: "", pairs: [["Maker", "Other"], ["Power", "3V3"]]};
+    const hetPack = {prefix: "U", footprint: "", devices: [{cell: "HETA", unit: "A", pins: [{number: "1"}, {number: "2"}]}, {cell: "HETB", unit: "B", pins: [{number: "3"}, {number: "4"}]}]};
+    const q1 = {...part(10, "U1", "HET", [0, 0], [0, 0], 1), symbol: "HETB.Normal"}, q0 = {...part(11, "U1", "HET", [0, 100], [0, 0], 0), symbol: "HETA.Convert"};
+    const m = imported([{parts: [q1, q0]}], {"HETA.Normal": hetA, "HETA.Convert": hetAConv, "HETB.Normal": hetB}, {HET: hetPack});
+    const def = m.library[0];
+    assert.equal(def.footprintName, "LQFP64", "heterogeneous footprint prefers section 0 even when section 1 is visited first");
+    assert.equal(def.value, "MCU", "heterogeneous value prefers section 0");
+    assert.deepEqual(def.parameters, {Maker: "Acme", Rev: "A", Power: "3V3"}, "heterogeneous properties merge across sections preferring section 0");
+    assert.equal(def.symbol.alternate, true);
+    assert.equal(Waffle.gate(def.symbol, {unit: 2, alt: true}).pins.map(p => p.number).join(), "3,4", "section lacking .Convert falls back to .Normal in alt mode");
+  }
+  {
+    // Out-of-range q.device warns and falls back to stand-in box keeping nets.
+    const m = imported([{nets: new Map([[1, ["NET1"]]]), wires: [wire(1, [60, 10], [90, 10], label("NET1", [70, 10]))], parts: [part(10, "U9", "DUAL", [0, 0], [1, 0], 5)]}],
+      {"DUAL.Normal": pair}, {DUAL: pack("DUAL", ["1", "2"], ["3", "4"])});
+    assert.match(m.notes.join(), /section out of range.*U9/i);
+    assert.match(m.reasons.get("Part"), /section number is outside its package/i);
+    assert.equal(m.of("part")[0].unit, undefined, "out-of-range stand-in box omits invalid unit");
+    assert.equal(m.nets.NET1, "U9.1", "out-of-range stand-in box keeps its nets");
+  }
+  {
+    // ownPins() occurrence override on hidden pin not in q.pins, and dotless q.symbol.
+    const sym = symbol([0, 0, 40, 20], pin("IN", [60, 10]), pin("VCC", [0, 0], GLOBAL, POWER));
+    const q = {...part(30, "U1", "ONE", [0, 0], [0]), symbol: "PLAIN"};
+    const m = imported([{parts: [q]}], {PLAIN: sym}, {ONE: pack("PLAIN", ["1", "14"])}, {tree: [{...occurrence(30, "U1"), numbers: new Map([[1, "16"]])}]});
+    assert.equal(m.nets.VCC, "U1.16", "occurrence pin-number override applies to hidden pins absent from q.pins");
+    const mDotless = imported([{nets: new Map([[1, ["SIG"]]]), wires: [wire(1, [60, 10], [90, 10], label("SIG", [70, 10]))], parts: [{...part(31, "U2", "", [0, 0], [1]), symbol: "PLAIN"}]}], {PLAIN: sym});
+    assert.equal(mDotless.library[0].name, "PLAIN", "dotless symbol keeps its full name");
+    assert.equal(mDotless.nets.SIG, "U2.1");
+  }
+
+  // 5. drawnAs() stand-in box fixes: monotonic standIn counter, hidden global power preservation, dense pins (no OOM).
+  {
+    // Two schematics both with id: 30 falling back to stand-in boxes with different pin layouts do not collide.
+    const syms = {PORT}, root = {nets: new Map([[1, ["A"]]]), wires: [wire(1, [60, 10], [90, 10], label("A", [70, 10]))],
+      parts: [part(30, "U1", "MISS", [0, 0], [1, 0]), block(100, "B1", "SUB", [0], "P")]};
+    const sub = {nets: new Map([[2, ["B"]]]), wires: [wire(2, [60, 30], [90, 30], label("B", [70, 30]))], ports: [conn(10, "P", [0, 0], 0)],
+      parts: [{...part(30, "U2", "MISS", [0, 0], [2]), pins: [{index: 1, flagged: false, at: [60, 30], wire: 2, net: 2, displays: []}]}]};
+    const m = imported([root], syms, {}, {below: {SUB: [sub]}});
+    assert.equal(m.library.length, 2, "stand-in boxes with the same id in different schematics do not collide");
+    assert.equal(m.nets.A, "U1.1"); assert.equal(m.nets.B, "U2.1");
+  }
+  {
+    // Hidden global power pin preserved when fits() fails and falls back to stand-in box.
+    const badSym = symbol([0, 0, 40, 20], pin("A", [60, 10]), pin("B", [60, 40]), pin("VCC", [0, 0], GLOBAL, POWER));
+    const m = imported([{nets: new Map([[1, ["N1"]]]), wires: [wire(1, [60, 10], [90, 10], label("N1", [70, 10]))], parts: [part(10, "U5", "BAD", [0, 0], [1, 0])]}],
+      {"BAD.Normal": badSym}, {BAD: pack("BAD", ["1", "2", "14"])});
+    assert.equal(m.nets.N1, "U5.1"); assert.equal(m.nets.VCC, "U5.14", "stand-in box preserves hidden global power pins from own.pins");
+    // Dense stand-in pins for huge pin index (no 32768-element sparse array).
+    const sparsePart = {...part(11, "U6", "NONE", [0, 0], []), pins: [{index: 32768, flagged: false, at: [60, 10], wire: 1, net: 1, displays: []}]};
+    const mDense = imported([{nets: new Map([[1, ["BIG"]]]), wires: [wire(1, [60, 10], [90, 10], label("BIG", [70, 10]))], parts: [sparsePart]}]);
+    assert.equal(mDense.library[0].symbol.pins.length, 1, "stand-in box stores pins densely even for p.index = 32768");
+    assert.equal(mDense.nets.BIG, "U6.1");
+  }
+
+  // 6. Hidden-pin micro-grid (251 pins strictly inside box, zero collisions, length 0) & PACK_SHORT to hidden global power pin.
+  {
+    const manyPins = Array.from({length: 251}, (_, i) => pin("P" + i, [0, 0], GLOBAL, POWER));
+    const bigSym = symbol([0, 0, 40, 20], ...manyPins);
+    const bigPack = pack("BIG", manyPins.map((_, i) => String(i + 1)));
+    const m = imported([{nets: new Map([[1, ["EDGE"]]]), wires: [wire(1, [40, 0], [40, 20], label("EDGE", [40, 10]))], parts: [part(10, "U1", "BIG", [0, 0], [])]}], {"BIG.Normal": bigSym}, {BIG: bigPack});
+    const pins = m.library[0].symbol.pins;
+    assert.equal(pins.length, 251);
+    assert.equal(new Set(pins.map(p => Waffle.pointKey([p.x, p.y]))).size, 251, "all 251 hidden pins have distinct coordinates");
+    for (const p of pins) {
+      assert.equal(p.length, 0, "hidden pins have length 0");
+      assert.ok(p.x > 0 && p.x < 40 * .254 && p.y > 0 && p.y < 20 * .254, "hidden pin stays strictly inside view.box");
+    }
+    assert.equal(m.nets.EDGE, "", "no hidden pin escapes onto perimeter wire");
+    assert.equal(m.nets.P0, "U1.1"); assert.equal(m.nets.P250, "U1.251");
+  }
+  {
+    // PACK_SHORT pairing ignored pin with hidden global power pin + instance placed.get("PACK_SHORT") + occurrence pin number.
+    const sym = symbol([0, 0, 40, 20], pin("GND", [0, 0], GLOBAL, POWER), pin("TAB", [0, 10], SHOWN, SIGNAL));
+    const q = {...part(40, "U3", "REG", [0, 0], []), pairs: [["PACK_SHORT", "(gnd,TAB)"]]};
+    const m = imported([{parts: [q]}], {"REG.Normal": sym}, {REG: pack("REG", ["1", "!2"])},
+      {tree: [{...occurrence(40, "U3"), numbers: new Map([[1, "20"]])}]});
+    const tab = m.library[0].symbol.pins.find(p => p.number === "20");
+    assert.ok(tab && tab.electrical === 7 && tab.name === "GND" && tab.length === 0, "PACK_SHORT ignored pin paired with hidden global power pin becomes hidden global power pin inside box");
+    assert.equal(m.nets.GND, "U3.1 U3.20", "ignored PACK_SHORT pin joins hidden global power net with occurrence pin number");
+  }
+
+  // 7. Visible unwired global power pins, joinedPins() case-insensitive taken & TOUCHED, ownNames() collision, multi-page root ports & port+off-page pairs.
+  {
+    // Visible unwired global power pin alone on Page0 connects to Page1 power symbol VCC.
+    const visSym = symbol([0, 0, 40, 20], pin("VCC", [60, 10], SHOWN | GLOBAL, POWER), pin("OUT", [60, 20]));
+    const p0 = {nets: new Map([[4, ["VCC"]]]), parts: [{...part(10, "U1", "VIS", [0, 0], [0, 0]), pins: [{index: 1, flagged: false, at: [60, 10], wire: 0, net: 4, displays: []}, {index: 2, flagged: false, at: [60, 20], wire: 0, net: 0, displays: []}]}]};
+    const p1 = {nets: new Map([[5, ["VCC"]]]), wires: [wire(5, [60, 10], [90, 10])], globals: [conn(20, "VCC", [90, 10], 5, "VCC")], parts: [part(11, "U2", "DUO", [0, 0], [5, 0])]};
+    const m = imported([p0, p1], {"VIS.Normal": visSym, "DUO.Normal": pair, VCC: symbol([0, 0, 10, 10], pin("VCC", [0, 0]))}, {VIS: pack("VIS", ["1", "2"]), DUO: pack("DUO", ["1", "2"])});
+    assert.equal(m.nets.VCC, "U1.1 U2.1", "visible unwired global power pin alone on a sheet connects across sheets in hierarchical scope");
+  }
+  {
+    // joinedPins() case-insensitive taken & TOUCHED pin net in wired, plus ownNames() collision avoidance with explicit "n00001".
+    const j1 = part(50, "U1", "DUO", [0, 0], [0, 0]);
+    Object.assign(j1.pins[0], {flagged: false, net: 9}); Object.assign(j1.pins[1], {flagged: false, net: 9});
+    const t1 = part(51, "U2", "DUO", [200, 0], [0, 0]), t2 = part(52, "U3", "DUO", [400, 0], [0, 0]);
+    Object.assign(t1.pins[0], {flagged: false, wire: R.TOUCHED, net: 11});
+    Object.assign(t2.pins[0], {flagged: false, wire: 0, net: 11});
+    const m = imported([{
+      nets: new Map([[9, ["VDD"]], [10, ["vdd"]], [11, ["V33"]], [2, ["n00001"]]]),
+      wires: [wire(1, [60, 310], [90, 310]), wire(2, [60, 320], [90, 320], label("n00001", [70, 320]))],
+      globals: [conn(60, "V33", [260, 10], 0, "VCC")],
+      parts: [j1, t1, t2, part(53, "U4", "DUO", [0, 300], [1, 2])]
+    }], {"DUO.Normal": pair, VCC: symbol([0, 0, 10, 10], pin("VCC", [0, 0]))}, {DUO: pack("DUO", ["1", "2"])});
+    assert.equal(m.nets.VDD_9, "U1.1 U1.2", "joinedPins() compares taken net names case-insensitively");
+    assert.equal(m.nets.V33, "U2.1 U3.1", "joinedPins() includes TOUCHED pin nets in wired");
+    assert.equal(m.nets.n00001, "U4.2", "ownNames() does not collide auto-generated N00001 with explicit n00001");
+    assert.equal(m.nets.N00001_1, "U4.1", "ownNames() disambiguates colliding auto-generated name");
+  }
+  {
+    // Multi-page root schematic ports & same-folder port+off-page pairs (both root and multi-placement child block).
+    const syms = {"DUO.Normal": pair, PORT}, pkgs = {DUO: pack("DUO", ["1", "2"])};
+    const r0 = {nets: new Map([[1, ["CLK"]], [2, ["SIG"]]]), wires: [wire(1, [60, 10], [90, 10]), wire(2, [60, 20], [90, 20])],
+      ports: [conn(10, "CLK", [90, 10], 1), conn(11, "SIG", [90, 20], 2)], parts: [part(20, "U1", "DUO", [0, 0], [1, 2])]};
+    const r1 = {nets: new Map([[1, ["CLK"]], [2, ["SIG"]]]), wires: [wire(1, [60, 10], [90, 10]), wire(2, [60, 20], [90, 20])],
+      ports: [conn(12, "CLK", [90, 10], 1)], offPage: [conn(13, "SIG", [90, 20], 2)], parts: [part(21, "U2", "DUO", [0, 0], [1, 2])]};
+    const mRoot = imported([r0, r1], syms, pkgs);
+    assert.equal(mRoot.nets.CLK, "U1.1 U2.1", "multi-page root schematic ports join under hierarchical scope");
+    assert.equal(mRoot.nets.SIG, "U1.2 U2.2", "root schematic port and off-page connector of the same name join");
+    // Child schematic placed twice: Page0 has port SIG, Page1 has off-page SIG -> each placement joins internally and stays isolated.
+    const sub0 = {nets: new Map([[1, ["SIG"]]]), wires: [wire(1, [60, 10], [90, 10])], ports: [conn(10, "SIG", [90, 10], 1)], parts: [part(30, "R?", "DUO", [0, 0], [1, 0])]};
+    const sub1 = {nets: new Map([[1, ["SIG"]]]), wires: [wire(1, [60, 10], [90, 10])], offPage: [conn(11, "SIG", [90, 10], 1)], parts: [part(31, "R?", "DUO", [0, 0], [1, 0])]};
+    const top = {nets: new Map([[1, ["A"]], [2, ["B"]]]), wires: [wire(1, [60, 1010], [90, 1010], label("A", [70, 1010])), wire(2, [60, 2010], [90, 2010], label("B", [70, 2010]))],
+      parts: [block(100, "BLK1", "SUB", [1], "SIG"), block(200, "BLK2", "SUB", [2], "SIG")]};
+    const tree = [occurrence(100, "BLK1", occurrence(30, "R1"), occurrence(31, "R2")), occurrence(200, "BLK2", occurrence(30, "R11"), occurrence(31, "R12"))];
+    const mChild = imported([top], syms, pkgs, {below: {SUB: [sub0, sub1]}, tree});
+    assert.equal(mChild.nets.A, "R1.1 R2.1", "child schematic port joins same-folder off-page connector in placement 1");
+    assert.equal(mChild.nets.B, "R11.1 R12.1", "child schematic port joins same-folder off-page connector in placement 2 without cross-talk");
+  }
+}
+// PR-A F5: Multi-file linking, hierarchy, settle(), unloop(), cover(), annotate(), link() & path normalization.
+{
+  const R = WaffleOrcadRecords, placed = {displays: [], pairs: [], turns: 0, mirror: false, name: "", library: "", box: []};
+  const pin = (name, hot) => ({name, start: [hot[0] - 20, hot[1]], hot, shape: 0x20, type: 4, displays: []});
+  const symbol = (box, ...pins) => ({box, pins, primitives: [], flags: 1, prefix: "U", pairs: []});
+  const pack = (cell, ...sections) => ({prefix: "U", footprint: "", devices: sections.map(numbers => ({cell, pins: numbers.map(n => ({number: n, ignored: false}))}))});
+  const wire = (id, a, b, more) => ({id, net: id, a, b, dots: 0, aliases: [], displays: [], pairs: [], width: 3, style: 5, ...more});
+  const label = (text, at) => ({aliases: [{text, at, turn: 0, font: 0}]});
+  const pair = symbol([0, 0, 40, 20], pin("A", [60, 10]), pin("B", [60, 20]));
+  const symbols = {"DUO.Normal": pair, "DUAL.Normal": pair, PORT: symbol([0, 0, 10, 10], pin("P", [0, 0]))};
+  const packages = {DUO: pack("DUO", ["1", "2"]), DUAL: pack("DUO", ["1", "2"], ["3", "4"])};
+  const part = (id, ref, name, at, wires, device = 0) => ({...placed, id, ref, value: "", block: null, package: name, device, symbol: name + ".Normal", at, box: [...at, at[0] + 40, at[1] + 20],
+    pins: wires.map((w, n) => ({index: n + 1, flagged: !w, at: [at[0] + 60, at[1] + 10 + n * 10], wire: w, net: w, displays: []}))});
+  const block = (id, ref, schematic, wires, file = "") => ({...part(id, ref, "", [0, id * 10], wires), block: symbol([0, 0, 60, 20], pin("IN", [60, 10])), file, schematic});
+  const port = (id, name, [x, y], w, type = 0) => ({...placed, id, name, symbol: "PORT", at: [x, y], wire: w, type});
+  const occ = (of, ref, ...children) => ({of, ref, values: [], numbers: new Map(), pinNames: [], named: [], objects: new Map(), children});
+  function design(pages, {created = 1, below = {}, tree = [], pageNames = null, occFn = null, pageFn = null} = {}) {
+    const empty = {width: 100, height: 100, nets: new Map(), ports: [], offPage: [], titleBlocks: [], wires: [], globals: [], parts: [], busEntries: [], graphics: [], checkMarks: [], titled: true, plain: true};
+    const folders = new Map(Object.entries({S: pages, ...below}).map(([fname, list]) => {
+      const names = pageNames?.[fname] || list.map((_, n) => "Page" + n);
+      return [fname.toUpperCase(), {name: fname, pages: [...names], list: list.map((p, n) => ({name: names[n] || "Page" + n, ...empty, ...p, parts: (p.parts || []).map(q => ({...q}))}))}];
+    }));
+    const readPage = (f, pname) => f.list.find(p => p.name.toUpperCase() === String(pname).toUpperCase());
+    return {version: [R.NEWEST, 0], created, fonts: [], slots: [], text: s => s, root: folders.get("S"), folders,
+      page: pageFn ? (f, pname) => pageFn(f, pname, readPage) : readPage,
+      occurrences: occFn || (() => ({named: [], objects: new Map(), children: tree.map(o => o)})),
+      symbol: (_, sname) => symbols[sname] || null, package: (_, pname) => packages[pname] || null};
+  }
+  function openSet(makers, extraFiles = []) {
+    const reasons = new Map(), tell = (kind, reason) => { if (reason) reasons.set(kind, [...reasons.get(kind) || [], reason]); };
+    const fidelity = {add: (kind, status, ref, reason) => tell(kind, reason), track: (kind, status, ref, items, reason) => tell(kind, reason)};
+    const files = [...Object.keys(makers).map((n, i) => ({name: n, bytes: Uint8Array.of(i)})), ...extraFiles];
+    globalThis.WaffleOrcadRecords = {...R, open: bytes => makers[files[bytes[0]].name]()};
+    try {
+      const results = Waffle.withRevisionIds("a".repeat(64), () => WaffleImportFormats.readSet(files, {fidelity}));
+      const model = {documents: results.flatMap(r => r.documents), library: results.flatMap(r => r.library), notes: results.flatMap(r => r.notes)}, items = model.documents.flatMap(d => d.items);
+      return {...model, results, reasons: {get: kind => reasons.get(kind)?.join(" ")}, of: kind => items.filter(i => i.kind === kind), nets: Object.fromEntries(netsOf(model).map(n => [n.name, pinsOf(n)]))};
+    } finally { globalThis.WaffleOrcadRecords = R; }
+  }
+
+  // 1a & 1b: Partial failure in opened() unlinks sibling blocks, stops dead-design queue items, and prunes orphaned non-root schematics.
+  {
+    const makeTop = () => design([{parts: [part(5, "R1", "DUO", [0, 0], [0, 0]), block(1, "B1", "SUB1", [], "other.dsn"), block(2, "B2", "SUB2", [], "other.dsn")]}]);
+    const makeOther = () => design([{}], {created: 2, below: {
+      SUB1: [{parts: [block(10, "B3", "HELPER", [], "third.dsn"), block(11, "B4", "SUB2", [], "other.dsn"), block(12, "B5", "HELPER2", [], "third.dsn")]}],
+      SUB2: [{}]
+    }, pageFn: (f, pname, base) => { if (f.name === "SUB2") throw Error("damaged SUB2"); return base(f, pname); }});
+    const makeThird = () => design([{parts: [part(6, "R2", "DUO", [0, 0], [0, 0])]}], {created: 3, below: {HELPER: [{parts: [block(20, "B6", "SUB2", [], "other.dsn")]}], HELPER2: [{}]}});
+    const makers = {"top.dsn": makeTop, "other.dsn": makeOther, "third.dsn": makeThird};
+    const files = Object.keys(makers).map((n, i) => ({name: n, bytes: Uint8Array.of(i)}));
+    globalThis.WaffleOrcadRecords = {...R, open: bytes => makers[files[bytes[0]].name]()};
+    try {
+      assert.throws(() => Waffle.withRevisionIds("a".repeat(64), () => WaffleImportFormats.readSet(files)), /other\.dsn — damaged SUB2/);
+      const topRes = Waffle.withRevisionIds("a".repeat(64), () => WaffleOrcadImport.read("top.dsn", files[0].bytes, {file: files[0], files}));
+      const thirdRes = Waffle.withRevisionIds("a".repeat(64), () => WaffleOrcadImport.read("third.dsn", files[2].bytes, {file: files[2], files}));
+      WaffleOrcadImport.link([topRes, thirdRes]);
+      assert.equal(topRes.documents.flatMap(d => d.items).filter(i => i.kind === "sheetsymbol").every(s => !s.sheet), true, "both sibling blocks to damaged file are unlinked");
+      assert.ok(topRes.notes.some(n => /B1.*cannot be read/.test(n)) && topRes.notes.some(n => /B2.*cannot be read/.test(n)), "both blocks are named in notes");
+      assert.ok(topRes.documents[0].items.find(i => i.kind === "part").link, "surviving top part has a non-empty link");
+      assert.equal(thirdRes.documents.length, 1, "orphaned non-root schematics opened only by failed design are pruned");
+      assert.ok(!thirdRes.notes.some(n => /cannot be read/.test(n)), "pruned orphan emits no stale failure note");
+    } finally { globalThis.WaffleOrcadRecords = R; }
+  }
+
+  // 1c: link() with partial results still annotates joined designs so item.link is never left empty.
+  {
+    const makers = {
+      "top.dsn": () => design([{parts: [part(5, "R?", "DUO", [0, 0], [0, 0]), block(1, "B1", "S", [], "sub.dsn")]}], {tree: [occ(5, "R10")]}),
+      "sub.dsn": () => design([{parts: [part(6, "R2", "DUO", [0, 0], [0, 0])]}], {created: 2})
+    };
+    const files = Object.keys(makers).map((n, i) => ({name: n, bytes: Uint8Array.of(i)}));
+    globalThis.WaffleOrcadRecords = {...R, open: bytes => makers[files[bytes[0]].name]()};
+    try {
+      const topRes = Waffle.withRevisionIds("a".repeat(64), () => WaffleOrcadImport.read("top.dsn", files[0].bytes, {file: files[0], files}));
+      WaffleOrcadImport.link([topRes]);
+      const p = topRes.documents[0].items.find(i => i.kind === "part");
+      assert.equal(p.ref, "R10", "partial link() still annotates top design");
+      assert.ok(p.link && p.link.startsWith("orcad-"), "partial link() populates item.link");
+    } finally { globalThis.WaffleOrcadRecords = R; }
+  }
+
+  // 2: Acyclic TOP.S -> SUB.LIB -> SUB.S (non-root schematic opening its own file's root, single- and multi-page).
+  for (const subRootPages of [[{nets: new Map([[11, ["IN"]]]), wires: [wire(11, [60, 10], [90, 10])], ports: [port(20, "IN", [90, 10], 11)], parts: [part(30, "R?", "DUO", [0, 0], [11, 0])]}],
+    [{nets: new Map([[11, ["IN"]]]), wires: [wire(11, [60, 10], [90, 10])], ports: [port(20, "IN", [90, 10], 11)], parts: [part(30, "R?", "DUO", [0, 0], [11, 0])]}, {}]]) {
+    const made = openSet({
+      "TOP.DSN": () => design([{nets: new Map([[1, ["SIG"]]]), wires: [wire(1, [60, 1010], [90, 1010], label("SIG", [70, 1010]))], parts: [block(100, "B1", "LIB", [1], "SUB.DSN")]}],
+        {tree: [occ(100, "B1", occ(200, "B2", occ(30, "R7")))]}),
+      "SUB.DSN": () => design(subRootPages, {created: 2,
+        below: {LIB: [{nets: new Map([[2, ["IN"]]]), wires: [wire(2, [60, 2010], [90, 2010])], ports: [port(21, "IN", [90, 2010], 2)], parts: [block(200, "B2", "S", [2])]}]},
+        tree: [occ(30, "R99")]})
+    });
+    assert.equal(made.nets.SIG, "R7.1", "TOP.S -> SUB.LIB -> SUB.S links cleanly and uses TOP occurrences");
+    assert.deepEqual(made.notes, [], "no spurious notes for acyclic TOP.S -> SUB.LIB -> SUB.S");
+  }
+
+  // 3: unloop() root-first traversal breaks back-edge SUB.LIB -> TOP.S in either file order, and iterative traversal handles deep chains.
+  for (const order of [["TOP.DSN", "SUB.DSN"], ["SUB.DSN", "TOP.DSN"]]) {
+    const defs = {
+      "TOP.DSN": () => design([{parts: [block(100, "B1", "LIB", [], "SUB.DSN")]}]),
+      "SUB.DSN": () => design([{}], {created: 2, below: {LIB: [{parts: [block(200, "B2", "S", [], "TOP.DSN")]}]}})
+    };
+    const made = openSet(Object.fromEntries(order.map(k => [k, defs[k]])));
+    assert.deepEqual(made.notes, ["Blocks without their sheets: B2. Its schematic contains itself."], "root-first unloop breaks SUB.LIB -> TOP.S regardless of order");
+  }
+  {
+    const below = {};
+    for (let i = 1; i <= 400; i++) below["S" + i] = [{parts: i < 400 ? [block(i + 1, "B" + i, "S" + (i + 1), [])] : [part(999, "R1", "DUO", [0, 0], [0, 0])]}];
+    const deep = openSet({"DEEP.DSN": () => design([{parts: [block(1, "B0", "S1", [])]}], {below})});
+    assert.equal(deep.documents.length, 401, "iterative open/reach/unloop/settle handles 400-deep hierarchy");
+    assert.equal(deep.of("part")[0].ref, "R1");
+  }
+
+  // 4: Duplicate folder.pages dedupe, O(1) title(), sheet cap, and prepare() rethrowing RangeError / fatal.
+  {
+    const dup = openSet({"DUP.DSN": () => design([{}, {}, {}], {pageNames: {S: ["Page1", "page1", "PAGE1"]}})});
+    assert.equal(dup.documents.length, 1, "duplicate case-insensitive pages are opened once");
+    assert.ok(dup.notes.some(n => /Duplicate page entries/.test(n)), "duplicate pages are noted");
+    const capped = openSet;
+    assert.throws(() => capped({"BIG.DSN": () => design(Array.from({length: 2049}, () => ({})))}), /more sheets than Waffle imports at once/, "sheet cap rejects > 2048 sheets");
+    const below = {};
+    for (let i = 0; i < 150; i++) below["C" + i] = [{}, {}];
+    const rootParts = Array.from({length: 150}, (_, i) => block(i + 1, "B" + i, "C" + i, []));
+    const sameNames = openSet({"MANY.DSN": () => design([{parts: rootParts}], {below, pageNames: {S: ["X"], ...Object.fromEntries(Object.keys(below).map(k => [k, ["P", "Q"]]))}})});
+    assert.equal(sameNames.documents.length, 1 + 150 * 3, "O(1) title() handles many sheets cleanly");
+    assert.throws(() => openSet({"RNG.DSN": () => design([{}], {occFn: () => { throw new RangeError("stack"); }})}), /malformed or too complex/, "prepare() rethrows RangeError from occurrences()");
+    assert.throws(() => openSet({"FAT.DSN": () => design([{}], {occFn: () => { throw WaffleImportFormats.fatal("too big"); }})}), /too big/, "prepare() rethrows fatal errors from occurrences()");
+  }
+
+  // 5: settle() omitted-occurrence discrepancies, canonical comparison, and stale child-file leak prevention.
+  {
+    const subPage = {parts: [{...part(30, "R9", "DUO", [0, 0], [0, 0]), value: "page"}]};
+    const rootTwo = {parts: [block(100, "B1", "BUF", []), block(200, "B2", "BUF", [])]};
+    // 5a: placement 1 overrides Value, placement 2 omits part 30 (and another case omits B2 completely).
+    for (const tree of [[occ(100, "B1", {...occ(30, "R1"), values: [["Value", "4k7"]]}), occ(200, "B2")],
+      [occ(100, "B1", {...occ(30, "R1"), values: [["Value", "4k7"]]})]]) {
+      const m = openSet({"T.DSN": () => design([rootTwo], {below: {BUF: [subPage]}, tree})});
+      assert.ok(m.notes.some(n => /different properties/.test(n)), "omitted placement triggers property discrepancy note");
+      assert.match(m.reasons.get("Part") || "", /different values or pin numbers/);
+    }
+    const pinDiff = openSet({"T.DSN": () => design([rootTwo], {below: {BUF: [subPage]}, tree: [occ(100, "B1", {...occ(30, "R1"), numbers: new Map([[0, "2"], [1, "1"]])}), occ(200, "B2")]})});
+    assert.ok(pinDiff.notes.some(n => /different pin numbers/.test(n)), "omitted placement triggers pin-number discrepancy note");
+    // 5b: canonical key-order-independent comparison produces no false discrepancy note.
+    const canon = openSet({"T.DSN": () => design([rootTwo], {below: {BUF: [subPage]}, tree: [
+      occ(100, "B1", {...occ(30, "R1"), values: [["Value", "4k7"], ["Maker", "ACME"]], numbers: new Map([[0, "2"], [1, "1"]])}),
+      occ(200, "B2", {...occ(30, "R2"), values: [["Maker", "ACME"], ["Value", "4k7"]], numbers: new Map([[1, "1"], [0, "2"]])})
+    ]})});
+    assert.deepEqual(canon.notes, [], "reordered values/numbers produce no false discrepancy");
+    // 5c: stale child-file occurrences never overwrite top-omitted overrides or trigger false rename warnings.
+    const noLeak = openSet({
+      "TOP.DSN": () => design([{parts: [block(100, "B1", "S", [], "LOW.DSN")]}], {tree: [occ(100, "B1", occ(200, "TOP_SUB"))]}),
+      "LOW.DSN": () => design([{parts: [{...part(30, "R9", "DUO", [0, 0], [0, 0]), value: "page"}, block(200, "SUB_B", "LEAF", [])]}], {
+        created: 2, below: {LEAF: [{}]},
+        tree: [{...occ(30, "R_STALE"), values: [["Value", "stale_99k"]]}, occ(200, "LOW_SUB")]
+      })
+    });
+    const r = noLeak.of("part")[0];
+    assert.deepEqual([r.ref, r.value], ["R9", "page"], "stale child-file occurrence does not overwrite top-omitted part");
+    assert.ok(!(noLeak.reasons.get("Hierarchical block") || "").includes("another name"), "stale child-file occurrence does not trigger false rename");
+  }
+
+  // 6a: cover() merges port IO within a page and across pages.
+  {
+    const p0 = {wires: [wire(1, [0, 0], [30, 0]), wire(2, [0, 20], [30, 20]), wire(3, [0, 40], [30, 40]), wire(4, [0, 60], [30, 60])],
+      ports: [port(10, "P1", [0, 0], 1, 0), port(11, "P1", [30, 0], 1, 2), port(12, "P2", [0, 20], 2, 3), port(13, "P2", [30, 20], 2, 2), port(14, "P3", [0, 40], 3, 0), port(15, "P4", [0, 60], 4, 3)]};
+    const p1 = {wires: [wire(5, [0, 40], [30, 40]), wire(6, [0, 60], [30, 60])],
+      ports: [port(16, "P3", [0, 40], 5, 2), port(17, "P4", [0, 60], 6, 0)]};
+    const made = openSet({"COV.DSN": () => design([{parts: [block(100, "B1", "SUB", [])]}], {below: {SUB: [p0, p1]}})});
+    const covDoc = made.documents.find(d => d.name === "SUB");
+    const covPorts = Object.fromEntries(covDoc.items.filter(i => i.kind === "port").map(i => [i.text, i.io]));
+    const [sym0, sym1] = covDoc.items.filter(i => i.kind === "sheetsymbol");
+    const entries0 = Object.fromEntries(sym0.entries.map(e => [e.name, e.io]));
+    const entries1 = Object.fromEntries(sym1.entries.map(e => [e.name, e.io]));
+    assert.deepEqual(entries0, {P1: "bidirectional", P2: "output", P3: "input", P4: "unspecified"}, "per-page port IO merges duplicates");
+    assert.deepEqual(entries1, {P3: "output", P4: "input"});
+    assert.deepEqual(covPorts, {P1: "bidirectional", P2: "output", P3: "bidirectional", P4: "input"}, "cover port IO merges across pages");
+  }
+
+  // 6b & 6c: annotate() symmetric instanceRefs & first annotated ref; link(folders) grouping, collisions, disambiguator, and repeated sheets.
+  {
+    const rootTwo = {parts: [block(100, "B1", "BUF", []), block(200, "B2", "BUF", [])]};
+    const sym = openSet({"SYM.DSN": () => design([rootTwo], {below: {BUF: [{parts: [part(30, "R?", "DUO", [0, 0], [0, 0])]}]}, tree: [occ(100, "B1"), occ(200, "B2", occ(30, "R2"))]})});
+    const rp = sym.of("part")[0];
+    assert.equal(rp.ref, "R2", "first annotated placement sets item.ref");
+    assert.deepEqual(Object.values(rp.instanceRefs).sort(), ["R2", "R?"], "instanceRefs is populated symmetrically across placements");
+
+    // Ref collision with different package in between + case-insensitive matching.
+    const col = openSet({"COL.DSN": () => design([{parts: [part(51, "u1", "DUAL", [0, 0], [0, 0], 0), part(52, "U1", "DUO", [0, 100], [0, 0], 0), part(53, "U1", "DUAL", [0, 200], [0, 0], 1)]}])});
+    const [a, b, c] = col.of("part");
+    assert.equal(a.link, c.link, "ref collision with another package does not break multi-section link");
+    assert.notEqual(a.link, b.link, "different package with same ref keeps its own link");
+
+    // Per-file disambiguator when two files share identical `created` timestamp and part id.
+    const sameCreated = openSet({"A.DSN": () => design([{parts: [part(51, "U1", "DUO", [0, 0], [0, 0])]}], {created: 1}),
+      "B.DSN": () => design([{parts: [part(51, "U1", "DUO", [0, 0], [0, 0])]}], {created: 1})});
+    const [pa, pb] = sameCreated.of("part");
+    assert.notEqual(pa.link, pb.link, "parts in different files with same created timestamp and id get distinct links");
+
+    // Repeated-sheet link sharing: matching multi-page instanceRefs share link; diverging or root-vs-repeated do not.
+    const rep = openSet({"REP.DSN": () => design([{parts: [part(10, "U1", "DUAL", [0, 0], [0, 0], 0), block(100, "B1", "CH", []), block(200, "B2", "CH", [])]}], {
+      below: {CH: [{parts: [part(30, "U?", "DUAL", [0, 0], [0, 0], 0), part(32, "U?", "DUAL", [0, 100], [0, 0], 1)]},
+        {parts: [part(31, "U?", "DUAL", [0, 0], [0, 0], 1)]}]},
+      tree: [occ(10, "U1"), occ(100, "B1", occ(30, "U1"), occ(31, "U1"), occ(32, "U1")), occ(200, "B2", occ(30, "U2"), occ(31, "U2"), occ(32, "U3"))]
+    })});
+    const [rootU1, chA, chBad, chB] = rep.of("part");
+    assert.equal(chA.link, chB.link, "sections on same repeated schematic with matching instanceRefs across pages share a link");
+    assert.notEqual(chA.link, chBad.link, "sections whose instanceRefs diverge on placement 2 do not share a link");
+    assert.notEqual(rootU1.link, chA.link, "part on root sheet does not share a link with repeated-sheet part");
+  }
+
+  // 7: q.away.file path normalization & filtering `others` to .dsn.
+  {
+    const sub = () => design([{parts: [part(30, "R1", "DUO", [0, 0], [0, 0])]}], {created: 2});
+    for (const raw of ["C:SUB.DSN", "C:\\dir\\SUB.DSN\\", "\x01C:/dir/SUB.DSN/\x7f"]) {
+      const m = openSet({"TOP.DSN": () => design([{parts: [block(100, "B1", "S", [], raw)]}]), "SUB.DSN": sub});
+      assert.deepEqual(m.notes, [], "normalized path " + JSON.stringify(raw) + " links cleanly");
+      assert.ok(m.of("sheetsymbol")[0].sheet, "block linked for " + JSON.stringify(raw));
+    }
+    for (const bad of ["C:\\", "///", "\x00\x1f"]) {
+      const m = openSet({"TOP.DSN": () => design([{parts: [block(100, "B1", "S", [], bad)]}])});
+      assert.ok(m.notes.some(n => /Blocks without their sheets: B1\./.test(n)), "empty normalized path " + JSON.stringify(bad) + " is unlinked, not resolved internally");
+      assert.equal(m.of("sheetsymbol")[0].sheet, "");
+    }
+    {
+      const top = design([{parts: [block(100, "B1", "S", [], "notes.txt")]}]);
+      const files = [{name: "TOP.DSN", bytes: Uint8Array.of(0)}, {name: "notes.txt", bytes: Uint8Array.of(9)}];
+      globalThis.WaffleOrcadRecords = {...R, open: () => top};
+      try {
+        const res = Waffle.withRevisionIds("a".repeat(64), () => WaffleOrcadImport.read("TOP.DSN", files[0].bytes, {file: files[0], files}));
+        assert.ok(res.notes.some(n => /Open both files together/.test(n)), "non-.dsn companion files are ignored when matching others");
+      } finally { globalThis.WaffleOrcadRecords = R; }
+    }
+  }
+}
+// PR-A Review Fixes (R5–R10)
+{
+  const R = WaffleOrcadRecords, placed = {displays: [], pairs: [], turns: 0, mirror: false, name: "", library: "", box: []};
+  const HIDDEN = 0, GLOBAL = 0x80, SHOWN = 0x20, SIGNAL = 4, POWER = 7;
+  const pin = (name, hot, shape = SHOWN, type = SIGNAL) => ({name, start: [hot[0] - 20, hot[1]], hot, shape, type, displays: []});
+  const symbol = (box, ...pins) => ({box, pins, primitives: [], flags: 1, prefix: "U", pairs: []});
+  const pack = (cell, ...sections) => ({prefix: "U", footprint: "", devices: sections.map(numbers => ({cell, pins: numbers.map(n => ({number: n.replace("!", ""), ignored: n.startsWith("!")}))}))});
+  const wire = (id, a, b, more) => ({id, net: id, a, b, dots: 0, aliases: [], displays: [], pairs: [], width: 3, style: 5, ...more});
+  const label = (text, at) => ({aliases: [{text, at, turn: 0, font: 0}]});
+  const part = (id, ref, name, at, wires, device = 0) => ({...placed, id, ref, value: "", block: null, package: name, device, symbol: name + ".Normal", at, box: [...at, at[0] + 40, at[1] + 20],
+    pins: wires.map((w, n) => ({index: n + 1, flagged: !w, at: [at[0] + 60, at[1] + 10 + n * 10], wire: w, net: w, displays: []}))});
+  const conn = (id, name, [x, y], wireId, sym = "PORT") => ({...placed, id, name, symbol: sym, at: [x, y], wire: wireId, type: 0});
+  const block = (id, ref, schematic, wires, file = "") => ({...part(id, ref, "", [0, id * 10], wires), block: symbol([0, 0, 60, 20], pin("IN", [60, 10])), file, schematic});
+  const pair = symbol([0, 0, 40, 20], pin("A", [60, 10]), pin("B", [60, 20]));
+  const PORT = symbol([0, 0, 10, 10], pin("P", [0, 0]));
+  function design(pages, symbols = {}, packages = {}, {created = 1, below = {}, tree = [], pageFn = null, occFn = null} = {}) {
+    const empty = {width: 100, height: 100, nets: new Map(), ports: [], offPage: [], titleBlocks: [], wires: [], globals: [], parts: [], busEntries: [], graphics: [], checkMarks: [], titled: true, plain: true};
+    const folders = new Map(Object.entries({S: pages, ...below}).map(([n, list]) => [n.toUpperCase(), {name: n, pages: list.map((_, k) => "Page" + k), list: list.map((p, k) => ({name: "Page" + k, ...empty, ...p, parts: (p.parts || []).map(x => ({...x}))}))}]));
+    const readPage = (f, pn) => f.list.find(p => p.name === pn);
+    return {version: [R.NEWEST, 0], created, fonts: [], slots: [], text: s => s, root: folders.get("S"), folders,
+      page: pageFn ? (f, pn) => pageFn(f, pn, readPage) : readPage,
+      occurrences: occFn || (() => ({named: [], objects: new Map(), children: tree.map(o => o)})),
+      symbol: (_, n) => symbols[n] || null, package: (_, n) => packages[n] || null};
+  }
+  function run(makers, {fidelity: wantFidelity = true, compileNets = true} = {}) {
+    const reasons = new Map(), tell = (k, r) => { if (r) reasons.set(k, [...reasons.get(k) || [], r]); };
+    const fidelity = wantFidelity ? {add: (k, s, r, why) => tell(k, why), track: (k, s, r, i, why) => tell(k, why)} : null;
+    const files = Object.keys(makers).map((n, i) => ({name: n, bytes: Uint8Array.of(i)}));
+    globalThis.WaffleOrcadRecords = {...R, open: bytes => makers[files[bytes[0]].name]()};
+    try {
+      const results = Waffle.withRevisionIds("a".repeat(64), () => WaffleImportFormats.readSet(files, fidelity ? {fidelity} : {}));
+      const m = {documents: results.flatMap(r => r.documents), library: results.flatMap(r => r.library), notes: results.flatMap(r => r.notes)}, items = m.documents.flatMap(d => d.items);
+      Waffle.validate(Object.assign(Waffle.project("RevFix", []), {documents: m.documents, library: m.library}));
+      return {...m, reasons: {get: k => reasons.get(k)?.join(" ")}, of: k => items.filter(i => i.kind === k), nets: compileNets ? Object.fromEntries(netsOf(m).map(n => [n.name, pinsOf(n)])) : {}};
+    } finally { globalThis.WaffleOrcadRecords = R; }
+  }
+  const one = (...args) => run({"RF.dsn": () => design(...args)});
+
+  // 1. Image memoization across repeated title blocks, CI_IMAGE spend + total byte cap, non-ASCII walk, titleBlock NaN mode.
+  {
+    const bmp = Buffer.alloc(48); bmp.writeUInt32LE(40, 0); bmp.writeInt32LE(2, 4); bmp.writeInt32LE(1, 8); bmp.writeUInt16LE(1, 12); bmp.writeUInt16LE(24, 14);
+    const tbSym = {...symbol([0, 0, 100, 50]), primitives: [{kind: "bitmap", a: [0, 0], b: [50, 50], data: bmp}]};
+    const tb = {...placed, id: 9, symbol: "TB", at: [0, 0], displays: [{name: "Title", at: [0, 0], font: 0, turn: 0, colour: 48, mode: NaN, hold: 1}]};
+    let encodeCalls = 0;
+    const origB64 = globalThis.WaffleBase64, origEncode = origB64.encode;
+    globalThis.WaffleBase64 = {...origB64, encode(x) { encodeCalls++; return origEncode(x); }};
+    try {
+      const m = one(Array.from({length: 10}, () => ({titleBlocks: [tb]})), {TB: tbSym});
+      const imgs = m.of("image");
+      assert.equal(imgs.length, 10);
+      assert.equal(encodeCalls, 1, "repeated title-block bitmap is encoded only once");
+      assert.ok(imgs.every(i => i.src === imgs[0].src), "memoized images share one string reference");
+      assert.match(m.reasons.get("Title block") || "", /unknown display mode/, "NaN display mode reports unknown display mode");
+      assert.equal(m.reasons.get("Text"), undefined, "base64 src does not trigger non-ASCII warning");
+    } finally { globalThis.WaffleBase64 = origB64; }
+
+    const makeCi = payloadLen => {
+      const lenStr = String(payloadLen), b = Buffer.alloc(14 + lenStr.length + payloadLen);
+      b.write("~~CI_IMAGE~~", 0, "latin1"); b[13] = lenStr.length; b.write(lenStr, 14, "latin1");
+      b[14 + lenStr.length] = 0x89; return b;
+    };
+    const ci1k = makeCi(1024), origSpend = WaffleImportFormats.spend;
+    let spent = 0;
+    WaffleImportFormats.spend = n => { spent += n; return origSpend(n); };
+    try { one([{graphics: [{kind: "bitmap", a: [0, 0], b: [100, 100], data: ci1k}]}]); }
+    finally { WaffleImportFormats.spend = origSpend; }
+    assert.equal(spent, Math.ceil(1024 / 64), "CI_IMAGE charges F().spend before base64 encoding");
+
+    const ci5m = makeCi(5000000);
+    assert.throws(() => one(Array.from({length: 6}, () => ({graphics: [{kind: "bitmap", a: [0, 0], b: [100, 100], data: ci5m}]}))),
+      /more image data than Waffle imports at once/, "total image-byte cap stops repeated 5 MB images");
+  }
+
+  // 2. netNormalizer: mixed-case taps before bus, out-of-range tap before sub-bus, digit-ending prefix, {X[7:0]}, SPI{MOSI,MISO}, ~{CS}.
+  {
+    const syms = {"DUO.Normal": pair, PORT}, pkgs = {DUO: pack("DUO", ["1", "2"])};
+    // Mixed-case Data0 & DATA1 before data[7:0] both unify to data0 & data1 and join Page1.
+    const p0 = {nets: new Map([[1, ["Data0"]], [2, ["DATA1"]], [3, ["data[7:0]"]]]),
+      wires: [wire(1, [60, 10], [90, 10], label("Data0", [70, 10])), wire(2, [60, 20], [90, 20], label("DATA1", [70, 20])), wire(3, [0, 80], [90, 80], {bus: true, ...label("data[7:0]", [10, 80])})],
+      offPage: [conn(10, "data[7:0]", [90, 80], 3)], parts: [part(20, "U1", "DUO", [0, 0], [1, 2])]};
+    const p1 = {nets: new Map([[1, ["data0"]], [2, ["data1"]], [3, ["DATA[7:0]"]]]),
+      wires: [wire(1, [60, 10], [90, 10], label("data0", [70, 10])), wire(2, [60, 20], [90, 20], label("data1", [70, 20])), wire(3, [0, 80], [90, 80], {bus: true})],
+      offPage: [conn(11, "DATA[7:0]", [90, 80], 3)], parts: [part(21, "U2", "DUO", [0, 0], [1, 2])]};
+    const mMix = one([p0, p1], syms, pkgs);
+    assert.deepEqual([mMix.nets.data0, mMix.nets.data1], ["U1.1 U2.1", "U1.2 U2.2"], "mixed-case scalar taps before bus unify to bus spelling");
+
+    // Out-of-range tap DATA5 before sub-bus data[3:0] on Page0 joins data[7:0] on Page1.
+    const o0 = {nets: new Map([[1, ["DATA5"]], [2, ["data[3:0]"]]]),
+      wires: [wire(1, [60, 10], [90, 10], label("DATA5", [70, 10])), wire(2, [0, 80], [90, 80], {bus: true, ...label("data[3:0]", [10, 80])})],
+      offPage: [conn(10, "data[7:0]", [90, 80], 2)], parts: [part(20, "U1", "DUO", [0, 0], [1, 0])]};
+    const o1 = {nets: new Map([[1, ["data5"]]]),
+      wires: [wire(1, [60, 10], [90, 10], label("data5", [70, 10]))],
+      offPage: [conn(11, "DATA[7:0]", [90, 80], 0)], parts: [part(21, "U2", "DUO", [0, 0], [1, 0])]};
+    const mOor = one([o0, o1], syms, pkgs);
+    assert.equal(mOor.nets.data5, "U1.1 U2.1", "out-of-range tap DATA5 before sub-bus data[3:0] folds to data5");
+
+    // Digit-ending bus prefix D1[7:4] + tap d14/d18, braced single range {X[7:0]}, {CLK}, SPI{MOSI,MISO}, ~{CS}.
+    const mSyn = one([{wires: [
+      wire(1, [0, 10], [100, 10], {bus: true, ...label("D1[7:4]", [10, 10])}),
+      wire(2, [0, 20], [100, 20], label("d14", [10, 20])),
+      wire(3, [0, 30], [100, 30], label("d18", [10, 30])),
+      wire(4, [0, 40], [100, 40], {bus: true, ...label("{X[7:0]}", [10, 40])}),
+      wire(5, [0, 50], [100, 50], {bus: true, ...label("{CLK}", [10, 50])}),
+      wire(6, [0, 60], [100, 60], {bus: true, ...label("SPI{MOSI, MISO}", [10, 60])}),
+      wire(7, [0, 70], [100, 70], {bus: true, ...label("spi{mosi,miso}", [10, 70])}),
+      wire(8, [0, 80], [100, 80], label("~{CS}", [10, 80]))
+    ]}]);
+    assert.deepEqual(mSyn.of("netlabel").map(l => l.text),
+      ["D1[7..4]", "D14", "D18", "X[7..0]", "{CLK}", "SPI{MOSI,MISO}", "SPI{MOSI,MISO}", "~{CS}"],
+      "digit-ending bus prefix, single braced range unwrap, prefixed bus groups, and markup preserved");
+  }
+
+  // 3. wireClearer sub-step search on long wires & wire-vs-bus filtering; joinedPins TOUCHED global power & suffix loop; ownNames bus member reservation & offPage fallback.
+  {
+    // Comb of vertical wires every 5 units along a 20-unit horizontal wire -> fractional sub-step finds clear gap!
+    const comb = [wire(1, [0, 100], [20, 100], label("COMB", [10, 100])),
+      ...[0, 5, 10, 15, 20].map((x, i) => wire(10 + i, [x, 90], [x, 110])),
+      // Scalar wire crossing a bus at label point [10, 200] -> should NOT displace scalar label.
+      wire(20, [0, 200], [40, 200], label("SIG", [10, 200])),
+      wire(21, [10, 190], [10, 210], {bus: true})];
+    const mW = one([{wires: comb}]);
+    const labels = Object.fromEntries(mW.of("netlabel").map(l => [l.text, l]));
+    assert.ok(labels.COMB.x !== 10 * .254 && labels.COMB.x % (5 * .254) !== 0, "fractional sub-step clears dense 5-unit comb on long wire");
+    assert.equal(labels.SIG.x, 10 * .254, "bus crossing does not displace scalar netlabel");
+
+    // Visible global power pin with TOUCHED wire joins across sheets; taken name increments past VDD_9 to VDD_10; ownNames avoids bus member N00001.
+    const visPow = symbol([0, 0, 40, 20], pin("VCC", [60, 10], SHOWN | GLOBAL, POWER), pin("B", [60, 20]));
+    const uTouch = part(10, "U1", "VP", [0, 0], [0, 0]);
+    Object.assign(uTouch.pins[0], {flagged: false, wire: R.TOUCHED, net: 4});
+    const uPeer = part(11, "U2", "DUO", [0, 0], [0, 0]);
+    Object.assign(uPeer.pins[0], {flagged: false, wire: R.TOUCHED, net: 4});
+    const uCol = part(12, "U3", "DUO", [200, 0], [0, 0]);
+    Object.assign(uCol.pins[0], {flagged: false, net: 9}); Object.assign(uCol.pins[1], {flagged: false, net: 9});
+    const pg0 = {nets: new Map([[4, ["VCC"]], [9, ["VDD"]], [10, ["VDD"]], [11, ["VDD_9"]], [2, ["N0000[1:0]"]]]),
+      wires: [wire(1, [60, 310], [90, 310]), wire(2, [0, 400], [90, 400], {bus: true, ...label("N0000[1:0]", [10, 400])})],
+      parts: [uTouch, uPeer, uCol, part(13, "U4", "DUO", [0, 300], [1, 0])]};
+    const pg1 = {nets: new Map([[5, ["VCC"]]]), wires: [wire(5, [60, 10], [90, 10])],
+      globals: [conn(20, "VCC", [90, 10], 5, "VCC")], parts: [part(14, "U5", "DUO", [0, 0], [5, 0])]};
+    const mJ = one([pg0, pg1], {"VP.Normal": visPow, "DUO.Normal": pair, VCC: symbol([0, 0, 10, 10], pin("VCC", [0, 0]))}, {VP: pack("VP", ["1", "2"]), DUO: pack("DUO", ["1", "2"])});
+    assert.equal(mJ.nets.VCC, "U1.1 U2.1 U5.1", "visible global power pin with TOUCHED wire joins across sheets");
+    assert.equal(mJ.nets.VDD_10, "U3.1 U3.2", "joinedPins increments suffix past existing VDD_9");
+    assert.equal(mJ.nets.N00001_1, "U4.1", "ownNames reserves expanded bus members so N00001 does not short N0000[1:0]");
+  }
+
+  // 4. Multi-section sharedPinSet (heterogeneous coords, missing viewList[0], 2-of-3 subset, hidden-vs-visible), .CONVERT, PACK_SHORT hidden non-global, hiddenGrid w=0, netNaming.
+  {
+    // Heterogeneous visible coords on shared pin number "1" -> NOT hoisted!
+    const symA = symbol([0, 0, 40, 20], pin("A", [60, 10]), pin("B", [60, 20]));
+    const symB = symbol([0, 0, 40, 20], pin("A", [60, 20]), pin("C", [60, 10]));
+    const hetPk = {prefix: "U", footprint: "", devices: [{cell: "SA", pins: [{number: "1"}, {number: "2"}]}, {cell: "SB", pins: [{number: "1"}, {number: "3"}]}]};
+    const mHet = one([{parts: [{...part(1, "U1", "H", [0, 0], [0, 0], 0), symbol: "SA.Normal"}]}], {"SA.Normal": symA, "SB.Normal": symB}, {H: hetPk});
+    assert.deepEqual(mHet.library[0].symbol.pins.filter(p => p.number === "1").map(p => [p.part, p.y]), [[1, 2.54], [2, 5.08]], "heterogeneous visible pins with differing coords are not hoisted");
+
+    // 3-section package: section 0 missing view (null), sections 1 & 2 share hidden global pin 14 -> hoisted once via emittedShared!
+    const symP = symbol([0, 0, 40, 20], pin("X", [60, 10]), pin("VCC", [0, 0], GLOBAL, POWER));
+    const triPk = {prefix: "U", footprint: "", devices: [{cell: "MISS", pins: [{number: "1"}]}, {cell: "SP", pins: [{number: "2"}, {number: "14"}]}, {cell: "SP", pins: [{number: "3"}, {number: "14"}]}]};
+    const mTri = one([{parts: [{...part(2, "U2", "T", [0, 0], [0], 1), symbol: "SP.Normal"}]}], {"SP.Normal": symP}, {T: triPk});
+    const p14 = mTri.library[0].symbol.pins.filter(p => p.number === "14");
+    assert.equal(p14.length, 1, "shared hidden global pin emitted once even when viewList[0] is missing");
+    assert.equal(p14[0].part, undefined, "2-of-3 shared hidden global pin hoisted to unit-0");
+    assert.equal(mTri.nets.VCC, "U2.14");
+
+    // Hidden vs visible mismatch on pin 8 -> NOT hoisted.
+    const symVis8 = symbol([0, 0, 40, 20], pin("IN", [60, 10]), pin("VCC", [60, 20], SHOWN | GLOBAL, POWER));
+    const symHid8 = symbol([0, 0, 40, 20], pin("IN", [60, 10]), pin("VCC", [0, 0], GLOBAL, POWER));
+    const hvPk = {prefix: "U", footprint: "", devices: [{cell: "V8", pins: [{number: "1"}, {number: "8"}]}, {cell: "H8", pins: [{number: "2"}, {number: "8"}]}]};
+    const mHV = one([{parts: [{...part(3, "U3", "HV", [0, 0], [0, 0], 0), symbol: "V8.Normal"}]}], {"V8.Normal": symVis8, "H8.Normal": symHid8}, {HV: hvPk});
+    assert.deepEqual(mHV.library[0].symbol.pins.filter(p => p.number === "8").map(p => [p.part, !!p.hidden]), [[1, false], [2, true]], "hidden-vs-visible pin mismatch is not hoisted");
+
+    // Uppercase .CONVERT view normalized case-insensitively.
+    const mConv = one([{parts: [{...part(4, "U4", "DUO", [0, 0], [0, 0]), symbol: "DUO.CONVERT"}]}], {"DUO.Normal": pair, "DUO.CONVERT": pair}, {DUO: pack("DUO", ["1", "2"])});
+    assert.equal(mConv.library[0].symbol.alternate, true, "uppercase .CONVERT sets alternate mode");
+    assert.equal(mConv.of("part")[0].alt, true, "uppercase .CONVERT placement sets alt: true");
+
+    // PACK_SHORT targeting hidden non-global pin places ignored pin inside box (not at drawn.hot) + hiddenGrid w=0 off-grid + netNaming: "orcad".
+    const hngSym = {...symbol([0, 0, 40, 20], pin("NC1", [40, 10], HIDDEN, SIGNAL), pin("NC2", [40, 20], SHOWN, SIGNAL)), pairs: [["PACK_SHORT", "(NC1,NC2)"]]};
+    const zeroSym = symbol([0, 0, 0, 0], pin("VCC", [0, 0], GLOBAL, POWER));
+    const mHng = one([{nets: new Map([[1, ["EDGE"]]]), wires: [wire(1, [40, 0], [40, 20], label("EDGE", [40, 10]))],
+      parts: [part(5, "U5", "HNG", [0, 0], []), part(6, "U6", "ZBOX", [100, 0], [])]}],
+      {"HNG.Normal": hngSym, "ZBOX.Normal": zeroSym}, {HNG: pack("HNG", ["1", "!2"]), ZBOX: pack("ZBOX", ["1"])});
+    const hngPins = mHng.library.find(d => d.name === "HNG").symbol.pins;
+    const nc1 = hngPins.find(p => p.number === "1"), nc2 = hngPins.find(p => p.number === "2");
+    assert.deepEqual([nc2.x, nc2.y], [nc1.x, nc1.y], "PACK_SHORT ignored pin placed at drawn's hidden-grid point");
+    assert.ok(nc2.x > 0 && nc2.x < 40 * .254 && nc2.y > 0 && nc2.y < 20 * .254, "PACK_SHORT ignored pin targeting hidden non-global stays strictly inside box");
+    assert.equal(mHng.nets.EDGE, "", "hidden non-global PACK_SHORT pin does not short onto perimeter wire");
+    const zPin = mHng.library.find(d => d.name === "ZBOX").symbol.pins[0];
+    assert.ok(zPin.x > 0 && zPin.y > 0, "hiddenGrid with w=0 places hidden pin off-grid at lo + 0.17");
+    assert.ok(mHng.documents.every(d => d.netNaming === "orcad"), "OrCAD schematic documents persist netNaming: 'orcad'");
+  }
+
+  // 5. settle() 25-level diamond DAG speed, prune() orphan re-open, and budget rollback/recomputation.
+  {
+    // 25-level diamond DAG: each level has 2 blocks pointing to the next level, empty tree -> must finish fast!
+    const below = {};
+    for (let i = 1; i <= 25; i++) {
+      below["D" + i] = [{parts: i < 25 ? [block(i * 10 + 1, "A" + i, "D" + (i + 1), []), block(i * 10 + 2, "B" + i, "D" + (i + 1), [])] : [part(999, "R1", "DUO", [0, 0], [0, 0])]}];
+    }
+    const t0 = Date.now();
+    const mDag = run({"DAG.dsn": () => design([{parts: [block(1, "A0", "D1", []), block(2, "B0", "D1", [])]}], {"DUO.Normal": pair}, {DUO: pack("DUO", ["1", "2"])}, {below})}, {compileNets: false});
+    assert.ok(Date.now() - t0 < 2000, "25-level diamond DAG settles without exponential hang");
+    assert.equal(mDag.documents.length, 26);
+
+    // prune(false) clears q.away.child so a pruned orphan re-opened by another surviving file links cleanly!
+    const makers = {
+      "bad.dsn": () => design([{parts: [block(1, "B1", "HELPER", [], "mid.dsn"), block(2, "B2", "BROKEN", [], "bad.dsn")]}], {}, {}, {
+        created: 1, below: {BROKEN: [{}]}, pageFn: (f, pn, base) => { if (f.name === "BROKEN") throw Error("boom"); return base(f, pn); }
+      }),
+      "good.dsn": () => design([{parts: [block(10, "G1", "HELPER", [], "mid.dsn")]}], {}, {}, {created: 2}),
+      "mid.dsn": () => design([{}], {}, {}, {created: 3, below: {HELPER: [{parts: [block(20, "M1", "LEAF", [], "leaf.dsn")]}]}}),
+      "leaf.dsn": () => design([{}], {"DUO.Normal": pair}, {DUO: pack("DUO", ["1", "2"])}, {created: 4, below: {LEAF: [{parts: [part(30, "R1", "DUO", [0, 0], [0, 0])]}]}})
+    };
+    const files = Object.keys(makers).map((n, i) => ({name: n, bytes: Uint8Array.of(i)}));
+    globalThis.WaffleOrcadRecords = {...R, open: bytes => makers[files[bytes[0]].name]()};
+    try {
+      const goodRes = Waffle.withRevisionIds("a".repeat(64), () => WaffleOrcadImport.read("good.dsn", files[1].bytes, {file: files[1], files}));
+      const midRes = Waffle.withRevisionIds("a".repeat(64), () => WaffleOrcadImport.read("mid.dsn", files[2].bytes, {file: files[2], files}));
+      const leafRes = Waffle.withRevisionIds("a".repeat(64), () => WaffleOrcadImport.read("leaf.dsn", files[3].bytes, {file: files[3], files}));
+      WaffleOrcadImport.link([goodRes, midRes, leafRes]);
+      assert.ok(leafRes.documents.some(d => d.items.some(i => i.kind === "part" && i.ref === "R1")), "pruned orphan re-opened by surviving file links without TypeError");
+    } finally { globalThis.WaffleOrcadRecords = R; }
+
+    // Budget rollback on prepare() failure & recomputation after evicting failed cross-file design.
+    const bMakers = {
+      "fail1.dsn": () => design(Array.from({length: 1500}, () => ({})), {}, {}, {created: 1, occFn: () => { throw WaffleImportFormats.fatal("bad occ"); }}),
+      "ok1.dsn": () => design(Array.from({length: 1200}, () => ({})), {}, {}, {created: 2})
+    };
+    const bFiles = Object.keys(bMakers).map((n, i) => ({name: n, bytes: Uint8Array.of(i)}));
+    globalThis.WaffleOrcadRecords = {...R, open: bytes => bMakers[bFiles[bytes[0]].name]()};
+    try {
+      const okRes = Waffle.withRevisionIds("a".repeat(64), () => WaffleOrcadImport.read("ok1.dsn", bFiles[1].bytes, {file: bFiles[1], files: bFiles}));
+      assert.equal(okRes.documents.length, 1200, "prepare() failure rolls back sheet budget for subsequent files");
+    } finally { globalThis.WaffleOrcadRecords = R; }
+
+    const eMakers = {
+      "top1.dsn": () => design([{parts: [block(1, "B1", "BIG", [], "evict.dsn"), block(2, "B2", "BAD", [], "evict.dsn")]}], {}, {}, {created: 1}),
+      "evict.dsn": () => design(Array.from({length: 1000}, () => ({})), {}, {}, {created: 2, below: {BIG: Array.from({length: 500}, () => ({})), BAD: [{}]},
+        pageFn: (f, pn, base) => { if (f.name === "BAD") throw Error("corrupt"); return base(f, pn); }}),
+      "top2.dsn": () => design([{parts: [block(3, "B3", "MORE", [], "survive.dsn")]}], {}, {}, {created: 3}),
+      "survive.dsn": () => design([{}], {}, {}, {created: 4, below: {MORE: Array.from({length: 1000}, () => ({}))}})
+    };
+    const eFiles = Object.keys(eMakers).map((n, i) => ({name: n, bytes: Uint8Array.of(i)}));
+    globalThis.WaffleOrcadRecords = {...R, open: bytes => eMakers[eFiles[bytes[0]].name]()};
+    try {
+      const sRes = Waffle.withRevisionIds("a".repeat(64), () => WaffleOrcadImport.read("survive.dsn", eFiles[3].bytes, {file: eFiles[3], files: eFiles}));
+      assert.equal(sRes.documents.length, 1001 + 1, "evicting failed cross-file design frees its sheets from budget");
+    } finally { globalThis.WaffleOrcadRecords = R; }
+  }
+}
 console.log("OrCAD import: nets match Capture's own netlist");
