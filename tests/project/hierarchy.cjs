@@ -213,7 +213,7 @@ function design() {
   const dsn = A.project("OrCAD", WaffleParts.catalogue), ds = dsn.documents[0], dpcb = boardOf(dsn); ds.sourceName = "Board.DSN";
   const dp = [0, 20, 40, 60, 80, 100].map((y, k) => place(ds, "R" + (k + 1), 0, y));
   wire(ds, pin(dp[0], 2), [15, 0], [15, 20], pin(dp[1], 2)); add(ds, S.make("power", [15, 0], {text: "VBAT"})); label(ds, "CHG_OUT", [15, 20]);
-  wire(ds, pin(dp[2], 2), [15, 40], [15, 60], pin(dp[3], 2)); add(ds, S.make("offsheet", [15, 40], {text: "PWRSEL"})); label(ds, "GPIO8", [15, 60]);
+  wire(ds, pin(dp[2], 2), [15, 40], [15, 60], pin(dp[3], 2)); add(ds, S.make("offsheet", [15, 40], {text: "PWRSEL"})); label(ds, "PWRSEL", [15, 40]); label(ds, "GPIO8", [15, 60]);
   ds.items.find(i => i.kind === "wire" && i.points[0][1] === 40).net = "PWRSEL";
   wire(ds, pin(dp[4], 2), [15, 80]); add(ds, S.make("port", [15, 80], {text: "PORT_TDI", io: "input"})); label(ds, "TDI", [15, 80]);
   const emptyPlan = WaffleECO.plan(dsn, {board: dpcb.id});
