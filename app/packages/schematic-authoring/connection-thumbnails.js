@@ -48,7 +48,7 @@ globalThis.WaffleConnectionThumbnails = (() => {
       }
       ctx.fillStyle = G.WaffleSchAppearance.paper; ctx.fillRect(box[0], box[1], W / scale, H / scale);
       ctx.lineCap = ctx.lineJoin = "round";
-      const opts = {...(project !== undefined ? {project} : null), wireHops: t.doc.hopOvers ? G.WaffleSchObjects.hops({...t.doc, items}) : null};
+      const opts = {masked: art.masked(t.doc, defs), ...(project !== undefined ? {project} : null), wireHops: t.doc.hopOvers ? G.WaffleSchObjects.hops({...t.doc, items}) : null};
       const layers = [[], [], [], [], []];
       for (const i of items) layers[art.order(i)].push(i);
       let count = 0;

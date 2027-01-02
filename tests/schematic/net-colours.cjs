@@ -49,6 +49,17 @@ const strokes = (text, color) => [...text.matchAll(new RegExp(color, "gi"))].len
   assert.doesNotThrow(() => call("render", {format:"png", document_id:top.id}));
   call("release");
 }
+{ // Under a compile mask a band is as faint as its wire. The mask takes the wire off its net, so the band goes once the nets are read again.
+  const {project, top, defs} = fixture(), wireColors = new Map([["wA", BLUE], ["wB", BLUE]]);
+  top.items.push(WaffleSchObjects.make("compilemask", [-2, 0], {w:24, h:10}));
+  const rec = WaffleSVGCanvas.create(600, 400), view = WaffleCanvas.create(rec.canvas);
+  view.restoreCamera({cx:10, cy:25, scale:6, referenceScale:6, flipped:false});
+  view.render(top, defs, {project, wireColors, grid:false, origin:false});
+  const bands = rec.svg().match(/<path[^>]*>/g).filter(m => m.includes(BLUE)).map(m => /opacity="0?\.3"/.test(m));
+  view.dispose();
+  assert.deepEqual(bands, [true, false]);
+  assert.deepEqual([...WaffleHierarchy.compile(project, {defs}).byDoc.get(top.id).byWire.keys()], ["wB"]);
+}
 { // A PDF in colour has them; in black and white they would be thick lines.
   const {project} = fixture(), size = o => WafflePrint.build(project, {compress:false, ...o}).bytes().length;
   const before = ["color", "mono"].map(color => size({color}));
