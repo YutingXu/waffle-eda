@@ -2,12 +2,17 @@
 // Nets panel and net colours (Panels → Nets, View → Overlays → Net colour override F5).
 // The dock lists nets on the active board or schematic occurrence. Schematic node
 // counts use the compiled membership across sheets. Click a net to highlight
-// it, double-click (or Shift+Enter) to zoom to it. The swatch assigns a net colour that
-// overrides the copper colour of that net's tracks and ratsnest on the board; colours
-// are stored on the board (`doc.netColors`) and are undoable. F5 toggles the override.
+// it, double-click (or Shift+Enter) to zoom to it. The swatch assigns a net colour. On a
+// board it overrides the copper colour of that net's tracks and ratsnest, and is stored on the
+// board (`doc.netColors`). On a schematic it is a band under the net's wires on every sheet, as
+// in Altium, and is stored on the project (`project.netColors`). Both are undoable. F5 toggles
+// the override.
 //
 // Headless API (pure):
 //   WaffleNetsPanel.summary(doc, defs, {connections, lengths, classes, hierarchy, instanceId}) → rows
+//   WaffleNetsPanel.wireNets(hierarchy, docId, instanceId) → Map(wire id → net) of a sheet as one occurrence shows it
+//   WaffleNetsPanel.wireColors(wireNets, colours) → Map(wire id → colour), what the canvas paints (opts.wireColors)
+//   WaffleNetsPanel.recolour(owner(doc, project), {net: colour or null}) → sets and clears net colours
 //   WaffleNetsPanel.classOf(classes) → net → class name
 //   WaffleNetsPanel.classColours(rows, palette) → {net: colour} for "colour by class"
 globalThis.WaffleNetsPanel = (() => {
@@ -25,6 +30,16 @@ globalThis.WaffleNetsPanel = (() => {
       if (/^all nets$/i.test(name)) continue;
       for (const n of nets || []) if (!out.has(n)) out.set(n, name);
     }
+    return out;
+  }
+  function occurrence(hierarchy, docId, instanceId) {
+    const own = hierarchy.byInstance.get(instanceId);
+    return own?.instance.doc.id === docId ? own : hierarchy.byDoc.get(docId);
+  }
+  const wireNets = (hierarchy, docId, instanceId) => occurrence(hierarchy, docId, instanceId)?.byWire || new Map();
+  function wireColors(nets, colours) {
+    const out = new Map();
+    for (const [id, net] of nets) if (Object.hasOwn(colours, net) && /^#[0-9a-f]{6}$/i.test(colours[net])) out.set(id, colours[net]);
     return out;
   }
   function summary(doc, defs, {
@@ -46,8 +61,7 @@ globalThis.WaffleNetsPanel = (() => {
       for (const i of doc.items) if (i.kind === "part" && i.pinNets) for (const v of Object.values(i.pinNets)) if (v && !seen.has(v)) pinOnly.set(v, (pinOnly.get(v) || 0) + 1);
       for (const [name, count] of pinOnly) rows.push({name, cls:cls.get(name) || "", nodes:count, tracks:0, vias:0, length:null, unrouted:Math.max(0, count - 1), shorted:false});
     } else if (hierarchy) {
-      const occurrence = hierarchy.byInstance.get(instanceId);
-      const selected = occurrence?.instance.doc === doc ? occurrence : hierarchy.byDoc.get(doc.id);
+      const selected = occurrence(hierarchy, doc.id, instanceId);
       if (selected) for (const net of hierarchy.nets) {
         if (!net.local.some(({inst}) => inst === selected.instance)) continue;
         rows.push({name:net.name, cls:cls.get(net.name) || "", nodes:net.pins.length, tracks:0, vias:0,
@@ -98,7 +112,18 @@ globalThis.WaffleNetsPanel = (() => {
 
   let host = null, override = true;
   try {override = globalThis.localStorage?.getItem("atrium-net-colours") !== "0";} catch {}
-  const colors = d => d?.netColors && typeof d.netColors === "object" ? d.netColors : {};
+  // What holds the net colours that a document shows: the board itself, or the project of a sheet.
+  const owner = (d, project = host?.project()) => d?.kind === "schematic" ? project : d?.kind === "pcb" ? d : null;
+  function colors(d) {
+    const held = owner(d)?.netColors;
+    return held && typeof held === "object" ? held : {};
+  }
+  // Gives nets a colour, or none, on what holds the colours: {net: "#rrggbb" or null}.
+  function recolour(held, changes) {
+    const map = {...held.netColors};
+    for (const [net, value] of Object.entries(changes)) if (value) map[net] = value; else delete map[net];
+    if (Object.keys(map).length) held.netColors = map; else delete held.netColors;
+  }
   function setOverride(on) {
     override = !!on;
     try {globalThis.localStorage?.setItem("atrium-net-colours", override ? "1" : "0");} catch {}
@@ -115,17 +140,21 @@ globalThis.WaffleNetsPanel = (() => {
   function toggle(show) {return withTable(t => t.toggle(host, show));}
   function reveal(net) {return withTable(t => t.reveal(host, net));}
 
+  // The net colours that a document shows now, with the one that is being picked; null for none.
+  function shown(d) {
+    if (!override || !owner(d)) return null;
+    const previewing = globalThis.WaffleNetsTable?.preview();
+    const map = previewing?.owner === owner(d) ? {...colors(d), [previewing.net]:previewing.value} : colors(d);
+    return Object.keys(map).length ? map : null;
+  }
+
   function attach(h) {
     host = h;
     host.registerAction("nets-panel", () => toggle());
     host.registerAction("net-colours", () => setOverride(!override));
     host.addRenderer(d => {
-      if (d.kind !== "pcb" || !override) return null;
-      const map = colors(d), keys = Object.keys(map), previewing = globalThis.WaffleNetsTable?.preview();
-      if (!keys.length && !previewing) return null;
-      const m = new Map(keys.map(k => [k, map[k]]));
-      if (previewing) m.set(previewing.net, previewing.value);
-      return {netColors:m};
+      const map = d.kind === "pcb" && shown(d);
+      return map ? {netColors:new Map(Object.entries(map))} : null;
     });
     for (const event of ["change", "document", "instance", "replace", "folder-owner"]) host.on(event, () => globalThis.WaffleNetsTable?.schedule());
     host.on("move-end", () => globalThis.WaffleNetsTable?.resume());
@@ -137,6 +166,6 @@ globalThis.WaffleNetsPanel = (() => {
   }
   C?.ready(attach);
 
-  return {summary, filterRows, ensureSchematicProject, classOf, classColours, PALETTE, colors, toggle, reveal, setOverride, override:() => override, attach,
+  return {summary, wireNets, wireColors, filterRows, ensureSchematicProject, classOf, classColours, PALETTE, owner, colors, recolour, shown, toggle, reveal, setOverride, override:() => override, attach,
     isOpen:() => globalThis.WaffleNetsTable?.isOpen() || false, rows:() => globalThis.WaffleNetsTable?.rows() || []};
 })();

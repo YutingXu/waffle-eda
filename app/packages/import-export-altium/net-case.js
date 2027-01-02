@@ -82,6 +82,19 @@ globalThis.WaffleAltiumNetCase = (() => {
     if([...to.values(),...back.values()].some(s=>s.size>1))return {name:same,net:same,joined:met};
     return {name,net:n=>to.has(n)?[...to.get(n)][0]:name(n),joined:joined(model,drawing(model),after)};
   }
+  // The names that the project's nets have when its sheets, with the names that name() gives, are read back from new
+  // Altium files: Map(net => Set). A net without a name gets Altium's own there. copies: the sheets that are written once for
+  // each place, which are sheets of their own there. Placements are known by their sheet symbols, so they stay the same.
+  function writtenNames(project,name,copies) {
+    const H=WaffleHierarchy,split=new Set(copies.map(c=>c.doc)),own=new Set(copies.map(c=>c.inst)),opens=new Map();
+    for(const {inst} of copies)opens.set((own.has(inst.parent)?inst.parent.id:inst.parent.doc.id)+"\0"+inst.symbol.id,inst.id);
+    const linked=(id,items)=>items.map(i=>opens.has(id+"\0"+i.id)?{...i,sheet:opens.get(id+"\0"+i.id)}:i);
+    const docs=project.documents.filter(d=>!split.has(d)).map(d=>d.kind==="schematic"?{...d,items:linked(d.id,d.items)}:d);
+    for(const {doc,inst,options:{ref,label}} of copies)docs.push({...doc,id:inst.id,items:linked(inst.id,doc.items).map(i=>i.kind==="part"?{...i,ref:ref(i)}:
+      H.sourceType(i)==="label"?{...i,text:label(i.text)??i.text}:i.kind==="wire"&&i.net?{...i,net:label(i.net)??i.net}:i)});
+    const sheets=docs.map(d=>d.kind==="schematic"?{...d,netNaming:"first-pin"}:d);
+    return meet(H.compile(renamed({...project,documents:sheets},new Set(sheets.filter(d=>d.kind==="schematic")),name,n=>n)),H.compile(project));
+  }
   // Under the global net scope Altium joins the net labels of one name on all sheets, Waffle those of one channel. For the sheets
   // that are written once for each place (copies(instance)), a label that is on several nets gets the name of its net, if that
   // leaves the net whole: a power port, a port or a bus that leaves the sheet can need the label's own name.
@@ -121,5 +134,5 @@ globalThis.WaffleAltiumNetCase = (() => {
       all=whole;
     }
   }
-  return {joins,apartNames,channelNames};
+  return {joins,apartNames,writtenNames,channelNames};
 })();

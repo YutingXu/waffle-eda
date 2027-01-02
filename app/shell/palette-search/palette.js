@@ -714,7 +714,7 @@ globalThis.WafflePalette = (() => {
     const item = ownerId ? doc.items?.find(i => i.id === ownerId) : null;
     const def = item?.kind === "part" ? defs.get(item.def) : null;
     const rows = [];
-    const netColor = name => doc.netColors?.[name] || "";
+    const netColor = name => (isSch ? project : doc).netColors?.[name] || "";
     let badge = isPcb ? t("palette.badge_board") : isSch ? t("palette.badge_schematic") : doc.kind === "drawing" ? t("palette.badge_drawing") : "";
     let subtitle = "", netBox = null;
     if (item?.kind === "part") {

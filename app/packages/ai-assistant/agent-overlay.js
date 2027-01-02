@@ -537,7 +537,7 @@ globalThis.WaffleAgentOverlay = (() => {
 
   // What a suggestion adds or moves, drawn by the canvas as it will stand there, in the colour of the suggestion. A layer that is
   // hidden, dimmed or behind another shows it too: it is what the user looks at.
-  const PLAIN = {selected: null, selectedIds: null, highlight: null, netColors: null, hidden: null, visibleLayers: null, layerMode: null, hide: null, ghost: null, partBoxesOnly: false};
+  const PLAIN = {selected: null, selectedIds: null, highlight: null, netColors: null, wireColors: null, hidden: null, visibleLayers: null, layerMode: null, hide: null, ghost: null, partBoxesOnly: false};
   function draft(ctx, items, doc, defs, env, tint) {
     const g = layerFor(ctx);
     G.WaffleCanvas.drawLoose(g, items, doc, defs, env.scale, {...env.options, ...PLAIN});

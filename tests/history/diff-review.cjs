@@ -13,6 +13,15 @@ const selfMoves = r => r.changes.filter(c => /^pin\./.test(c.kind) && c.before !
 const slashIds = () => mutate(base(), a => { for (const d of a.documents) for (const i of d.items) if (i.kind === "part") i.id = d.kind + "/" + i.ref.replace("?", "1"); });
 const edit = (fn, opts) => { const a = base(); return D.compare(a, mutate(a, fn), opts); };
 const cls = (prep, mod, pred = r => r.changes.length > 0) => () => { const a = base(); prep(a); ok(pred(D.compare(a, mutate(a, mod), {validate: false}))); };
+// How often `run` reads a field of the boards' objects: the work it does, which a busy machine does not change.
+// Four times the objects give about four times the reads when the work is linear, sixteen times when it is quadratic.
+function readsOf(projects, run) {
+  let reads = 0;
+  for (const p of projects) for (const i of p.documents[0].items) for (const k of Object.keys(i)) {
+    const value = i[k]; Object.defineProperty(i, k, {enumerable: true, configurable: true, get() { reads++; return value; }});
+  }
+  run(); return reads;
+}
 const CASES = [
   ["R1 pcb-rotate-polarised-part-180", () => ok(edit(b => { item(pcb(b), "b-J2").angle = 180; }).changes.some(c => c.severity === "electrical"))],
   ["R2 pcb-track-pulled-off-pad", () => ok(edit(b => {
@@ -74,17 +83,18 @@ const CASES = [
     ok(fresh.length > 0); const s = D.session(a); s.compare(b1); deq(conn(s.compare(b2)), fresh);
   }],
   ["R17 added-board-is-linear", () => {
-    const time = n => { const {project: P} = denseBoard(n, {withNets: true}), E = mutate(P, q => { q.documents[0].items = []; });
-      return Math.min(D.compare(E, P, {validate: false}).stats.phases.objects, D.compare(E, P, {validate: false}).stats.phases.objects); };
-    const t1 = time(160), t2 = time(320); ok(t2 / t1 < 7, t1 + " -> " + t2);
+    const reads = n => { const {project: P} = denseBoard(n, {withNets: true}), E = mutate(P, q => { q.documents[0].items = []; });
+      return readsOf([P], () => D.compare(E, P, {validate: false})); };
+    const r1 = reads(160), r2 = reads(320); ok(r2 / r1 < 5, r1 + " -> " + r2);
   }],
   ["R18 geometry-stage-stacked-objects", () => {
-    const time = n => {
+    const reads = n => {
       const {project: P} = denseBoard(1);
       P.documents[0].items = Array.from({length: n}, (_, k) => ({id: "v" + k, kind: "via", x: 10, y: 10, diameter: .6, drill: .3, net: "N" + k, layer: "Multi"}));
-      return D.compare(P, mutate(P, q => { for (const i of q.documents[0].items) { i.id = "w" + i.id; i.net = "M" + i.net; } }), {validate: false}).stats.phases.match;
+      const Q = mutate(P, q => { for (const i of q.documents[0].items) { i.id = "w" + i.id; i.net = "M" + i.net; } });
+      return readsOf([P, Q], () => D.compare(P, Q, {validate: false}));
     };
-    const t1 = time(2000), t2 = time(8000); ok(t2 / t1 < 8, t1 + " -> " + t2);
+    const r1 = reads(1000), r2 = reads(4000); ok(r2 / r1 < 5, r1 + " -> " + r2);
   }]
 ];
 const failures = [];

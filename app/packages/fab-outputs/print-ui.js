@@ -223,7 +223,7 @@ globalThis.WafflePrintUI = (() => {
       ...[["DocumentNumber", "Document number"], ["Revision", "Revision"], ["DrawnBy", "Drawn by"], ["CompanyName", "Company"]].map(([key, label]) =>
         K.propRow(label, K.field({value: o.parameters[key] || "", placeholder: "From the sheet or project", onInput: v => { o.parameters[key] = v; changed(); }}))));
     let timer = 0, revision = 0, preview, d = null;
-    const options = () => ({...o, documents: docs.filter(x => chosen.has(x.id)).map(x => x.id), layerSets: LAYER_SETS.filter(s => sets.has(s.id)).map(s => s.id)});
+    const options = () => ({...o, netColours:WaffleNetsPanel.override(), documents: docs.filter(x => chosen.has(x.id)).map(x => x.id), layerSets: LAYER_SETS.filter(s => sets.has(s.id)).map(s => s.id)});
     function changed() {
       showPreset();
       revision++; output.changed(); preview?.abort(); clearTimeout(timer); timer = setTimeout(refresh, 160);

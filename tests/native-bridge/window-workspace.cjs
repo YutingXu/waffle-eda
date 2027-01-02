@@ -614,6 +614,14 @@ require("../support/async-suite.cjs")(async () => {
   WaffleNavHost.currentId = () => schematic;
   await start("eco");
   assert.deepEqual(actions, ["open", ["r1"], "eco"]);
+  // A detached window's viewed copy follows a handed-over command into the main window.
+  const shownInstances = [];
+  globalThis.WaffleNavCommon = {showMenuRow(){}, async showInstance(editor, docId, instanceId) { shownInstances.push([docId, instanceId]); }};
+  await WaffleProjectWindowClient.serve({from:secondary, value:{kind:"tool-action", data:{action:"eco", document:schematic, instance:"inst-b", selection:["r1"]}}});
+  assert.deepEqual(shownInstances, [[schematic, "inst-b"]]);
+  globalThis.WaffleNavCommon.showInstance = async () => { current = null; };
+  await assert.rejects(WaffleProjectWindowClient.serve({from:secondary, value:{kind:"tool-action", data:{action:"eco", document:schematic, instance:"inst-b", selection:["r1"]}}}), /writer is unavailable/);
+  current = session;
   delete globalThis.document;
 
   // Recovery readiness belongs to the session that raised the event.

@@ -34,7 +34,7 @@ globalThis.WaffleCopper = (() => {
   const hasLivePours = drawing => !!drawing && typeof drawing === "object" && !Array.isArray(drawing) &&
     Array.isArray(drawing.pours) && drawing.pours.length > 0 &&
     (drawing.sourceFill === true || drawing.pours.some(r => !r || r.polygon != null));
-  const isEmptyAnnotations = v => !!v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).every(k => v[k] === undefined);
+  const isEmptyAnnotations = annotations => !!annotations && typeof annotations === "object" && !Array.isArray(annotations) && Object.keys(annotations).every(k => annotations[k] === undefined);
   function splitDrawing(drawing) {
     if (!drawing || typeof drawing !== "object" || Array.isArray(drawing))
       return {authored: drawing, kept: {}, staticPours: null, livePours: null, hasDerived: false};

@@ -1035,7 +1035,7 @@ async function runRegressionTests() {
 
   // 5. tileDiffSteps dragging an anchor item (record == null) under scoped polygonConnect
   {
-    const savedHost = G.WaffleNavHost;
+    const savedHost = G.WaffleNavHost, savedEditor = WaffleKernelHost.get("editor");
     let rev = 1;
     try {
       const project = A.project("Anchor drag");
@@ -1056,22 +1056,22 @@ async function runRegressionTests() {
       baseRules.list = [baseRules.list.find(r => r.type === "clearance"),
         {...conn, id: "r-conn-near", name: "Near Connect", enabled: true, priority: 1, style: "direct",
           scope: DQ.bind("object near U_CONN within 3.5 mm", DQ.context(project, doc)).record}];
-      delete project.rules;
-      doc.rules = baseRules;
+      project.rules = baseRules;
       U.reset(project); J.record(project);
-      G.WaffleNavHost = {project: () => null, doc: () => doc, defs: () => defs, revision: () => rev,
+      G.WaffleNavHost = {project: () => project, doc: () => doc, defs: () => defs, revision: () => rev,
         drag: () => ({kind: "move", before: "snap"}), derive() {}, on() {}};
+      WaffleKernelHost.provide("editor", G.WaffleNavHost);
       WaffleFollowHost.attach(G.WaffleNavHost); PP.live.attach(G.WaffleNavHost);
-      const st = PP.tiles.build(doc, defs, {});
+      const st = PP.tiles.build(doc, defs, {project});
       const anchor = doc.items.find(i => i.id === "anchor-conn"), pad = doc.items.find(i => i.id === "pad-drag");
       // Frame 1 at rev=1: anchor at (12,15), pad at (24.9,15) -> outside 3.5mm -> relief (populates st.connect)
       anchor.x = 12; pad.x = 24.9;
-      PP.tiles.diff(doc, defs, st, {}, [anchor.id, pad.id]);
+      PP.tiles.diff(doc, defs, st, {project}, [anchor.id, pad.id]);
       const connect1 = st.connect;
       assert.ok(connect1, "frame 1 cached st.connect");
       // Frame 2 at SAME rev=1: move anchor into 3.5mm reach of pad -> st.connect must NOT stay stale
       anchor.x = 24; pad.x = 25;
-      const d2 = PP.tiles.diff(doc, defs, st, {}, [anchor.id, pad.id]);
+      const d2 = PP.tiles.diff(doc, defs, st, {project}, [anchor.id, pad.id]);
       assert.notEqual(st.connect, connect1, "frame 2 anchor drag refreshes st.connect instead of serving stale frame-1 cache");
       const eng = PP.tiles.engine();
       PP.tiles.message(eng, {op: "init", list: st.specs, order: st.ord, run: true, quiet: true});
@@ -1082,7 +1082,7 @@ async function runRegressionTests() {
     } finally {
       PP.live.reset();
       U.reset();
-      G.WaffleNavHost = savedHost;
+      G.WaffleNavHost = savedHost; WaffleKernelHost.provide("editor", savedEditor);
     }
   }
 

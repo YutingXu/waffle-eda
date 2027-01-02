@@ -828,6 +828,17 @@ globalThis.WaffleCommandsHeadless = (() => {
       if (a.on) doc.hopOvers = true; else delete doc.hopOvers;
       return {document_id: doc.id, hop_overs: !!a.on};
     }},
+    // The swatches of the Nets panel. A sheet's colours are the project's, a board has its own. Without colours it reads them.
+    net_colours: {readWhen: a => a?.colours == null, run(p, a) {
+      const doc = docOf(p, a), defs = defsOf(p), N = need("WaffleNetsPanel", "shell/navigation/nets-panel.js");
+      const held = N.owner(doc, p) || fail("Nets have colours on a schematic sheet or a PCB layout.");
+      const wrong = Object.entries(a.colours || {}).filter(([, c]) => c != null && !/^#[0-9a-f]{6}$/i.test(c)).map(([net]) => net);
+      if (wrong.length) fail("A net colour is #rrggbb, or null for none: " + wrong.join(", ") + ".");
+      if (a.colours) N.recolour(held, a.colours);
+      const rows = held === p ? WaffleHierarchy.compile(p, {defs}).nets : N.summary(doc, defs), nets = new Set(rows.map(r => r.name));
+      const unknown = Object.keys(held.netColors || {}).filter(net => !nets.has(net));
+      return {document_id: doc.id, colours: {...held.netColors}, ...(unknown.length ? {warnings: ["No net has this name: " + unknown.join(", ") + "."]} : {})};
+    }},
     // Properties › Document settings › Sheet size and Orientation, through the inspector's writer. Without
     // size and orientation it reads the setup.
     sheet_setup: {readWhen: a => a?.size == null && a?.orientation == null, run(p, a) {
