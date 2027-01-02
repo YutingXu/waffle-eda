@@ -10,6 +10,7 @@ for (const m of [
   "model", "connectivity", "parts", "component-families", "library-store", "library-panel",
   "footprint-wizard", "starter-library", "catalogue", "sexpr", "import-formats", "import-kicad", "library-sources",
   "library-import-altium", "library-import-kicad", "library-import-dblib", "import-eagle",
+  "sch-curves", "orcad-records", "import-orcad",
   "symbol-wizard", "sch-objects", "sch-author", "query-fields", "proposal", "commit", "headless-keeper", "atrium-api", "wire-edit", "auto-wire", "edit-selection", "sch-place", "pcb-edit", "erc", "stackup", "viastack", "polygon-pour",
   "rules", "drc-fixes", "bom", "group-library", "library-editor", "component-swap",
   "legacy-command-contract", "edit-selection", "commands-headless", "palette-actions"
@@ -113,7 +114,7 @@ async function run() {
     assert.equal(S.isPlaceable(matObs), false);
   }
 
-  // Imported parts (KiCad, Altium, DbLib, EAGLE) default to "draft"
+  // Imported parts (KiCad, Altium, DbLib, EAGLE, OrCAD .OLB) default to "draft"
   {
     const fs = require("node:fs");
     const kicadSym = fs.readFileSync(__dirname + "/../fixtures/kicad/Lab_Amp.kicad_sym", "utf8");
@@ -150,6 +151,12 @@ async function run() {
     const lbrXml = `<?xml version="1.0" encoding="utf-8"?><eagle version="9.6.2"><drawing><library name="Test"><packages><package name="R0603"><smd name="1" x="-0.8" y="0" dx="0.8" dy="0.9" layer="1"/><smd name="2" x="0.8" y="0" dx="0.8" dy="0.9" layer="1"/></package></packages><symbols><symbol name="RES"><pin name="1" x="-5.08" y="0" length="short"/><pin name="2" x="5.08" y="0" length="short" rot="R180"/></symbol></symbols><devicesets><deviceset name="R_CHIP" prefix="R"><gates><gate name="G$1" symbol="RES" x="0" y="0"/></gates><devices><device name="" package="R0603"><connects><connect gate="G$1" pin="1" pad="1"/><connect gate="G$1" pin="2" pad="2"/></connects></device></devices></deviceset></devicesets></library></drawing></eagle>`;
     const eagle = WaffleEagleImport.readLibrary("Test.lbr", new TextEncoder().encode(lbrXml));
     assert.ok(eagle.library.length > 0 && eagle.library.every(d => d.state === "draft"), "EAGLE imports start as draft");
+
+    // OrCAD Capture .OLB readLibrary() defaults imported components to "draft"
+    // Fixture: tests/fixtures/orcad/clay/SYMLIB.OLB (Clay R6, https://github.com/ah-cog/Clay, commit 31a84237d09eb93affb9b2587ff1d5b9a2b8c6a6, MIT License)
+    const orcadBytes = new Uint8Array(fs.readFileSync(__dirname + "/../fixtures/orcad/clay/SYMLIB.OLB"));
+    const orcad = WaffleOrcadImport.readLibrary("SYMLIB.OLB", orcadBytes);
+    assert.ok(orcad.library.length > 0 && orcad.library.every(d => d.state === "draft"), "OrCAD .OLB imports start as draft");
   }
   console.log("PASS provenance defaults across starter, built-in, project, folder, and imported libraries");
 

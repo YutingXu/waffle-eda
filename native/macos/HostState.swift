@@ -564,7 +564,7 @@ enum LibraryFolders {
         let name = p.last?.lowercased() ?? ""
         if purpose == "models" { return name.hasSuffix(".step") || name.hasSuffix(".stp") ? 32 << 20 : nil }
         let ext = (name as NSString).pathExtension
-        if ["atrlib", "schlib", "pcblib", "kicad_sym"].contains(ext) { return 64 << 20 }
+        if ["atrlib", "schlib", "pcblib", "kicad_sym", "olb"].contains(ext) { return 64 << 20 }
         if ext == "kicad_mod" { return 8 << 20 }
         if ["license", "licence", "license.md", "licence.md", "license.txt", "licence.txt"].contains(name) { return 64 << 10 }
         if ["sym-lib-table", "fp-lib-table"].contains(name) || p.count == 1 && name == "library.json" { return 4 << 20 }

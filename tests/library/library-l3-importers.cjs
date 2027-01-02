@@ -14,7 +14,7 @@ for (const m of [
   "component-families", "library-pairing", "library-store", "library-panel",
   "library-diff", "component-match", "connectivity", "erc", "messages", "eco",
   "pin-swap", "pcb-edit", "sch-import", "pcb-import", "library-import-altium",
-  "sexpr", "import-formats", "import-kicad", "import-eagle", "export-eagle", "import-link", "io",
+  "sexpr", "import-formats", "import-kicad", "import-eagle", "export-eagle", "sch-curves", "orcad-records", "import-orcad", "import-link", "io",
   "mcad-xml", "release-preview", "library-import-dblib", "library-import-kicad",
   "catalogue", "library-sources",
   "resolved-geometry-curves", "resolved-geometry", "geometry-material",
@@ -793,6 +793,103 @@ async function run() {
     assert.deepEqual(cappedRes.library[0].pinMap, {"1": ["2"]});
 
     console.log("PASS 6: P1/P2 fixes (lazy-load, folder stubs, XLSX rels, File>Open, De Morgan render/box/KiCad, PCB netlist pinMap, DESIMPCOUNT cap)");
+  }
+
+  // ------------------------------------------------------------------
+  // 7. OrCAD Capture .OLB end-to-end: readLibrary, translators, validateDef, health, folder sources, DesignReader
+  // Fixtures:
+  //   - tests/fixtures/orcad/clay/SYMLIB.OLB: Clay R6 (https://github.com/ah-cog/Clay, commit 31a84237d09eb93affb9b2587ff1d5b9a2b8c6a6, MIT License)
+  //   - tests/fixtures/orcad/beesafe/GU-MICROPROCESSOR.OLB: BeeSafe (https://github.com/itsBelinda/ENG5220-2020-Team13, commit 91da5e6f63bc2e210854c9a1289419084503fa7c, MIT License)
+  // ------------------------------------------------------------------
+  {
+    const symlibBytes = new Uint8Array(fs.readFileSync(path.join(__dirname, "../fixtures/orcad/clay/SYMLIB.OLB")));
+    const beeBytes = new Uint8Array(fs.readFileSync(path.join(__dirname, "../fixtures/orcad/beesafe/GU-MICROPROCESSOR.OLB")));
+
+    const symRes = WaffleOrcadImport.readLibrary("SYMLIB.OLB", symlibBytes);
+    assert.equal(symRes.documents.length, 0);
+    assert.equal(symRes.library.length, 39, "SYMLIB.OLB reads 39 packages");
+    assert.ok(symRes.library.every(d => d.symbol && d.state === "draft"), "SYMLIB.OLB defs have symbols and state draft");
+    assert.ok(symRes.library.every(d => d.source?.kind === "orcad-olb" && d.source?.file === "SYMLIB.OLB" && d.source?.entry),
+      "SYMLIB.OLB defs carry orcad-olb provenance");
+
+    const beeRes = WaffleOrcadImport.readLibrary("GU-MICROPROCESSOR.OLB", beeBytes);
+    assert.equal(beeRes.documents.length, 0);
+    assert.equal(beeRes.library.length, 7, "GU-MICROPROCESSOR.OLB reads 7 packages");
+    const frdm = beeRes.library.find(d => d.name === "FRDM-KL25Z-Arduino");
+    assert.ok(frdm && frdm.symbol?.alternate === true, "GU-MICROPROCESSOR.OLB preserves .Convert alternate view on FRDM-KL25Z-Arduino");
+
+    // Schema validation + library health
+    for (const def of [...symRes.library, ...beeRes.library]) {
+      const v = WaffleLibrary.validateDef(def);
+      assert.equal(v.ok, true, `${def.name}: ${JSON.stringify(v.errors)}`);
+    }
+    for (const [label, defs] of [["SYMLIB.OLB", symRes.library], ["GU-MICROPROCESSOR.OLB", beeRes.library]]) {
+      const h = WaffleLibraryStore.health(defs);
+      assert.deepEqual(h.issues.filter(i => i.level === "error"), [], `${label} health errors`);
+    }
+
+    // WaffleTranslators.import
+    const trSym = WaffleTranslators.import([{name: "SYMLIB.OLB", bytes: symlibBytes}]);
+    assert.equal(trSym.model.documents.length, 0);
+    assert.equal(trSym.model.library.length, 39);
+    assert.ok(trSym.model.library.every(d => d.symbol && d.state === "draft"));
+    const trBee = WaffleTranslators.import([{name: "GU-MICROPROCESSOR.OLB", bytes: beeBytes}]);
+    assert.equal(trBee.model.documents.length, 0);
+    assert.equal(trBee.model.library.length, 7);
+    assert.equal(trBee.model.library.find(d => d.name === "FRDM-KL25Z-Arduino")?.symbol?.alternate, true);
+
+    // Folder indexing, materialisation, and provenance matching
+    const olbMap = new Map([
+      ["SYMLIB.OLB", {data: symlibBytes, mtime: 10}],
+      ["GU-MICROPROCESSOR.OLB", {data: beeBytes, mtime: 10}]
+    ]);
+    const scan = await WaffleLibrarySources.refresh({id: "olb-f", name: "OrcadFolder"}, WaffleLibrarySources.providers.memory(olbMap), {});
+    assert.equal(scan.library.defs.length, 46, "folder scan indexes 39 + 7 .OLB symbols");
+    const firstSym = symRes.library[0];
+    const symStub = scan.library.defs.find(d => d.stub?.files?.[0] === "SYMLIB.OLB" && (d.stub.entry === firstSym.source.entry || d.name === firstSym.name));
+    assert.ok(symStub?.stub && symStub.stub.kind === "olb", "SYMLIB.OLB folder entry is an olb stub");
+    const matSym = await WaffleLibrarySources.materialise(symStub, new Map([["SYMLIB.OLB", symlibBytes]]), {}, scan.library);
+    assert.equal(matSym.name, firstSym.name);
+    assert.equal(matSym.source?.kind, "orcad-olb");
+    assert.equal(matSym.state, "draft");
+    assert.ok(matSym.symbol.shapes.length > 0 || matSym.symbol.pins.length > 0, "materialised .OLB symbol has geometry or pins");
+    assert.ok(WaffleLibrarySources.matchesProvenance(scan.library, firstSym, symStub), "matchesProvenance matches readLibrary def to .OLB stub");
+    assert.ok(WaffleLibrarySources.matchesProvenance(scan.library, matSym, symStub), "matchesProvenance matches materialised def to .OLB stub");
+
+    const frdmStub = scan.library.defs.find(d => d.stub?.files?.[0] === "GU-MICROPROCESSOR.OLB" && d.name === "FRDM-KL25Z-Arduino");
+    assert.ok(frdmStub?.stub && frdmStub.stub.kind === "olb");
+    const matFrdm = await WaffleLibrarySources.materialise(frdmStub, new Map([["GU-MICROPROCESSOR.OLB", beeBytes]]), {}, scan.library);
+    assert.equal(matFrdm.symbol?.alternate, true, "materialised FRDM-KL25Z-Arduino preserves .Convert alternate view");
+    assert.ok(WaffleLibrarySources.matchesProvenance(scan.library, frdm, frdmStub), "matchesProvenance matches FRDM-KL25Z-Arduino");
+
+    // File > Open selection (WaffleDesignReader.read)
+    const makeFile = (name, bytes) => ({
+      name, size: bytes.length,
+      slice: (start = 0, end = bytes.length) => ({async arrayBuffer() { return bytes.slice(start, end).buffer; }}),
+      async arrayBuffer() { return bytes.slice().buffer; }
+    });
+    const prevClient = globalThis.WaffleTranslatorClient;
+    globalThis.WaffleTranslatorClient = {
+      pathOf: f => f.name,
+      open: async f => ({name: f.name, bytes: new Uint8Array(await f.arrayBuffer())}),
+      detect: async (name, bytes) => WaffleTranslatorRegistry.detect(name, bytes),
+      import: async (input, opts) => WaffleTranslators.import(input, opts)
+    };
+    try {
+      const work = {check() {}, cancelled: false};
+      const readSym = await WaffleDesignReader.read([makeFile("SYMLIB.OLB", symlibBytes)], work, () => {});
+      assert.equal(readSym.model.library.length, 39, "WaffleDesignReader.read imports SYMLIB.OLB");
+      const readBee = await WaffleDesignReader.read([makeFile("GU-MICROPROCESSOR.OLB", beeBytes)], work, () => {});
+      assert.equal(readBee.model.library.length, 7, "WaffleDesignReader.read imports GU-MICROPROCESSOR.OLB");
+      await assert.rejects(
+        WaffleDesignReader.read([makeFile("bad.olb", enc("not a compound file"))], work, () => {}),
+        /Choose a Waffle project|OrCAD/i
+      );
+    } finally {
+      globalThis.WaffleTranslatorClient = prevClient;
+    }
+
+    console.log("PASS 7: OrCAD Capture .OLB import, validateDef, health, folder indexing/materialise/provenance, and File>Open");
   }
 }
 
