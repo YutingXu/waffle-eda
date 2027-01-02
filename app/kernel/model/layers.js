@@ -45,6 +45,15 @@ globalThis.WaffleLayers = (() => {
   const footprintWith = (fp, toOf) => fp && ROWS.reduce((out, f) => withField(out, f, each(fp[f], (row, i) => { const to = row && toOf(f, i); return to ? withLayers(row, to) : row; })), fp);
   const footprints = def => [["footprint", def.footprint], ...(Array.isArray(def.footprints) ? def.footprints : []).map((fp, i) => ["footprints/" + i, fp])];
   const readDefinition = def => { if (!def || typeof def !== "object") return def; const sp = {}; for (const [at, fp] of footprints(def)) for (const f of ROWS) readList(fp, f, sp, (_, i) => at + "/" + f + "/" + i); keep(def, sp); return def; };
+  function readDefinitionCopy(def) {
+    if (!def || typeof def !== "object") return {def, layerSpellings: undefined};
+    const sp = {}, readFp = (fp, at) => !fp || typeof fp !== "object" ? fp : ROWS.reduce((out, f) => withField(out, f, each(out[f], (row, i) => row && typeof row === "object" ? read(row, at + "/" + f + "/" + i, sp) : row)), fp);
+    let out = def;
+    if (out.footprint) out = withField(out, "footprint", readFp(out.footprint, "footprint"));
+    if (Array.isArray(out.footprints)) out = withField(out, "footprints", each(out.footprints, (fp, i) => readFp(fp, "footprints/" + i)));
+    const host = {}; keep(host, sp);
+    return {def: out, layerSpellings: host.layerSpellings};
+  }
   const templates = (lib, to) => lib?.list ? withField(lib, "list", each(lib.list, placed(to))) : lib;
   const settings = {
     stackup(stack, to) {
@@ -231,7 +240,7 @@ globalThis.WaffleLayers = (() => {
   const throughSpan = p => { const s = copperSpan(p); return s?.[0] === 0 && s[1] === 127; }, partialSpan = p => index(p.fromLayer) >= 0 && index(p.toLayer) >= 0 && !throughSpan(p);
   const isKeepout = i => !!i && (i.keepout === true || i.layer === "Keepout" || /^keep-?out/i.test(i.layer || "")) && i.kind !== "part" && i.kind !== "label";
 
-  return Object.freeze({index, copperExtension, name, keys, key, boardKey, keyed, keyedList, readFields, withLayers, footprintWith, read, keep, readDefinition, SETTINGS, readSettings, BOOKS, readRules, readProject,
+  return Object.freeze({index, copperExtension, name, keys, key, boardKey, keyed, keyedList, readFields, withLayers, footprintWith, read, keep, readDefinition, readDefinitionCopy, SETTINGS, readSettings, BOOKS, readRules, readProject,
     itemAsWritten, settingsAsWritten, definitionAsWritten, documentAsWritten, projectAsWritten, spellingsOf, named, asWritten, signed, unknownNotes,
     padLayer, boardLayer, overlay, shapeLayer, copperInterval, copperSpan, holeSpan, BACKDRILL_OVERSIZE, backdrillOn, holeOn, regionsFrom, splitStack, regionsOf, holeLayers, holeBeyond, landsApart, spanHere, stackHere, onLayer, throughSpan, partialSpan, isKeepout});
 })();
