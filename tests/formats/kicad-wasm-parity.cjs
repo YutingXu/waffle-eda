@@ -62,24 +62,42 @@ function normalizeReport(report) {
   };
 }
 
-function compareSexpr(bytesOrText, label) {
-  const bytes = bytesOrText instanceof Uint8Array ? bytesOrText : enc.encode(bytesOrText);
-  const wasmVal = WaffleSexpr.parse(bytes);
-  const jsVal = withGlobals({WaffleEngine: undefined}, () => WaffleSexpr.parse(bytes));
-  assert.deepStrictEqual(wasmVal, jsVal, "S-expr parity: " + label);
+function isU8View(x) {
+  return ArrayBuffer.isView(x) && Object.prototype.toString.call(x) === "[object Uint8Array]";
 }
 
-function compareSexprError(bytesOrText, label) {
-  const bytes = bytesOrText instanceof Uint8Array ? bytesOrText : enc.encode(bytesOrText);
+function assertNoFallback(label, fn, expectFallback = false) {
+  const before = engine?.available ? engine.stats.fallbacks : 0;
+  const result = fn();
+  if (engine?.available) {
+    if (expectFallback) assert.ok(engine.stats.fallbacks > before, "expected engine fallback on " + label);
+    else assert.equal(engine.stats.fallbacks, before, "unexpected silent fallback on " + label);
+  }
+  return result;
+}
+
+function compareSexpr(bytesOrText, label, {asString = false, expectFallback = false} = {}) {
+  const input = asString ? bytesOrText : (isU8View(bytesOrText) ? bytesOrText : enc.encode(bytesOrText));
+  const wasmVal = assertNoFallback("S-expr " + label, () => WaffleSexpr.parse(input), expectFallback);
+  const jsVal = withGlobals({WaffleEngine: undefined}, () => WaffleSexpr.parse(input));
+  assert.deepStrictEqual(wasmVal, jsVal, "S-expr parity: " + label);
+  return wasmVal;
+}
+
+function compareSexprError(bytesOrText, label, {asString = false, expectFallback = false} = {}) {
+  const input = asString ? bytesOrText : (isU8View(bytesOrText) ? bytesOrText : enc.encode(bytesOrText));
   let wasmErr = null, jsErr = null;
-  try { WaffleSexpr.parse(bytes, {pts: true, pcb: true}); } catch (e) { wasmErr = e.message; }
-  try { withGlobals({WaffleEngine: undefined}, () => WaffleSexpr.parse(bytes, {pts: true, pcb: true})); } catch (e) { jsErr = e.message; }
+  assertNoFallback("S-expr error " + label, () => {
+    try { WaffleSexpr.parse(input, {pts: true, pcb: true}); } catch (e) { wasmErr = e.message; }
+  }, expectFallback);
+  try { withGlobals({WaffleEngine: undefined}, () => WaffleSexpr.parse(input, {pts: true, pcb: true})); } catch (e) { jsErr = e.message; }
   assert.ok(jsErr, "expected JS error on " + label);
   assert.equal(wasmErr, jsErr, "S-expr error parity: " + label);
 }
 
 function compareImport(files, name, opts = {}) {
-  const wasm = WaffleTranslators.import(files, {name, source_rules: "use", translator: "kicad", ...opts});
+  const wasm = assertNoFallback("import " + name, () =>
+    WaffleTranslators.import(files, {name, source_rules: "use", translator: "kicad", ...opts}));
   const js = withGlobals({WaffleEngine: undefined}, () =>
     WaffleTranslators.import(files, {name, source_rules: "use", translator: "kicad", ...opts}));
   assert.deepStrictEqual(normalize(wasm.model), normalize(js.model), name + ": model mismatch");
@@ -88,17 +106,26 @@ function compareImport(files, name, opts = {}) {
   return wasm;
 }
 
-// 1. Direct S-expression syntax, escapes, Unicode, BOM, comments, and error parity.
+// 1. Direct S-expression syntax, escapes, Unicode, BOM, U+FEFF strings, lone surrogates, comments, and error parity.
 compareSexpr('(root "a\\"b\\\\c" "\\a\\b\\f\\n\\r\\t\\v" "\\x41\\xff\\xag" "\\101\\377\\777\\8" "\\q\\xG" "emoji \u{1F600} café")', "escapes+unicode");
 compareSexpr("# comment 1\n  # comment 2\n(kicad_pcb (net 1 #PWR01) #inline \"#quoted\")", "comments");
 compareSexpr(Uint8Array.from([0xEF, 0xBB, 0xBF, ...enc.encode('(kicad_pcb (version 20240108) (a "<<<<<<<"))')]), "bom+quoted-conflict");
+// Leading U+FEFF inside the string pool must not be stripped by TextDecoder (would shift all later strings by -1).
+compareSexpr('("\uFEFF" "hello" "world")', "feff-first-string-bytes");
+compareSexpr('("\uFEFF" "hello" "world")', "feff-first-string-text", {asString: true});
+compareSexpr('("" "\uFEFF" "hello" "world")', "feff-second-string-bytes");
+compareSexpr('("" "\uFEFF" "hello" "world")', "feff-second-string-text", {asString: true});
+// Double-BOM Uint8Array: both WASM and JS strip at most one leading BOM, so the second U+FEFF causes the exact same error.
+compareSexprError(Uint8Array.from([0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF, ...enc.encode("(a)")]), "double-bom-bytes");
+// Leading U+FEFF on a JS string: WASM must match JS parseText (does not strip BOM on JS strings).
+compareSexprError("\uFEFF(a)", "bom-prefixed-js-string", {asString: true});
+// Lone UTF-16 surrogates in a JS string must match parseText cleanly (without corrupting to U+FFFD or incrementing engine fallbacks).
+compareSexpr('(a "\uD800" "\uDFFF" "ok")', "lone-surrogate-js-string", {asString: true});
 // Invalid UTF-8 bytes must cleanly fall back to JS TextDecoder semantics.
 if (engine?.available) {
-  const before = engine.stats.fallbacks;
-  compareSexpr(Uint8Array.from([40, 97, 32, 34, 0xFF, 0xFE, 34, 41]), "invalid-utf8-fallback");
-  assert.ok(engine.stats.fallbacks > before, "invalid UTF-8 triggers engine fallback cleanly");
+  compareSexpr(Uint8Array.from([40, 97, 32, 34, 0xFF, 0xFE, 34, 41]), "invalid-utf8-fallback", {expectFallback: true});
 }
-// Exact error message & UTF-16 offset parity.
+// Exact error message & UTF-16 offset parity (including rewinds inside fast segment & via records).
 for (const [label, sample] of [
   ["empty", ""],
   ["bare-atom", "hello"],
@@ -109,6 +136,12 @@ for (const [label, sample] of [
   ["conflict-lt", "(kicad_pcb <<<<<<< HEAD)"],
   ["conflict-gt", "(kicad_pcb >>>>>>> main)"],
   ["conflict-inside-fp-line", '(kicad_pcb (footprint "R" (fp_line (start 0 0) (end 1 1) (layer "F.SilkS") <<<<<<<)))'],
+  ["conflict-inside-segment", '(kicad_pcb (segment (start 0 0) (end 1 1) (width 0.2) (layer "F.Cu") <<<<<<<))'],
+  ["unclosed-str-inside-segment", '(kicad_pcb (segment (start 0 0) (end 1 1) (width 0.2) (layer "F.Cu)))'],
+  ["unbalanced-inside-segment", '(kicad_pcb (segment (start 0 0) (end 1 1) (width 0.2) (layer "F.Cu"))))'],
+  ["conflict-inside-via", '(kicad_pcb (via (at 1 2) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") >>>>>>>))'],
+  ["unclosed-str-inside-via", '(kicad_pcb (via (at 1 2) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu)))'],
+  ["unbalanced-inside-via", '(kicad_pcb (via (at 1 2) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu"))))'],
   ["unbalanced-ascii", "(kicad_pcb))"],
   ["unbalanced-emoji", '(a "\u{1F600}"))'],
   ["unbalanced-bom", Uint8Array.from([0xEF, 0xBB, 0xBF, ...enc.encode("())")])],
@@ -131,8 +164,25 @@ for (const reviewFile of [
   compareImport([readFixture("review", reviewFile)], reviewFile);
 }
 
-// 3. Comprehensive synthetic PCB covering all fast-path records, deferred fp_line dedup,
-//    slow-path fallbacks, sibling audit indices, escaped net collisions, zones, DRU, and libraries.
+// 3. Comprehensive synthetic PCB covering all 4 fast paths, deferred fp_line dedup & bucket
+//    collisions, deferred remove_unused_layers footprints, every TECH_FROM_KICAD + User.1..9 layer,
+//    (stroke ... (color ...)), scientific notation, slow-path fallbacks, sibling audit indices,
+//    escaped net collisions, zones, DRU, and libraries.
+const ALL_FP_LAYERS = [
+  "F.SilkS", "B.SilkS", "F.Silkscreen", "B.Silkscreen",
+  "F.Mask", "B.Mask", "F.Paste", "B.Paste",
+  "Dwgs.User", "User.Drawings", "Cmts.User", "User.Comments",
+  "Eco1.User", "Eco2.User", "User.Eco1", "User.Eco2",
+  "F.Fab", "B.Fab", "F.Fabrication", "B.Fabrication",
+  "F.CrtYd", "B.CrtYd", "F.Courtyard", "B.Courtyard",
+  "F.Adhes", "B.Adhes", "F.Adhesive", "B.Adhesive",
+  "Margin", "User.Margin",
+  "User.1", "User.2", "User.3", "User.4", "User.5", "User.6", "User.7", "User.8", "User.9",
+];
+const allLayerFpLines = ALL_FP_LAYERS.map((layer, idx) =>
+  `    (fp_line (start ${idx} 0) (end ${idx + 0.5} 0.5) (stroke (width 0.12) (type solid) (color 0 0 0 0)) (layer "${layer}"))`
+).join("\n");
+
 const syntheticPcb = `(kicad_pcb (version 20241229) (generator "pcbnew")
   (general (thickness 1.6))
   (layers
@@ -158,9 +208,9 @@ const syntheticPcb = `(kicad_pcb (version 20241229) (generator "pcbnew")
   (footprint "Lib:R_0603" (layer "F.Cu") (at 10 10 0) (uuid "11111111-1111-4000-8000-000000000001")
     (property "Reference" "R1" (at 0 -1.5 0) (layer "F.SilkS"))
     (property "Value" "10k" (at 0 1.5 0) (layer "F.Fab"))
-    (fp_line (start -1 -0.5) (end 1 -0.5) (stroke (width 0.12) (type solid)) (layer "F.SilkS") (uuid "aaaaaaaa-0000-4000-8000-000000000001"))
+    (fp_line (start -1 -0.5) (end 1 -0.5) (stroke (width 0.12) (type solid) (color 0 0 0 0)) (layer "F.SilkS") (uuid "aaaaaaaa-0000-4000-8000-000000000001"))
     (fp_line (start 1 -0.5) (end 1 0.5) (stroke (width 0.12) (type default)) (layer "F.Silkscreen") (uuid "aaaaaaaa-0000-4000-8000-000000000002"))
-    (fp_line (start 1 0.5) (end -1 0.5) (width 0.1) (layer "F.Fab"))
+    (fp_line (start 1 0.5) (end -1 0.5) (width 1e-1) (layer "F.Fab"))
     (fp_line (start -1 0.5) (end -1 -0.5) (stroke (width 0.1) (type dash)) (layer "F.SilkS"))
     (fp_line (start -0.5 0) (end 0.5 0) (width 0.1) (layer "F.CrtYd") locked)
     (fp_rect (start -0.8 -0.4) (end 0.8 0.4) (stroke (width 0.05) (type solid)) (layer "F.Fab"))
@@ -170,7 +220,7 @@ const syntheticPcb = `(kicad_pcb (version 20241229) (generator "pcbnew")
   (footprint "Lib:R_0603" (layer "F.Cu") (at 20 10 90) (uuid "11111111-1111-4000-8000-000000000002")
     (property "Reference" "R2" (at 0 -1.5 90) (layer "F.SilkS"))
     (property "Value" "10k" (at 0 1.5 90) (layer "F.Fab"))
-    (fp_line (start -1 -0.5) (end 1 -0.5) (stroke (width 0.12) (type solid)) (layer "F.SilkS") (uuid "bbbbbbbb-0000-4000-8000-000000000001"))
+    (fp_line (start -1 -0.5) (end 1 -0.5) (stroke (width 0.12) (type solid) (color 0 0 0 0)) (layer "F.SilkS") (uuid "bbbbbbbb-0000-4000-8000-000000000001"))
     (fp_line (start 1 -0.5) (end 1 0.5) (stroke (width 0.12) (type solid)) (layer "F.SilkS") (uuid "bbbbbbbb-0000-4000-8000-000000000002"))
     (fp_line (start 1 0.5) (end -1 0.5) (width 0.1) (layer "F.Fab"))
     (fp_line (start -1 0.5) (end -1 -0.5) (stroke (width 0.1) (type dash)) (layer "F.SilkS"))
@@ -178,6 +228,34 @@ const syntheticPcb = `(kicad_pcb (version 20241229) (generator "pcbnew")
     (fp_rect (start -0.8 -0.4) (end 0.8 0.4) (stroke (width 0.05) (type solid)) (layer "F.Fab"))
     (pad "1" smd roundrect (at -0.75 0 90) (size 0.8 0.9) (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio 0.25) (net 2 "/A{slash}B"))
     (pad "2" smd roundrect (at 0.75 0 90) (size 0.8 0.9) (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio 0.25) (net 4 "unconnected-(R2-Pad2)"))
+  )
+  # Same fpName & identical fp_line geometry/widths/points but DIFFERENT layer (F.SilkS vs F.Fab) -> distinct def!
+  (footprint "Lib:SameGeom" (layer "F.Cu") (at 25 25 0) (uuid "11111111-1111-4000-8000-000000000010")
+    (property "Reference" "D1" (at 0 -1.5 0) (layer "F.SilkS"))
+    (property "Value" "A" (at 0 1.5 0) (layer "F.Fab"))
+    (fp_line (start -1 -0.5) (end 1 -0.5) (stroke (width 0.12) (type solid)) (layer "F.SilkS"))
+    (pad "1" smd rect (at 0 0) (size 0.8 0.8) (layers "F.Cu" "F.Paste" "F.Mask") (net 1 "GND"))
+  )
+  (footprint "Lib:SameGeom" (layer "F.Cu") (at 35 25 0) (uuid "11111111-1111-4000-8000-000000000011")
+    (property "Reference" "D2" (at 0 -1.5 0) (layer "F.SilkS"))
+    (property "Value" "B" (at 0 1.5 0) (layer "F.Fab"))
+    (fp_line (start -1 -0.5) (end 1 -0.5) (stroke (width 0.12) (type solid)) (layer "F.Fab"))
+    (pad "1" smd rect (at 0 0) (size 0.8 0.8) (layers "F.Cu" "F.Paste" "F.Mask") (net 1 "GND"))
+  )
+  # Deferred remove_unused_layers footprint with fast fp_line records (must materialize before pendingFootprints).
+  (footprint "Lib:THT_Unused" (layer "F.Cu") (at 40 20 0) (uuid "11111111-1111-4000-8000-000000000012")
+    (property "Reference" "J1" (at 0 -2 0) (layer "F.SilkS"))
+    (property "Value" "HDR" (at 0 2 0) (layer "F.Fab"))
+    (fp_line (start -2 -1) (end 2 -1) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
+    (fp_line (start 2 -1) (end 2 1) (stroke (width 0.15) (type solid)) (layer "F.Fab"))
+    (pad "1" thru_hole circle (at 0 0) (size 1.6 1.6) (drill 0.8) (layers "*.Cu" "*.Mask") (remove_unused_layers yes) (net 1 "GND"))
+  )
+  # All TECH_FROM_KICAD + User.1..9 layers inside fast fp_line runs.
+  (footprint "Lib:AllLayers" (layer "F.Cu") (at 5 30 0) (uuid "11111111-1111-4000-8000-000000000013")
+    (property "Reference" "M1" (at 0 -2 0) (layer "F.SilkS"))
+    (property "Value" "LAYERS" (at 0 2 0) (layer "F.Fab"))
+${allLayerFpLines}
+    (pad "1" smd rect (at 0 0) (size 0.5 0.5) (layers "F.Cu" "F.Mask") (net 1 "GND"))
   )
   (footprint "Lib:R_0603" (layer "B.Cu") (at 30 10 180) (uuid "11111111-1111-4000-8000-000000000003")
     (property "Reference" "R3" (at 0 -1.5 180) (layer "B.SilkS"))
@@ -225,15 +303,65 @@ const synthImported = compareImport([
   {name: "synth.kicad_dru", bytes: enc.encode(syntheticDru)},
 ], "synth");
 
-// Verify the two identical R_0603 footprints shared one definition (deferred fp_line dedup!).
+// Verify the two identical R_0603 footprints shared one definition, while same-geometry different-layer D1/D2 did not.
 const synthBoard = synthImported.model.documents.find(d => d.kind === "pcb");
-const r1 = synthBoard.items.find(i => i.kind === "part" && i.ref === "R1");
-const r2 = synthBoard.items.find(i => i.kind === "part" && i.ref === "R2");
-const r3 = synthBoard.items.find(i => i.kind === "part" && i.ref === "R3");
-assert.equal(r1.def, r2.def, "identical footprints share one definition even with F.SilkS vs F.Silkscreen");
-assert.notEqual(r1.def, r3.def, "bottom-side footprint with different shapes gets its own definition");
+const partOf = ref => synthBoard.items.find(i => i.kind === "part" && i.ref === ref);
+assert.equal(partOf("R1").def, partOf("R2").def, "identical footprints share one definition even with F.SilkS vs F.Silkscreen");
+assert.notEqual(partOf("R1").def, partOf("R3").def, "bottom-side footprint with different shapes gets its own definition");
+assert.notEqual(partOf("D1").def, partOf("D2").def, "same fp_line geometry on different layers must get distinct definitions");
+const j1Def = synthImported.model.library.find(d => d.id === partOf("J1").def);
+assert.equal(j1Def.footprint.shapes.length, 2, "deferred remove_unused_layers footprint keeps all fast fp_lines");
+const m1Def = synthImported.model.library.find(d => d.id === partOf("M1").def);
+assert.equal(m1Def.footprint.shapes.length, ALL_FP_LAYERS.length, "all TECH_FROM_KICAD + User.1..9 fast fp_lines materialized");
 
-// 4. Library (.kicad_sym + .kicad_mod) parity.
+// 4. Verify all 4 WASM fast-path pools & _kRun markers actually fire on syntheticPcb.
+if (engine?.available) {
+  const parsed = assertNoFallback("fast-pools", () => WaffleSexpr.parse(enc.encode(syntheticPcb), {pts: true, pcb: true}));
+  const pools = parsed._kPools;
+  assert.ok(pools && pools.layout, "WASM parse attaches _kPools with named layout");
+  assert.ok(pools.fpLinesU32.length > 0, "fp_line fast pool populated");
+  assert.ok(pools.segsU32.length > 0, "segment fast pool populated");
+  assert.ok(pools.viasU32.length > 0, "via fast pool populated");
+  const runs = new Set();
+  let hasFlatPts = false;
+  const walkFast = node => {
+    if (!node || typeof node !== "object") return;
+    if (node._kRun) { runs.add(node._kRun); return; }
+    if (Array.isArray(node)) {
+      if (node[0] === "pts" && node[1] instanceof Float64Array && node[1].length >= 8) hasFlatPts = true;
+      for (let i = 0; i < node.length; i++) walkFast(node[i]);
+    }
+  };
+  walkFast(parsed);
+  assert.ok(hasFlatPts, "pts fast Float64Array path fired");
+  for (const kind of ["fp_line", "segment", "via"]) assert.ok(runs.has(kind), "_kRun marker emitted for " + kind);
+}
+
+// 5. Direct WaffleKiCadImport.readBoard / readSheet with Uint8Array inputs & cross-realm Uint8Array.
+{
+  const pcbBytes = enc.encode(syntheticPcb);
+  const schBytes = readFixture("root.kicad_sch").bytes;
+  const boardWasm = assertNoFallback("readBoard(Uint8Array)", () => WaffleKiCadImport.readBoard("direct.kicad_pcb", pcbBytes));
+  const boardJs = withGlobals({WaffleEngine: undefined}, () => WaffleKiCadImport.readBoard("direct.kicad_pcb", pcbBytes));
+  assert.deepStrictEqual(normalize(boardWasm), normalize(boardJs), "direct readBoard(Uint8Array) parity");
+  const sheetWasm = assertNoFallback("readSheet(Uint8Array)", () => WaffleKiCadImport.readSheet("root.kicad_sch", schBytes));
+  const sheetJs = withGlobals({WaffleEngine: undefined}, () => WaffleKiCadImport.readSheet("root.kicad_sch", schBytes));
+  assert.deepStrictEqual(normalize(sheetWasm), normalize(sheetJs), "direct readSheet(Uint8Array) parity");
+
+  if (typeof process !== "undefined" && process.versions?.node) {
+    const vm = require("node:vm");
+    const foreignPcb = vm.runInNewContext("new Uint8Array(arr)", {arr: Array.from(pcbBytes)});
+    const foreignSch = vm.runInNewContext("new Uint8Array(arr)", {arr: Array.from(schBytes)});
+    assert.equal(foreignPcb instanceof Uint8Array, false, "test requires cross-realm Uint8Array");
+    compareSexpr(foreignPcb, "cross-realm-sexpr");
+    const xrBoard = assertNoFallback("readBoard(cross-realm)", () => WaffleKiCadImport.readBoard("direct.kicad_pcb", foreignPcb));
+    assert.deepStrictEqual(normalize(xrBoard), normalize(boardJs), "cross-realm readBoard parity");
+    const xrSheet = assertNoFallback("readSheet(cross-realm)", () => WaffleKiCadImport.readSheet("root.kicad_sch", foreignSch));
+    assert.deepStrictEqual(normalize(xrSheet), normalize(sheetJs), "cross-realm readSheet parity");
+  }
+}
+
+// 6. Library (.kicad_sym + .kicad_mod) parity.
 const libFiles = [
   {name: "TestLib.kicad_sym", bytes: enc.encode(`(kicad_symbol_lib (version 20231120) (generator "kicad_symbol_editor")
     (symbol "R_Small"
@@ -249,17 +377,17 @@ const libFiles = [
     (pad "1" smd roundrect (at -0.75 0) (size 0.8 0.9) (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio 0.25))
     (pad "2" smd roundrect (at 0.75 0) (size 0.8 0.9) (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio 0.25)))`)},
 ];
-const libWasm = WaffleImportFormats.readSet(libFiles);
+const libWasm = assertNoFallback("kicad-library", () => WaffleImportFormats.readSet(libFiles));
 const libJs = withGlobals({WaffleEngine: undefined}, () => WaffleImportFormats.readSet(libFiles));
 assert.deepStrictEqual(normalize(libWasm), normalize(libJs), "KiCad library parity");
 
-// 5. Round-trip export -> re-import parity (WASM vs JS).
+// 7. Round-trip export -> re-import parity (WASM vs JS).
 const legacyDemo = Waffle.validate(WaffleTranslatorProvenance.toLegacy(demoImported.model, demoImported.provenance));
 const demoPcb = legacyDemo.documents.find(d => d.kind === "pcb");
 const exportedPcb = WaffleKiCad.exportBoard(legacyDemo, demoPcb.id);
 compareImport([{name: "roundtrip.kicad_pcb", bytes: enc.encode(exportedPcb.content)}], "roundtrip");
 
-// 6. Verify MVP and SIMD128 variants produce bit-identical trees when both are available.
+// 8. Verify MVP and SIMD128 variants produce bit-identical trees when both are available.
 if (engine?.available) {
   const mvp = engine.create("mvp"), simd = engine.create("simd128");
   const bytes = enc.encode(syntheticPcb);
@@ -270,6 +398,47 @@ if (engine?.available) {
     assert.deepStrictEqual(tSimd, tMvp, "MVP vs SIMD128 tape parity");
     assert.deepStrictEqual(tSimd._kPools, tMvp._kPools, "MVP vs SIMD128 pools parity");
   }
+}
+
+// 9. Static & bundled import-worker.js WASM activation check (Node VM).
+if (engine?.available && typeof process !== "undefined" && process.versions?.node) {
+  const vm = require("node:vm");
+  const workerPath = appFile("import-worker.js");
+  const workerSrc = fs.readFileSync(workerPath, "utf8");
+  const runWorkerImport = embedded => {
+    const out = [];
+    const ctx = vm.createContext({
+      TextDecoder, TextEncoder, atob, btoa, WebAssembly,
+      crypto: require("node:crypto").webcrypto, structuredClone
+    });
+    ctx.self = ctx;
+    ctx.postMessage = msg => out.push(msg);
+    ctx.importScripts = (...files) => {
+      for (const f of files) {
+        const file = path.resolve(path.dirname(workerPath), f);
+        vm.runInContext(fs.readFileSync(file, "utf8"), ctx, {filename: file});
+      }
+    };
+    if (embedded) {
+      vm.runInContext(engine.workerSource(), ctx, {filename: "engine-worker.js"});
+      vm.runInContext(fs.readFileSync(appFile("worker-source.js"), "utf8"), ctx, {filename: "worker-source.js"});
+      vm.runInContext(ctx.WaffleImportWorkerSource, ctx, {filename: "import-worker-embedded.js"});
+    } else {
+      vm.runInContext(workerSrc, ctx, {filename: "import-worker.js"});
+    }
+    const pcbBuf = vm.runInContext("Uint8Array.from(bytes).buffer", Object.assign(ctx, {bytes: enc.encode(syntheticPcb)}));
+    ctx.onmessage({data: {type: "solve", id: 1, work: "translate", job: {
+      operation: "translate-import", variant: engine.variant,
+      files: [{name: "worker.kicad_pcb", buffer: pcbBuf}],
+      options: {translator: "kicad"}
+    }}});
+    const last = out.at(-1);
+    assert.equal(last.type, "result", (embedded ? "embedded" : "static") + " worker import failed: " + last.message);
+    assert.equal(ctx.WaffleEngine?.available, true, (embedded ? "embedded" : "static") + " worker activated WaffleEngine");
+    assert.equal(ctx.WaffleEngine.stats.fallbacks, 0, (embedded ? "embedded" : "static") + " worker ran WASM without fallback");
+  };
+  runWorkerImport(false);
+  runWorkerImport(true);
 }
 
 console.log(engine?.available ? "kicad-wasm-parity: Wasm vs JS fallback parity ok (" + engine.variant + ")" : "kicad-wasm-parity: JS-only run ok");

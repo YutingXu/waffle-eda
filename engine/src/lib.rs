@@ -277,11 +277,10 @@ mod abi {
     #[no_mangle]
     extern "C" fn kicad_parse(flags: u32) -> i32 {
         let s = state();
-        let res = kicad::parse(&s.u8_in[0], flags);
-        for b in s.u32_out.iter_mut() { b.clear(); }
-        for b in s.f64_out.iter_mut() { b.clear(); }
-        for b in s.u8_out.iter_mut() { b.clear(); }
-        match res {
+        for b in s.u32_out.iter_mut() { *b = Vec::new(); }
+        for b in s.f64_out.iter_mut() { *b = Vec::new(); }
+        for b in s.u8_out.iter_mut() { *b = Vec::new(); }
+        match kicad::parse(&s.u8_in[0], flags) {
             Ok(out) => {
                 s.u32_out[0] = out.tape;
                 s.u32_out[1] = out.str_offsets;

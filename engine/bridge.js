@@ -322,82 +322,98 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
   }
 
   // KiCad S-expression parser + fast PCB/points extractor (engine/src/kicad.rs).
-  // flags: bit 0 = fast pts (Float64Array), bit 1 = fast PCB records (fp_line, segment, via).
+  // flags: bit 0 = fast pts (Float64Array), bit 1 = fast PCB records, bit 2 = strip one UTF-8 BOM.
   // Returns the root array (with non-enumerable `_kPools` when fast PCB records are present),
-  // throws on KiCad syntax errors (matching sexpr.js), or returns null to run the JS fallback.
-  const KICAD_MAX_BYTES = 512 * 1024 * 1024, KICAD_MAX_LISTS = 20000000;
+  // `{errorCode, offset}` on syntax errors -10..-16 (formatted by single owner sexpr.js), or null to fall back to JS.
+  const UTF8_NO_BOM = typeof TextDecoder === "function" ? new TextDecoder("utf-8", {ignoreBOM: true}) : null;
+  const isU8 = v => ArrayBuffer.isView(v) && Object.prototype.toString.call(v) === "[object Uint8Array]";
+  const KICAD_MAX_BYTES = 512 * 1024 * 1024, KICAD_MAX_STRING = 0x1fffffe8;
+  const TAG_ATOM = 0, TAG_LIST = 1, TAG_PTS_F64 = 2, TAG_FP_LINE_RUN = 3, TAG_SEG_RUN = 4, TAG_VIA_RUN = 5;
+  const KICAD_LAYOUT = Object.freeze({
+    fpLineF64: 5, segF64: 5, segU32: 6, viaF64: 4, viaU32: 7,
+    none: 0xffffffff, locked: 1, micro: 2, validUuid: 4
+  });
   function kicadParse(bytes, flags = 0) {
-    if (!api || !api.kicad_parse || !(bytes instanceof Uint8Array)) return null;
-    if (bytes.byteLength > KICAD_MAX_BYTES) throw Error("The file is too large to import.");
+    if (!api || !api.kicad_parse || !UTF8_NO_BOM || !isU8(bytes)) return null;
+    if (bytes.byteLength > KICAD_MAX_BYTES) return {errorCode: -10, offset: 0};
     stats.calls++;
-    let result = null, syntaxError = null;
     try {
       const pIn = api.in_u8(0, bytes.byteLength);
       if (!pIn) return refuse();
       u8(pIn, bytes.byteLength).set(bytes);
       const status = api.kicad_parse(flags >>> 0);
-      if (status === -1 || status === -2) return refuse();
-      if (status < 0) {
-        if (status === -10) syntaxError = Error("The file is too large to import.");
-        else if (status === -11) syntaxError = Error("The file nests lists too deeply (over 256 levels).");
-        else if (status === -12) syntaxError = Error("The file has too many objects to import (over " + KICAD_MAX_LISTS.toLocaleString("en") + " lists).");
-        else if (status === -13) syntaxError = Error("Unbalanced ')' at character " + u32(api.out_u32(0), 1)[0] + ".");
-        else if (status === -14) syntaxError = Error("The file ends too early, so part of it is missing. Copy it again, or save it again in KiCad.");
-        else if (status === -15) syntaxError = Error("The file has unresolved merge conflict markers (<<<<<<<). Resolve the merge, then import it again.");
-        else if (status === -16) syntaxError = Error("This is not a KiCad file, or it is damaged. Check that it is the right file, or save it again in KiCad.");
-        else return refuse();
+      if (status <= -10 && status >= -16) {
+        const offset = status === -13 ? u32(api.out_u32(0), 1)[0] : 0;
         if (bytes.byteLength > 1 << 20) api.engine_reset();
-      } else {
-        const tape = u32(api.out_u32(0), api.out_u32_len(0));
-        const tapeStart = tape[0], strCount = tape[1], fpLineCount = tape[2], segCount = tape[3], viaCount = tape[4], ptsF64Len = tape[5];
-        const strBytesLen = api.out_u8_len(0);
-        const strText = strBytesLen ? new TextDecoder("utf-8").decode(u8(api.out_u8(0), strBytesLen)) : "";
-        const strOffs = u32(api.out_u32(1), strCount + 1);
-        const strs = new Array(strCount);
-        for (let i = 0; i < strCount; i++) {
-          const a = strOffs[i], b = strOffs[i + 1];
-          let s = strText.slice(a, b);
-          if (b - a > 12) s = (" " + s).slice(1);
-          strs[i] = s;
-        }
-        const ptsF64 = ptsF64Len ? f64(api.out_f64(0), ptsF64Len).slice() : null;
-        const fpLinesF64 = fpLineCount ? f64(api.out_f64(1), fpLineCount * 5).slice() : null;
-        const fpLinesU32 = fpLineCount ? u32(api.out_u32(2), fpLineCount).slice() : null;
-        const segsF64 = segCount ? f64(api.out_f64(2), segCount * 5).slice() : null;
-        const segsU32 = segCount ? u32(api.out_u32(3), segCount * 6).slice() : null;
-        const viasF64 = viaCount ? f64(api.out_f64(3), viaCount * 4).slice() : null;
-        const viasU32 = viaCount ? u32(api.out_u32(4), viaCount * 7).slice() : null;
-        let ti = tapeStart;
-        function readNode() {
-          const w = tape[ti++], tag = w >>> 29, n = w & 0x1fffffff;
-          if (tag === 0) return strs[n];
-          if (tag === 1) {
-            if (n === 2) return [readNode(), readNode()];
-            if (n === 3) return [readNode(), readNode(), readNode()];
-            if (n === 4) return [readNode(), readNode(), readNode(), readNode()];
-            const out = new Array(n);
-            for (let k = 0; k < n; k++) out[k] = readNode();
-            return out;
-          }
-          if (tag === 2) { const off = tape[ti++]; return ["pts", ptsF64.subarray(off, off + n * 2)]; }
-          if (tag === 3) return {_kRun: "fp_line", start: tape[ti++], count: n};
-          if (tag === 4) return {_kRun: "segment", start: tape[ti++], count: n};
-          return {_kRun: "via", start: tape[ti++], count: n};
-        }
-        result = readNode();
-        if (fpLineCount || segCount || viaCount) {
-          Object.defineProperty(result, "_kPools", {value: {strs, fpLinesF64, fpLinesU32, segsF64, segsU32, viasF64, viasU32}, configurable: true});
-        }
-        if (bytes.byteLength > 1 << 20) api.engine_reset();
+        return {errorCode: status, offset};
       }
+      if (status !== 0) {
+        if (bytes.byteLength > 1 << 20) api.engine_reset();
+        return refuse();
+      }
+      const tape = u32(api.out_u32(0), api.out_u32_len(0));
+      const tapeStart = tape[0], strCount = tape[1], fpLineCount = tape[2], segCount = tape[3], viaCount = tape[4], ptsF64Len = tape[5];
+      const strBytesLen = api.out_u8_len(0);
+      if (strBytesLen >= KICAD_MAX_STRING) {
+        api.engine_reset();
+        return refuse();
+      }
+      let strText = "";
+      if (strBytesLen) {
+        try { strText = UTF8_NO_BOM.decode(u8(api.out_u8(0), strBytesLen)); }
+        catch { /* silent: probe (host string limit; fall back cleanly without retiring instance) */
+          api.engine_reset();
+          return refuse();
+        }
+      }
+      const strOffs = u32(api.out_u32(1), strCount + 1), strs = new Array(strCount);
+      for (let i = 0; i < strCount; i++) {
+        const a = strOffs[i], b = strOffs[i + 1];
+        let s = strText.slice(a, b);
+        if (b - a > 12) s = (" " + s).slice(1);
+        strs[i] = s;
+      }
+      strText = "";
+      const ptsF64 = ptsF64Len ? f64(api.out_f64(0), ptsF64Len).slice() : null;
+      const fpLinesF64 = fpLineCount ? f64(api.out_f64(1), fpLineCount * KICAD_LAYOUT.fpLineF64).slice() : null;
+      const fpLinesU32 = fpLineCount ? u32(api.out_u32(2), fpLineCount).slice() : null;
+      const segsF64 = segCount ? f64(api.out_f64(2), segCount * KICAD_LAYOUT.segF64).slice() : null;
+      const segsU32 = segCount ? u32(api.out_u32(3), segCount * KICAD_LAYOUT.segU32).slice() : null;
+      const viasF64 = viaCount ? f64(api.out_f64(3), viaCount * KICAD_LAYOUT.viaF64).slice() : null;
+      const viasU32 = viaCount ? u32(api.out_u32(4), viaCount * KICAD_LAYOUT.viaU32).slice() : null;
+      let ti = tapeStart;
+      function readNode() {
+        const w = tape[ti++], tag = w >>> 29, n = w & 0x1fffffff;
+        if (tag === TAG_ATOM) return strs[n];
+        if (tag === TAG_LIST) {
+          if (n === 2) return [readNode(), readNode()];
+          if (n === 3) return [readNode(), readNode(), readNode()];
+          if (n === 4) return [readNode(), readNode(), readNode(), readNode()];
+          const out = new Array(n);
+          for (let k = 0; k < n; k++) out[k] = readNode();
+          return out;
+        }
+        if (tag === TAG_PTS_F64) { const off = tape[ti++]; return ["pts", ptsF64.subarray(off, off + n * 2)]; }
+        if (tag === TAG_FP_LINE_RUN) return {_kRun: "fp_line", start: tape[ti++], count: n};
+        if (tag === TAG_SEG_RUN) return {_kRun: "segment", start: tape[ti++], count: n};
+        if (tag === TAG_VIA_RUN) return {_kRun: "via", start: tape[ti++], count: n};
+        throw Error("Unknown KiCad tape tag: " + tag);
+      }
+      const root = readNode();
+      if (fpLineCount || segCount || viaCount) {
+        Object.defineProperty(root, "_kPools", {
+          value: {layout: KICAD_LAYOUT, strs, fpLinesF64, fpLinesU32, segsF64, segsU32, viasF64, viasU32},
+          configurable: true
+        });
+      }
+      if (bytes.byteLength > 1 << 20) api.engine_reset();
+      return root;
     } catch (error) {
       return refuse(error);
     } finally {
       if (memory) retire();
       rest();
     }
-    if (syntaxError) throw syntaxError;
-    return result;
   }
 
   const workerSource = () => api ? "globalThis.WaffleEngine=(" + createWaffleEngine.toString() + ")(" +

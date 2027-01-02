@@ -73,9 +73,15 @@ globalThis.WaffleKiCadImport = (() => {
   const linkOf = uuid => "kicad-" + uuid;
   // KiCad 6+ UUIDs and earlier board timestamps identify source objects across revisions.
   // Generated Waffle IDs still belong to the editable copy and avoid collisions on import.
+  const isRawSource = v => typeof v === "string" || (ArrayBuffer.isView(v) && Object.prototype.toString.call(v) === "[object Uint8Array]");
+  function sourceIdFrom(raw, validLower = false) {
+    if (!raw) return "";
+    if (validLower) return raw;
+    return /^[0-9a-f-]{1,64}$/i.test(raw) && /[1-9a-f]/i.test(raw) ? raw.toLowerCase() : "";
+  }
   function sourceIdentity(node, path) {
-    const id = String(val(node, "uuid") || val(node, "tstamp") || "");
-    if (/^[0-9a-f-]{1,64}$/i.test(id) && /[1-9a-f]/i.test(id)) return {kicadSourceId: id.toLowerCase()};
+    const id = sourceIdFrom(String(val(node, "uuid") || val(node, "tstamp") || ""));
+    if (id) return {kicadSourceId: id};
     if (typeof path === "string" && /^\/[0-9a-f/-]{1,240}$/i.test(path) && /[1-9a-f]/i.test(path)) return {kicadSourceId: "path:" + path.toLowerCase()};
     return {};
   }
@@ -445,7 +451,7 @@ globalThis.WaffleKiCadImport = (() => {
   const storedNets = new WeakMap(), ownClasses = new WeakSet();
   function netTable(t, notes) {
     const byId = new Map(), stored = new Map(), routedIds = new Set(), routedNames = new Set(), padIdCount = new Map(), padNameCount = new Map();
-    const pools = t._kPools;
+    const pools = t._kPools, L = pools?.layout;
     const bump = (map, k) => { if (k != null && k !== "") map.set(k, (map.get(k) || 0) + 1); };
     const markRoutedPair = (a, b) => {
       if (a != null) {
@@ -456,21 +462,20 @@ globalThis.WaffleKiCadImport = (() => {
     };
     const markRouted = node => {
       const n = one(node, "net");
-      if (n?.[1] != null) {
-        routedIds.add(String(n[1]));
-        if (n.length === 2 && !/^\d+$/.test(String(n[1]))) routedNames.add(String(n[1]));
-      }
-      if (n?.length >= 3 && n[2]) routedNames.add(String(n[2]));
+      if (n) markRoutedPair(n[1] != null ? String(n[1]) : null, n.length >= 3 ? String(n[2] ?? "") : null);
       const nn = val(node, "net_name");
       if (nn) routedNames.add(String(nn));
     };
     for (const k of t) {
       if (!isL(k)) {
         if (pools && k?._kRun && (k._kRun === "segment" || k._kRun === "via")) {
-          const isSeg = k._kRun === "segment", u = isSeg ? pools.segsU32 : pools.viasU32, stride = isSeg ? 6 : 7, off = isSeg ? 2 : 3, strs = pools.strs;
+          const isSeg = k._kRun === "segment", u = isSeg ? pools.segsU32 : pools.viasU32, stride = isSeg ? L.segU32 : L.viaU32, off = isSeg ? 2 : 3, strs = pools.strs, none = L.none;
+          let prevA = none, prevB = none;
           for (let idx = k.start, end = k.start + k.count; idx < end; idx++) {
             const uo = idx * stride, na = u[uo + off], nb = u[uo + off + 1];
-            if (na !== 0xffffffff) markRoutedPair(strs[na], nb === 0xffffffff ? null : strs[nb]);
+            if (na === none || (na === prevA && nb === prevB)) continue;
+            prevA = na; prevB = nb;
+            markRoutedPair(strs[na], nb === none ? null : strs[nb]);
           }
         }
         continue;
@@ -498,11 +503,11 @@ globalThis.WaffleKiCadImport = (() => {
         written = new Set([...all(t, "net"), ...t.filter(isL).flatMap(k => [one(k, "net"), ...all(k, "pad").map(pad => one(pad, "net"))])]
           .map(n => String(n?.at(-1))));
         if (pools) {
-          const strs = pools.strs;
-          for (const [u, stride, off] of [[pools.segsU32, 6, 2], [pools.viasU32, 7, 3]]) if (u) {
+          const strs = pools.strs, none = L.none;
+          for (const [u, stride, off] of [[pools.segsU32, L.segU32, 2], [pools.viasU32, L.viaU32, 3]]) if (u) {
             for (let o = 0; o < u.length; o += stride) {
               const na = u[o + off], nb = u[o + off + 1];
-              if (na !== 0xffffffff) written.add(strs[nb !== 0xffffffff ? nb : na]);
+              if (na !== none) written.add(strs[nb !== none ? nb : na]);
             }
           }
         }
@@ -530,16 +535,10 @@ globalThis.WaffleKiCadImport = (() => {
     const pair = (a, b) => {
       if (b != null) return name(b, a);
       if (a == null) return "";
+      // Digits are a number only in a file with a net table; KiCad 10 writes names alone.
       return byId.has(a) ? byId.get(a) : byId.size && /^\d+$/.test(a) ? "" : name(a, a);
     };
-    return Object.assign(n => {
-      if (!n) return "";
-      if (n.length >= 3) return name(n[2] ?? "", n[1] != null ? String(n[1]) : null);
-      const v = n[1];
-      if (v == null) return "";
-      // Digits are a number only in a file with a net table; KiCad 10 writes names alone.
-      return byId.has(String(v)) ? byId.get(String(v)) : byId.size && /^\d+$/.test(v) ? "" : name(v, String(v));
-    }, {stored, pair});
+    return Object.assign(n => !n ? "" : n.length >= 3 ? pair(n[1] != null ? String(n[1]) : null, n[2] ?? "") : pair(n[1] != null ? String(n[1]) : null, null), {stored, pair});
   }
   const PAD_SHAPES = KR.PAD_SHAPES_FROM_KICAD;
   const PAD_FILMS = new Map(Object.entries(KR.PAD_FILMS_FROM_KICAD));
@@ -796,11 +795,8 @@ globalThis.WaffleKiCadImport = (() => {
     }));
   }
   const EMPTY_VIA_NODE = Object.freeze(["via"]);
-  function fastSourceId(raw, validLower) {
-    if (!raw) return "";
-    if (validLower) return raw;
-    return /^[0-9a-f-]{1,64}$/i.test(raw) && /[1-9a-f]/i.test(raw) ? raw.toLowerCase() : "";
-  }
+  const fpShapeStyle = (l, pkgLayer) => l === pkgLayer ? "package" : l === "Silk" || l === "Bottom silk" ? "silk" : "body";
+  const fastRecordAddr = (head, rawUuid, sibIdx) => head + (rawUuid ? " " + rawUuid.slice(0, 72) : "") + " #" + sibIdx;
   function touchFastFpLayers(run, pools, L) {
     const u = pools.fpLinesU32, strs = pools.strs;
     let last = -1;
@@ -814,7 +810,7 @@ globalThis.WaffleKiCadImport = (() => {
     let hasRun = false;
     for (let i = 0; i < entries.length; i++) if (entries[i]._fpRun) { hasRun = true; break; }
     if (!hasRun) return entries;
-    const f = pools.fpLinesF64, u = pools.fpLinesU32, strs = pools.strs, r6 = G().r6;
+    const f = pools.fpLinesF64, u = pools.fpLinesU32, strs = pools.strs, stride = pools.layout.fpLineF64, r6 = G().r6;
     const pkgLayer = side === "Bottom" ? "Mechanical 14" : "Mechanical 13";
     const out = [];
     for (let i = 0; i < entries.length; i++) {
@@ -824,8 +820,8 @@ globalThis.WaffleKiCadImport = (() => {
       for (let idx = run.start, end = run.start + run.count; idx < end; idx++) {
         const l = L.layer(strs[u[idx]]);
         if (!l) continue;
-        const style = l === pkgLayer ? "package" : l === "Silk" || l === "Bottom silk" ? "silk" : "body";
-        const o = idx * 5, ps = [[r6(f[o]), r6(f[o + 1])], [r6(f[o + 2]), r6(f[o + 3])]], width = f[o + 4];
+        const style = fpShapeStyle(l, pkgLayer), o = idx * stride;
+        const ps = [[r6(f[o]), r6(f[o + 1])], [r6(f[o + 2]), r6(f[o + 3])]], width = f[o + 4];
         out.push(style === "package"
           ? {kind: "path", points: ps, style, width, closed: false, fill: false}
           : {kind: "path", points: ps, style, width, layer: l, closed: false, fill: false});
@@ -834,45 +830,55 @@ globalThis.WaffleKiCadImport = (() => {
     return out;
   }
   function readFastSegments(run, pools, L, netOf, doc, audit) {
-    const f = pools.segsF64, u = pools.segsU32, strs = pools.strs, items = doc.items;
+    const f = pools.segsF64, u = pools.segsU32, strs = pools.strs, ly = pools.layout, items = doc.items;
+    const fStride = ly.segF64, uStride = ly.segU32, none = ly.none, fLock = ly.locked, fUuid = ly.validUuid;
+    let lastLid = none, lastLayer = null, lastNa = none, lastNb = none, lastNet = "";
     for (let idx = run.start, end = run.start + run.count; idx < end; idx++) {
-      const fo = idx * 5, uo = idx * 6;
-      const l = L.layer(strs[u[uo + 1]]);
-      const na = u[uo + 2], nb = u[uo + 3], uid = u[uo + 4], fl = u[uo + 5];
-      const net = na === 0xffffffff ? "" : netOf.pair(strs[na], nb === 0xffffffff ? null : strs[nb]);
-      const rawUuid = uid === 0xffffffff ? "" : strs[uid];
-      const srcId = fastSourceId(rawUuid, (fl & 4) !== 0);
-      const item = {id: A.id(), ...(srcId ? {kicadSourceId: srcId} : {}), kind: "track",
-        points: [[f[fo], f[fo + 1]], [f[fo + 2], f[fo + 3]]], layer: l, width: f[fo + 4], net, ...(fl & 1 ? {locked: true} : {})};
+      const fo = idx * fStride, uo = idx * uStride;
+      const lid = u[uo + 1], na = u[uo + 2], nb = u[uo + 3], uid = u[uo + 4], fl = u[uo + 5];
+      if (lid !== lastLid) { lastLid = lid; lastLayer = L.layer(strs[lid]); }
+      if (na !== lastNa || nb !== lastNb) { lastNa = na; lastNb = nb; lastNet = na === none ? "" : netOf.pair(strs[na], nb === none ? null : strs[nb]); }
+      const rawUuid = uid === none ? "" : strs[uid], srcId = sourceIdFrom(rawUuid, (fl & fUuid) !== 0);
+      /** @type {Record<string, any>} */
+      const item = {id: A.id()};
+      if (srcId) item.kicadSourceId = srcId;
+      item.kind = "track";
+      item.points = [[f[fo], f[fo + 1]], [f[fo + 2], f[fo + 3]]];
+      item.layer = lastLayer;
+      item.width = f[fo + 4];
+      item.net = lastNet;
+      if (fl & fLock) item.locked = true;
       const first = items.length;
       items.push(item);
       if (audit) {
-        const addr = "segment" + (rawUuid ? " " + rawUuid.slice(0, 72) : "") + " #" + u[uo];
+        const addr = fastRecordAddr("segment", rawUuid, u[uo]);
         audit.record("track", "kept", addr, item);
         audit.produced("pcb", addr, items, first);
       }
     }
   }
   function readFastVias(run, pools, L, netOf, viaDefaults, doc, audit) {
-    const f = pools.viasF64, u = pools.viasU32, strs = pools.strs, items = doc.items;
+    const f = pools.viasF64, u = pools.viasU32, strs = pools.strs, ly = pools.layout, items = doc.items;
+    const fStride = ly.viaF64, uStride = ly.viaU32, none = ly.none, fLock = ly.locked, fMicro = ly.micro, fUuid = ly.validUuid;
+    let lastNa = none, lastNb = none, lastNet = "";
     for (let idx = run.start, end = run.start + run.count; idx < end; idx++) {
-      const fo = idx * 4, uo = idx * 7;
+      const fo = idx * fStride, uo = idx * uStride;
       const laId = u[uo + 1], lbId = u[uo + 2], na = u[uo + 3], nb = u[uo + 4], uid = u[uo + 5], fl = u[uo + 6];
-      const net = na === 0xffffffff ? "" : netOf.pair(strs[na], nb === 0xffffffff ? null : strs[nb]);
-      const rawUuid = uid === 0xffffffff ? "" : strs[uid];
-      const srcId = fastSourceId(rawUuid, (fl & 4) !== 0);
+      if (na !== lastNa || nb !== lastNb) { lastNa = na; lastNb = nb; lastNet = na === none ? "" : netOf.pair(strs[na], nb === none ? null : strs[nb]); }
+      const rawUuid = uid === none ? "" : strs[uid], srcId = sourceIdFrom(rawUuid, (fl & fUuid) !== 0);
       /** @type {Record<string, any>} */
-      const v = {id: A.id(), kind: "via", x: f[fo], y: f[fo + 1], diameter: f[fo + 2], drill: f[fo + 3], layer: "Multi", net,
-        ...(fl & 1 ? {locked: true} : {}), ...(srcId ? {kicadSourceId: srcId} : {})};
-      const a = laId === 0xffffffff ? null : L.layer(strs[laId]), b = lbId === 0xffffffff ? null : L.layer(strs[lbId]);
+      const v = {id: A.id(), kind: "via", x: f[fo], y: f[fo + 1], diameter: f[fo + 2], drill: f[fo + 3], layer: "Multi", net: lastNet};
+      if (fl & fLock) v.locked = true;
+      if (srcId) v.kicadSourceId = srcId;
+      const a = laId === none ? null : L.layer(strs[laId]), b = lbId === none ? null : L.layer(strs[lbId]);
       const through = (a === "Top" || b === "Top") && (a === "Bottom" || b === "Bottom");
       if (isCopper(a) && isCopper(b) && !through) { v.fromLayer = a; v.toLayer = b; }
-      if (fl & 2) v.microvia = true;
+      if (fl & fMicro) v.microvia = true;
       const loss = applyViaProtection(v, EMPTY_VIA_NODE, viaDefaults);
       const first = items.length;
       items.push(v);
       if (audit) {
-        const addr = "via" + (rawUuid ? " " + rawUuid.slice(0, 72) : "") + " #" + u[uo];
+        const addr = fastRecordAddr("via", rawUuid, u[uo]);
         outcome(audit, "via", addr, v, loss);
         audit.produced("pcb", addr, items, first);
       }
@@ -880,7 +886,7 @@ globalThis.WaffleKiCadImport = (() => {
   }
   const FP_HASH_BUF = new Int32Array(7);
   function hashFpEntries(entries, shapeTotal, pools) {
-    const fnv = WaffleGeometry.fnv1a, f = pools?.fpLinesF64, r6 = G().r6, b = FP_HASH_BUF;
+    const fnv = WaffleGeometry.fnv1a, f = pools?.fpLinesF64, stride = pools?.layout.fpLineF64 || 5, r6 = G().r6, b = FP_HASH_BUF;
     let h = fnv([shapeTotal]);
     for (let i = 0; i < entries.length; i++) {
       const s = entries[i];
@@ -888,7 +894,7 @@ globalThis.WaffleKiCadImport = (() => {
         const run = s._fpRun;
         b[0] = 1; b[2] = 2;
         for (let idx = run.start, end = run.start + run.count; idx < end; idx++) {
-          const o = idx * 5;
+          const o = idx * stride;
           b[1] = f[o + 4] * 1e4 | 0;
           b[3] = r6(f[o]) * 1e4 | 0; b[4] = r6(f[o + 1]) * 1e4 | 0;
           b[5] = r6(f[o + 2]) * 1e4 | 0; b[6] = r6(f[o + 3]) * 1e4 | 0;
@@ -914,7 +920,7 @@ globalThis.WaffleKiCadImport = (() => {
   }
   function sameFpEntries(existing, entries, shapeTotal, pools, side, L) {
     if (existing.length !== shapeTotal) return false;
-    const f = pools?.fpLinesF64, u = pools?.fpLinesU32, strs = pools?.strs, r6 = G().r6;
+    const f = pools?.fpLinesF64, u = pools?.fpLinesU32, strs = pools?.strs, stride = pools?.layout.fpLineF64 || 5, r6 = G().r6;
     const pkgLayer = side === "Bottom" ? "Mechanical 14" : "Mechanical 13";
     let si = 0, lastLid = -1, lastLayer, lastStyle;
     for (let i = 0; i < entries.length; i++) {
@@ -926,10 +932,10 @@ globalThis.WaffleKiCadImport = (() => {
           if (lid !== lastLid) {
             lastLid = lid;
             const l = L.layer(strs[lid]);
-            lastStyle = l === pkgLayer ? "package" : l === "Silk" || l === "Bottom silk" ? "silk" : "body";
+            lastStyle = fpShapeStyle(l, pkgLayer);
             lastLayer = lastStyle === "package" ? undefined : l;
           }
-          const x = existing[si++], o = idx * 5;
+          const x = existing[si++], o = idx * stride;
           if (!x || x.kind !== "path" || x.style !== lastStyle || x.layer !== lastLayer || x.width !== f[o + 4] ||
               x.closed !== false || x.fill !== false || x.strokeOutline || x.arc || x.bezier ||
               x.maskExpansion !== undefined || x.net !== undefined || x.keepout || x.cutout ||
@@ -974,9 +980,9 @@ globalThis.WaffleKiCadImport = (() => {
       }
     };
   }
-  // text: the file, or an already parsed tree (library-import-kicad.js wraps a .kicad_mod footprint).
+  // text: the file (string or Uint8Array), or an already parsed tree (library-import-kicad.js wraps a .kicad_mod footprint).
   function readBoard(name, text, sink, libraryFootprint = false, audit = observations(sink, name)) {
-    const t = typeof text === "string" ? WaffleSexpr.parse(text, {pts: true, pcb: true}) : text;
+    const t = isRawSource(text) ? WaffleSexpr.parse(text, {pts: true, pcb: true}) : text;
     const pools = t._kPools;
     leadingLocks(t);
     if (t[0] !== "kicad_pcb") throw Error("This is not a KiCad board (kicad_pcb).");
@@ -1141,7 +1147,7 @@ globalThis.WaffleKiCadImport = (() => {
           if (!prim) return;
           if (ln === "Edge.Cuts") { edge(prim, p => A.world(p, item)); return; }
           if (!l) { notes.add("Footprint graphics on unsupported layer " + ln + " omitted"); return; }
-          const width = prim.dot ? 0 : strokeWidth(k), style = l === (side === "Bottom" ? "Mechanical 14" : "Mechanical 13") ? "package" : l === "Silk" || l === "Bottom silk" ? "silk" : "body";
+          const width = prim.dot ? 0 : strokeWidth(k), style = fpShapeStyle(l, side === "Bottom" ? "Mechanical 14" : "Mechanical 13");
           const layer = style === "package" ? {} : {layer: l};
           shapes.push(...openMask(prim.circle ? {kind: "circle", x: r4(prim.circle.c[0]), y: r4(prim.circle.c[1]), r: r4(prim.circle.r), width, style, ...layer, ...(prim.fill ? {fill: true} : {})} :
             {kind: "path", points: prim.points.map(P), ...drawnArc(prim.arc), ...("bezier" in prim && prim.bezier ? {bezier: prim.bezier} : {}), style, width, ...layer, closed: !!prim.closed, fill: !!prim.fill,
@@ -2123,7 +2129,7 @@ globalThis.WaffleKiCadImport = (() => {
   }
 
   function readSheet(name, text, sink) {
-    const t = typeof text === "string" ? WaffleSexpr.parse(text, {pts: true}) : text;
+    const t = isRawSource(text) ? WaffleSexpr.parse(text, {pts: true}) : text;
     if (t[0] !== "kicad_sch") throw Error("This is not a KiCad schematic (kicad_sch).");
     requireRecords(t);
     const audit = observations(sink, name);

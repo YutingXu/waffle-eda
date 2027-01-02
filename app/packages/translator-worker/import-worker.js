@@ -109,7 +109,18 @@
     modules(WaffleAssemblyJobs.needs(work, job));
     return WaffleAssemblyJobs.compute(work, job, progress);
   }
+  let engineTried = false;
+  function ensureEngine(variant) {
+    if (engineTried || globalThis.WaffleEngine || globalThis.WaffleEmbeddedTranslatorScripts || typeof importScripts !== "function") return;
+    if (variant !== "mvp" && variant !== "simd128") return;
+    engineTried = true;
+    try {
+      importScripts("../../engine-core.js", "../../engine-" + variant + ".js");
+      globalThis.WaffleEngine?.activate?.(variant);
+    } catch { /* silent: probe (optional Wasm engine unavailable; JS fallback gives identical results) */ }
+  }
   function translate(data, progress) {
+    ensureEngine(data.variant);
     negation = data.negation; letterText();
     if (data.operation === "detect") return WaffleTranslators.detect(data.name, inputBytes(data.buffer));
     if (data.operation === "translate-import" || data.operation === "foreign-set") {

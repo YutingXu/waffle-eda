@@ -15,27 +15,56 @@ globalThis.WaffleSexpr = (() => {
   }
   // A part of a text keeps the whole text in memory. A longer word is a copy (engines copy the short ones).
   const own = word => word.length > 12 ? (" " + word).slice(1) : word;
-  const decodeUtf8 = bytes => new TextDecoder("utf-8").decode(bytes).replace(/^\uFEFF/, "");
+  const FLAG_FAST_PTS = 1, FLAG_FAST_PCB = 2, FLAG_STRIP_BOM = 4;
+  const UTF8_DECODER = new TextDecoder("utf-8", {ignoreBOM: true});
+  const isU8 = v => ArrayBuffer.isView(v) && Object.prototype.toString.call(v) === "[object Uint8Array]";
+  const decodeUtf8 = bytes => UTF8_DECODER.decode(bytes).replace(/^\uFEFF/, "");
   let encoder = null;
+  function hasLoneSurrogate(s) {
+    if (!/[\uD800-\uDFFF]/.test(s)) return false;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c >= 0xD800 && c <= 0xDBFF) {
+        const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
+        if (next < 0xDC00 || next > 0xDFFF) return true;
+        i++;
+      } else if (c >= 0xDC00 && c <= 0xDFFF) return true;
+    }
+    return false;
+  }
+  function syntaxError(code, offset) {
+    if (code === -10) return Error("The file is too large to import.");
+    if (code === -11) return Error("The file nests lists too deeply (over " + MAX_DEPTH + " levels).");
+    if (code === -12) return Error("The file has too many objects to import (over " + MAX_LISTS.toLocaleString("en") + " lists).");
+    if (code === -13) return Error("Unbalanced ')' at character " + offset + ".");
+    if (code === -14) return Error("The file ends too early, so part of it is missing. Copy it again, or save it again in KiCad.");
+    if (code === -15) return Error(CONFLICT);
+    return Error("This is not a KiCad file, or it is damaged. Check that it is the right file, or save it again in KiCad.");
+  }
   function parse(input, opts) {
-    const flags = (opts?.pts ? 1 : 0) | (opts?.pcb ? 2 : 0);
-    const engine = globalThis.WaffleEngine;
+    const flags = (opts?.pts ? FLAG_FAST_PTS : 0) | (opts?.pcb ? FLAG_FAST_PCB : 0);
+    const engine = globalThis.WaffleEngine, raw = isU8(input);
     if (engine?.kicadParse) {
-      if (input instanceof Uint8Array) {
-        const fast = engine.kicadParse(input, flags);
-        if (fast) return fast;
+      if (raw) {
+        const fast = engine.kicadParse(input, flags | FLAG_STRIP_BOM);
+        if (Array.isArray(fast)) return fast;
+        if (fast && typeof fast.errorCode === "number") throw syntaxError(fast.errorCode, fast.offset);
       } else if (typeof input === "string" && (flags || input.length >= 16384)) {
-        if (input.length > MAX_TEXT) throw Error("The file is too large to import.");
-        const bytes = (encoder ||= new TextEncoder()).encode(input);
-        const fast = engine.kicadParse(bytes, flags);
-        if (fast) return fast;
+        if (input.length > MAX_TEXT) throw syntaxError(-10, 0);
+        if (!hasLoneSurrogate(input)) {
+          const bytes = (encoder ||= new TextEncoder()).encode(input);
+          if (bytes.byteLength <= MAX_TEXT) {
+            const fast = engine.kicadParse(bytes, flags);
+            if (Array.isArray(fast)) return fast;
+            if (fast && typeof fast.errorCode === "number") throw syntaxError(fast.errorCode, fast.offset);
+          }
+        }
       }
     }
-    const text = input instanceof Uint8Array ? decodeUtf8(input) : input;
-    return parseText(text);
+    return parseText(raw ? decodeUtf8(input) : input);
   }
   function parseText(text) {
-    if (text.length > MAX_TEXT) throw Error("The file is too large to import.");
+    if (text.length > MAX_TEXT) throw syntaxError(-10, 0);
     // values: the members of every open list, each from its place in starts. A closed list is cut out of it at its
     // exact length. words: the last short word of each hash, so that a repeated one is one string.
     const n = text.length, values = [], starts = [], words = Array(16384).fill("");

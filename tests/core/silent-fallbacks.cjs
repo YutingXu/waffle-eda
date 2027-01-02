@@ -157,6 +157,7 @@ const ALLOW = {
   "*|WaffleEngine": "the Rust/WebAssembly kernels are an optional accelerator; callers test for each kernel",
   "shell/loader-workers/job-host.js|WaffleDiagnostics": "its performance recorder is null until someone records",
   "packages/history-diff-merge/history-session.js|WaffleLazy": "the MCP server runs these commands too, and its runner loads the code",
+  "packages/translator-worker/translator-jobs.js|WaffleLazy": "standalone worker tests load translator-jobs on an http:// URL without app/lazy.js; the Wasm engine is optional",
   "packages/ai-assistant/agent-mcp-bridge.js|WafflePCBEdit": "standalone headless callers may omit pcb-edit; missing placeAll throws an explicit unavailable RPC error",
 };
 const found = new Map(), cases = new Map(); // "file|rule" -> count, every case
