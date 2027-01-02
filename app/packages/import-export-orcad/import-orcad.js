@@ -1409,7 +1409,7 @@ globalThis.WaffleOrcadImport = (() => {
     const {fidelity: sink = null, file = {name, bytes}, files = [file]} = io;
     const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     if (/\.lst$/i.test(name)) {
-      if (!C()?.isVariantsLst(raw)) throw Error("This is not an OrCAD Capture Variants.lst file.");
+      if (!C()?.isVariantsLst(raw)) throw Error("This is not an OrCAD Capture variant list (.lst).");
       const notes = F().notebook(), parsed = C().parseVariantsLst(name, raw, {fidelity: sink, notes}), alone = !files.some(f => /\.dsn$/i.test(f.name));
       if (alone) { notes.add(STANDALONE_LST); sink?.add("Assembly variant", "dropped", {file: name}, STANDALONE_LST); }
       const result = {documents: [], library: [], notes: notes.list()};

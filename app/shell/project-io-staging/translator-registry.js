@@ -154,6 +154,6 @@ globalThis.WaffleTranslatorRegistry = (() => {
         : suffix(name) === ".olb"
         ? "This is not an OrCAD Capture library. Unrecognised input: " + name
         : suffix(name) === ".lst"
-        ? "This is not an OrCAD Capture Variants.lst file. Unrecognised input: " + name
+        ? "This is not an OrCAD Capture variant list (.lst). Unrecognised input: " + name
         : "Choose a Waffle project or a supported design, library, netlist or mechanical file. Unrecognised input: " + name)});
 })();

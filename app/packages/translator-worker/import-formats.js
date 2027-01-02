@@ -367,7 +367,7 @@ globalThis.WaffleImportFormats = (() => {
     if (e === "dsn" || e === "olb") return globalThis.WaffleOrcadImport || missing("OrCAD");
     if (e === "lst") {
       if (globalThis.WaffleOrcadCis?.isVariantsLst?.(bytes)) return globalThis.WaffleOrcadImport || missing("OrCAD");
-      throw Error("This is not an OrCAD Capture Variants.lst file.");
+      throw Error("This is not an OrCAD Capture variant list (.lst).");
     }
     throw Error("Unsupported file type ." + e + ".");
   }

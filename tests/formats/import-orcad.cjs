@@ -2746,18 +2746,18 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     assert.ok(hasCisWarn, "corrupt CIS streams emit a warning or fidelity drop rather than failing silently");
 
     assert.throws(
-      () => WaffleOrcadCis.parseVariantsLst("(\r\n\t(\"Broken\"\r\n\t\t(base R14\r\n"),
+      () => WaffleOrcadCis.parseVariantsLst("Broken.lst", "(\r\n\t(\"Broken\"\r\n\t\t(base R14\r\n"),
       /This Variants\.lst file is malformed:/,
       "unbalanced parens in Variants.lst throws malformed error"
     );
     assert.throws(
-      () => WaffleOrcadCis.parseVariantsLst("(\r\n\t(\"Broken\"\r\n\t\t(base R14)\r\n\t\t(R2 VALUE=\"10k)\r\n\t)\r\n)"),
+      () => WaffleOrcadCis.parseVariantsLst("Broken.lst", "(\r\n\t(\"Broken\"\r\n\t\t(base R14)\r\n\t\t(R2 VALUE=\"10k)\r\n\t)\r\n)"),
       /This Variants\.lst file is malformed:/,
       "unclosed quote in Variants.lst throws malformed error"
     );
     assert.throws(
-      () => WaffleOrcadCis.parseVariantsLst("plain text not a variant list\r\n"),
-      /This is not an OrCAD Capture Variants\.lst file\./,
+      () => WaffleOrcadImport.read("other.lst", Buffer.from("plain text not a variant list\r\n")),
+      /This is not an OrCAD Capture variant list \(\.lst\)\./,
       "non-variant .lst throws not-a-Variants.lst error"
     );
   }
