@@ -199,8 +199,10 @@ globalThis.WaffleLazy = (() => {
     WaffleCanvasBoardBatches: {scripts: ["shell/canvas-host/canvas-board-batches.js"]},
     WaffleCanvasFast: {scripts: ["shell/canvas-host/canvas-fast.js"]},
     WafflePCBNetLabels: {scripts: ["shell/canvas-host/pcb-net-labels.js"]},
-    // Preferences registers the renderer choice. A visible PCB view asks for the WebGL2 renderer.
-    WaffleCanvasGPU: {scripts: ["shell/canvas-host/canvas-gpu.js"], deps: ["WaffleCanvasGPUPref", "WafflePCBPours", "WafflePourPaint", "WaffleGeometryCurves"]},
+    // Preferences registers the renderer choice. Visible PCB and schematic views ask for their WebGL2 renderers.
+    WaffleCanvasGPUCore: {scripts: ["shell/canvas-host/canvas-gpu-core.js"]},
+    WaffleCanvasGPU: {scripts: ["shell/canvas-host/canvas-gpu.js"], deps: ["WaffleCanvasGPUCore", "WaffleCanvasGPUPref", "WafflePCBPours", "WafflePourPaint", "WaffleGeometryCurves"]},
+    WaffleCanvasGPUSchematic: {scripts: ["packages/schematic-authoring/sch-gpu-emit.js", "packages/schematic-authoring/sch-gpu-canvas.js"], deps: ["WaffleCanvasGPUCore", "WaffleCanvasGPUPref", "WaffleSchClusters"]},
     WaffleCanvasGPUPref: {scripts: ["shell/canvas-host/canvas-gpu-pref.js"]},
     WaffleDRCBodiesLive: {scripts: ["packages/drc/drc-bodies-live.js"], deps: ["WaffleChecks", "WaffleVariants"]},
     WaffleDRCFixes: {scripts: ["packages/drc/drc-fixes.js"], deps: ["WaffleRules", "WaffleEditSummary", "WafflePCBEdit"]},
@@ -487,6 +489,7 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleNetsPanel"], "net-colours");
   on(["WaffleNetsPanel", "WaffleNetsTable"], "nets-panel", "net-properties");
   on({schematic:["WaffleWireEdit"]}, "route", "junction", "split-wire");
+  on({pcb: ["WaffleCanvasGPU"], schematic: ["WaffleCanvasGPUSchematic"]}, "gpu-renderer");
   on(["WaffleCrossProbe", "WaffleContextMenu"], "highlight-net");
   on(["WaffleContextMenu"], "drc-fix", "drc-explain", "drc-ignore", "drc-waive", "close-project", "add-existing", "reveal-project");
   on(["WaffleInputDiagnostics"],"input-diagnostics");

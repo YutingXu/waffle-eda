@@ -12,9 +12,11 @@ const vm = require("node:vm");
 require("../../app/kernel/model/model.js");
 require("../../app/packages/pcb-editing/pcb-appearance.js");
 
+const coreCode = fs.readFileSync(path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu-core.js"), "utf8");
 const file = process.argv[2] || path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu.js");
 const allocations = [];
-const sandbox = vm.createContext({Waffle, WaffleLayers, WafflePCBAppearance, WaffleCanvas: {resizeBacking(c, w, h) { if (c.width !== w || c.height !== h) allocations.push([w, h]); c.width = w; c.height = h; }}});
+const sandbox = vm.createContext({Waffle, WaffleLayers, WafflePCBAppearance, WaffleCanvas: {registerRenderer() {}, resizeBacking(c, w, h) { if (c.width !== w || c.height !== h) allocations.push([w, h]); c.width = w; c.height = h; }}});
+vm.runInContext(coreCode, sandbox);
 const code = fs.readFileSync(file, "utf8"), exported = "{render, damage, stats,";
 assert.ok(code.includes(exported));
 vm.runInContext(code.replace(exported, "{render, damage, stats, place,"), sandbox);

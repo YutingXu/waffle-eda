@@ -75,16 +75,20 @@ for (const revision of [original, edited, original]) {
 
 // An attempted GPU frame can fail after selecting its source and ordering the
 // layers. The ordinary Canvas2D fallback must finish that same frame.
-globalThis.WaffleCanvasGPU = {render(I, doc, defs, opts, gesture, frame) {
+const mockGpu = {kinds: ["pcb"], render(I, doc, defs, opts, gesture, frame) {
   const pours = frame ? frame.pours : WafflePolygonPour.displayPours(doc);
   events.push(["gpu", pours]);
   assert.deepEqual(I.paintOrder(doc, defs, opts, undefined, undefined, pours), ["Top"]);
   return false;
 }};
-fresh(edited);
-view.render(board, defs, opts);
-verify(edited, ["gpu", "fill", "labels"]);
-delete globalThis.WaffleCanvasGPU;
+WaffleCanvas.registerRenderer(mockGpu);
+try {
+  fresh(edited);
+  view.render(board, defs, opts);
+  verify(edited, ["gpu", "fill", "labels"]);
+} finally {
+  WaffleCanvas.unregisterRenderer(mockGpu);
+}
 
 source = false;
 view.invalidate(board);

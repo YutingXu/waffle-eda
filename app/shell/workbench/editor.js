@@ -204,7 +204,7 @@
       if(!pane.view)continue;
       for(const d of docs)pane.view.invalidate?.(d);
       globalThis.WaffleCanvasFast?.evictDocuments?.(pane.view.internals(),docs);
-      globalThis.WaffleCanvasGPU?.evictDocuments?.(pane.view.internals(),docs);
+      pane.view.evictDocuments?.(docs);
     }
   }
   function parkActiveProject(){
@@ -965,19 +965,26 @@
   const focusCanvas=(moved=focusMoved)=>{if(!moved())canvas.focus();};
   function noteStart(){if(replaying)startedAt=replaying.order;else {startedAt=++commandsAsked;takeBack("view-3d");}}
   let rendererPref;
-  function renderedBoard(pane){
+  function renderedDoc(pane){
     if(!pane.canvas?.isConnected||in3D(pane))return null;
-    const root=pane===activePane?doc():docById(pane.docId);
-    return root?.kind==="pcb"||root?.kind==="panel"?root:null;
+    return pane===activePane?doc():docById(pane.docId);
   }
+  const renderedBoard=pane=>{const r=renderedDoc(pane);return r?.kind==="pcb"||r?.kind==="panel"?r:null;};
   const visibleBoard=()=>viewportVisible&&panes.some(renderedBoard);
   const visibleBoardForPaint=p=>!p.covered&&renderedBoard(p);
   const needsBoardRenderer=()=>viewportVisible&&panes.some(visibleBoardForPaint);
+  const renderedSchematic=pane=>{const r=renderedDoc(pane);return r?.kind==="schematic"?r:null;};
+  const visibleSchematicForPaint=p=>!p.covered&&renderedSchematic(p);
+  const needsSchematicRenderer=()=>viewportVisible&&panes.some(visibleSchematicForPaint);
   function requestBoardRenderer(){
-    if(globalThis.WaffleCanvasGPU||!needsBoardRenderer())return;
+    const needBoard=!WaffleCanvas.rendererFor("pcb")&&needsBoardRenderer();
+    const needSch=!WaffleCanvas.rendererFor("schematic")&&needsSchematicRenderer();
+    if(!needBoard&&!needSch)return;
     const p=globalThis.WaffleCanvasGPUPref;
-    if(p&&globalThis.WafflePrefs)p.request(needsBoardRenderer);
-    else rendererPref??=globalThis.WaffleLazy?.need?.(["WafflePrefs","WaffleCanvasGPUPref"]).then(requestBoardRenderer,()=>{});
+    if(p&&globalThis.WafflePrefs){
+      if(needBoard)p.request(needsBoardRenderer);
+      if(needSch)p.requestSchematic(needsSchematicRenderer);
+    }else rendererPref??=globalThis.WaffleLazy?.need?.(["WafflePrefs","WaffleCanvasGPUPref"]).then(requestBoardRenderer,()=>{rendererPref=null;/* silent: optional-cache */});
   }
   function draw(){activeDirty=true;prepareDraw();schedule();}
   function prepareDraw(){pointerOnly=false;for(const p of panes)p.view?.settle?.();}
@@ -985,7 +992,7 @@
   function redrawPourLOD(){
     const d=viewportVisible&&panes.length===1&&visibleBoardForPaint(activePane);
     // An already queued same-pane GPU settle also publishes the new display contours.
-    if(d?.kind!=="pcb"||!globalThis.WaffleCanvasGPU?.canDeferPourLODRedraw?.(view.internals(),d))redraw();
+    if(d?.kind!=="pcb"||!view?.canDeferPourLODRedraw?.(d))redraw();
   }
   // perf1: a frame asked for only because the pointer moved (no other draw() before it) may reuse the board layer.
   var pointerOnly=false;
@@ -4170,7 +4177,7 @@
       const node=kind==="3d"?activePane.stage:canvas;
       const presentation=starter?"not-applicable":activePane.covered?"covered":viewportVisible&&node?.isConnected?"foreground":"hidden";
       return {kind,presentation,width:node?.clientWidth,height:node?.clientHeight,
-        gpu:globalThis.WaffleCanvasGPU?.diagnosticState(view?.internals())??{
+        gpu:view?.gpuDiagnostics?.(kind)??{
           state:viewportVisible?"2d":"paused",contexts:0,losses:0,activeBytes:0,parkedScenes:0,warmupPending:false}};
     },
     ownsPane:owner=>!!paneOwner(owner),activatePane(owner){const p=paneOwner(owner);if(!p)return false;activatePane(p);return true;},repaintPane(owner){const p=paneOwner(owner);if(p)paneRepaint(p);},

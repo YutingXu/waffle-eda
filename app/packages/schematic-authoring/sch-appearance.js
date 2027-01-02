@@ -493,6 +493,35 @@ globalThis.WaffleSchAppearance = (() => {
     return {inset,inner:[x,y,r,b],zones:p?.zones!==false&&sheet?.showZones!==false,
       cols:clamped(p?.zonesX||sheet?.zonesX||6,1,32),rows:clamped(p?.zonesY||sheet?.zonesY||4,1,26),ansi:sheet?.family==="ANSI"};
   }
+  function drawZoneChrome(ctx,doc,p,sheet,zl,inner,scale,viewport,project,projectParameters,withLines,bounds){
+    const [left,top,right,bottom]=bounds||pageBounds(doc);
+    if(zl){
+      const [x,y,r,b]=inner,{inset,zones,cols,rows,ansi}=zl;
+      if(withLines){ctx.strokeStyle=border;ctx.lineWidth=1/scale;ctx.strokeRect(x,y,r-x,b-y);}
+      if(zones){
+        const paint={family:system,size:Math.min(fontSize*inset/5.08,inset*.55),align:"center",baseline:"middle",ink:border};
+        for(let i=0;i<cols;i++){
+          const x0=x+(r-x)*i/cols,mid=x0+(r-x)/(2*cols),name=String(ansi?cols-i:i+1);
+          if(withLines&&i){path(ctx,[[x0,top],[x0,y]]);ctx.stroke();path(ctx,[[x0,b],[x0,bottom]]);ctx.stroke();}
+          for(const y0 of [top+inset*.5,bottom-inset*.5])glyph(ctx,name,mid,y0,paint,scale);
+        }
+        for(let i=0;i<rows;i++){
+          const y0=y+(b-y)*i/rows,mid=y0+(b-y)/(2*rows),name=zoneLetter(ansi?rows-1-i:i,ansi);
+          if(withLines&&i){path(ctx,[[left,y0],[x,y0]]);ctx.stroke();path(ctx,[[r,y0],[right,y0]]);ctx.stroke();}
+          for(const x0 of [left+inset*.5,right-inset*.5])glyph(ctx,name,x0,mid,paint,scale);
+        }
+      }
+    }
+    if(sheet)titleBlock(ctx,doc,project,sheet.titleBlock,inner[2],inner[3],scale,{5.08:1,7.62:1.25,10.16:1.5}[sheet.margin]||1,projectParameters);
+    if(templateVisible(p?.frame,viewport))for(const shape of p.frame){
+      if(shape.kind==="text"){glyph(ctx,shape.text,shape.x,shape.y,shape,scale);continue;}
+      if(!withLines||shape.kind!=="path")continue;
+      if(path(ctx,shape.points,shape.closed)){
+        if(shape.solid){ctx.fillStyle=shape.fill;ctx.fill();}
+        ctx.strokeStyle=shape.ink;ctx.lineWidth=Math.max(shape.width,.65/scale);ctx.stroke();
+      }
+    }
+  }
   function page(ctx,doc,scale,drawGrid,viewport,project,extent,projectParameters){
     if (isInfinite(doc)) {
       const style = sheetOf(doc).titleBlock, title = templateOf(style, doc);
@@ -511,33 +540,7 @@ globalThis.WaffleSchAppearance = (() => {
     if(drawGrid && p?.showGrid!==false)sheetGrid(ctx,[left,top,right,bottom],visibleGrid(doc),scale,viewport,doc.visibleGridStyle||"lines");
     ctx.strokeStyle=border;ctx.lineWidth=1/scale;ctx.strokeRect(left,top,w,h);
     const zl=zoneLayout(p,sheet,[left,top,right,bottom]),inner=zl?zl.inner:[left,top,right,bottom];
-    if(zl){
-      const [x,y,r,b]=inner,{inset,zones,cols,rows,ansi}=zl;
-      ctx.strokeStyle=border;ctx.lineWidth=1/scale;ctx.strokeRect(x,y,r-x,b-y);
-      if(zones){
-        const paint={family:system,size:Math.min(fontSize*inset/5.08,inset*.55),align:"center",baseline:"middle",ink:border};
-        for(let i=0;i<cols;i++){
-          const x0=x+(r-x)*i/cols,mid=x0+(r-x)/(2*cols),name=String(ansi?cols-i:i+1);
-          if(i){path(ctx,[[x0,top],[x0,y]]);ctx.stroke();path(ctx,[[x0,b],[x0,bottom]]);ctx.stroke();}
-          for(const y0 of [top+inset*.5,bottom-inset*.5])glyph(ctx,name,mid,y0,paint,scale);
-        }
-        for(let i=0;i<rows;i++){
-          const y0=y+(b-y)*i/rows,mid=y0+(b-y)/(2*rows),name=zoneLetter(ansi?rows-1-i:i,ansi);
-          if(i){path(ctx,[[left,y0],[x,y0]]);ctx.stroke();path(ctx,[[r,y0],[right,y0]]);ctx.stroke();}
-          for(const x0 of [left+inset*.5,right-inset*.5])glyph(ctx,name,x0,mid,paint,scale);
-        }
-      }
-    }
-    // Native sheets carry their chosen title block. Imported sheets draw their own frame.
-    if(sheet)titleBlock(ctx,doc,project,sheet.titleBlock,inner[2],inner[3],scale,{5.08:1,7.62:1.25,10.16:1.5}[sheet.margin]||1,projectParameters);
-    if(templateVisible(p?.frame,viewport))for(const shape of p.frame){
-      if(shape.kind==="text"){glyph(ctx,shape.text,shape.x,shape.y,shape,scale);continue;}
-      if(shape.kind!=="path")continue; // a frame shape from a newer version
-      if(path(ctx,shape.points,shape.closed)){
-        if(shape.solid){ctx.fillStyle=shape.fill;ctx.fill();}
-        ctx.strokeStyle=shape.ink;ctx.lineWidth=Math.max(shape.width,.65/scale);ctx.stroke();
-      }
-    }
+    drawZoneChrome(ctx,doc,p,sheet,zl,inner,scale,viewport,project,projectParameters,true,[left,top,right,bottom]);
     ctx.restore();
   }
   // Library drawings without source pens take Altium's defaults: black pins, maroon
@@ -617,36 +620,39 @@ globalThis.WaffleSchAppearance = (() => {
     return points;
   }
   const grounded=p=>p.style===4||p.style===8;
-  // Power port geometry follows Altium: a 100 mil stem, a 100 mil bar, and the power
-  // ground's four bars narrowing from 200 mil at a 30 mil pitch.
-  function powerSymbol(ctx,i,p,scale,color){
-    const rotation=-(p.direction||0)*90,stem=2.54;
-    ctx.save();ctx.rotate(A.rad(rotation));ctx.strokeStyle=color;ctx.lineWidth=Math.max(.2,.85/scale);
-    const line=pts=>{path(ctx,pts);ctx.stroke();};
-    if(!p.offSheet)line([[0,0],[stem,0]]);
+  // Pure power / imported off-sheet symbol stroke geometry (local frame before -(p.direction||0)*90).
+  function powerGeometry(p){
+    const rotation=-(p.direction||0)*90,stem=2.54,lines=[],circles=[];
+    if(!p.offSheet)lines.push([[0,0],[stem,0]]);
     switch(p.offSheet?"offsheet":p.style){
       case "offsheet":{
         const tip=p.style===1?1.27:0,back=1.27-tip;
-        line([[0,0],[.508+tip,0]]);
-        for(const x of [.508,1.778])line([[x+back,-1.27],[x+tip,0],[x+back,1.27]]);
+        lines.push([[0,0],[.508+tip,0]]);
+        for(const x of [.508,1.778])lines.push([[x+back,-1.27],[x+tip,0],[x+back,1.27]]);
         break;
       }
-      case 0:ctx.beginPath();ctx.arc(stem+.62,0,.62,0,Math.PI*2);ctx.stroke();break;
-      case 1:case 7:line([[stem-1,-.8],[stem,0],[stem-1,.8]]);break;
-      case 2:case 10:line([[stem,-1.27],[stem,1.27]]);break;
-      case 3:line([[stem,-1.27],[stem-.3,-.65],[stem+.3,.65],[stem,1.27]]);break;
-      case 4:case 8:
-        for(let n=0;n<4;n++){const x=stem+n*.762,r=2.54-n*.762;line([[x,-r],[x,r]]);}break;
-      case 5:line([[stem,-1.27],[stem+1.3,0],[stem,1.27],[stem,-1.27]]);break;
-      case 6:case 9:line([[stem,-1.27],[stem,1.27]]);for(const y of [-1,0,1])line([[stem,y],[stem+.7,y-.6]]);break;
-      default:line([[stem,-.8],[stem,.8]]);
+      case 0:circles.push([stem+.62,0,.62]);break;
+      case 1:case 7:lines.push([[stem-1,-.8],[stem,0],[stem-1,.8]]);break;
+      case 2:case 10:lines.push([[stem,-1.27],[stem,1.27]]);break;
+      case 3:lines.push([[stem,-1.27],[stem-.3,-.65],[stem+.3,.65],[stem,1.27]]);break;
+      case 4:case 8:for(let n=0;n<4;n++){const x=stem+n*.762,r=2.54-n*.762;lines.push([[x,-r],[x,r]]);}break;
+      case 5:lines.push([[stem,-1.27],[stem+1.3,0],[stem,1.27],[stem,-1.27]]);break;
+      case 6:case 9:lines.push([[stem,-1.27],[stem,1.27]]);for(const y of [-1,0,1])lines.push([[stem,y],[stem+.7,y-.6]]);break;
+      default:lines.push([[stem,-.8],[stem,.8]]);
     }
+    const gap=p.offSheet?3.556:p.style===2&&p.direction===1?stem:grounded(p)?5.3:3.25;
+    return {rotation,lines,circles,gap};
+  }
+  function powerSymbol(ctx,i,p,scale,color){
+    const g=powerGeometry(p);
+    ctx.save();ctx.rotate(A.rad(g.rotation));ctx.strokeStyle=color;ctx.lineWidth=Math.max(.2,.85/scale);
+    for(const pts of g.lines){path(ctx,pts);ctx.stroke();}
+    for(const [cx,cy,r] of g.circles){ctx.beginPath();ctx.arc(cx,cy,r,0,Math.PI*2);ctx.stroke();}
     ctx.restore();
     if(p.showName){
       // In the Altium print a bar facing up shares its top edge with the bottom
       // text anchor. The font supplies the space between the bar and the ink.
-      const gap=p.offSheet?3.556:p.style===2&&p.direction===1?stem:grounded(p)?5.3:3.25;
-      const d=A.rotate([1,0],rotation),offset=A.rotate([gap,0],rotation);
+      const d=A.rotate([1,0],g.rotation),offset=A.rotate([g.gap,0],g.rotation);
       glyph(ctx,i.text,...offset,{...p,angle:0,align:d[0]>.5?"left":d[0]<-.5?"right":"center",baseline:d[1]>.5?"top":d[1]<-.5?"bottom":"middle"},scale,color);
     }
   }
@@ -866,10 +872,33 @@ globalThis.WaffleSchAppearance = (() => {
     ctx.edit(()=>{doc.schRestored=appearance;},undefined,[{doc,items:[],fields:["schRestored"]}]);
     ctx.info("Restored sheet appearance · "+matched+(matched===1?" matched object":" matched objects")+(custom?" · "+custom+(custom===1?" custom symbol placement":" custom symbol placements")+" kept":""));
   }
+  // Title block, zone letters and imported frame text without filling paper or grid (for hybrid GPU compositing).
+  function pageChrome(ctx,doc,scale,viewport,project,extent,projectParameters){
+    if(isInfinite(doc)){
+      const style=sheetOf(doc).titleBlock,title=templateOf(style,doc);
+      if(!title)return;
+      const b=extent||drawingBounds(doc);
+      if(!viewport||viewport[2]>=b[2]-title.width&&viewport[3]>=b[3]-title.height&&viewport[0]<=b[2]&&viewport[1]<=b[3])
+        titleBlock(ctx,doc,project,style,b[2],b[3],scale,1,projectParameters);
+      return;
+    }
+    const p=doc.schDrawing||doc.schRestored?.sheet,sheet=p?null:sheetOf(doc),bounds=pageBounds(doc);
+    const zl=zoneLayout(p,sheet,bounds),inner=zl?zl.inner:bounds;
+    ctx.save();drawZoneChrome(ctx,doc,p,sheet,zl,inner,scale,viewport,project,projectParameters,false,bounds);ctx.restore();
+  }
+  function titleBlockBounds(doc,defs,project,extent){
+    const style=sheetOf(doc).titleBlock,t=templateOf(style,doc);
+    if(!t)return null;
+    if(isInfinite(doc)){
+      const b=extent||drawingBounds(doc,defs);
+      return [b[2]-t.width,b[3]-t.height,b[2],b[3]];
+    }
+    return pageBounds(doc);
+  }
   WaffleKernelHost.when("model", W => W.registerValidator("schAppearance", {
     document(d, {lenient}) { if (d.sheet != null) validateSheet(d.sheet, lenient); }
   }), "validator:schAppearance");
   WaffleKernelHost.when("apiCalls", C => C.registerDocumentField("sheet", setSheetSetup), "docField:sheet");
   // canvas.js paints junctions and free graphics in `body`; Altium draws both in navy.
-  return {sheetSizes:SIZES,importedGrid,visibleGrid,isInfinite,drawingBounds,sheetOf,validateSheet,sheetSetup,setSheetSetup,resolveSpecialStrings,convertSpecialStrings,displayText,captioned,setProject,sheetSettings,pageBounds,zoneOf,page,shape,glyph,textQuad,textAdvance,upright,negation,singleNegation,refs,pinText,label,labelBox,fontStack,baselineShift,crossReferences,drawCrossRefText,selection,grip,wire,body:wire,component,select,get workspace(){return palette.workspace;},get paper(){return palette.paper;},get marquee(){return palette.marquee;},setTheme,fontSize,eligible,sourceKey,planRestore,restore,displayItem,displayDef};
+  return {sheetSizes:SIZES,importedGrid,visibleGrid,isInfinite,drawingBounds,sheetOf,validateSheet,sheetSetup,setSheetSetup,resolveSpecialStrings,convertSpecialStrings,displayText,captioned,setProject,sheetSettings,pageBounds,zoneLayout,zoneOf,page,pageChrome,titleBlockBounds,powerGeometry,shapeInk,shape,glyph,textQuad,textAdvance,upright,negation,singleNegation,refs,pinText,label,labelBox,fontStack,baselineShift,crossReferences,drawCrossRefText,selection,grip,border,wire,body:wire,component,select,get workspace(){return palette.workspace;},get paper(){return palette.paper;},get grid(){return palette.grid;},get marquee(){return palette.marquee;},setTheme,fontSize,eligible,sourceKey,planRestore,restore,displayItem,displayDef};
 })();

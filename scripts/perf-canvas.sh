@@ -77,7 +77,7 @@ function probe(){
   return out;
 }
 '''.replace("__GPU_MODE__", "true" if gpu_mode else "false")
-gpu_script=''.join('<script src="%s"></script>'%s for s in ["shared/encoding-crypto/base64.js","kernel/geometry/pcb-pours.js","shell/canvas-host/pour-paint.js","kernel/geometry/resolved-geometry-curves.js","kernel/geometry/land-contours.js","packages/pcb-placement/designator-place.js","shared/geometry-graphics/stroke-font.js","packages/pcb-editing/pcb-text.js","packages/pcb-editing/pcb-draw.js","shell/canvas-host/canvas-gpu-pref.js","shell/canvas-host/canvas-gpu.js"]) if gpu_mode else ''
+gpu_script=''.join('<script src="%s"></script>'%s for s in ["shared/encoding-crypto/base64.js","kernel/geometry/pcb-pours.js","shell/canvas-host/pour-paint.js","kernel/geometry/resolved-geometry-curves.js","kernel/geometry/land-contours.js","packages/pcb-placement/designator-place.js","shared/geometry-graphics/stroke-font.js","packages/pcb-editing/pcb-text.js","packages/pcb-editing/pcb-draw.js","shell/canvas-host/canvas-gpu-pref.js","shell/canvas-host/canvas-gpu-core.js","shell/canvas-host/canvas-gpu.js"]) if gpu_mode else ''
 h=h.replace("</body>",'<script src="shell/canvas-host/canvas-board-batches.js"></script>%s<script src="../tests/pcb/dense-board.js"></script><script>%s\nlet r;try{r=JSON.stringify(probe())}catch(e){r="ERR "+e.message+" "+e.stack}const p=document.createElement("pre");p.id="MEASURE";p.textContent=r+"\\n"+JSON.stringify(__errs);document.body.append(p)</script></body>'%(gpu_script,probe))
 open(out,"w").write(h)
 PY

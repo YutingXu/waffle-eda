@@ -23,80 +23,21 @@ require(appFile("shared/geometry-graphics/path-record.js"));
 require(appFile("kernel/geometry/pcb-pours.js"));
 require(appFile("shell/canvas-host/pour-paint.js"));
 
+const {makeMockGL, makeMock2DCtx} = require("../support/mock-webgl2.cjs");
+const coreCode = fs.readFileSync(path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu-core.js"), "utf8");
 const gpuCode = fs.readFileSync(process.argv[2] || path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu.js"), "utf8");
 const sceneExport = "{render, damage, stats,";
 assert.ok(gpuCode.includes(sceneExport));
 
-function makeMockGL(counters) {
-  const gl = {
-    VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, COMPILE_STATUS: 3, LINK_STATUS: 4, ACTIVE_UNIFORMS: 5,
-    ARRAY_BUFFER: 6, ELEMENT_ARRAY_BUFFER: 7, DYNAMIC_DRAW: 8, STATIC_DRAW: 9, STREAM_DRAW: 10,
-    FLOAT: 11, SHORT: 12, UNSIGNED_BYTE: 13, UNSIGNED_SHORT: 14, UNSIGNED_INT: 15,
-    TRIANGLES: 16, TRIANGLE_STRIP: 17, TEXTURE_2D: 18, TEXTURE0: 19, TEXTURE1: 20,
-    RGBA: 21, RGBA8: 22, RED: 23, R8: 24, NEAREST: 25, LINEAR: 26, CLAMP_TO_EDGE: 27,
-    TEXTURE_MIN_FILTER: 28, TEXTURE_MAG_FILTER: 29, TEXTURE_WRAP_S: 30, TEXTURE_WRAP_T: 31,
-    FRAMEBUFFER: 32, COLOR_ATTACHMENT0: 33, FRAMEBUFFER_COMPLETE: 34,
-    DEPTH_TEST: 35, CULL_FACE: 36, BLEND: 37, FUNC_ADD: 38, MAX: 39, ONE: 40, ONE_MINUS_SRC_ALPHA: 41,
-    STENCIL_TEST: 42, ALWAYS: 43, EQUAL: 44, KEEP: 45, INVERT: 46, ZERO: 47, REPLACE: 48,
-    COLOR_BUFFER_BIT: 1, STENCIL_BUFFER_BIT: 2, MAX_VIEWPORT_DIMS: 49, MAX_TEXTURE_SIZE: 50,
-    MAX_RENDERBUFFER_SIZE: 51, RENDERER: 52, NO_ERROR: 0, UNPACK_ALIGNMENT: 53,
-    drawingBufferWidth: 400, drawingBufferHeight: 300,
-    isContextLost: () => false,
-    getExtension: () => null,
-    getParameter: p => p === 49 ? [4096, 4096] : p === 50 || p === 51 ? 4096 : "MockGL",
-    getError: () => 0,
-    createProgram: () => ({}), deleteProgram() {}, createShader: () => ({}), deleteShader() {},
-    shaderSource() {}, compileShader() {}, attachShader() {}, linkProgram() {},
-    getShaderParameter: () => true, getProgramParameter: (_, p) => p === 5 ? 0 : true,
-    getActiveUniform: () => ({name: "u"}), getUniformLocation: () => ({}),
-    createVertexArray: () => ({}), deleteVertexArray() {}, bindVertexArray() {},
-    createBuffer: () => ({}), deleteBuffer() {}, bindBuffer() {}, bufferData() {}, bufferSubData() {},
-    enableVertexAttribArray() {}, vertexAttribPointer() {}, vertexAttribDivisor() {},
-    createTexture: () => ({}), deleteTexture() {}, activeTexture() {}, bindTexture() {},
-    texImage2D() {}, texStorage2D() {}, texParameteri() {}, pixelStorei() {}, generateMipmap() {},
-    createFramebuffer: () => ({}), deleteFramebuffer() {}, bindFramebuffer() {}, framebufferTexture2D() {},
-    checkFramebufferStatus: () => 34,
-    viewport() {}, disable() {}, enable() {}, blendEquation() {}, blendFunc() {},
-    colorMask() {}, stencilMask() {}, stencilFunc() {}, stencilOp() {}, clearColor() {}, clearStencil() {},
-    useProgram() {}, uniform1f() {}, uniform1i() {}, uniform2f() {}, uniform3f() {}, uniform4f() {},
-    drawArrays() { counters.drawArrays++; },
-    drawElements() { counters.drawElements++; },
-    drawArraysInstanced() { counters.drawInstanced++; },
-    clear() { counters.clears++; },
-    readPixels() { counters.readPixels++; },
-    flush() {},
-    fenceSync: () => null,
-  };
-  return gl;
-}
-
 function makeCanvas2D(w = 400, h = 300, {isConnected = true, parentNode = {}} = {}) {
   const ctxCalls = {save: 0, restore: 0, stroke: 0, rect: 0, clearRect: 0, drawImage: 0};
-  const stack = [];
   const canvas = {
     width: w, height: h, isConnected, parentNode, style: {}, offsetLeft: 0, offsetTop: 0,
     ownerDocument: null,
     getContext() { return ctx; },
-    addEventListener() {}, remove() { this.isConnected = false; }, setAttribute() {},
+    addEventListener() {}, removeEventListener() {}, remove() { this.isConnected = false; }, setAttribute() {},
   };
-  const ctx = {
-    canvas, globalAlpha: 1, globalCompositeOperation: "source-over", strokeStyle: "", lineWidth: 1, lineCap: "butt",
-    setTransform() {}, beginPath() {},
-    save() {
-      ctxCalls.save++;
-      stack.push({globalAlpha: this.globalAlpha, globalCompositeOperation: this.globalCompositeOperation, strokeStyle: this.strokeStyle, lineWidth: this.lineWidth, lineCap: this.lineCap});
-    },
-    restore() {
-      ctxCalls.restore++;
-      const s = stack.pop();
-      if (s) Object.assign(this, s);
-    },
-    stroke() { ctxCalls.stroke++; },
-    rect() { ctxCalls.rect++; },
-    clip() {},
-    clearRect() { ctxCalls.clearRect++; },
-    drawImage() { ctxCalls.drawImage++; },
-  };
+  const ctx = makeMock2DCtx(ctxCalls, canvas);
   return {canvas, ctx, ctxCalls};
 }
 
@@ -125,6 +66,7 @@ function makeGPUContext({pours = false} = {}) {
     performance: {now: () => (clock += 1)},
     WaffleCanvas: {
       monoFont: "monospace",
+      registerRenderer() {},
       resizeBacking(c, w, h) { c.width = w; c.height = h; gl.drawingBufferWidth = w; gl.drawingBufferHeight = h; },
       eachGridLine() {},
       tint: a => a,
@@ -142,6 +84,7 @@ function makeGPUContext({pours = false} = {}) {
     world.WafflePourPaint = WafflePourPaint;
   }
   const sandbox = vm.createContext(world);
+  vm.runInContext(coreCode, sandbox);
   vm.runInContext(gpuCode.replace(sceneExport, "{render, damage, stats, views, update, build, states, overlayKey, overlayWorld, draw, buffer, push, upload, ringSides, fanOf, writeGlyphSDF, glyphCell, glyphAtlas, airwires, CAPTION,"), sandbox);
   return {GPU: sandbox.WaffleCanvasGPU, gl, glCounters, docObj, createdCanvases, world, timers};
 }

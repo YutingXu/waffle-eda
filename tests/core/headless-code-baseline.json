@@ -434,7 +434,6 @@
   "shell/canvas-host/canvas-input.js|document": 1,
   "shell/canvas-host/canvas.js|WaffleCanvasBoardBatches": 1,
   "shell/canvas-host/canvas.js|WaffleCanvasFast": 11,
-  "shell/canvas-host/canvas.js|WaffleCanvasGPU": 6,
   "shell/canvas-host/canvas.js|WaffleConnectivityLive": 3,
   "shell/canvas-host/canvas.js|WaffleNavHost": 4,
   "shell/canvas-host/canvas.js|WafflePourAnim": 1,

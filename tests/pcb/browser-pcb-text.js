@@ -307,7 +307,9 @@ async function placedFields(){
     const view=WaffleCanvas.create(canvas);view.restoreCamera({cx:28,cy:21,scale:23,referenceScale:23});return {canvas,view};
   };
   const flat=surface(),gpu=surface(),ready=!!document.createElement("canvas").getContext("webgl2"),changed=[];
-  globalThis.WaffleCanvasGPU={...T,damage(i,cache,d){if(i.canvas===flat.canvas)changed.push(...d.changed.map(v=>v.id));return T.damage(i,cache,d);}};
+  const wrappedT={...T,damage(i,cache,d){if(i.canvas===flat.canvas)changed.push(...d.changed.map(v=>v.id));return T.damage(i,cache,d);}};
+  WaffleCanvas.unregisterRenderer(T);WaffleCanvas.registerRenderer(wrappedT);
+  globalThis.WaffleCanvasGPU=wrappedT;
   function mask(surface,design,accelerated){
     const {canvas,view}=surface,board=design.documents.find(d=>d.kind==="pcb"),defs=new Map(design.library.map(d=>[d.id,d]));
     const opts={grid:false,origin:false,showUnrouted:false,project:design};
@@ -354,7 +356,7 @@ async function placedFields(){
     if(ready)T.enable(true);
     const result=[await frame()];h.edit(()=>{p.parameters.Build="LLLLLLLL";},"Change footprint marking");result.push(await frame());
     h.act("undo");result.push(await frame());h.act("redo");result.push(await frame());return result;
-  }finally{globalThis.WaffleCanvasGPU=T;T.enable(null);holder.remove();}
+  }finally{WaffleCanvas.unregisterRenderer(wrappedT);WaffleCanvas.registerRenderer(T);globalThis.WaffleCanvasGPU=T;T.enable(null);holder.remove();}
 }
 
 async function projectStrings(){
@@ -372,10 +374,12 @@ async function projectStrings(){
   }
   const flat=surface(),accelerated=surface(),gpu=WaffleCanvasGPU;
   const damage=[];
-  globalThis.WaffleCanvasGPU={...gpu,damage(i,cache,delta){
+  const wrappedGpu={...gpu,damage(i,cache,delta){
     if(i.canvas===flat.canvas)damage.push(...delta.changed.map(obj=>obj.text || obj.kind));
     return gpu.damage(i,cache,delta);
   }};
+  WaffleCanvas.unregisterRenderer(gpu);WaffleCanvas.registerRenderer(wrappedGpu);
+  globalThis.WaffleCanvasGPU=wrappedGpu;
   const capable=!!document.createElement("canvas").getContext("webgl2");
   const rows=["Revision .ProjectRev",".ProjectTitle",".ProjectURL"];
   function pixels(surface,useGPU){
@@ -425,5 +429,5 @@ async function projectStrings(){
     h.act("undo");result.push(await frame());h.act("redo");result.push(await frame());
     h.edit(()=>{h.project().parameters.OrderNumber="1234";},"Edit unrelated parameter");result.push(await frame());
     return result;
-  }finally{globalThis.WaffleCanvasGPU=gpu;gpu.enable(null);holder.remove();}
+  }finally{WaffleCanvas.unregisterRenderer(wrappedGpu);WaffleCanvas.registerRenderer(gpu);globalThis.WaffleCanvasGPU=gpu;gpu.enable(null);holder.remove();}
 }

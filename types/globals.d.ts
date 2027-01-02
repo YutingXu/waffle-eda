@@ -722,6 +722,8 @@ declare var WaffleAIProvidersMCP: WaffleGen<"WaffleAIProvidersMCP">; // app/ai-p
 declare var WaffleAltiumLibraryExport: WaffleGen<"WaffleAltiumLibraryExport">; // app/packages/import-export-altium/altium-library-export.js
 declare var WaffleAltiumNetCase: WaffleGen<"WaffleAltiumNetCase">; // app/packages/import-export-altium/net-case.js
 declare var WaffleAltiumRecords: WaffleGen<"WaffleAltiumRecords">; // app/shared/parsers/altium-records.js
+declare var WaffleCanvasGPUCore: WaffleGen<"WaffleCanvasGPUCore">; // app/shell/canvas-host/canvas-gpu-core.js
+declare var WaffleCanvasGPUSchematic: WaffleGen<"WaffleCanvasGPUSchematic">; // app/packages/schematic-authoring/sch-gpu-canvas.js
 declare var WaffleChangeTitles: WaffleGen<"WaffleChangeTitles">; // app/packages/ai-assistant/change-titles.js
 declare var WaffleFabProfilesUI: WaffleGen<"WaffleFabProfilesUI">; // app/packages/fab-outputs/fab-profiles-ui.js
 declare var WaffleFaultNotice: WaffleGen<"WaffleFaultNotice">; // app/shell/problems-diagnostics/fault-notice.js
@@ -877,6 +879,7 @@ declare var WaffleSameNetClearance: WaffleGen<"WaffleSameNetClearance">; // app/
 declare var WaffleSavedViews: WaffleGen<"WaffleSavedViews">; // app/saved-views.js
 declare var WaffleSchematicWire: WaffleGen<"WaffleSchematicWire">; // app/packages/schematic-authoring/schematic-wire.js
 declare var WaffleSchematicWorker: WaffleGen<"WaffleSchematicWorker">; // app/packages/schematic-authoring/schematic-worker.js
+declare var WaffleSchGPUEmit: WaffleGen<"WaffleSchGPUEmit">; // app/packages/schematic-authoring/sch-gpu-emit.js
 declare var WaffleSchHarness: WaffleGen<"WaffleSchHarness">; // app/packages/schematic-authoring/sch-harness.js
 declare var WaffleSchTemplates: WaffleGen<"WaffleSchTemplates">; // app/packages/schematic-authoring/sch-templates.js
 declare var WaffleShared: WaffleGen<"WaffleShared">; // app/shell/prefs-theme-i18n/theme.js

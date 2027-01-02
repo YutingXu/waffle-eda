@@ -119,7 +119,7 @@ function drain(work) {
 // Drive the real canvas and WaffleFollow without timers or a GPU.
 {
   const original = globalThis.performance;
-  let tick = 0;
+  let tick = 0, mockGpu = null;
   globalThis.performance = {now: () => ++tick};
   try {
     const {d, moving} = board(), project = {documents: [d], library: []}, page = require("../support/follow.cjs").page();
@@ -129,11 +129,12 @@ function drain(work) {
     globalThis.WafflePolygonPour = {state: () => { pourChecks++; return poured; }};
     globalThis.WaffleNavHost = {};
     let painted, repaints = 0;
-    globalThis.WaffleCanvasGPU = {render(I, doc, defs, opts) {
+    mockGpu = {kinds: ["pcb"], render(I, doc, defs, opts) {
       if (opts.showUnrouted) painted = I.airwireConnectivity(doc, defs);
       if (!opts.hidden?.has("Source pours")) shownPour = I.pourState(doc, defs);
       return true;
     }};
+    WaffleCanvas.registerRenderer(mockGpu);
     const makeView = () => WaffleCanvas.create({getContext: () => ({}), getBoundingClientRect: () => ({width: 300, height: 200})});
     const view = makeView();
     view.onRepaint(() => { repaints++; });
@@ -245,7 +246,7 @@ function drain(work) {
     assert.equal(repaints, beforeHideAck, "an overlay hidden during the write creates no work at acknowledgement");
     view.onRepaint(null);
   } finally {
-    delete globalThis.WaffleCanvasGPU;
+    if (mockGpu) WaffleCanvas.unregisterRenderer(mockGpu);
     delete globalThis.WaffleNavHost;
     delete globalThis.WafflePCBPours;
     delete globalThis.WafflePolygonPour;

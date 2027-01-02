@@ -793,7 +793,7 @@ globalThis.WaffleCanvas = (() => {
     if(markup?.kind(i)){
       if(opts.notesDeferred)return;
       markup.draw(ctx,i,doc,defs,{...opts,scale});
-      if(selected && markup.policy(doc,opts).hit({kind:markup.kind(i),id:i.id})){
+      if(selected && !opts.noSelectionChrome && markup.policy(doc,opts).hit({kind:markup.kind(i),id:i.id})){
         const rg=schObj?.grips?.(i) || [];
         schBox(markup.rect(i),rg.length>0);
         if(SCH?.grip)for(const g of rg)SCH.grip(ctx,g.at,scale);
@@ -803,7 +803,7 @@ globalThis.WaffleCanvas = (() => {
     const projOf=()=>ownerProject(doc,opts?.project);
     if (schObj&&schObj.KINDS.has(i.kind)) {
       schObj.draw(ctx,i,{doc,defs,project:projOf(),projectParameters:opts.titleBlockParameters,purpose:opts.purpose,print:opts.print,calculationRecords:opts.calculationRecords,widgetViews:opts.widgetViews,assets:opts.assets,policy:opts.notePolicy,viewport:opts.imageViewport,
-        liveCrossRef:opts.liveCrossRefs?.get(i.id)||null,scale,selected,lit:lit||!scoped&&!!opts.highlight&&i.text===opts.highlight,select:accent,schBox});
+        liveCrossRef:opts.liveCrossRefs?.get(i.id)||null,scale,selected,lit:lit||!scoped&&!!opts.highlight&&i.text===opts.highlight,select:accent,schBox:opts.noSelectionChrome?null:schBox});
       return;
     }
     if (i.kind==="part") {
@@ -1573,6 +1573,10 @@ globalThis.WaffleCanvas = (() => {
     if(canvas.width!==w)canvas.width=w;
     if(canvas.height!==h)canvas.height=h;
   }
+  const renderers=[];
+  function registerRenderer(r){if(r&&!renderers.includes(r))renderers.push(r);}
+  function unregisterRenderer(r){const i=renderers.indexOf(r);if(i>=0)renderers.splice(i,1);}
+  const rendererFor=kind=>renderers.find(r=>!r.kinds||r.kinds.includes(kind))||null;
   let batches;
   function boardBatches(){
     return batches ||= globalThis.WaffleCanvasBoardBatches?.create({A,PCB,T,chosen,netInk,boardLayer,union,appendArc});
@@ -1611,8 +1615,9 @@ globalThis.WaffleCanvas = (() => {
       get lodUsed(){return lodUsed},set lodUsed(v){lodUsed=v},get orderUsed(){return orderUsed},set orderUsed(v){orderUsed=v},
       set lodForce(v){lodForce=v},set orderForce(v){boardOrder.force=v&&new Map(v.map((l,i)=>[l,i]))},get exactNext(){return exactNext},drawAirwires,artworkViewport,
       // The batches' paths are dropped while the GPU draws the board (renderFrame); tests drop them here.
-      releaseBatches(){if(cache?.lod)batches.release(cache.lod);}};
-    let cache=null, connectivity=null, pourCache=null, revs=0, repaint=null, deferred=null, preparing=null, openingOverview=null;
+      releaseBatches(){if(cache?.lod)batches.release(cache.lod);},
+      schHost(){return schHostObj||={sch:SCH,drawingOrder,visible,chosen,resolvePart,partGeom,referencePositions,schematicStrokeWidth,wireBand:WIRE_BAND,artworkViewport,drawingBounds,hopPath,ownerProject,variantSig,drawItem,drawSheetItem,maskedIds,labelAnchor,mirrorText};}};
+    let cache=null, connectivity=null, pourCache=null, revs=0, repaint=null, deferred=null, preparing=null, openingOverview=null, schHostObj=null;
     // A renderer may park the previous scene. The label supplement belongs
     // to the active scene and should shed its extra references before parking.
     function setCache(next=null){
@@ -1942,7 +1947,7 @@ globalThis.WaffleCanvas = (() => {
       }
       c.delta={from:c.rev,to:++revs,changed,removed,appendOnly,box,poursChanged,known:known&&!poursChanged,itemsKnown:known||complete&&!structural,sizeDelta,structural};c.rev=c.delta.to;
       globalThis.WaffleCanvasFast?.damage?.(I,c.doc,c.delta);
-      globalThis.WaffleCanvasGPU?.damage?.(I,c,c.delta);
+      for(const r of renderers)r.damage?.(I,c,c.delta);
     }
     function sync(doc,defs,project){
       const proj=viewProject(doc,project);
@@ -2783,21 +2788,29 @@ globalThis.WaffleCanvas = (() => {
       const overview=cold && !g && !opts.noReuse && !opts.print && !opts.static && !rotation && repaint &&
         doc.kind==="pcb" && doc.items.length>=OPEN_OVERVIEW_MIN && !openedBoards.has(doc) && doc.outline?.length>=3 &&
         !opts.hidden?.has("Board") && globalThis.WaffleSpatial && typeof requestAnimationFrame==="function" &&
-        !globalThis.WaffleCanvasGPU?.hasView?.(I);
+        !renderers.some(r=>(!r.kinds||r.kinds.includes(doc.kind))&&r.hasView?.(I));
       cancelOpeningOverview();
       if(overview && canvas.inert){span?.end("cancelled");return;} // A foreground report covers the new board.
       gesture=false;last=[doc,defs,opts];
       if(deferred&&(deferred.doc!==doc||!showingAirwires()))cancelAirwires();
       if(!showingAirwires())waitForSave=false;
       dimensions(measured);
-      if(!width || !height){span?.end("cancelled");return;}
+      if(!width || !height){for(const r of renderers)r.hide?.(I);span?.end("cancelled");return;}
       if(doc.kind!=="pcb")flipped=false;
       noteView(doc,opts);
       if(doc.kind==="pcb" && doc.items.length>=OPEN_OVERVIEW_MIN)openedBoards.add(doc);
-      if(overview && paintOpeningOverview(doc,defs,opts)){finishDraw(span,true);return;}
+      if(overview && paintOpeningOverview(doc,defs,opts)){for(const r of renderers)r.hide?.(I);finishDraw(span,true);return;}
       const frame=doc.kind==="pcb"?pourFrame(doc,defs,opts):null;
-      // WebGL2 board renderer (canvas-gpu.js; Preferences › Display › Renderer): it draws the frame when it is in use.
-      if(globalThis.WaffleCanvasGPU?.render(I,doc,defs,rotation?null:opts,g,frame)){
+      // WebGL2 board and schematic renderers (Preferences › Display › Renderer): draw when active.
+      const gpuOpts=rotation?null:opts;
+      let gpuWinner=false;
+      for(const r of renderers)if(r.kinds&&!r.kinds.includes(doc.kind))r.hide?.(I);
+      for(const r of renderers){
+        if(r.kinds&&!r.kinds.includes(doc.kind))continue;
+        if(!gpuWinner&&r.render(I,doc,defs,gpuOpts,g,frame))gpuWinner=true;
+        else r.hide?.(I);
+      }
+      if(gpuWinner){
         if(shown){finishGesture();globalThis.WaffleCanvasFast?.releasePixels(I);shown=null;exactNext=false;}
         if(cache?.lod)batches.release(cache.lod);
         finishDraw(span);
@@ -3253,16 +3266,20 @@ globalThis.WaffleCanvas = (() => {
       if(idle){clearTimeout(idle);idle=0;}
       gesture=false;
       cancelOpeningOverview();cancelPreparation();cancelAirwires();
-      globalThis.WaffleCanvasGPU?.pause?.(I);
+      for(const r of renderers)r.pause?.(I);
     }
     function dispose(){
       onRepaint(null);finishGesture();
       last=shown=connectivity=pourCache=null;setCache();
       globalThis.WaffleCanvasFast?.release(I);
-      globalThis.WaffleCanvasGPU?.release(I);
+      for(const r of renderers)r.release?.(I);
       resizeBacking(canvas,1,1);
     }
-    return {camera,restoreCamera,rotate,selectable,enclosed,pourState,saveWritePending,render,fit,drawingBounds,internals:()=>I,onRepaint,pausePaint,dispose,
+    const evictDocuments=docs=>{for(const r of renderers)r.evictDocuments?.(I,docs);};
+    const composite=()=>{for(const r of renderers){const c=r.composite?.(I);if(c)return c;}return null;};
+    const gpuDiagnostics=kind=>rendererFor(kind==="panel"?"pcb":kind)?.diagnosticState?.(I)??null;
+    const canDeferPourLODRedraw=d=>rendererFor(d?.kind)?.canDeferPourLODRedraw?.(I,d)||false;
+    return {camera,restoreCamera,rotate,selectable,enclosed,pourState,saveWritePending,render,fit,drawingBounds,internals:()=>I,onRepaint,pausePaint,dispose,evictDocuments,composite,gpuDiagnostics,canDeferPourLODRedraw,
       resized(rect){const r=rect||canvas.getBoundingClientRect();width=r.width;height=r.height;if(I.size)I.size={w:width,h:height};}, // a dock resized the canvas: map with the new size now, keeping the centre
       // Where the canvas lies in its stage, as its host measured it with the page laid out. The GPU board layer
       // is placed there without reading the layout in the paint. (A view no host measures reads it there.)
@@ -3273,7 +3290,7 @@ globalThis.WaffleCanvas = (() => {
       finishMoving(framePending){
         // Keep the last queued pose and leave unrelated queued artwork paints alone.
         if(gesture===true&&framePending)gesture="wheel-end";
-        else if(!gesture&&!framePending)globalThis.WaffleCanvasGPU?.finishMove?.(I);
+        else if(!gesture&&!framePending){for(const r of renderers)r.finishMove?.(I);}
       },
       settle(){gesture=false;},screenToWorld,worldToScreen,worldViewport,zoom,zoomScale,hit,hits,snapPoint,query,invalidate,boardConnectivity,connections,readConnections,
       pan(dx,dy){if(rotation)[dx,dy]=rotation.vector(dx,dy,true);cx-=(flipped?-dx:dx)/scale;cy-=dy/scale;},scale:()=>scale,fitScale:()=>referenceScale,
@@ -3309,7 +3326,7 @@ globalThis.WaffleCanvas = (() => {
   // Cropped schematic previews share the editor's exact artwork and culling bounds.
   const schematicArtwork = {box:objectBox, order:drawingOrder, draw:drawSheetItem, masked:maskedIds, prepare:syncPaintGeometry};
   WaffleKernelHost.provide("routingLayers", routingLayers);
-  return {create,preview,staticOptions,resizeBacking,webKitGTK,referencePositions,partBox,partTextDistance,boardText,partVectorText,itemVectorText,monoFont,lightInk:light,schematicArtwork,drawLoose,artBounds,needsBoardBatches,canContact,routingLayers,tint,eachGridLine,contentPrint:snapshot,edited(libraryPossible=true){
+  return {create,registerRenderer,unregisterRenderer,rendererFor,renderers:()=>renderers,preview,staticOptions,resizeBacking,webKitGTK,referencePositions,partBox,partTextDistance,boardText,partVectorText,itemVectorText,monoFont,lightInk:light,schematicArtwork,drawLoose,artBounds,needsBoardBatches,canContact,routingLayers,tint,eachGridLine,contentPrint:snapshot,edited(libraryPossible=true){
     editEpoch++;
     if(libraryPossible && globalThis.WaffleJournal?.unrecorded?.())pendingGeometry++;
   }};

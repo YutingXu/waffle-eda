@@ -734,40 +734,32 @@ globalThis.WaffleSchObjects = (() => {
         else redrawWhenLoaded("WaffleSchHarness");
         break;
       case "noerc": {
-        const r = .8, specific = Array.isArray(i.checks) && i.checks.length > 0;
-        const c = ink(i.color || (specific ? "#d97706" : INK.noerc)), sym = i.symbol || (specific ? "triangle" : "cross");
-        const w = Math.max(thin, sym === "thinCross" ? .14 : .25);
-        const x = s => { stroke(ctx, [[i.x - s, i.y - s], [i.x + s, i.y + s]], false, c, w); stroke(ctx, [[i.x - s, i.y + s], [i.x + s, i.y - s]], false, c, w); };
-        if (sym === "circle") { ctx.beginPath(); ctx.arc(i.x, i.y, r, 0, Math.PI * 2); ctx.strokeStyle = c; ctx.lineWidth = w; ctx.stroke(); x(r * .5); }
-        else if (sym === "triangle") stroke(ctx, [[i.x, i.y - r * 1.15], [i.x + r * 1.05, i.y + r * .8], [i.x - r * 1.05, i.y + r * .8]], true, c, w);
-        else if (sym === "checkbox") {
-          ctx.beginPath(); ctx.rect(i.x - r, i.y - r, r * 2, r * 2); ctx.strokeStyle = c; ctx.lineWidth = w; ctx.stroke();
-          stroke(ctx, [[i.x - r * .55, i.y], [i.x - r * .1, i.y + r * .45], [i.x + r * .6, i.y - r * .45]], false, c, w);
-        } else x(r);
+        const g = noErcGeometry(i), c = ink(g.color), w = Math.max(thin, g.width);
+        for (const [pts, closed] of g.lines) stroke(ctx, pts, closed, c, w);
+        for (const [cx, cy, r] of g.circles) { ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.strokeStyle = c; ctx.lineWidth = w; ctx.stroke(); }
         break;
       }
       case "compilemask": {
         // As Altium prints it: an outline with a warning triangle. The canvas fades the objects it leaves out.
-        const [x0, y0, x1, y1] = frameBounds(i), on = i.enabled !== false, caption = maskCaptionAt(i);
+        const [x0, y0, x1, y1] = frameBounds(i), on = i.enabled !== false;
         ctx.save();
-        if (!on) ctx.setLineDash([2 / scale, 3 / scale]);
-        stroke(ctx, [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true, ink(on ? INK.sheet : "#94a3b8"), thin); ctx.setLineDash([]);
-        if (on && maskRoomy(i)) {
-          path(ctx, [[x0 + 1.3, y0 + .5], [x0 + 2.5, y0 + 2.5], [x0 + .1, y0 + 2.5]], true);
-          ctx.fillStyle = "#ffc8c8"; ctx.fill(); ctx.strokeStyle = ink(INK.sheet); ctx.stroke();
+        if (on) {
+          stroke(ctx, [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true, ink(INK.sheet), thin);
+          if (maskRoomy(i)) {
+            path(ctx, [[x0 + 1.3, y0 + .5], [x0 + 2.5, y0 + 2.5], [x0 + .1, y0 + 2.5]], true);
+            ctx.fillStyle = "#ffc8c8"; ctx.fill(); ctx.strokeStyle = ink(INK.sheet); ctx.stroke();
+          }
         }
-        if (caption) text(ctx, caption.label, caption.x, caption.y, {size:caption.size, baseline:"top", ink:ink(on ? INK.sheet : "#64748b"), bold:true}, scale);
+        drawHollowOverlay(ctx, i, scale, hot, o);
         ctx.restore();
         break;
       }
       case "blanket": {
-        const ring = blanketEdges(i), [x0, y0, x1, y1] = box(i);
+        const ring = blanketEdges(i);
         ctx.save();
         path(ctx, ring, true);
         ctx.fillStyle = "rgba(185,28,28,0.045)"; ctx.fill();
-        ctx.strokeStyle = ink("#b91c1c"); ctx.lineWidth = Math.max(.24, 1.2 / scale);
-        ctx.setLineDash([5 / scale, 3 / scale]); ctx.stroke(); ctx.setLineDash([]);
-        if (x1 - x0 > 4 && y1 - y0 > 2.4) text(ctx, blanketLabel(i), x0 + 1.2, y0 + 1.2, {size:SIZE * .82, baseline:"top", ink:ink("#991b1b"), bold:true}, scale);
+        drawHollowOverlay(ctx, i, scale, hot, o);
         ctx.restore();
         break;
       }
@@ -787,28 +779,11 @@ globalThis.WaffleSchObjects = (() => {
       case "textframe": {
         if (isFrame(i)) {
           ctx.save();
-          const rad = Math.min(2.0, i.w / 6, i.h / 6);
-          const paperHex = (o.purpose === "print" || o.print === true) ? "#ffffff" : (o.paper || SCH()?.paper || globalThis.WaffleTheme?.canvasPalette?.("sch")?.paper || "#fffcf8");
-          const pm = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(paperHex).trim());
-          const darkPaper = !!pm && (() => { const h = pm[1].length === 3 ? pm[1].replace(/./g, c => c + c) : pm[1];
-            const rgb = [0, 2, 4].map(n => parseInt(h.slice(n, n + 2), 16)); return .213 * rgb[0] + .715 * rgb[1] + .072 * rgb[2] < 120; })();
+          const rad = Math.min(2.0, i.w / 6, i.h / 6), st = frameStyle(o);
           roundRect(ctx, i.x, i.y, i.w, i.h, rad);
-          ctx.fillStyle = darkPaper ? "rgba(148,163,184,0.08)" : "rgba(71,85,105,0.045)"; ctx.fill();
-          ctx.strokeStyle = ink(darkPaper ? "#7a8da0" : "#7c8fa3"); ctx.lineWidth = Math.max(.26, 1.25 / scale); ctx.stroke();
-          ctx.clip();
-          if (i.text && i.w > 3 && i.h > 2.2) {
-            const fs = SIZE * .88;
-            ctx.font = "600 " + fs + "px system-ui, sans-serif";
-            const tw = ctx.measureText ? ctx.measureText(i.text).width : textWidth(i.text, fs);
-            const pillH = Math.min(i.h - 1.6, fs * 1.75), pillW = Math.min(i.w - 2.4, tw + 2.8);
-            if (pillH > .5 && pillW > 1) {
-              const px = i.x + 1.2, py = i.y + 1.0;
-              roundRect(ctx, px, py, pillW, pillH, Math.min(1.1, pillH / 2));
-              ctx.fillStyle = darkPaper ? "rgba(148,163,184,0.20)" : "rgba(71,85,105,0.12)"; ctx.fill();
-              ctx.fillStyle = ink(darkPaper ? "#e2e8f0" : "#334155"); ctx.textAlign = "left"; ctx.textBaseline = "middle";
-              ctx.fillText(i.text, px + 1.4, py + pillH / 2 + .05, Math.max(1, pillW - 2.8));
-            }
-          }
+          ctx.fillStyle = st.fill; ctx.fill();
+          ctx.strokeStyle = ink(st.stroke); ctx.lineWidth = Math.max(.26, 1.25 / scale); ctx.stroke();
+          drawHollowOverlay(ctx, i, scale, hot, o);
           ctx.restore(); break;
         }
         if (i.widget) {
@@ -1222,8 +1197,78 @@ globalThis.WaffleSchObjects = (() => {
   function partParameters(panel, part, def, c) {
     addControls(panel, (ui, target) => ui.partParameters(target, part, def, c, toolHost), c.info);
   }
-  const exported = {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, LABELS, kindLabel, isBus, busGroup:group, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busSlots, busNetworks,
-    isFrame, frameBounds, frameContents, maskedIds, maskCaptionAt, maskedExport, blanketContains, blanketPerimeter, blanketNets, grips, hasEntries, reflow, resizeAt, withEntryWires, editEntries, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
+  function isDarkPaper(o = {}) {
+    const paperHex = (o.purpose === "print" || o.print === true) ? "#ffffff" : (o.paper || SCH()?.paper || globalThis.WaffleTheme?.canvasPalette?.("sch")?.paper || "#fffcf8");
+    const pm = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(paperHex).trim());
+    if (!pm) return false;
+    const h = pm[1].length === 3 ? pm[1].replace(/./g, c => c + c) : pm[1];
+    return .213 * parseInt(h.slice(0, 2), 16) + .715 * parseInt(h.slice(2, 4), 16) + .072 * parseInt(h.slice(4, 6), 16) < 120;
+  }
+  function frameStyle(o = {}) {
+    const dark = isDarkPaper(o);
+    return {
+      dark,
+      fill: dark ? "rgba(148,163,184,0.08)" : "rgba(71,85,105,0.045)",
+      stroke: dark ? "#7a8da0" : "#7c8fa3",
+      pillFill: dark ? "rgba(148,163,184,0.20)" : "rgba(71,85,105,0.12)",
+      pillInk: dark ? "#e2e8f0" : "#334155"
+    };
+  }
+  function drawHollowOverlay(ctx, i, scale, hot, o = {}) {
+    const ink = c => hot ? (SCH()?.select || "#00a000") : c;
+    if (i.kind === "compilemask") {
+      const [x0, y0, x1, y1] = frameBounds(i), on = i.enabled !== false, caption = maskCaptionAt(i);
+      if (!on) {
+        ctx.save();
+        ctx.setLineDash([2 / scale, 3 / scale]);
+        stroke(ctx, [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true, ink("#94a3b8"), Math.max(.15, .8 / scale));
+        ctx.restore();
+      }
+      if (caption) text(ctx, caption.label, caption.x, caption.y, {size:caption.size, baseline:"top", ink:ink(on ? INK.sheet : "#64748b"), bold:true}, scale);
+      return;
+    }
+    if (i.kind === "blanket") {
+      const ring = blanketEdges(i), [x0, y0, x1, y1] = box(i);
+      ctx.save();
+      path(ctx, ring, true);
+      ctx.strokeStyle = ink("#b91c1c"); ctx.lineWidth = Math.max(.24, 1.2 / scale);
+      ctx.setLineDash([5 / scale, 3 / scale]); ctx.stroke(); ctx.setLineDash([]);
+      if (x1 - x0 > 4 && y1 - y0 > 2.4) text(ctx, blanketLabel(i), x0 + 1.2, y0 + 1.2, {size:SIZE * .82, baseline:"top", ink:ink("#991b1b"), bold:true}, scale);
+      ctx.restore();
+      return;
+    }
+    if (i.kind === "textframe" && isFrame(i) && i.text && i.w > 3 && i.h > 2.2) {
+      const st = frameStyle(o), fs = SIZE * .88;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(i.x, i.y, i.w, i.h); ctx.clip();
+      ctx.font = "600 " + fs + "px system-ui, sans-serif";
+      const tw = ctx.measureText ? ctx.measureText(i.text).width : textWidth(i.text, fs);
+      const pillH = Math.min(i.h - 1.6, fs * 1.75), pillW = Math.min(i.w - 2.4, tw + 2.8);
+      if (pillH > .5 && pillW > 1) {
+        const px = i.x + 1.2, py = i.y + 1.0;
+        roundRect(ctx, px, py, pillW, pillH, Math.min(1.1, pillH / 2));
+        ctx.fillStyle = st.pillFill; ctx.fill();
+        ctx.fillStyle = ink(st.pillInk); ctx.textAlign = "left"; ctx.textBaseline = "middle";
+        ctx.fillText(i.text, px + 1.4, py + pillH / 2 + .05, Math.max(1, pillW - 2.8));
+      }
+      ctx.restore();
+    }
+  }
+  function noErcGeometry(i) {
+    const r = .8, specific = Array.isArray(i.checks) && i.checks.length > 0;
+    const color = i.color || (specific ? "#d97706" : INK.noerc), sym = i.symbol || (specific ? "triangle" : "cross");
+    const width = sym === "thinCross" ? .15 : .25, lines = [], circles = [];
+    const cross = s => { lines.push([[[i.x - s, i.y - s], [i.x + s, i.y + s]], false], [[[i.x - s, i.y + s], [i.x + s, i.y - s]], false]); };
+    if (sym === "circle") { circles.push([i.x, i.y, r]); cross(r * .5); }
+    else if (sym === "triangle") lines.push([[[i.x, i.y - r * 1.15], [i.x + r * 1.05, i.y + r * .8], [i.x - r * 1.05, i.y + r * .8]], true]);
+    else if (sym === "checkbox") {
+      lines.push([[[i.x - r, i.y - r], [i.x + r, i.y - r], [i.x + r, i.y + r], [i.x - r, i.y + r]], true]);
+      lines.push([[[i.x - r * .55, i.y], [i.x - r * .1, i.y + r * .45], [i.x + r * .6, i.y - r * .45]], false]);
+    } else cross(r);
+    return {color, width, lines, circles};
+  }
+  const exported = {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, LABELS, kindLabel, isBus, busGroup:group, busMembers, busWidth, busStrokeWidth, busKind, busRange, busMalformed, busAlias, busSlots, busNetworks,
+    isFrame, frameBounds, frameContents, maskedIds, maskRoomy, maskCaptionAt, maskedExport, blanketContains, blanketEdges, blanketLabel, blanketPerimeter, blanketNets, grips, hasEntries, reflow, resizeAt, withEntryWires, editEntries, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd, noErcGeometry, isDarkPaper, frameStyle, drawHollowOverlay,
     hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, text, textWidth, hops, hopPath, shownParams, drawParams, make, powerStyleFor, isPort, portsOf, layoutEntries,
     fitSymbol, syncEntries, handles, command, live, click, preview, finish, rotatable, upright, turnable, floatingTurns, cancel, active, dblclick, inspector,
     partParameters, directives, toolHost, owns:i => KINDS.has(i?.kind)};

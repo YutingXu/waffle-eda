@@ -1,6 +1,7 @@
 "use strict";
-// WaffleCanvasGPUPref: which renderer draws the board views (canvas-gpu.js; docs/design/gpu-renderer.md).
-// Loaded by a PCB view or Preferences › Display › Renderer (key display.renderer, stored by WafflePrefs):
+// WaffleCanvasGPUPref: which renderer draws the board and schematic views (canvas-gpu.js, sch-gpu-canvas.js,
+// canvas-gpu-core.js; docs/design/gpu-renderer.md).
+// Loaded by a PCB/schematic view or Preferences › Display and energy › Renderer (key display.renderer):
 //   "auto"  Automatic: the GPU (WebGL2) where it is hardware-accelerated, else 2D
 //   "gpu"   the GPU wherever WebGL2 exists, a software rasterizer included
 //   "2d"    the 2D canvas renderer
@@ -14,8 +15,8 @@ globalThis.WaffleCanvasGPUPref = (() => {
   // Automatic picks the GPU on hardware-accelerated WebGL2 (docs/design/gpu-renderer.md "Default").
   const AUTO_GPU = true;
   const SOFT = /swiftshader|llvmpipe|softpipe|lavapipe|software|basic render|mesa offscreen|gdi generic|microsoft basic/i;
-  const probes = new Map();
-  let cached = null, cancelRequest = null, requested = false;
+  const probes = new Map(), pending = new Map(), requested = new Set(), loadFailures = new Map();
+  let cached = null;
   const mode = () => { let v; try { v = G.WafflePrefs?.get?.(KEY); } catch {} return MODES.includes(v) ? v : "auto"; };
   const visible = () => G.WafflePower?.visible?.() ?? G.document?.visibilityState !== "hidden";
   // Automatic leaves adapter selection power-aware. Only an explicit GPU setting requests high performance.
@@ -67,38 +68,59 @@ globalThis.WaffleCanvasGPUPref = (() => {
     return cached = out;
   }
   function cancel() {
-    cancelRequest?.();
-    cancelRequest = null;
+    for (const stop of pending.values()) stop();
+    pending.clear();
   }
-  // Requested by an onscreen editor PCB pane. Paint its first 2D frame before probing for a GPU.
-  function request(needsBoard) {
+  const redraw = () => G.WaffleNavHost?.redraw?.(true);
+  const rendererFor = kind => WaffleCanvas.rendererFor(kind) || (kind === "pcb" ? G.WaffleCanvasGPU : null);
+  const loadedRenderers = () => {
+    const list = WaffleCanvas.renderers();
+    if (list?.length) return list;
+    return G.WaffleCanvasGPU ? [G.WaffleCanvasGPU] : [];
+  };
+  // Requested by an onscreen editor pane (board or schematic). Paint its first 2D frame before probing for a GPU.
+  function requestKind(needed, kind) {
     const m = mode(), L = G.WaffleLazy;
-    if (!L || G.WaffleCanvasGPU || cancelRequest || requested || !visible() || m === "2d" || (cached?.mode === m && !cached.use) || !needsBoard()) return;
+    const name = L?.forAction?.("gpu-renderer", kind)?.[0] || (kind === "pcb" ? "WaffleCanvasGPU" : null);
+    if (!L || !name || G[name] || rendererFor(kind) || pending.has(kind) || requested.has(kind) || loadFailures.has(kind) || !visible() || m === "2d" || (cached?.mode === m && !cached.use) || !needed()) return;
     const start = () => {
-      cancelRequest = null;
-      if (!visible() || !needsBoard() || !decision(true).use) return;
-      requested = true;
-      L.need("WaffleCanvasGPU").then(() => {
-        if (visible() && needsBoard()) G.WaffleNavHost?.redraw?.(true);
-      }).catch(() => {});
+      pending.delete(kind);
+      if (!visible() || !needed() || !decision(true).use) return;
+      requested.add(kind);
+      loadFailures.delete(kind);
+      L.need(name).then(() => {
+        if (visible() && needed()) redraw();
+      }).catch(e => {
+        loadFailures.set(kind, "the GPU renderer could not be loaded" + (e?.message ? ": " + e.message : ""));
+        if (visible() && needed()) redraw();
+        /* silent: optional-cache */
+      });
     };
     const idle = G.WaffleIdle;
     if (idle) {
       const id = idle.idle(start, {timeout: 300});
-      cancelRequest = () => idle.cancel(id);
+      pending.set(kind, () => idle.cancel(id));
     } else start();
   }
+  const request = needsBoard => requestKind(needsBoard, "pcb");
+  const requestSchematic = needsSchematic => requestKind(needsSchematic, "schematic");
   // One line for Preferences and About: "GPU (WebGL2, Apple M2)" or "2D: <reason>".
   function describe() {
     const m = mode();
     if (m === "2d") return "2D: " + decision().reason;
     if (!visible()) return "Paused while the editor window is hidden";
     if (!probes.has(powerFor(m))) return "No PCB view is using a renderer";
-    const s = G.WaffleCanvasGPU?.status?.();
+    const sBoard = rendererFor("pcb")?.status?.(), sSch = rendererFor("schematic")?.status?.();
+    const kind = G.WaffleNavHost?.doc?.()?.kind;
+    const schActive = kind === "schematic", boardActive = kind === "pcb" || kind === "panel";
+    const activeFail = schActive ? loadFailures.get("schematic") : boardActive ? loadFailures.get("pcb") : null;
+    if (activeFail) return "2D: " + activeFail;
+    const s = (schActive && sSch) || (boardActive && sBoard) || (sSch?.shown ? sSch : null) || (sBoard?.shown ? sBoard : null) || sBoard || sSch;
     const d = decision();
-    const gpu = s ? s.renderer === "gpu" : d.use;
+    const gpu = s ? s.renderer === "gpu" : (!loadFailures.size && d.use);
     const device = s?.device || d.device;
-    return gpu ? "GPU (WebGL2" + (device ? ", " + device : "") + ")" : "2D: " + (s?.reason || d.reason || "the GPU renderer is not in use");
+    const failMsg = loadFailures.values().next().value;
+    return gpu ? "GPU (WebGL2" + (device ? ", " + device : "") + ")" : "2D: " + (s?.reason || failMsg || d.reason || "the GPU renderer is not in use");
   }
   // Read the existing decision without making a WebGL context or returning a device string.
   function diagnosticState() {
@@ -113,10 +135,10 @@ globalThis.WaffleCanvasGPUPref = (() => {
     if (!P?.registerPage) return false;
     // The experiment's switch (Preferences › Experimental) becomes Renderer: GPU once.
     try { if (P.get(OLD) === true && P.get(KEY) == null) P.set(KEY, "gpu"); if (P.get(OLD) != null) P.reset([OLD]); } catch {}
-    P.registerPage({id: "display", title: "Display and energy", order: 3.2, keywords: "display renderer gpu webgl webgl2 2d canvas hardware acceleration graphics performance board",
+    P.registerPage({id: "display", title: "Display and energy", order: 3.2, keywords: "display renderer gpu webgl webgl2 2d canvas hardware acceleration graphics performance board schematic",
       render(c, api) {
-        const g = api.group(c, "Board view");
-        const row = api.el("div", "prf-row"); row.dataset.search = "renderer gpu webgl 2d canvas hardware acceleration graphics board view";
+        const g = api.group(c, "Board and schematic views");
+        const row = api.el("div", "prf-row"); row.dataset.search = "renderer gpu webgl 2d canvas hardware acceleration graphics board schematic view";
         const label = api.el("label", "prf-label", "Renderer"); label.htmlFor = "prf-display-renderer";
         const sel = api.el("select", "ui-field"); sel.id = "prf-display-renderer";
         for (const [v, t] of [["auto", "Automatic"], ["gpu", "GPU (WebGL2)"], ["2d", "2D"]]) { const o = api.el("option", null, t); o.value = v; sel.append(o); }
@@ -165,12 +187,13 @@ globalThis.WaffleCanvasGPUPref = (() => {
       }});
     G.WafflePower?.onChange?.(s => { if (!s.visible) cancel(); });
     P.on(KEY, () => {
-      cancel(); cached = null; requested = false;
-      if (G.WaffleCanvasGPU) G.WaffleCanvasGPU.refresh(true);
-      else if (visible()) G.WaffleNavHost?.redraw?.(true);
+      cancel(); cached = null; requested.clear(); loadFailures.clear();
+      const list = loadedRenderers();
+      for (const r of list) r.refresh?.(true);
+      if (!list.length && visible()) redraw();
     });
     return true;
   }
-  if (!attach() && G.document) G.WaffleLazy?.need?.("WafflePrefs").then(attach, () => {});
-  return Object.freeze({attach, key: KEY, modes: MODES, decision, describe, diagnosticState, probe, request, autoGPU: AUTO_GPU});
+  if (!attach() && G.document) G.WaffleLazy?.need?.("WafflePrefs").then(attach, () => { /* silent: optional-cache */ });
+  return Object.freeze({attach, key: KEY, modes: MODES, decision, describe, diagnosticState, probe, request, requestSchematic, autoGPU: AUTO_GPU});
 })();

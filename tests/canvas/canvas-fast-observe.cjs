@@ -60,9 +60,14 @@ function verifyClosedPane() {
     fast.under(i, board, {}, 300);
     fast.saved(i, board, defs, {}, 8, 300);
     assert.deepEqual(surfaces.map(c => [c.width,c.height]), [[2000,1500],[2000,1500]]);
-    globalThis.WaffleCanvasGPU = {render:() => true, release() {}};
-    view.render(board, defs, {grid:false});
-    assert.deepEqual(surfaces.map(c => [c.width,c.height]), [[1,1],[1,1]], "GPU takeover releases the saved 2D frame and underlay");
+    const mockGpu = {kinds: ["pcb"], render:() => true, release() {}};
+    WaffleCanvas.registerRenderer(mockGpu);
+    try {
+      view.render(board, defs, {grid:false});
+      assert.deepEqual(surfaces.map(c => [c.width,c.height]), [[1,1],[1,1]], "GPU takeover releases the saved 2D frame and underlay");
+    } finally {
+      WaffleCanvas.unregisterRenderer(mockGpu);
+    }
     surfaces.length = 0;
     fast.under(i, board, {}, 300);
     fast.saved(i, board, defs, {}, 8, 300);
