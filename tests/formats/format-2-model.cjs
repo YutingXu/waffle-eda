@@ -375,9 +375,16 @@ require("../support/async-suite.cjs")(async () => {
       deq(seen, [false, true, false, false, false]);
       await injected.run({op: "convert", project: {...project, revisions: undefined}, manifest: "Print.waffle"});
       deq(seen, [false, true, false, false, false, true]);
-      // Throwing loadModelCodec propagates its own error unmasked.
+      // Throwing loadModelCodec propagates its own error unmasked; a transient failure on probe does not poison retries.
       const failing = E.create({loadModelCodec() { throw Error("custom codec loader failure"); }});
       await assert.rejects(() => failing.run({op: "readModel", modelRef: mRef, read: rf}), /custom codec loader failure/);
+      let flakyCalls = 0;
+      const flaky = E.create({loadModelCodec(encode) { flakyCalls++; if (flakyCalls === 1) throw Error("transient codec load"); return realModels; }});
+      await flaky.run({op: "manifest", record: rec});
+      await assert.rejects(() => flaky.run({op: "plan", changes: [plainSheet("plain-retry", "PlainRetry")], attachments: []}), /transient codec load/);
+      await flaky.run({op: "plan", changes: [plainSheet("plain-retry", "PlainRetry")], attachments: []});
+      await flaky.run({op: "plan", changes: [plainSheet("plain-after", "PlainAfter")], attachments: []});
+      eq(flakyCalls, 2);
       // Void loadModelCodec that populates globalThis.WaffleFormat2Models and returns undefined works.
       const voidLoader = E.create({loadModelCodec() { globalThis.WaffleFormat2Models = realModels; }});
       deq([...(await voidLoader.run({op: "readModel", modelRef: mRef, read: rf})).bytes], [...rawModel]);

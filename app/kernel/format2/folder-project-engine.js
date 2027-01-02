@@ -69,8 +69,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
   }
   function probeLegacyModelCodec(S) {
     if (!S.loadModelCodec || globalThis.WaffleFormat2Models || S.legacyModelProbed) return;
-    S.legacyModelProbed = true;
     S.loadModelCodec(false);
+    S.legacyModelProbed = true;
   }
   function wholeDocument(ch, put) {
     const items = new Map((ch.owner.items || []).map(editItem).map(i => [i.id, i]));
