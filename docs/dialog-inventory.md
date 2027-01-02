@@ -128,7 +128,7 @@ These tools open on the tool surface (`WaffleShell.openTool`) instead of a dialo
 | app/shell/project-io-staging/import-save-view.js | shell | 1 | First Save for imported Altium, KiCad, EAGLE and EasyEDA designs |
 | app/shell/project-io-staging/native-member-ui.js | shell | 1 | Standalone library component details and editing |
 | app/shell/project-io-staging/editor-files.js | shell | 3 | Import details, Name prompt (New project, Add PCB layout, Add schematic sheet, Rename document) and Replace current project |
-| app/shell/project-io-staging/release-ui.js | shell | 1 | Release |
+| app/packages/release/release-ui.js | shell | 1 | Release |
 | app/shell/project-io-staging/foreign-draft-ui.js | shell | 2 | Close an unsaved import and Recover imported projects |
 | app/shell/project-io-staging/project-archive-ui.js | shell | 2 | Archive and project file selection |
 | app/shell/project-io-staging/project-windows.js | shell | 1 | Project window location |

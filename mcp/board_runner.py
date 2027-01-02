@@ -350,7 +350,7 @@ MODULES = ModuleTable({
     "pcb-import": _app("packages/import-export-altium/pcb-import", "altium-records", "altium-typefaces", "model", "pcb-pours", "altium-rules", "board-shape-sources", "stackup", "altium-stackup", "altium-ids"),
     "altium-io": _app("packages/import-export-altium/io", "model", "cfb", "source-file", "zip", "import-scrub", "sch-import", "pcb-import", "library-import-altium"),
     "library-import-altium": _app("packages/import-export-altium/library-import-altium", "library-pairing"),  # SchLib + PcbLib pairs into components
-    "release-preview": _app("shell/project-io-staging/release-preview"),
+    "release-preview": _app("packages/release/release-preview"),
     "library-import-dblib": _app("packages/library/library-import-dblib", "library", "altium-io", "import-eagle", "release-preview", "mcad-xml", "source-file"),
     "net-case": _app("packages/import-export-altium/net-case", "model", "sch-objects", "hierarchy"),
     "sch-patch": _app("packages/import-export-altium/sch-patch", "source-file", "altium-records", "net-case"),
@@ -425,12 +425,12 @@ MODULES = ModuleTable({
     "ipc356": _app("packages/fab-outputs/ipc356", "fab-outputs", "stackup", "board-shape", "rules", optional=True),
     "odb-eda": _app("packages/fab-outputs/odb-eda"),
     "odb": _app("packages/fab-outputs/odb", "odb-eda", "fab-outputs", "stackup", "board-shape", "variants", "bom", "rigid-flex", "viastack", "panel", "zipjs-deflate"),
-    "output-jobs": _app("shell/project-io-staging/output-jobs", "sha256", "fab-outputs", "ipc2581", "ipc356", "gerber-components", "bom", "zip", "stackup", "board-shape", "rigid-flex", "step-export", "kicad-export",
+    "output-jobs": _app("packages/release/output-jobs", "sha256", "fab-outputs", "ipc2581", "ipc356", "gerber-components", "bom", "zip", "stackup", "board-shape", "rigid-flex", "step-export", "kicad-export",
                         "kicad-schematic", "erc", "drc", "connectivity", "pcb-appearance", "fab-profiles", "panel", "drawing", optional=True),
-    "release": _app("shell/project-io-staging/release", "layers", "output-jobs", "variants", "drc-waivers", "erc-findings", optional=True),  # output-jobs-v2: release / list_releases
+    "release": _app("packages/release/release", "layers", "output-jobs", "variants", "drc-waivers", "erc-findings", optional=True),  # output-jobs-v2: release / list_releases
     # The design's worker runs what an agent's release calls (packages/translator-worker/import-worker.js).
     "design-copy": _app("shell/project-io-staging/design-copy", "signals"),
-    "release-jobs": _app("shell/project-io-staging/release-jobs", "jobs", "design-copy", "release", "dfm", "multichannel", "mcad-step", "part-models",
+    "release-jobs": _app("packages/release/release-jobs", "jobs", "design-copy", "release", "dfm", "multichannel", "mcad-step", "part-models",
                          "sch-harness", "calculations", "library-store", "router", optional=True),
     "revisions": _app("packages/history-diff-merge/revisions", "revision-store", "variants"),  # board revisions: loaded with every command (read-only gate)
     # Product assemblies: mcp/assembly.js runs them, and the Assembly tab in its worker (import-worker.js).

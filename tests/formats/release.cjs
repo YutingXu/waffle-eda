@@ -1,7 +1,7 @@
 "use strict";
-// Release (app/shell/project-io-staging/release.js): package names, pre-flight gates and overrides, versioned packages with
+// Release (app/packages/release/release.js): package names, pre-flight gates and overrides, versioned packages with
 // release.json and RELEASE.md, vendor bundles, zip packages, per-variant releases, release records and compare,
-// v1 job-set migration and the Gerber thumbnail renderer (app/shell/project-io-staging/release-preview.js, DOM-free part).
+// v1 job-set migration and the Gerber thumbnail renderer (app/packages/release/release-preview.js, DOM-free part).
 require("../support/utc.cjs");   // package names carry the local date of a fixed instant
 const assert = require("node:assert/strict"), {release, preview: generate} = require("../support/release-here.cjs");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
