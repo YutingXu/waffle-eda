@@ -1,131 +1,11 @@
 "use strict";
 // Live-session transport (collab-transport.js) with real Web Crypto, in-process relay & WebRTC stand-in.
 const assert = require("node:assert/strict"), {webcrypto} = require("node:crypto"); if (!webcrypto?.subtle) throw Error("This suite measures wire sizes using Web Crypto.");
-Object.defineProperty(globalThis, "crypto", {value: webcrypto, configurable: true}); const {loadApp, withGlobals} = require("../support/project-test.cjs");
-loadApp("collab-transport"); const T = globalThis.WaffleCollabTransport, realTimeout = setTimeout, realClear = clearTimeout; const tick = (ms = 0) => new Promise(r => realTimeout(r, ms));
-async function until(test, what, ms = 4000) { const end = Date.now() + ms; while (!test()) { if (Date.now() > end) throw Error("timed out: " + what); await tick(5); } }
-
-// ---- an in-process relay (protocol v2 + optional binary op=0x2 framing & delay hook) ----------
-function fakeRelay({ice = [], echo = true, bin = false} = {}) {
-  const sockets = new Map(), relay = {sockets, log: [], drop: null, echo, stalled: new Set(), refuse: false, unheard: [], onAnswer: null};
-  let n = 0;
-  const post = (ws, obj) => setImmediate(() => {
-    if (ws.readyState !== 1 || relay.stalled.has(ws)) return;
-    if (relay.delay && relay.delay(ws, obj, () => {
-      if (ws.readyState !== 1 || relay.stalled.has(ws)) return;
-      ws.onmessage?.({data: JSON.stringify(obj)});
-    })) return;
-    ws.onmessage?.({data: JSON.stringify(obj)});
-    if (obj.t === "p") relay.onAnswer?.(ws);
-  });
-  const postBin = (ws, bytes) => setImmediate(() => {
-    if (ws.readyState !== 1 || relay.stalled.has(ws)) return;
-    const send = () => {
-      if (ws.readyState !== 1 || relay.stalled.has(ws)) return;
-      const data = ws.binaryType === "arraybuffer" ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) : bytes;
-      ws.onmessage?.({data});
-    };
-    if (relay.delayBin && relay.delayBin(ws, bytes, send)) return;
-    send();
-  });
-  relay.cut = id => sockets.get(id)?.close();
-  relay.WebSocket = class {
-    constructor(url) {
-      this.url = url; this.readyState = 0; this.bufferedAmount = 0; this.id = "c" + String(++n).padStart(16, "0");
-      setImmediate(() => { if (relay.refuse) { this.readyState = 3; this.onclose?.(); } else { this.readyState = 1; this.onopen?.(); } });
-    }
-    send(text) {
-      if (text instanceof Uint8Array || ArrayBuffer.isView(text) || text instanceof ArrayBuffer) {
-        const raw = text instanceof Uint8Array ? text : text instanceof ArrayBuffer ? new Uint8Array(text) : new Uint8Array(text.buffer, text.byteOffset, text.byteLength);
-        if (relay.stalled.has(this)) { relay.unheard.push({from: this.id, t: "bin", size: raw.byteLength}); return; }
-        relay.log.push({from: this.id, bin: raw});
-        if (!bin || raw.byteLength < 4 || raw[0] !== T.constants.BIN_MAGIC) { this.close(); return; }
-        const lane = raw[1], flags = raw[2], addrField = raw[3], mode = flags & 0x03;
-        let offset = 4, to = null;
-        if (mode === 0x02) {
-          to = new Set();
-          for (let i = 0; i < addrField; i++) {
-            const len = raw[offset++];
-            to.add(new TextDecoder().decode(raw.subarray(offset, offset + len)));
-            offset += len;
-          }
-        }
-        const senderBytes = new TextEncoder().encode(this.id);
-        const payload = raw.subarray(offset);
-        const out = new Uint8Array(4 + senderBytes.byteLength + payload.byteLength);
-        out[0] = raw[0]; out[1] = lane; out[2] = (flags & ~0x03) | T.constants.FLAGS.HAS_SENDER; out[3] = senderBytes.byteLength;
-        out.set(senderBytes, 4); out.set(payload, 4 + senderBytes.byteLength);
-        for (const s of sockets.values()) if (s !== this && s.room === this.room && (!to || to.has(s.id))) postBin(s, out);
-        return;
-      }
-      if (relay.stalled.has(this)) { relay.unheard.push({from: this.id, t: JSON.parse(text).t, size: text.length}); return; }
-      const m = JSON.parse(text);
-      relay.log.push({from: this.id, m});
-      if (m.t === "p") { if (relay.echo) post(this, {t: "p"}); }
-      else if (m.t === "join") {
-        const others = [...sockets.values()].filter(s => s.room === m.room);
-        this.room = m.room; sockets.set(this.id, this);
-        this.owner = !others.length;
-        post(this, {t: "joined", v: 2, ...(bin ? {bin: 1} : {}), id: this.id, peers: others.map(s => s.id), ice, ttl: 600, owner: this.owner});
-        for (const s of others) post(s, {t: "peer", id: this.id, joined: true});
-      } else if (m.t === "m") {
-        const out = {t: "m", d: m.d, from: this.id};
-        for (const s of sockets.values()) if (s !== this && s.room === this.room && (!m.to || m.to.includes(s.id)) && !relay.drop?.(this, s, m))
-          post(s, out);
-      } else if (m.t === "sig") { const s = sockets.get(m.to); if (s) post(s, {t: "sig", from: this.id, d: m.d}); }
-    }
-    close() {
-      if (this.readyState === 3) return;
-      this.readyState = 3; sockets.delete(this.id);
-      for (const s of sockets.values()) if (s.room === this.room) post(s, {t: "peer", id: this.id, joined: false});
-      setImmediate(() => this.onclose?.());
-    }
-  };
-  return relay;
-}
-
-// ---- an in-process WebRTC stand-in: a negotiated, ordered data channel per pair (text + binary) -
-function fakeRTC({fail = false, relayed = false} = {}) {
-  const offers = new Map(), all = [];
-  class DataChannel {
-    constructor(pc) { this.pc = pc; this.readyState = "connecting"; this.bufferedAmount = 0; this.bufferedAmountLowThreshold = 0; this.sent = 0; this.stall = false; }
-    send(data) {
-      if (this.readyState !== "open") throw Error("not open");
-      this.sent++;
-      const sz = typeof data === "string" ? data.length : data.byteLength;
-      if (this.stall) { this.bufferedAmount += sz; return; }
-      const other = this.pc.remote?.dc;
-      const copy = data instanceof Uint8Array ? (other?.binaryType === "arraybuffer" ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) : new Uint8Array(data)) : data;
-      setImmediate(() => { if (other?.readyState === "open") other.onmessage?.({data: copy}); });
-    }
-    close() { if (this.readyState === "closed") return; this.readyState = "closed"; setImmediate(() => this.onclose?.()); const o = this.pc.remote?.dc; if (o && o.readyState === "open") o.close(); }
-  }
-  class PeerConnection {
-    constructor(config) { this.config = config; this.id = Math.random().toString(36).slice(2); this.connectionState = "new"; all.push(this); }
-    createDataChannel(label, o) { assert.equal(o.negotiated, true); assert.equal(o.ordered, true); this.dc = new DataChannel(this); return this.dc; }
-    async createOffer() { return {type: "offer", sdp: "fake:" + this.id}; }
-    async createAnswer() { return {type: "answer", sdp: "fake:" + this.id}; }
-    async setLocalDescription(d) { this.localDescription = d; if (d.type === "offer") offers.set(this.id, this); this.connect(); }
-    async setRemoteDescription(d) { this.remoteDescription = d; this.remote = offers.get(d.sdp.slice(5)) || all.find(p => p.id === d.sdp.slice(5)); this.connect(); }
-    async addIceCandidate() {}
-    connect() {
-      const r = this.remote;
-      if (!this.localDescription || !this.remoteDescription || !r) return;
-      r.remote = this;
-      if (fail) { setImmediate(() => { this.connectionState = "failed"; this.onconnectionstatechange?.(); }); return; }
-      if (r.localDescription && r.remoteDescription) setImmediate(() => {
-        for (const pc of [this, r]) { pc.connectionState = "connected"; if (pc.dc.readyState === "connecting") { pc.dc.readyState = "open"; pc.dc.onopen?.(); } }
-      });
-    }
-    async getStats() {
-      const m = new Map([["T", {type: "transport", selectedCandidatePairId: "P"}], ["P", {type: "candidate-pair", localCandidateId: "L", remoteCandidateId: "R"}],
-        ["L", {type: "local-candidate", candidateType: relayed ? "relay" : "host"}], ["R", {type: "remote-candidate", candidateType: "srflx"}]]);
-      return m;
-    }
-    close() { this.connectionState = "closed"; this.dc?.close(); }
-  }
-  return {RTCPeerConnection: PeerConnection, all};
-}
+Object.defineProperty(globalThis, "crypto", {value: webcrypto, configurable: true});
+const {loadApp, withGlobals, tick, until} = require("../support/project-test.cjs");
+const {fakeRelay, fakeRTC, prngBytes, bytesEqual, drainMicrotasks} = require("../support/collab-test.cjs");
+loadApp("collab-transport"); loadApp("deflate-raw"); loadApp("noble"); loadApp("collab-crypto-pq");
+const T = globalThis.WaffleCollabTransport, D = globalThis.WaffleDeflateRaw, realTimeout = setTimeout, realClear = clearTimeout;
 
 const editor = (name, relay, rtc, o = {}) => {
   const got = [], states = [];
@@ -334,11 +214,42 @@ async function testGroupLibrary() {
     const rev = await groups[0].propose({id: "package", name: "Large synthetic package", symbol: {pins: [], shapes: []},
       model3d: {file: "fixture.step", stepText: "test model".repeat(70000)}}, {author: actor, note: "Model"});
     rooms[0] = await WaffleGroupSync.room(info, null, received[0]); const invite = WaffleGroupSync.parseInvitation(rooms[0].invitation);
+    assert.ok(rooms[0].invitation.includes("Protocol: 6"), "group library room emits Protocol: 6");
+    assert.equal(invite.protocol, 6);
+    assert.equal(invite.suite, T.constants.PQ_SUITE);
     assert.deepEqual([invite.info, T.parseInvitation(rooms[0].invitation)], [info, null]);
     assert.throws(() => WaffleGroupSync.parseInvitation(T.invitation({relay: "local", roomKey}).text));
+    assert.throws(
+      () => WaffleGroupSync.parseInvitation(rooms[0].invitation.replace("Protocol: 6", "Protocol: 7")),
+      /Update Waffle to join this session\./,
+      "WaffleGroupSync.parseInvitation rejects Protocol: 7"
+    );
+    await assert.rejects(
+      WaffleGroupSync.room(info, {...invite, protocol: 7, suite: undefined}, received[1]),
+      /Update Waffle to join this session\./,
+      "WaffleGroupSync.room rejects protocol: 7"
+    );
     connects[0].select(info.id); rooms[1] = await WaffleGroupSync.room(info, invite, received[1]); connects[1].select(info.id);
     await until(() => groups[1].events.has(rev.key), "library-only room");
     assert.ok(groups[1].pending()[0].def.model3d.stepText === rev.def.model3d.stepText && pieces >= 2 && !problems.length && !groups[1].heads.size);
+    // Joining a legacy v5 group library invitation (without Protocol: 6) selects LEGACY_SUITE.
+    const v5InvText = WaffleGroupSync.invitation(info, "local", roomKey, T.newSalt(), "p" + "H".repeat(22), T.constants.LEGACY_SUITE);
+    assert.ok(!v5InvText.includes("Protocol: 6"), "legacy v5 group library invitation omits Protocol: 6");
+    const v5Invite = WaffleGroupSync.parseInvitation(v5InvText);
+    assert.equal(v5Invite.suite, undefined);
+    assert.equal(v5Invite.protocol, undefined);
+    const seenSuites = [];
+    const origConnect = T.connect;
+    const spyTransport = Object.assign(Object.create(Object.getPrototypeOf(T)), T, {
+      connect(opts) { seenSuites.push(opts.suite); return origConnect(opts); }
+    });
+    let v5Room = null;
+    try {
+      await withGlobals({WaffleCollabTransport: spyTransport}, async () => {
+        v5Room = await WaffleGroupSync.room(info, v5Invite, {receive() {}, opened() {}, left() {}, offline() {}});
+      });
+      assert.equal(seenSuites[0], T.constants.LEGACY_SUITE, "legacy v5 group library invite connects with LEGACY_SUITE");
+    } finally { v5Room?.close(); }
   } finally { rooms.forEach(r => r.close()); connects.forEach(s => s.close()); }
 }
 // ---- Track B regressions: newRoomKey bias, PROTOCOL AAD, UTF-8 1 MiB chunking, unicast leak ----
@@ -954,7 +865,7 @@ async function testBinaryPqAndAccessPolicy() {
     const q1 = await Q1.connect(roomKey);
     await until(() => q1.state === "open", "Q1 open");
     let heldQ1Id = null, q2EarlyControlSeen = false;
-    rEarly.delayBin = (ws, bytes, deliver) => {
+    rEarly.delayBin = (ws, bytes, _meta, deliver) => {
       if (ws.id === q1.connectionId()) return false;
       // Hold Q1's first binary frame (id proof) to Q2; let subsequent pq control & data frames arrive first!
       if (!heldQ1Id && bytes[1] === T.constants.LANES.CONTROL) { heldQ1Id = deliver; return true; }
@@ -1112,11 +1023,245 @@ async function testBinaryPqAndAccessPolicy() {
   }
 }
 
+async function testV6TransportRegressions() {
+  const PQ_SUITE = T.constants.PQ_SUITE, LEGACY_SUITE = T.constants.LEGACY_SUITE;
+  const enc = new TextEncoder();
+
+  // 1. resolveSuite & protocol/suite constants + t.rawFraming
+  assert.equal(PQ_SUITE, "v6-mlkem768-mldsa65");
+  assert.equal(LEGACY_SUITE, "v5-aes256-ecdsa");
+  assert.equal(T.constants.PQ_PROTOCOL, 6);
+  assert.equal(T.constants.UPGRADE_MESSAGE, "Update Waffle to join this session.");
+  assert.equal(T.resolveSuite({protocol: 6}), PQ_SUITE);
+  assert.equal(T.resolveSuite({protocol: 5}), LEGACY_SUITE);
+  assert.equal(T.resolveSuite({suite: PQ_SUITE}), PQ_SUITE);
+  assert.equal(T.resolveSuite({suite: LEGACY_SUITE}), LEGACY_SUITE);
+  assert.equal(T.resolveSuite({}, PQ_SUITE), PQ_SUITE);
+  assert.equal(T.resolveSuite({}), LEGACY_SUITE);
+  assert.throws(() => T.resolveSuite({protocol: 7}), /Update Waffle to join this session\./);
+  assert.throws(() => T.resolveSuite({protocol: 99}), /Update Waffle to join this session\./);
+  for (const oldProto of [1, 2, 3, 4]) {
+    assert.throws(() => T.resolveSuite({protocol: oldProto}), /older|unsupported|protocol/i, "resolveSuite rejects protocol " + oldProto);
+  }
+
+  // 2. t.rawFraming, t.sendBinary validation, and t.send({encoded, precompressed} / {json})
+  {
+    const roomKey = T.newRoomKey(), salt = T.newSalt(), relay = fakeRelay({bin: true});
+    const V5 = editor("V5", relay, null, {salt, suite: LEGACY_SUITE, RTCPeerConnection: null, path: "relay"});
+    const V5B = editor("V5B", relay, null, {salt, suite: LEGACY_SUITE, RTCPeerConnection: null, path: "relay"});
+    const [v5, v5b] = await Promise.all([V5.connect(roomKey), V5B.connect(roomKey)]);
+    await until(() => v5.state === "open" && v5b.state === "open" && V5.states.some(([s, d]) => s === "peers" && d?.peers === 1) && V5B.states.some(([s, d]) => s === "peers" && d?.peers === 1), "v5 pair open", 10000);
+    assert.equal(v5.rawFraming, false, "v5 transport exposes rawFraming === false");
+    assert.throws(() => v5.sendBinary("ops", new Uint8Array(4)), /rawFraming/i, "v5 sendBinary rejected");
+    const v5JsonObj = {fromOpts: true, pad: "x".repeat(T.constants.CHUNK)};
+    await v5.send("ops", {fromBody: true}, {json: JSON.stringify(v5JsonObj)});
+    await until(() => V5B.got.some(g => g.kind === "ops"), "v5 t.send({json}) delivers");
+    assert.deepEqual(V5B.got.find(g => g.kind === "ops").body, v5JsonObj, "v5 t.send({json}) uses opts.json instead of body");
+    v5.close(); v5b.close();
+
+    const r6 = fakeRelay({bin: true});
+    const A = editor("A", r6, null, {salt, suite: PQ_SUITE, RTCPeerConnection: null, path: "relay"});
+    const B = editor("B", r6, null, {salt, suite: PQ_SUITE, RTCPeerConnection: null, path: "relay"});
+    const a = await A.connect(roomKey), b = await B.connect(roomKey);
+    await until(() => a.paths().has(b.peer) && b.paths().has(a.peer) && A.states.some(([s, d]) => s === "peers" && d?.peers === 1) && B.states.some(([s, d]) => s === "peers" && d?.peers === 1), "v6 pair ready", 10000);
+    assert.equal(a.rawFraming, true, "v6 transport exposes rawFraming === true");
+    assert.throws(() => a.sendBinary("bogus", new Uint8Array(4)), /Unknown message kind/);
+    assert.throws(() => a.sendBinary("chunk", new Uint8Array(4)), /Unknown message kind/);
+    assert.throws(() => a.sendBinary("ops", "not-bytes"), /Uint8Array/);
+    assert.throws(() => a.sendBinary("ops", new Uint8Array(a.maxBody + 1)), /too large/);
+
+    // t.send with {json}, {encoded, precompressed}, and precompressed rejection on NO_COMPRESS kind
+    assert.throws(() => a.send("bye", {}, {precompressed: true, encoded: new Uint8Array(4)}), /precompressed|compress/i, "v6 rejects precompressed on NO_COMPRESS kind");
+    const jsonObj = {to: b.peer, viaJsonOpt: "ok", pad: "x".repeat(1500)};
+    await a.send("ops", jsonObj, {json: JSON.stringify(jsonObj)});
+    await until(() => B.got.some(g => g.body?.viaJsonOpt === "ok"), "t.send({json}) delivers");
+    const preObj = {to: b.peer, viaPrecomp: "ok", items: Array.from({length: 80}, (_, i) => ({id: "p" + i, x: i}))};
+    const preBytes = await D.compress(enc.encode(JSON.stringify(preObj)));
+    await a.send("snapshot", preObj, {encoded: preBytes, precompressed: true});
+    await until(() => B.got.some(g => g.body?.viaPrecomp === "ok"), "t.send({encoded, precompressed}) delivers");
+    assert.deepEqual(B.got.find(g => g.body?.viaPrecomp === "ok").body, preObj);
+    assert.deepEqual([a.stats.bad, b.stats.bad], [0, 0]);
+    a.close(); b.close();
+  }
+
+  // 3. binChunk stale-transfer eviction on retry (P0-1 wedge regression)
+  {
+    const roomKey = T.newRoomKey(), salt = T.newSalt(), relay = fakeRelay({bin: true});
+    const [suiteA, suiteB] = await Promise.all([
+      T.createSuite({roomKey, salt, suite: PQ_SUITE}),
+      T.createSuite({roomKey, salt, suite: PQ_SUITE})
+    ]);
+    const gotB = [], statesA = [], statesB = [];
+    const a = await T.connect({url: "wss://relay.test", roomKey, salt, cryptoSuite: suiteA, WebSocket: relay.WebSocket, RTCPeerConnection: null, path: "relay", onMessage() {}, onState: (s, d) => statesA.push([s, d])});
+    const b = await T.connect({url: "wss://relay.test", roomKey, salt, cryptoSuite: suiteB, WebSocket: relay.WebSocket, RTCPeerConnection: null, path: "relay", onMessage: (kind, body, from, info) => gotB.push({kind, body, from, info}), onState: (s, d) => statesB.push([s, d])});
+    await until(() => statesA.some(([s, d]) => s === "peers" && d?.peers === 1) && statesB.some(([s, d]) => s === "peers" && d?.peers === 1), "binChunk eviction peers ready", 10000);
+
+    const chunkSize = T.constants.BIN_CHUNK; // 256 KiB
+    const staleTid = Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8]);
+    const retryTid = Uint8Array.from([9, 10, 11, 12, 13, 14, 15, 16]);
+    const staleSlice = new Uint8Array(chunkSize).fill(0xaa);
+    let seq = 1000;
+    // Inject 45 chunks (11.25 MiB) of an incomplete 60-chunk transfer (never finishes).
+    for (let i = 0; i < 45; i++) {
+      const inner = T.packChunkInner(++seq, staleTid, T.constants.KIND_ID.snapshot, T.constants.PAYLOAD_TYPES.BINARY, false, i, 60, staleSlice);
+      const wire = await suiteA.sealRaw(inner, {lane: T.constants.LANES.BULK, to: b.peer, kind: "chunk"});
+      relay.injectBin(a.connectionId(), b.connectionId(), T.constants.LANES.BULK, 0, wire);
+    }
+    // Inject a complete 45-chunk (11.25 MiB) retry transfer: combined 22.5 MiB > MAX_BIN_TOTAL_BYTES (20 MiB).
+    // Stale transfer must be evicted so retry transfer completes cleanly with zero wedge!
+    const retryPayload = new Uint8Array(45 * chunkSize);
+    for (let i = 0; i < 45; i++) retryPayload[i * chunkSize] = (i + 1) & 0xff;
+    for (let i = 0; i < 45; i++) {
+      const slice = retryPayload.subarray(i * chunkSize, (i + 1) * chunkSize);
+      const inner = T.packChunkInner(++seq, retryTid, T.constants.KIND_ID.snapshot, T.constants.PAYLOAD_TYPES.BINARY, false, i, 45, slice);
+      const wire = await suiteA.sealRaw(inner, {lane: T.constants.LANES.BULK, to: b.peer, kind: "chunk"});
+      relay.injectBin(a.connectionId(), b.connectionId(), T.constants.LANES.BULK, 0, wire);
+    }
+    await until(() => gotB.some(g => g.kind === "snapshot" && g.info?.binary === true), "retry transfer completes after evicting stale binChunk transfer", 10000);
+    const delivered = gotB.find(g => g.kind === "snapshot" && g.info?.binary === true).body;
+    assert.equal(delivered.byteLength, retryPayload.byteLength);
+    assert.ok(bytesEqual(delivered, retryPayload), "evicted stale transfer left retry payload intact");
+    assert.equal(b.stats.bad, 0, "stale eviction counted zero bad frames");
+    a.close(); b.close();
+  }
+
+  // 4. fallBack clears partial binChunks + DC MAX_RAW_FRAME cap (single 0x46 and fragmented 0x50)
+  {
+    const roomKey = T.newRoomKey(), salt = T.newSalt(), relay = fakeRelay({bin: true}), rtc = fakeRTC();
+    const [suiteA, suiteB] = await Promise.all([
+      T.createSuite({roomKey, salt, suite: PQ_SUITE}),
+      T.createSuite({roomKey, salt, suite: PQ_SUITE})
+    ]);
+    const gotB = [], statesA = [], statesB = [];
+    const a = await T.connect({url: "wss://relay.test", roomKey, salt, cryptoSuite: suiteA, WebSocket: relay.WebSocket,
+      RTCPeerConnection: class extends rtc.RTCPeerConnection { constructor(c) { super(c); this.owner = "A"; } },
+      onMessage() {}, onState: (s, d) => statesA.push([s, d])});
+    const b = await T.connect({url: "wss://relay.test", roomKey, salt, cryptoSuite: suiteB, WebSocket: relay.WebSocket,
+      RTCPeerConnection: class extends rtc.RTCPeerConnection { constructor(c) { super(c); this.owner = "B"; } },
+      onMessage: (kind, body, from, info) => gotB.push({kind, body, from, info}), onState: (s, d) => statesB.push([s, d])});
+    await until(() => a.paths().get(b.peer) === "direct" && b.paths().get(a.peer) === "direct", "v6 direct channel ready", 10000);
+
+    // Send chunk 0 of a 3-chunk transfer with tidShared; never send chunks 1..2.
+    const tidShared = Uint8Array.from([21, 22, 23, 24, 25, 26, 27, 28]);
+    let seq = 2000;
+    const part0 = T.packChunkInner(++seq, tidShared, T.constants.KIND_ID.snapshot, T.constants.PAYLOAD_TYPES.BINARY, false, 0, 3, prngBytes(1024, 0x11));
+    const part0Wire = await suiteA.sealRaw(part0, {lane: T.constants.LANES.BULK, to: b.peer, kind: "chunk"});
+    relay.injectBin(a.connectionId(), b.connectionId(), T.constants.LANES.BULK, 0, part0Wire);
+    await drainMicrotasks(5);
+
+    // Close direct DC -> triggers fallBack on B, which must clear partial binChunks for A.
+    const bPc = rtc.all.find(pc => pc.owner === "B" && pc.dc?.readyState === "open");
+    bPc.dc.close();
+    await until(() => b.paths().get(a.peer) === "relay", "B fell back to relay");
+
+    // Re-send a complete 2-chunk transfer reusing the SAME tidShared (different count=2 vs stale count=3):
+    // succeeds with bad === 0 ONLY if fallBack cleared the partial binChunks entry!
+    const freshPayload = prngBytes(2048, 0x22);
+    for (let i = 0; i < 2; i++) {
+      const inner = T.packChunkInner(++seq, tidShared, T.constants.KIND_ID.snapshot, T.constants.PAYLOAD_TYPES.BINARY, false, i, 2, freshPayload.subarray(i * 1024, (i + 1) * 1024));
+      const wire = await suiteA.sealRaw(inner, {lane: T.constants.LANES.BULK, to: b.peer, kind: "chunk"});
+      relay.injectBin(a.connectionId(), b.connectionId(), T.constants.LANES.BULK, 0, wire);
+    }
+    await until(() => gotB.some(g => g.kind === "snapshot" && g.info?.binary === true), "tidShared completes after fallBack cleared binChunks");
+    assert.ok(bytesEqual(gotB.find(g => g.kind === "snapshot" && g.info?.binary === true).body, freshPayload));
+    assert.equal(b.stats.bad, 0, "fallBack cleared partial binChunks cleanly");
+    a.close(); b.close();
+
+    // DC MAX_RAW_FRAME cap: single 0x46 > MAX_RAW_FRAME + 3 and fragmented 0x50 > MAX_RAW_FRAME + 2 close DC cleanly.
+    for (const mode of ["single-0x46", "frag-0x50"]) {
+      const rCap = fakeRelay({bin: true}), rtcCap = fakeRTC();
+      const C1 = editor("C1", rCap, rtcCap, {salt, suite: PQ_SUITE});
+      const C2 = editor("C2", rCap, rtcCap, {salt, suite: PQ_SUITE});
+      const c1 = await C1.connect(roomKey), c2 = await C2.connect(roomKey);
+      await until(() => c1.paths().get(c2.peer) === "direct" && c2.paths().get(c1.peer) === "direct", mode + " direct open", 10000);
+      const c2Pc = rtcCap.all.find(pc => pc.owner === "C2" && pc.dc?.readyState === "open");
+      if (mode === "single-0x46") {
+        const oversize = new Uint8Array(T.constants.MAX_RAW_FRAME + 4);
+        oversize[0] = 0x46; oversize[1] = 1; oversize[2] = 0;
+        c2Pc.dc.onmessage({data: oversize});
+      } else {
+        const frag = new Uint8Array(64 * 1024 + 1);
+        frag[0] = 0x50;
+        for (let i = 0; i < 17; i++) {
+          if (c2Pc.dc.readyState !== "open") break;
+          c2Pc.dc.onmessage({data: frag});
+        }
+      }
+      await until(() => c2.paths().get(c1.peer) === "relay" && c2Pc.dc.readyState === "closed", mode + " oversize closes DC cleanly");
+      c1.close(); c2.close();
+    }
+  }
+
+  // 5. FIFO ops-before-bye with slow WaffleDeflateRaw.compress + deliverRaw post-decompress liveness
+  {
+    const roomKey = T.newRoomKey(), salt = T.newSalt(), relay = fakeRelay({bin: true});
+    const A = editor("A", relay, null, {salt, suite: PQ_SUITE, RTCPeerConnection: null, path: "relay"});
+    const B = editor("B", relay, null, {salt, suite: PQ_SUITE, RTCPeerConnection: null, path: "relay"});
+    const a = await A.connect(roomKey), b = await B.connect(roomKey);
+    await until(() => A.states.some(([s, d]) => s === "peers" && d?.peers === 1) && B.states.some(([s, d]) => s === "peers" && d?.peers === 1), "FIFO peers ready", 10000);
+
+    // 5a. Slow compress on 2 KiB ops (>= 1024 B threshold) followed immediately by uncompressed bye:
+    //     B must still receive ops strictly before bye!
+    const slowDeflate = Object.assign(Object.create(Object.getPrototypeOf(D)), D, {
+      async compress(input, opts) {
+        await tick(40);
+        return D.compress(input, opts);
+      }
+    });
+    await withGlobals({WaffleDeflateRaw: slowDeflate}, async () => {
+      const pOps = a.send("ops", {seqCheck: "first", pad: "a".repeat(2048)});
+      const pBye = a.send("bye", {reason: "second"});
+      await Promise.all([pOps, pBye]);
+    });
+    await until(() => B.got.some(g => g.kind === "bye"), "B received bye after slow compressed ops");
+    const opsIdx = B.got.findIndex(g => g.kind === "ops" && g.body?.seqCheck === "first");
+    const byeIdx = B.got.findIndex(g => g.kind === "bye" && g.body?.reason === "second");
+    assert.ok(opsIdx >= 0 && byeIdx > opsIdx, "FIFO ordering preserved: ops (" + opsIdx + ") arrived strictly before bye (" + byeIdx + ")");
+
+    // 5b. deliverRaw post-decompress liveness: sender leaves (forget()) mid-decompress -> suppressed.
+    let resumeDecomp = null, decompStarted = false;
+    const pausedDeflate = Object.assign(Object.create(Object.getPrototypeOf(D)), D, {
+      async decompress(input, opts) {
+        decompStarted = true;
+        await new Promise(r => { resumeDecomp = r; });
+        return D.decompress(input, opts);
+      }
+    });
+    await withGlobals({WaffleDeflateRaw: pausedDeflate}, async () => {
+      await a.send("ops", {midForget: true, pad: "b".repeat(2048)});
+      await until(() => decompStarted && typeof resumeDecomp === "function", "B entered decompress for A's ops");
+      a.close();
+      await until(() => B.states.some(([s, d]) => s === "left" && d?.peer === a.peer), "B observed A left while decompressing");
+      resumeDecomp();
+      await drainMicrotasks(5);
+    });
+    assert.equal(B.got.some(g => g.body?.midForget), false, "deliverRaw suppresses delivery when sender left mid-decompress");
+    b.close();
+
+    // 5c. deliverRaw post-decompress liveness: receiver calls t.close() mid-decompress -> suppressed.
+    const rClose = fakeRelay({bin: true});
+    const A2 = editor("A2", rClose, null, {salt, suite: PQ_SUITE, RTCPeerConnection: null, path: "relay"});
+    const B2 = editor("B2", rClose, null, {salt, suite: PQ_SUITE, RTCPeerConnection: null, path: "relay"});
+    const a2 = await A2.connect(roomKey), b2 = await B2.connect(roomKey);
+    await until(() => A2.states.some(([s, d]) => s === "peers" && d?.peers === 1) && B2.states.some(([s, d]) => s === "peers" && d?.peers === 1), "close-mid-decompress peers ready", 10000);
+    resumeDecomp = null; decompStarted = false;
+    await withGlobals({WaffleDeflateRaw: pausedDeflate}, async () => {
+      await a2.send("ops", {midClose: true, pad: "c".repeat(2048)});
+      await until(() => decompStarted && typeof resumeDecomp === "function", "B2 entered decompress");
+      b2.close();
+      resumeDecomp();
+      await drainMicrotasks(5);
+    });
+    assert.equal(B2.got.some(g => g.body?.midClose), false, "deliverRaw suppresses delivery when receiver closed mid-decompress");
+    a2.close();
+  }
+}
+
 const sections = [["group library", testGroupLibrary], ["invitations", testInvitations], ["keys", testKeys], ["budgets", testBudgets],
   ["identity and paths", testIdentityAndPaths], ["stalled peer and forced relay", testStalledPeerAndForcedRelay], ["stall and retry", testStallAndRetry],
   ["channels outlive the relay", testChannelsOutliveRelay], ["crypto and chunking regressions", testCryptoAndChunkingRegressions],
   ["security and barrier regressions", testSecurityAndBarrierRegressions], ["binary PQ and access policy", testBinaryPqAndAccessPolicy],
-  ["pacing", testPacing]];
+  ["v6 transport regressions", testV6TransportRegressions], ["pacing", testPacing]];
 require("../support/async-suite.cjs")(async () => {
   for (const [name, test] of sections) {
     let timer;

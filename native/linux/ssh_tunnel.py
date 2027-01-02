@@ -551,7 +551,8 @@ class SshTunnels:
                             break
                         opcode, payload, credit = conn.out.popleft()
                         conn.queued = max(0, conn.queued - len(payload))
-                    writer.write(R.frame(opcode, payload, mask=os.urandom(4)))
+                    mask = os.urandom(4)
+                    writer.writelines((R.frame_head(opcode, len(payload), mask=mask), R.unmask(payload, mask)))
                     await writer.drain()
                     if credit > 0:
                         self._emit(conn.id, "drain", bytes=credit)

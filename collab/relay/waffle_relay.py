@@ -126,6 +126,24 @@ def _same_digest(a, b):
     return a is not None and b is not None and hmac.compare_digest(a, b)
 
 
+def parse_lan_proto(value):
+    """Validate optional LAN protocol version (int 1..99; None or 0 means omitted)."""
+    if value is None or (type(value) is int and value == 0):
+        return None
+    if type(value) is not int or not (1 <= value <= 99):
+        raise ValueError("Invalid protocol version.")
+    return value
+
+
+def lan_info(lan):
+    """Build the pre-join LAN info message, omitting optional proto when unset."""
+    info = {"t": "info", "v": VERSION, "salt": lan.get("salt"), "name": lan.get("name"), "host": lan.get("host")}
+    proto = parse_lan_proto(lan.get("proto"))
+    if proto is not None:
+        info["proto"] = proto
+    return info
+
+
 class Limits:
     frame = 1024 * 1024              # one WebSocket message (clients chunk larger bodies)
     pre_join_frame = 8 * 1024        # one WebSocket message before join (join / LAN info)
@@ -678,13 +696,21 @@ class Relay:
                  lan=None, allow_cidrs=None, block_cidrs=None):
         self.hosts_file, self.turn_off_file = hosts_file, turn_off_file
         # lan: one session shared on the local network by the Waffle app (native/linux/lan_relay.py):
-        # {"room", "salt", "name", "host"}. Only that room may be joined, and before joining anyone may
-        # ask {"t": "info"} for its public facts (the session salt, its display name, the host's peer
-        # id): a guest who found it on the network or typed its address then needs only the short code.
+        # {"room", "salt", "name", "host"} (plus optional "proto": int 1..99). Only that room may be
+        # joined, and before joining anyone may ask {"t": "info"} for its public facts (the session
+        # salt, its display name, the host's peer id, and optional proto): a guest who found it on the
+        # network or typed its address then needs only the short code.
         # On the local network there are no HTTP pages, at most four connections per place in the room,
         # and the room's owner is the first joiner with an owner token for as long as it is shared (the
         # host's own window), not whoever joins first after everyone left. The macOS and Windows
         # listeners (LanRelay.swift, LanRelay.cs) do the same; native/tests/lan_relay.py checks all three.
+        if isinstance(lan, dict):
+            lan = dict(lan)
+            proto = parse_lan_proto(lan.get("proto"))
+            if proto is None:
+                lan.pop("proto", None)
+            else:
+                lan["proto"] = proto
         self.lan = lan
         lan_allow = (lan.get("allow_cidrs") if "allow_cidrs" in lan else lan.get("allowCidrs")) if isinstance(lan, dict) else None
         lan_block = (lan.get("block_cidrs") if "block_cidrs" in lan else lan.get("blockCidrs")) if isinstance(lan, dict) else None
@@ -1076,7 +1102,7 @@ class Relay:
             join = json.loads(await asyncio.wait_for(peer.recv(max_size=Limits.pre_join_frame), Limits.join_timeout))
             peer.release()
             if self.lan and isinstance(join, dict) and join.get("t") == "info":
-                peer.send({"t": "info", "v": VERSION, "salt": self.lan.get("salt"), "name": self.lan.get("name"), "host": self.lan.get("host")})
+                peer.send(lan_info(self.lan))
                 join = json.loads(await asyncio.wait_for(peer.recv(max_size=Limits.pre_join_frame), Limits.join_timeout))
                 peer.release()
         except (asyncio.TimeoutError, ValueError, RecursionError):

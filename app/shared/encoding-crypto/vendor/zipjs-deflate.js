@@ -580,7 +580,7 @@ function Deflate() {
 	// The same heap array is used to build all trees.
 
 	// Depth of each subtree used as tie breaker for trees of equal frequency
-	that.depth = [];
+	that.depth = new Uint8Array(HEAP_SIZE);
 
 	// Size of match buffer for literals/lengths. There are 4 reasons for
 	// limiting lit_bufsize to 64K:
@@ -616,22 +616,19 @@ function Deflate() {
 	let bi_valid;
 
 	// number of codes at each bit length for an optimal tree
-	that.bl_count = [];
+	that.bl_count = new Uint16Array(MAX_BITS + 1);
 
 	// heap used to build the Huffman trees
-	that.heap = [];
+	that.heap = new Uint16Array(HEAP_SIZE);
 
-	dyn_ltree = [];
-	dyn_dtree = [];
-	bl_tree = [];
+	dyn_ltree = new Uint16Array(HEAP_SIZE * 2);
+	dyn_dtree = new Uint16Array((2 * D_CODES + 1) * 2);
+	bl_tree = new Uint16Array((2 * BL_CODES + 1) * 2);
 
 	function lm_init() {
 		window_size = 2 * w_size;
 
-		head[hash_size - 1] = 0;
-		for (let i = 0; i < hash_size - 1; i++) {
-			head[i] = 0;
-		}
+		head.fill(0);
 
 		// Set the default configuration parameters:
 		max_lazy_match = config_table[level].max_lazy;
@@ -1640,8 +1637,8 @@ function Deflate() {
 		hash_shift = Math.floor((hash_bits + MIN_MATCH - 1) / MIN_MATCH);
 
 		win = new Uint8Array(w_size * 2);
-		prev = [];
-		head = [];
+		prev = new Uint16Array(w_size);
+		head = new Uint16Array(hash_size);
 
 		lit_bufsize = 1 << (memLevel + 6); // 16K elements by default
 
@@ -1838,10 +1835,8 @@ function Deflate() {
 					// For a full flush, this empty block will be recognized
 					// as a special marker by inflate_sync().
 					if (flush == Z_FULL_FLUSH) {
-						// state.head[s.hash_size-1]=0;
-						for (i = 0; i < hash_size/*-1*/; i++)
-							// forget history
-							head[i] = 0;
+						// forget history
+						head.fill(0);
 					}
 				}
 				strm.flush_pending();
@@ -2031,6 +2026,8 @@ function ZipDeflate(options) {
 			bufferSize += z.next_out_index;
 		} while (z.avail_in > 0 || z.avail_out === 0);
 		z.deflateEnd();
+		if (buffers.length === 1)
+			return buffers[0];
 		array = new Uint8Array(bufferSize);
 		buffers.forEach(function (chunk) {
 			array.set(chunk, bufferIndex);

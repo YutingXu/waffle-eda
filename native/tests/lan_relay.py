@@ -23,6 +23,7 @@ Driver contract (every target is a command; the suite appends ROOM and SALT to i
   * listen on loopback only, with the session name "Board  review" (the listener cleans it);
   * environment WAFFLE_LAN_LIMITS: optional JSON {name: number} that overrides the listener's limits,
     with waffle_relay.Limits names (idle, join_timeout, rate_messages, ...);
+  * environment WAFFLE_LAN_PROTO: optional integer passed as lanStart's proto (omitted when unset);
   * print `PORT <port> <name>`, then `REPLY <JSON>` with lanStart's reply;
   * for each stdin line `host <id>`: call lanHost and print `REPLY <JSON>`; any other line: call
     lanStop, print `REPLY <JSON>` with its reply, then `STOPPED`, and exit.
@@ -152,11 +153,14 @@ def listening(port):
 class Driver:
     """One listener process following the driver contract."""
 
-    def __init__(self, argv, room, salt, limits=None):
+    def __init__(self, argv, room, salt, limits=None, proto=None):
         env = dict(os.environ)
         env.pop("WAFFLE_LAN_LIMITS", None)
+        env.pop("WAFFLE_LAN_PROTO", None)
         if limits:
             env["WAFFLE_LAN_LIMITS"] = json.dumps(limits)
+        if proto is not None:
+            env["WAFFLE_LAN_PROTO"] = str(proto)
         self.p = subprocess.Popen(list(argv) + [room, salt], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
         self.port = self.name = self.started = None
 
@@ -204,8 +208,8 @@ class Target:
         self.room, self.auth = room_for(b"lan")
         self.salt = "S" * 22
 
-    async def launch(self, limits=None):
-        return await Driver(self.argv, self.room, self.salt, limits).start()
+    async def launch(self, limits=None, proto=None):
+        return await Driver(self.argv, self.room, self.salt, limits, proto=proto).start()
 
 
 # ---- the checks ------------------------------------------------------------------------------------------
@@ -252,6 +256,34 @@ async def check_info(t):
             c_.close()
     finally:
         d.kill()
+
+
+async def check_info_proto(t):
+    """Optional proto (1..99) is included in pre-join info; 0/omitted leaves info without proto."""
+    d = await t.launch(proto=6)
+    try:
+        c = await Client.open(d.port)
+        await c.send({"t": "info"})
+        facts = await c.expect("info")
+        assert facts == {"t": "info", "v": 2, "salt": t.salt, "name": "Board review", "host": None, "proto": 6}, facts
+        c.close()
+        assert await d.host("hostpeer0123456789") == {"ok": True}
+        c2 = await Client.open(d.port)
+        await c2.send({"t": "info"})
+        facts2 = await c2.expect("info")
+        assert facts2 == {"t": "info", "v": 2, "salt": t.salt, "name": "Board review", "host": "hostpeer0123456789", "proto": 6}, facts2
+        c2.close()
+    finally:
+        d.kill()
+    d0 = await t.launch(proto=0)
+    try:
+        c0 = await Client.open(d0.port)
+        await c0.send({"t": "info"})
+        facts0 = await c0.expect("info")
+        assert facts0 == {"t": "info", "v": 2, "salt": t.salt, "name": "Board review", "host": None}, facts0
+        c0.close()
+    finally:
+        d0.kill()
 
 
 async def check_join_rules(t):
@@ -827,7 +859,7 @@ async def check_binary_frames(t):
         d.kill()
 
 
-CHECKS = [check_replies, check_info, check_join_rules, check_routing, check_binary_frames, check_owner_pinned, check_http, check_frames,
+CHECKS = [check_replies, check_info, check_info_proto, check_join_rules, check_routing, check_binary_frames, check_owner_pinned, check_http, check_frames,
           check_capacity, check_join_timeout, check_idle, check_room_joins, check_joins, check_per_address,
           check_connections, check_rate, check_rate_bytes, check_stall, check_quiet_room, check_ping, check_stop]
 
@@ -860,9 +892,11 @@ def apply_limits(limits_class):
 def linux_driver(room, salt):
     """The Linux listener's driver (the driver contract above)."""
     apply_limits(R.Limits)
+    raw_proto = os.environ.get("WAFFLE_LAN_PROTO")
+    proto = int(raw_proto) if raw_proto else None
     lan = L.LanRelay(addresses=[], advertise=False)   # loopback only in the test
     assert not lan.running
-    started = lan.start(room, salt, NAME)
+    started = lan.start(room, salt, NAME, proto=proto)
     print("PORT %d %s" % (started["port"], started["name"]))
     print("REPLY " + json.dumps(started), flush=True)
     for line in sys.stdin:
@@ -882,9 +916,14 @@ if let raw = ProcessInfo.processInfo.environment["WAFFLE_LAN_LIMITS"], let data 
    let limits = (try? JSONSerialization.jsonObject(with: data)) as? [String: Double] {
     for (key, value) in limits { guard LanRelay.Limits.set(key, value) else { print("ERROR limit \(key)"); exit(1) } }
 }
+var proto: Int? = nil
+if let rawProto = ProcessInfo.processInfo.environment["WAFFLE_LAN_PROTO"], !rawProto.isEmpty {
+    guard let parsed = Int(rawProto) else { print("ERROR proto \(rawProto)"); exit(1) }
+    proto = parsed
+}
 func line(_ obj: [String: Any]) -> String { String(data: try! JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]), encoding: .utf8)! }
 let relay = LanRelay()
-relay.start(room: a[1], salt: a[2], name: "Board  review", advertise: false, loopbackOnly: true) { result in
+relay.start(room: a[1], salt: a[2], name: "Board  review", advertise: false, loopbackOnly: true, proto: proto) { result in
     switch result {
     case .success(let info): print("PORT \(info["port"]!) \(info["name"]!)"); print("REPLY " + line(info)); fflush(stdout)
     case .failure(let e): print("ERROR \(e)"); fflush(stdout); exit(1)
@@ -980,6 +1019,13 @@ def linux_unit():
     started = lan.start(room_for(b"lan")[0], "S" * 22, NAME)
     try:
         assert sorted({s.getsockname()[0] for s in lan.server.sockets}) == ["127.0.0.1"]
+        # Regression: an invalid start() (e.g. proto=100) must not stop an already-running listener.
+        try:
+            lan.start(room_for(b"lan")[0], "S" * 22, "Broken", proto=100)
+            raise AssertionError("expected ValueError for bad proto on running relay")
+        except ValueError as e:
+            assert str(e) == "Invalid protocol version.", e
+        assert lan.running and listening(started["port"]), "invalid start() must not stop a running Linux LAN relay"
     finally:
         lan.stop()
     assert not listening(started["port"])
@@ -988,6 +1034,25 @@ def linux_unit():
         raise AssertionError("a bad session id is refused")
     except ValueError as e:
         assert str(e) == "Not a session id.", e
+    # Optional proto validation in waffle_relay and Linux LanRelay / handle.
+    assert R.parse_lan_proto(None) is None and R.parse_lan_proto(0) is None
+    assert R.parse_lan_proto(1) == 1 and R.parse_lan_proto(6) == 6 and R.parse_lan_proto(99) == 99
+    assert R.lan_info({"salt": "S" * 22, "name": "N", "host": None}) == {"t": "info", "v": 2, "salt": "S" * 22, "name": "N", "host": None}
+    assert R.lan_info({"salt": "S" * 22, "name": "N", "host": None, "proto": 0}) == {"t": "info", "v": 2, "salt": "S" * 22, "name": "N", "host": None}
+    assert R.lan_info({"salt": "S" * 22, "name": "N", "host": None, "proto": 6}) == {"t": "info", "v": 2, "salt": "S" * 22, "name": "N", "host": None, "proto": 6}
+    valid_room = room_for(b"lan")[0]
+    for bad_proto in (-1, 100, "6", True, False, 1.5, []):
+        for fn in (
+            lambda p=bad_proto: R.parse_lan_proto(p),
+            lambda p=bad_proto: R.Relay(quiet=True, lan={"room": valid_room, "salt": "S" * 22, "name": "x", "host": None, "proto": p}),
+            lambda p=bad_proto: L.LanRelay(addresses=[], advertise=False).start(valid_room, "S" * 22, "x", proto=p),
+            lambda p=bad_proto: L.handle(L.LanRelay(addresses=[], advertise=False), "lanStart", {"room": valid_room, "salt": "S" * 22, "name": "x", "proto": p}),
+        ):
+            try:
+                fn()
+                raise AssertionError("expected ValueError for bad proto %r" % (bad_proto,))
+            except ValueError as e:
+                assert str(e) == "Invalid protocol version.", (bad_proto, e)
     # Tailscale detection vs ISP CGNAT and generic VPNs.
     with tempfile.TemporaryDirectory() as sysfs2:
         for name, device in (("eth0", True), ("tailscale0", False), ("wg0", False), ("tun0", False)):
@@ -1234,9 +1299,23 @@ let sshV6Args = SshTunnels.buildArguments(target: "alice@[fd7a:115c:a1e0::1]", s
 precondition(sshV6Args.suffix(2) == ["--", "alice@fd7a:115c:a1e0::1"], "brackets stripped before passing to /usr/bin/ssh: \(sshV6Args)")
 let sshBareV6Args = SshTunnels.buildArguments(target: "fd7a:115c:a1e0::1", sshPort: nil, localPort: 51236, remotePort: 48765)
 precondition(sshBareV6Args.suffix(2) == ["--", "fd7a:115c:a1e0::1"], "bare IPv6 passed cleanly to /usr/bin/ssh: \(sshBareV6Args)")
+let badProtoProbe = LanRelay()
+for badProto in [-1, 100] {
+    var gotError: String?
+    badProtoProbe.start(room: a[1], salt: a[2], name: "BadProto", advertise: false, loopbackOnly: true, proto: badProto) { r in
+        if case .failure(let e) = r { gotError = e.localizedDescription }
+    }
+    precondition(gotError == "Invalid protocol version.", "rejected bad proto \(badProto): \(String(describing: gotError))")
+}
 let first = LanRelay(), second = LanRelay()
 first.start(room: a[1], salt: a[2], name: "First", advertise: false, loopbackOnly: true) { r in
     guard case .success(let one) = r else { print("ERROR first \(r)"); fflush(stdout); exit(1) }
+    var restartErr: String?
+    first.start(room: a[1], salt: a[2], name: "Broken", advertise: false, loopbackOnly: true, proto: 100) { bad in
+        if case .failure(let e) = bad { restartErr = e.localizedDescription }
+    }
+    precondition(restartErr == "Invalid protocol version.", "invalid restart rejected: \(String(describing: restartErr))")
+    precondition(first.setHost("still-alive")["ok"] as? Bool == true, "invalid start() must not stop a running LAN listener")
     second.start(room: a[1], salt: a[2], name: "Second  window", advertise: false, loopbackOnly: true) { r2 in
         switch r2 {
         case .success(let two): print("PORTS \(one["port"]!) \(two["port"]!) \(two["name"]!)"); fflush(stdout)
@@ -1259,6 +1338,11 @@ async def macos_unit(tmp, room, salt):
         one, two = int(line[1]), int(line[2])
         assert two not in (0, one, L.PORT), ("a different, free port", line)
         assert " ".join(line[3:]) == "Second window", line
+        c1 = await Client.open(one)
+        await c1.send({"t": "info"})
+        facts1 = await c1.expect("info")
+        assert facts1["salt"] == salt and facts1["name"] == "First" and facts1["host"] == "still-alive", facts1
+        c1.close()
         c = await Client.open(two)
         await c.send({"t": "info"})
         facts = await c.expect("info")

@@ -104,9 +104,20 @@ function counters() {
   window.requestAnimationFrame = function (f) { const s = wake.counting ? site() : ""; return raf.call(window, t => { count("raf", s); return f(t); }); };
   if (ric) window.requestIdleCallback = function (f, o) { const s = wake.counting ? site() : ""; return ric.call(window, d => { count("idle", s); return f(d); }, o); };
   const bytes = window.pcBytes = {ws: 0, dc: 0, bc: 0}, sent = window.pcMessages = {ws: 0, dc: 0, bc: 0};
-  const size = d => typeof d === "string" ? d.length : d?.byteLength || 0;
+  const size = d => {
+    if (typeof d === "string") return d.length;
+    if (d instanceof ArrayBuffer || ArrayBuffer.isView(d)) return d.byteLength;
+    if (d && typeof d === "object") {
+      if (d.d instanceof ArrayBuffer || ArrayBuffer.isView(d.d)) {
+        const {d: payload, ...rest} = d;
+        return payload.byteLength + JSON.stringify(rest).length;
+      }
+      return JSON.stringify(d).length;
+    }
+    return 0;
+  };
   const wrap = (proto, key) => { if (!proto?.send && !proto?.postMessage) return; const name = proto.send ? "send" : "postMessage", f = proto[name];
-    proto[name] = function (d, ...a) { sent[key]++; bytes[key] += size(typeof d === "object" && d && !d.byteLength ? JSON.stringify(d) : d); return f.call(this, d, ...a); }; };
+    proto[name] = function (d, ...a) { sent[key]++; bytes[key] += size(d); return f.call(this, d, ...a); }; };
   wrap(window.WebSocket?.prototype, "ws"); wrap(window.RTCDataChannel?.prototype, "dc"); wrap(window.BroadcastChannel?.prototype, "bc");
   // Name the work that follows an edit (app/kernel/jobs/follow.js) among the wake-up sources.
   let follow;
@@ -284,7 +295,7 @@ async function session(browser, base, mode, relayInfo, {saveFirst = false} = {})
   const sentBefore = await host.evaluate(() => ({...pcBytes}));
   const joined = await guest.evaluate(async ({url, key, invite}) => {
     const t0 = performance.now();
-    await WaffleCollabLive.join(url, key, {host: invite.host, salt: invite.salt});
+    await WaffleCollabLive.join(url, key, {host: invite.host, salt: invite.salt, ...(invite.suite ? {suite: invite.suite} : {})});
     const deadline = t0 + 120000;
     while (!(WaffleCollabLive.session()?.r && WaffleCollabLive.session().editProject === WaffleNavHost.project())) {
       if (performance.now() > deadline) throw Error("join timed out: " + WaffleCollabLive.session()?.status);

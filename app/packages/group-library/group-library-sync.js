@@ -162,25 +162,49 @@ globalThis.WaffleGroupSync = (() => {
       left(from) { reading.delete(from); offers.delete(from); outgoing.delete(from); pacer.drop(from); },
       close() { closed = true; selected = null; reading.clear(); offers.clear(); outgoing.clear(); pacer.reset(); }};
   }
+  const FALLBACK_C = Object.freeze({
+    PQ_SUITE: "v6-mlkem768-mldsa65", LEGACY_SUITE: "v5-aes256-ecdsa", PQ_PROTOCOL: 6,
+    UPGRADE_MESSAGE: "Update Waffle to join this session."
+  });
+  const transportConstants = () => {
+    const c = globalThis.WaffleCollabTransport?.constants;
+    return c?.PQ_SUITE ? c : FALLBACK_C;
+  };
+  function resolveSuite(opts, fallback) {
+    const T = globalThis.WaffleCollabTransport;
+    if (typeof T?.resolveSuite === "function") return T.resolveSuite(opts, fallback);
+    const C = transportConstants(), proto = opts?.protocol;
+    if (proto != null) {
+      if (!Number.isInteger(proto) || proto < 1) throw Error("Invalid session protocol.");
+      if (proto > C.PQ_PROTOCOL) throw Error(C.UPGRADE_MESSAGE);
+      if (proto < 5) throw Error("This session uses an older Waffle protocol (" + proto + ") that is no longer supported.");
+      return opts?.suite || (proto === C.PQ_PROTOCOL ? C.PQ_SUITE : C.LEGACY_SUITE);
+    }
+    return opts?.suite || fallback;
+  }
   // A library-only room uses the same WebRTC, relay, crypto and peer verification as a live
   // project. Its invitation cannot be pasted into Share to request a project snapshot.
-  function invitation(info, relay, key, salt, host) {
+  function invitation(info, relay, key, salt, host, suite) {
+    const C = transportConstants();
     return ["Waffle group library", "Group: " + info.name, "Library: " + info.id,
-      ...(relay !== "local" ? ["Relay: " + relay] : []), "Library key: " + key, "Session: " + salt, "Host: " + host].join("\n");
+      ...(relay !== "local" ? ["Relay: " + relay] : []), "Library key: " + key, "Session: " + salt, "Host: " + host,
+      ...(suite === C.PQ_SUITE ? ["Protocol: " + C.PQ_PROTOCOL] : [])].join("\n");
   }
   function parseInvitation(value) {
     const raw = String(value || "").trim();
-    if (raw.length > 4096 || !raw.startsWith("Waffle group library\n")) throw Error("Paste a group library invitation.");
+    if (raw.length > 4096 || !/^Waffle group library\r?\n/.test(raw)) throw Error("Paste a group library invitation.");
     const fields = Object.fromEntries(raw.split(/\r?\n/).slice(1).map(line => {
       const i = line.indexOf(": "); return [line.slice(0, i), line.slice(i + 2)];
     }));
     const info = globalThis.WaffleGroupLibrary.groupInfo({id: fields.Library, name: fields.Group});
     const T = globalThis.WaffleCollabTransport, keys = T.parseInvitation(raw.replace(/^Library key:/m, "Room key:"));
     if (!keys?.host || !keys.salt) throw Error("This library invitation is incomplete.");
+    if (keys.protocol != null) resolveSuite(keys, transportConstants().LEGACY_SUITE);
     return {info, ...keys};
   }
   async function room(info, invite, handlers, options) {
-    const G = globalThis, T = G.WaffleCollabTransport, host = !invite;
+    const G = globalThis, T = G.WaffleCollabTransport, C = transportConstants(), host = !invite;
+    const suite = resolveSuite(invite, host ? C.PQ_SUITE : C.LEGACY_SUITE);
     const relay = invite?.relay || G.WaffleKernelHost.pref("collab.relay", "") || "local";
     const salt = invite?.salt || T.newSalt(), key = invite?.roomKey || T.newRoomKey();
     let token;
@@ -219,7 +243,7 @@ globalThis.WaffleGroupSync = (() => {
         else deliver(a, b);
       }
     };
-    t = await T.connect({url: relay, roomKey: key, salt, host: invite?.host, hostToken: token, path: G.WaffleKernelHost.pref("collab.path", "auto"),
+    t = await T.connect({url: relay, roomKey: key, salt, suite, host: invite?.host, hostToken: token, path: G.WaffleKernelHost.pref("collab.path", "auto"),
       cancelled: connectCancelled,
       owner: host ? Array.from(G.crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("") : undefined,
       onMessage(kind, body, from) {
@@ -234,10 +258,10 @@ globalThis.WaffleGroupSync = (() => {
     if (connectCancelled()) { closeTransport(); return null; }
     connected = true;
     drainTimer = setTimeout(drain, 0);
-    return {invitation: host ? invitation(info, relay, key, salt, t.peer) : null,
+    return {invitation: host ? invitation(info, relay, key, salt, t.peer, t.suite || suite) : null,
       send(body) { if (!closed && t.state === "open") return t.send("group-library", body); },
       drain,
       close: closeTransport};
   }
-  return Object.freeze({create, room, parseInvitation});
+  return Object.freeze({create, room, invitation, parseInvitation});
 })();

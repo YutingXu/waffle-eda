@@ -383,7 +383,7 @@ def simultaneous_drag(cdp):
         ids.append(cdp.run(i, """
           const h=WaffleNavHost, s=WaffleCollabLive.session(), send=s.t.send.bind(s.t);
           let claim;
-          s.t.send=(kind,body)=>{ if(kind==='cursor' && body.lock.length){claim=body;return Promise.resolve();}return send(kind,body); };
+          s.t.send=(kind,body,...rest)=>{ if(kind==='cursor' && body?.lock?.length){claim=body;return Promise.resolve();}return send(kind,body,...rest); };
           window.releaseClaim=()=>{s.t.send=send;return send('cursor',claim);};
           const v=h.doc().items.find(x=>x.id==='live-via');
           h.beginStickyMove(v,[v.x,v.y]); h.select([v.id],v.id);
@@ -441,9 +441,9 @@ def waypoint_demo(cdp):
       const h = WaffleNavHost, canvas = h.canvas(), box = canvas.getBoundingClientRect();
       const session = WaffleCollabLive.session(), transport = session.t, send = transport.send;
       const frames = [], events = 181;
-      transport.send = function(kind, body) {
+      transport.send = function(kind, body, ...rest) {
         if (kind === 'cursor') frames.push(body);
-        return send.call(this, kind, body);
+        return send.call(this, kind, body, ...rest);
       };
       try {
         const start = performance.now();
@@ -481,8 +481,19 @@ def overlapping_placements(cdp):
     cdp.run(1, """
       const sub = crypto.subtle, decrypt = sub.decrypt.bind(sub);
       sub.decrypt = async (...args) => {
-        const plain = await decrypt(...args), frame = JSON.parse(new TextDecoder().decode(plain));
-        if (frame.t === 'ops' && frame.b.ops.some(op => op.o === 'overlap-host-via')) {
+        const plain = await decrypt(...args);
+        let ops = null;
+        try {
+          const inner = WaffleCollabTransport.unpackInner(new Uint8Array(plain));
+          if (inner && inner.kind === 'ops' && inner.payloadType === 1) {
+            const raw = inner.compressed && globalThis.WaffleDeflateRaw ? await WaffleDeflateRaw.decompress(inner.bodyBytes) : inner.bodyBytes;
+            ops = JSON.parse(new TextDecoder().decode(raw))?.ops;
+          } else {
+            const frame = JSON.parse(new TextDecoder().decode(plain));
+            if (frame?.t === 'ops') ops = frame.b?.ops;
+          }
+        } catch {}
+        if (Array.isArray(ops) && ops.some(op => op.o === 'overlap-host-via')) {
           delete sub.decrypt;
           const h = WaffleNavHost;
           h.edit(() => h.doc().items.push({id:'overlap-guest-via', kind:'via', x:10, y:9, diameter:.8}));
@@ -533,7 +544,8 @@ def people_demo(cdp, out, url, key):
         cdp.run(1, """
           window.demoGuests ||= [];
           for (const name of %s) {
-            const t = await WaffleCollabTransport.connect({url: %s, roomKey: %s, salt: WaffleCollabLive.session()?.salt});
+            const s = WaffleCollabLive.session();
+            const t = await WaffleCollabTransport.connect({url: %s, roomKey: %s, salt: s?.salt, suite: s?.t?.suite});
             demoGuests.push(t);
             await t.send('hello', {name, has: true});
             await t.send('cursor', {doc: WaffleNavHost.currentId()});
@@ -598,11 +610,11 @@ def snapshot_requests(cdp, url, key):
     # Older editors broadcast duplicate discovery messages. Two seeded replicas must
     # choose one responder. A later connection of the same requester must still sync.
     counts = cdp.run(0, """
-      const T = WaffleCollabTransport, roomKey = %s, url = %s, owner = WaffleCollabLive.session().me;
+      const T = WaffleCollabTransport, roomKey = %s, url = %s, sess = WaffleCollabLive.session(), owner = sess.me;
       const counts = {legacy: 0, first: 0, rejoin: 0};
       let opened, received, timer, phase = 'legacy';
       const ready = new Promise(r => opened = r);
-      const t = await T.connect({url, roomKey, salt: WaffleCollabLive.session().salt, peer: 'joining-editor',
+      const t = await T.connect({url, roomKey, salt: sess.salt, suite: sess.t?.suite, peer: 'joining-editor',
         onState(s) { if (s === 'open') opened(); },
         onMessage(kind, body) {
           if (kind === 'snapshot') { counts[phase]++; received?.(); }
@@ -749,7 +761,7 @@ def live_demo(cdp, out, relay_port, shared):
     print("Real-time co-editing through a local relay")
     for i in (0, 1):
         wait(cdp, i, "globalThis.WaffleNavHost && globalThis.WaffleLazy", "editor %d" % i)
-        cdp.run(i, "await WaffleLazy.need('WaffleCollabLock'); await WaffleLazy.need(['WaffleCollabPresence', 'WaffleCollabCRDT', 'WaffleCollabTransport']); return true;")
+        cdp.run(i, "await WaffleLazy.need('WaffleCollabLock'); await WaffleLazy.need(['WaffleCollabPresence', 'WaffleCollabCRDT', 'WaffleCollabTransport', 'WaffleCollabCryptoPQ']); return true;")
     # Exercise delivery order with real Web Crypto. Delay the first decrypt in this idle editor.
     check(cdp.run(0, """
       const T=WaffleCollabTransport, roomKey=T.newRoomKey(), seen=[];
@@ -804,13 +816,13 @@ def live_demo(cdp, out, relay_port, shared):
     key = cdp.run(0, "return WaffleCollabTransport.newRoomKey();")
     url = "ws://127.0.0.1:%d" % relay_port
     check(cdp.run(0, "const b = document.querySelector('#collab-share'); b.click(); const d = document.querySelector('dialog.collab-dialog[open]'); d.close(); return " + SHARE + " === 'Share' && !WaffleCollabLive.active();"), "Share opens the session controls without starting a session")
-    host = cdp.run(0, "const b = WaffleNavHost.project().documents.find(d => d.kind === 'pcb'); WaffleNavHost.selectDocument(b.id); const s = await WaffleCollabLive.start(%s, %s); return {host: s.host, salt: s.salt};" % (json.dumps(url), json.dumps(key)))
+    host = cdp.run(0, "const b = WaffleNavHost.project().documents.find(d => d.kind === 'pcb'); WaffleNavHost.selectDocument(b.id); const s = await WaffleCollabLive.start(%s, %s); return {host: s.host, salt: s.salt, ...(s.suite ? {suite: s.suite} : {})};" % (json.dumps(url), json.dumps(key)))
     wait(cdp, 0, SHARE + " === 'Sharing'", "host's sharing indicator")
     check(cdp.run(0, "return !document.querySelector('#collab-faces button');"), "Sharing is visible before the first guest arrives")
     cdp.run(0, """
       const t = WaffleCollabLive.session().t, send = t.send;
       let count = 0;
-      t.send = (kind, body) => { if (kind === 'snapshot') count++; return send(kind, body); };
+      t.send = (kind, body, ...rest) => { if (kind === 'snapshot') count++; return send(kind, body, ...rest); };
       window.finishSnapshotCount = () => { t.send = send; return count; };
       return true;
     """)
@@ -892,7 +904,7 @@ def shared_versions(cdp, url):
     cdp.run(0, """const h=WaffleNavHost; window.testForeign=await (await WaffleLazy.need('WaffleHistoryPanel')).checkpoint();
       await h.replaceProject(structuredClone(h.project()),{force:true,copy:true,dirty:false});return true;""")
     args = json.dumps(url) + ", " + json.dumps(cdp.run(0, "return WaffleCollabTransport.newRoomKey();"))
-    host = cdp.run(0, "const s = await WaffleCollabLive.start(" + args + "); return {host: s.host, salt: s.salt};")
+    host = cdp.run(0, "const s = await WaffleCollabLive.start(" + args + "); return {host: s.host, salt: s.salt, ...(s.suite ? {suite: s.suite} : {})};")
     cdp.run(1, "return !!await WaffleCollabLive.join(" + args + ", " + json.dumps(host) + ");")
     wait(cdp, 1, "WaffleCollabLive.session()?.r", "guest receives versioned design")
     cdp.run(1, "testAddVia('retained-guest-object');return true;")
@@ -951,16 +963,16 @@ def shared_versions(cdp, url):
 
 
 def shared_large_reconnect(cdp):
-    # Nine 1 MB project fields force several ordinary operation batches and transport pages.
-    cdp.run(0, """const h=WaffleNavHost,hp=h.project();h.edit(()=>{for(let i=0;i<9;i++)hp['historyTest'+i]='x'.repeat(1000000);});
+    # Eighteen 1 MB project fields exceed v6's 16 MiB direct limit and force ordinary operation batches and transport pages.
+    cdp.run(0, """const h=WaffleNavHost,hp=h.project();h.edit(()=>{for(let i=0;i<18;i++)hp['historyTest'+i]='x'.repeat(1000000);});
       WaffleCollabLive.flush();window.testLargeVersion=await (await WaffleLazy.need('WaffleHistoryPanel')).checkpoint();return true;""")
-    wait(cdp, 1, "WaffleNavHost.project().historyTest8?.length===1000000", "large shared version", 45)
-    cdp.run(0, """const h=WaffleNavHost;h.edit(()=>{for(let i=0;i<9;i++)delete h.project()['historyTest'+i];});WaffleCollabLive.flush();return true;""")
+    wait(cdp, 1, "WaffleNavHost.project().historyTest17?.length===1000000", "large shared version", 45)
+    cdp.run(0, """const h=WaffleNavHost;h.edit(()=>{for(let i=0;i<18;i++)delete h.project()['historyTest'+i];});WaffleCollabLive.flush();return true;""")
     wait(cdp, 1, "WaffleNavHost.project().historyTest0===undefined", "large fields removed")
     cdp.run(0, """const s=WaffleCollabLive.session(), send=s.t.send;
       window.testResumeVersion=()=>{s.t.send=send;};window.testDroppedPages=0;
-      s.t.send=(kind,b)=>{if(kind==='ops'&&b.page>0){testDroppedPages++;return Promise.resolve();}
-        return send(kind,b);};
+      s.t.send=(kind,b,...rest)=>{if(kind==='ops'&&b?.page>0){testDroppedPages++;return Promise.resolve();}
+        return send(kind,b,...rest);};
       const review=await WaffleCollabLive.prepareRestore({id:testLargeVersion.id,snapshot:testLargeVersion});
       await review.apply();return true;""")
     wait(cdp, 1, "WaffleCollabLive.session()?.incomingVersions?.size && !WaffleCollabLive.session().restoreHold", "interrupted restore transfer", 40)
@@ -974,12 +986,12 @@ def shared_large_reconnect(cdp):
       const {touched}=s.r.receive({ops});s.applying=true;try{h.derive(()=>s.r.patch(h.project(),touched));}finally{s.applying=false;}
       s.r.trim();testResumeVersion();return true;""")
     cdp.run(1, """const s=WaffleCollabLive.session();await s.t.send('hello',{name:'Bob',has:true,vv:s.r.vv(),personalUndo:2,sharedRestore:'guest',joinRound:++s.joinRound});return true;""")
-    wait(cdp, 1, "WaffleNavHost.project().historyTest8?.length===1000000 && WaffleNavHost.project().historyCounter===4199", "paged snapshot catch-up", 55)
-    check(cdp.run(1, """const p=WaffleNavHost.project();return Array.from({length:9},(_,i)=>p['historyTest'+i]?.length===1000000).every(Boolean) &&
+    wait(cdp, 1, "WaffleNavHost.project().historyTest17?.length===1000000 && WaffleNavHost.project().historyCounter===4199", "paged snapshot catch-up", 55)
+    check(cdp.run(1, """const p=WaffleNavHost.project();return Array.from({length:18},(_,i)=>p['historyTest'+i]?.length===1000000).every(Boolean) &&
       testHasVia('local-after-transfer-loss') && WaffleCollabLive.session().r.canUndo();"""),
           "snapshot catch-up installs the whole large restore and preserves the guest's newer edit and personal Undo")
     cdp.run(0, """const s=WaffleCollabLive.session(),send=s.t.send;window.testLegacyCatchup=0;
-      s.t.send=(kind,b)=>{if(kind==='snapshot'||kind==='ops')testLegacyCatchup++;return send(kind,b);};return true;""")
+      s.t.send=(kind,b,...rest)=>{if(kind==='snapshot'||kind==='ops')testLegacyCatchup++;return send(kind,b,...rest);};return true;""")
     cdp.run(1, "const s=WaffleCollabLive.session();await s.t.send('hello',{name:'Bob',has:true,vv:{}});return true;")
     wait(cdp, 0, "WaffleCollabLive.peers().some(p=>p.rejoinNotice)", "older participant needs to rejoin")
     check(cdp.run(0, "return testLegacyCatchup===0;"), "an older editor gets a rejoin notice when its history is too far behind")
@@ -989,7 +1001,7 @@ def prepare_editors(cdp):
     for i in (0, 1):
         wait(cdp, i, "globalThis.WaffleNavHost && globalThis.WaffleLazy", "editor %d" % i)
         cdp.run(i, """
-          await WaffleLazy.need(['WaffleCollabPresence','WaffleCollabCRDT','WaffleCollabTransport']);
+          await WaffleLazy.need(['WaffleCollabPresence','WaffleCollabCRDT','WaffleCollabTransport','WaffleCollabCryptoPQ']);
           await WaffleNavHost.replaceProject(WaffleParts.example(), {force:true, copy:true, dirty:false});
           window.testClick = (d, label) => [...d.querySelectorAll('button')].find(b => [].concat(label).includes(b.textContent)).click();
           window.testAddVia = id => { const h=WaffleNavHost, b=h.project().documents.find(d=>d.kind==='pcb');
@@ -1088,7 +1100,7 @@ def session_boundaries(cdp, url, shared):
       await h.replaceProject(p,{force:true,copy:true,dirty:false});h.act('undo');testAddVia('public-history-edit');
       window.testPrivateTip=WaffleUndoStore.branches().at(-1).trees.at(-1);
       return true;""")
-    host = cdp.run(0, "const s = await WaffleCollabLive.start(" + args + "); return {host: s.host, salt: s.salt};")
+    host = cdp.run(0, "const s = await WaffleCollabLive.start(" + args + "); return {host: s.host, salt: s.salt, ...(s.suite ? {suite: s.suite} : {})};")
     cdp.run(1, "await WaffleNavHost.replaceProject(WaffleParts.example(),{force:true,copy:true,dirty:false});return !!await WaffleCollabLive.join(" + json.dumps(url) + ", " + json.dumps(key) + ", " + json.dumps(host) + ");")
     wait(cdp, 1, "WaffleCollabLive.session()?.r && testHasVia('public-history-edit')", "guest sees only the shared branch")
     cdp.run(0, "WaffleNavHost.historyGo(1,testPrivateTip);return true;")

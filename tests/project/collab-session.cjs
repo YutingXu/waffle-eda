@@ -34,10 +34,34 @@ Object.assign(globalThis, {
   WaffleLazy: {forContent: async () => {}, forProject: async () => {}}
 });
 const HOST = "p" + "H".repeat(22), MAL = "p" + "M".repeat(22), ME = "p" + "G".repeat(22), KEY = "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456";
+const PQ_SUITE = "v6-mlkem768-mldsa65", LEGACY_SUITE = "v5-aes256-ecdsa", UPGRADE_MESSAGE = "Update Waffle to join this session.";
 globalThis.WaffleCollabTransport = {
-  constants: {MAX_BODY: 8 * 1024 * 1024, CHUNK: 256 * 1024, PROTOCOL: 3}, newRoomKey: () => KEY, newSalt: () => "S".repeat(22), invitation: () => ({link: "", text: ""}),
+  constants: {MAX_BODY: 8 * 1024 * 1024, CHUNK: 256 * 1024, PROTOCOL: 3, PQ_SUITE, LEGACY_SUITE, PQ_PROTOCOL: 6, UPGRADE_MESSAGE},
+  newRoomKey: () => KEY, newSalt: () => "S".repeat(22), invitation: () => ({link: "", text: ""}),
+  resolveSuite({suite, protocol} = {}, fallback = LEGACY_SUITE) {
+    if (protocol != null) {
+      if (protocol > 6) throw Error(UPGRADE_MESSAGE);
+      if (protocol >= 1 && protocol <= 4) throw Error("Unsupported older collaboration protocol " + protocol + ".");
+      if (protocol === 6) return PQ_SUITE;
+      if (protocol === 5) return LEGACY_SUITE;
+    }
+    return suite || fallback;
+  },
+  parseInvitation(text) {
+    const s = String(text || "").trim(), hash = s.indexOf("#");
+    if (hash < 0 || !/(^|&)k=/.test(s.slice(hash + 1))) return null;
+    const p = new URLSearchParams(s.slice(hash + 1));
+    const relay = p.get("r") || "", roomKey = p.get("k") || "", host = p.get("h") || null, salt = p.get("s") || null, ver = p.get("v") || "";
+    const out = {relay: relay || "local", roomKey, host, salt};
+    if (ver) {
+      if (!/^[1-9]\d?$/.test(ver)) return null;
+      out.protocol = +ver;
+      if (out.protocol === 6) out.suite = PQ_SUITE;
+    }
+    return out;
+  },
   parseHostInvitation: t => /#atrium-host=1&/.test(t) ? {relay: "wss://collab.example.org", token: "T".repeat(24), name: "Alice"} : null,
-  async connect(o) { wire = o; return {peer: ME, room: "r", state: "open", rtc: true, send: (k, b) => (sent.push({kind: k, body: b}), Promise.resolve()), paths: () => new Map(), close() {}}; }
+  async connect(o) { wire = o; return {peer: ME, room: "r", state: "open", rtc: true, send: (k, b, opts) => (sent.push({kind: k, body: b, opts}), Promise.resolve()), paths: () => new Map(), close() {}}; }
 };
 loadApp("collab-presence"); const Live = WaffleCollabLive, say = (k, b, f) => wire.onMessage(k, b, f, {host: f === HOST});
 const hello = (from, name, extra = {}) => say("hello", {name, has: true, vv: {}, personalUndo: 2, joinRound: 1, ...extra}, from);
@@ -687,6 +711,160 @@ require("../support/async-suite.cjs")(async () => {
       if (origKeys === undefined) delete globalThis.WaffleCollabTransport.keys;
       else globalThis.WaffleCollabTransport.keys = origKeys;
       for (const d of document.querySelectorAll("dialog[open]")) d.close();
+    }
+  }
+
+  // ---- v6 sendVersion() thresholds, surrogate-safe paging, snapCache stored-block reuse, & join &v=7 ----
+  {
+    loadApp("base64", "zip", "zipjs-deflate", "deflate-raw");
+    const D = globalThis.WaffleDeflateRaw;
+    const origConnect = globalThis.WaffleCollabTransport.connect;
+    const makeV6Connect = (overrides = {}) => async o => {
+      wire = o;
+      return {
+        peer: ME, room: "r-v6", state: "open", rtc: true,
+        protocol: 6, suite: PQ_SUITE, rawFraming: true,
+        maxBody: 64 * 1024 * 1024, maxTransfer: 16 * 1024 * 1024,
+        send: (k, b, opts) => (sent.push({kind: k, body: b, opts}), Promise.resolve()),
+        paths: () => new Map(), close() {},
+        ...overrides
+      };
+    };
+
+    try {
+      // 1. Live.join rejects &v=7 (future protocol) and &v=4 (unsupported older protocol)
+      const invV7 = "https://collab.example.org/join#atrium=1&r=" + encodeURIComponent("wss://collab.example.org") +
+        "&k=" + KEY + "&s=" + "S".repeat(22) + "&h=" + HOST + "&v=7";
+      await assert.rejects(Live.join(invV7), /Update Waffle to join this session\./, "Live.join rejects &v=7");
+      const invV4 = invV7.replace("&v=7", "&v=4");
+      await assert.rejects(Live.join(invV4), /older|unsupported|protocol/i, "Live.join rejects &v=4");
+
+      // 2. snapCache multi-guest RFC 1951 stored-block reuse (1 compress call for Guest 1 & Guest 2!)
+      globalThis.WaffleCollabTransport.connect = makeV6Connect();
+      project = clone(base);
+      for (let i = 0; i < 40; i++) project.documents[1].items.push({id: "cache-v" + i, kind: "via", x: i, y: i * 2, diameter: 0.6});
+      sent.length = 0;
+      await Live.start("local", KEY);
+      wire.onState("open", {peers: 2});
+
+      let compressCalls = 0;
+      const spyDeflate = Object.assign(Object.create(Object.getPrototypeOf(D)), D, {
+        compress(input, opts) { compressCalls++; return D.compress(input, opts); }
+      });
+      const G1 = "p" + "1".repeat(22), G2 = "p" + "2".repeat(22), G3 = "p" + "3".repeat(22);
+      const expectedSnap = clone(Live.session().r.snapshot());
+
+      const msgTo = m => m.body?.to || m.opts?.to;
+      await H.withGlobals({WaffleDeflateRaw: spyDeflate}, async () => {
+        say("hello", {name: "Guest 1", has: false, vv: {}, personalUndo: 2, pagedVersions: 1, joinRound: 1}, G1);
+        say("want", {to: ME, joinRound: 1}, G1);
+        assert.ok(await until(() => sent.some(m => m.kind === "snapshot" && msgTo(m) === G1)), "Guest 1 snapshot sent");
+
+        say("hello", {name: "Guest 2", has: false, vv: {}, personalUndo: 2, pagedVersions: 1, joinRound: 2}, G2);
+        say("want", {to: ME, joinRound: 2}, G2);
+        assert.ok(await until(() => sent.some(m => m.kind === "snapshot" && msgTo(m) === G2)), "Guest 2 snapshot sent");
+
+        assert.equal(compressCalls, 1, "snapCache compressed the snapshot body once for both Guest 1 and Guest 2");
+        for (const [guestId, round] of [[G1, 1], [G2, 2]]) {
+          const msg = sent.find(m => m.kind === "snapshot" && msgTo(m) === guestId);
+          assert.ok(msg, "snapshot recorded for " + guestId);
+          assert.ok(msg.opts?.encoded instanceof Uint8Array, guestId + " encoded payload is Uint8Array");
+          assert.equal(msg.opts.precompressed, true, guestId + " payload is precompressed via RFC 1951 stored-block prepend");
+          const decFb = JSON.parse(H.decode(await D.decompress(msg.opts.encoded, {forceFallback: true, maxOut: 64 * 1024 * 1024})));
+          assert.equal(decFb.to, guestId, guestId + " fallback-decoded to matches");
+          assert.equal(decFb.joinRound, round, guestId + " fallback-decoded joinRound matches");
+          assert.deepEqual(decFb.snap, expectedSnap, guestId + " fallback-decoded snap matches exact snapshot");
+          if (D.native) {
+            const decNat = JSON.parse(H.decode(await D.decompress(msg.opts.encoded, {maxOut: 64 * 1024 * 1024})));
+            assert.deepEqual(decNat, decFb, guestId + " native and fallback decodes match");
+          }
+        }
+
+        // Editing invalidates snapCache -> Guest 3 triggers a 2nd compress call and receives updated state.
+        edit(p => { p.name = "After Cache Edit"; J.record(p); });
+        say("hello", {name: "Guest 3", has: false, vv: {}, personalUndo: 2, pagedVersions: 1, joinRound: 3}, G3);
+        say("want", {to: ME, joinRound: 3}, G3);
+        assert.ok(await until(() => sent.some(m => m.kind === "snapshot" && msgTo(m) === G3)), "Guest 3 snapshot sent");
+        assert.equal(compressCalls, 2, "edit invalidated snapCache and triggered fresh compression");
+        const msg3 = sent.find(m => m.kind === "snapshot" && msgTo(m) === G3);
+        const snap3 = JSON.parse(H.decode(await D.decompress(msg3.opts.encoded, {maxOut: 64 * 1024 * 1024}))).snap;
+        assert.equal(C.create({replica: G3, snapshot: clone(snap3)}).project().name, "After Cache Edit");
+      });
+      Live.leave(true);
+
+      // 3. sendVersion() thresholds (tested directly with WaffleDeflateRaw disabled so sendSnapshot routes through sendVersion):
+      //    v6 <= 16 MiB direct bypass, multi-byte UTF-8 boundary, surrogate-pair safe paging, and v6 > 16 MiB paging
+      const requestSnap = async (guestId, round) => {
+        sent.length = 0;
+        say("hello", {name: "G", has: false, vv: {}, personalUndo: 2, pagedVersions: 1, joinRound: round}, guestId);
+        say("want", {to: ME, joinRound: round}, guestId);
+        assert.ok(await until(() => sent.some(m => m.kind === "snapshot" && msgTo(m) === guestId)), "snapshot sent to " + guestId);
+        await tick(10);
+        return sent.filter(m => m.kind === "snapshot" && msgTo(m) === guestId);
+      };
+
+      await H.withGlobals({WaffleDeflateRaw: undefined}, async () => {
+        // 3a. v6 <= 16 MiB direct bypass (9 MiB ASCII > v5 8 MiB MAX_BODY, <= v6 16 MiB maxTransfer)
+        globalThis.WaffleCollabTransport.connect = makeV6Connect();
+        project = clone(base);
+        for (let i = 0; i < 9; i++) project["pad" + i] = "x".repeat(1000000);
+        await Live.start("local", KEY);
+        wire.onState("open", {peers: 1});
+        const directMsgs = await requestSnap(G1, 1);
+        assert.equal(directMsgs.length, 1, "9 MiB ASCII snapshot bypasses paging on v6 (<= 16 MiB)");
+        assert.equal(directMsgs[0].body?.page, undefined, "direct v6 snapshot has no page field");
+        assert.ok(directMsgs[0].opts?.encoded instanceof Uint8Array, "sendVersion single-pass passes encoded UTF-8 bytes");
+        Live.leave(true);
+
+        // 3b. Multi-byte UTF-8 boundary: 20 x 300k 3-byte CJK chars (each < 1 MiB CRDT value limit;
+        //     6M UTF-16 code units < 16 MiB, 18M UTF-8 bytes > 16 MiB -> MUST page!)
+        project = clone(base);
+        for (let i = 0; i < 20; i++) project["cjk" + i] = "界".repeat(300000);
+        await Live.start("local", KEY);
+        wire.onState("open", {peers: 1});
+        const cjkMsgs = await requestSnap(G1, 1);
+        assert.ok(cjkMsgs.length >= 6 && cjkMsgs.every((m, idx) => m.body.page === idx && m.body.count === cjkMsgs.length),
+          "multi-byte UTF-8 payload exceeding 16 MiB byte limit pages cleanly (" + cjkMsgs.length + " pages)");
+        const cjkParsed = JSON.parse(cjkMsgs.map(m => m.body.data).join(""));
+        assert.equal(C.create({replica: G1, snapshot: cjkParsed.snap}).project().cjk19.length, 300000);
+        Live.leave(true);
+
+        // 3c. Surrogate-pair safe paging: emoji "🚀" spanning VERSION_PAGE (1 MiB) boundary must NEVER split surrogate pairs!
+        globalThis.WaffleCollabTransport.connect = makeV6Connect({maxTransfer: 1500 * 1024});
+        project = clone(base);
+        for (let i = 0; i < 9; i++) project["emoji" + i] = (i % 2 ? "a" : "") + "🚀".repeat(200000);
+        await Live.start("local", KEY);
+        wire.onState("open", {peers: 1});
+        const emojiMsgs = await requestSnap(G1, 1);
+        assert.ok(emojiMsgs.length >= 3, "surrogate-pair payload paged (" + emojiMsgs.length + " pages)");
+        for (const m of emojiMsgs) {
+          const d = m.body.data;
+          assert.ok(d.length <= 1024 * 1024, "each page <= VERSION_PAGE");
+          const first = d.charCodeAt(0), last = d.charCodeAt(d.length - 1);
+          assert.ok(!(last >= 0xD800 && last <= 0xDBFF), "page " + m.body.page + " does not end on lone high surrogate");
+          assert.ok(!(first >= 0xDC00 && first <= 0xDFFF), "page " + m.body.page + " does not start on lone low surrogate");
+        }
+        const emojiParsed = JSON.parse(emojiMsgs.map(m => m.body.data).join(""));
+        const emojiProj = C.create({replica: G1, snapshot: emojiParsed.snap}).project();
+        assert.equal(emojiProj.emoji0, project.emoji0, "surrogate pairs preserved intact across page boundary");
+        assert.equal(emojiProj.emoji8, project.emoji8);
+        Live.leave(true);
+
+        // 3d. v6 > 16 MiB ASCII paging (17 x 1 MB fields > 16 MiB maxTransfer -> pages cleanly)
+        globalThis.WaffleCollabTransport.connect = makeV6Connect();
+        project = clone(base);
+        for (let i = 0; i < 17; i++) project["big" + i] = "a".repeat(1000000);
+        await Live.start("local", KEY);
+        wire.onState("open", {peers: 1});
+        const bigMsgs = await requestSnap(G1, 1);
+        assert.ok(bigMsgs.length >= 17 && bigMsgs.every((m, idx) => m.body.page === idx && m.body.count === bigMsgs.length),
+          "17 MiB ASCII snapshot pages on v6 (" + bigMsgs.length + " pages)");
+        const bigParsed = JSON.parse(bigMsgs.map(m => m.body.data).join(""));
+        assert.equal(C.create({replica: G1, snapshot: bigParsed.snap}).project().big16.length, 1000000);
+        Live.leave(true);
+      });
+    } finally {
+      globalThis.WaffleCollabTransport.connect = origConnect;
     }
   }
 

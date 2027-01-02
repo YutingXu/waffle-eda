@@ -379,21 +379,22 @@ namespace Waffle.Windows
                         break;
                     }
                     if (!r.EndOfMessage) continue;
-                    var raw = message.ToArray();
                     var kind = currentType.Value;
-                    message.SetLength(0);
+                    var length = (int)message.Length;
+                    var raw = message.GetBuffer();
                     currentType = null;
                     lock (gate) if (c.Closed) return;
                     var e = Event(id, "message");
                     if (kind == WebSocketMessageType.Binary)
                     {
-                        e["data"] = Convert.ToBase64String(raw);
+                        e["data"] = Convert.ToBase64String(raw, 0, length);
                         e["binary"] = true;
                     }
                     else
                     {
-                        e["data"] = Encoding.UTF8.GetString(raw);
+                        e["data"] = Encoding.UTF8.GetString(raw, 0, length);
                     }
+                    message.SetLength(0);
                     c.Events?.Invoke(e);
                 }
             }

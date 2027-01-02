@@ -38,6 +38,27 @@ globalThis.WaffleCollabPresence = (() => {
     return folder?.grant && !folder.temporary && folder.grant === G.WaffleHost?.folderGitGrant ? folder : null;
   }
   const PREF_NAME = "collab.displayName", PREF_ON = "collab.locking", PREF_LIVE = "collab.realtime", PREF_RELAY = "collab.relay", PREF_PATH = "collab.path", PREF_POLICY = "collab.accessPolicy";
+  const utf8 = new TextEncoder();
+  const FALLBACK_TRANSPORT_CONSTANTS = Object.freeze({
+    PQ_SUITE: "v6-mlkem768-mldsa65", LEGACY_SUITE: "v5-aes256-ecdsa", PQ_PROTOCOL: 6,
+    UPGRADE_MESSAGE: "Update Waffle to join this session."
+  });
+  const transportConstants = () => {
+    const c = G.WaffleCollabTransport?.constants;
+    return c?.PQ_SUITE ? c : FALLBACK_TRANSPORT_CONSTANTS;
+  };
+  function resolveSuite(opts, fallback) {
+    const T = G.WaffleCollabTransport;
+    if (typeof T?.resolveSuite === "function") return T.resolveSuite(opts, fallback);
+    const C = transportConstants(), proto = opts?.protocol;
+    if (proto != null) {
+      if (!Number.isInteger(proto) || proto < 1) throw Error("Invalid session protocol.");
+      if (proto > C.PQ_PROTOCOL) throw Error(C.UPGRADE_MESSAGE);
+      if (proto < 5) throw Error("This session uses an older Waffle protocol (" + proto + ") that is no longer supported.");
+      return opts?.suite || (proto === C.PQ_PROTOCOL ? C.PQ_SUITE : C.LEGACY_SUITE);
+    }
+    return opts?.suite || fallback;
+  }
   // A private relay's host invitation holds a token: a secret, so it stays out of Preferences (which
   // export and import) under its own key (security review N5).
   const HOST_TOKEN = "atrium.collab.hostToken";
@@ -131,8 +152,8 @@ globalThis.WaffleCollabPresence = (() => {
   const notify = (t, kind, ms = 4200) => { G.WaffleNavCommon.toast(t, {kind, ms}); host?.info?.(t); };
   let host = null;
   // The live-session renderers load with the first session (lazy.js registers this module only).
-  for (const [name, file] of [["WaffleCollabAccessPolicy", "packages/collab-ui/collab-access-policy.js"], ["WaffleCollabCursors", "packages/collab-ui/collab-cursors.js"], ["WaffleCollabObjectMotion", "packages/collab-ui/collab-object-motion.js"], ["WaffleCollabPair", "packages/collab-ui/collab-pair.js"]])
-    if (G.WaffleLazy?.register && !G.WaffleLazy.modules?.().includes(name)) G.WaffleLazy.register(name, {scripts: [file]});
+  for (const [name, file, deps] of [["WaffleCollabAccessPolicy", "packages/collab-ui/collab-access-policy.js"], ["WaffleCollabCursors", "packages/collab-ui/collab-cursors.js"], ["WaffleCollabObjectMotion", "packages/collab-ui/collab-object-motion.js"], ["WaffleCollabPair", "packages/collab-ui/collab-pair.js", ["WaffleBase64", "WaffleDeflateRaw"]]])
+    if (G.WaffleLazy?.register && !G.WaffleLazy.modules?.().includes(name)) G.WaffleLazy.register(name, {scripts: [file], ...(deps ? {deps} : {})});
 
   // ------------------------------------------------------------------ badges
   const glyphs = new Map();
@@ -940,9 +961,10 @@ globalThis.WaffleCollabPresence = (() => {
     async function begin(mode, url, roomKey, o = {}) {
       if (G.WaffleProjectWindowClient?.isMirror?.()) return;
       if (typeof o === "string" || o === null) o = {host: o};
-      const hostId = o.host || null;
+      const hostId = o.host || null, C = transportConstants();
+      const suite = resolveSuite({suite: o.suite, protocol: o.protocol}, C.PQ_SUITE);
       if (S) leave();
-      const session = S = {me: null, host: hostId, url, mode, manual: !!o.manual, started: Date.now(), peers: new Map(), claims: new Set(), followed: null, applying: false, status: "Connecting…", connection: "connecting", r: null, t: null, timers: [], offs: [], acked: 0, ackedClock: 0};
+      const session = S = {me: null, host: hostId, suite, url, mode, manual: !!o.manual, pairing: o.pairing || null, started: Date.now(), peers: new Map(), claims: new Set(), followed: null, applying: false, status: "Connecting…", connection: "connecting", r: null, t: null, timers: [], offs: [], acked: 0, ackedClock: 0};
       // Listen before loading the transport. A replacement during connection must
       // neither become the hosted project nor be overwritten by a guest snapshot.
       session.offs.push(host.on("replace", detail => {
@@ -988,7 +1010,7 @@ globalThis.WaffleCollabPresence = (() => {
         await G.WaffleLazy.forContent();
         if (S !== session) return;
         const widgets = ["WaffleWidgetCatalogue", "WaffleTableData", "WaffleNotebook"];
-        if (typeof G.WaffleLazy?.need === "function") await G.WaffleLazy.need(["WaffleCollabAccessPolicy", "WaffleCollabCRDT", "WaffleCollabTransport", "WaffleCollabCursors", "WaffleCollabObjectMotion", "WaffleUndoStore", ...widgets, ...(url === "pair" ? ["WaffleCollabPair"] : [])]);
+        if (typeof G.WaffleLazy?.need === "function") await G.WaffleLazy.need(["WaffleCollabAccessPolicy", "WaffleCollabCRDT", "WaffleCollabTransport", ...(suite === C.PQ_SUITE ? ["WaffleCollabCryptoPQ"] : []), "WaffleCollabCursors", "WaffleCollabObjectMotion", "WaffleUndoStore", ...widgets, ...(url === "pair" ? ["WaffleCollabPair"] : [])]);
         if (S !== session) return;
         session.cursors = G.WaffleCollabCursors.create(host, peers, COLOURS, {softLockTtl: SOFT_LOCK_TTL});
         session.objectMotion = G.WaffleCollabObjectMotion.create(host);
@@ -1008,7 +1030,7 @@ globalThis.WaffleCollabPresence = (() => {
         const carrier = await resolveCarrier(session, mode, url, roomKey, salt, o);
         if (S !== session || !carrier) return;
         const {address, WebSocket, path, accessPolicy: dialPolicy, allowPeer} = carrier;
-        const t = await T.connect({url: address, WebSocket, roomKey, salt, hostToken, persist: true, host: hostId, owner, path,
+        const t = await T.connect({url: address, WebSocket, roomKey, salt, suite, hostToken, persist: true, host: hostId, owner, path,
           accessPolicy: dialPolicy, ...(allowPeer ? {allowPeer} : {}), cancelled: () => S !== session,
           heartbeat: HEARTBEAT, onBeat() { if (S === session) heartbeat(session); },
           onMessage(...args) { if (S === session) onMessage(...args); },
@@ -1027,7 +1049,7 @@ globalThis.WaffleCollabPresence = (() => {
           const replica = session.r, I = G.WaffleIdle;
           (I ? f => I.idle(f, {timeout: 2000}) : f => setTimeout(f, 50))(() => { if (S === session && session.r === replica) replica.hiddenCount(); });
           session.base = "host";
-          if (!session.hub) session.invite = T.invitation({relay: o.lan ? "ws://" + lanHostPort(lanAddresses(o.lan)[0] || "127.0.0.1", o.lan.port) : url, roomKey, host: t.peer, salt});
+          if (!session.hub) session.invite = T.invitation({relay: o.lan ? "ws://" + lanHostPort(lanAddresses(o.lan)[0] || "127.0.0.1", o.lan.port) : url, roomKey, host: t.peer, salt, suite: t.suite});
         }
       } catch (e) { if (S === session) leave(); throw e; }
       attachSessionInput(session);
@@ -1036,7 +1058,7 @@ globalThis.WaffleCollabPresence = (() => {
       G.WaffleHistoryPanel?.sessionChanged();
       emitSessionChange();
       renderStrip(); soon();
-      return {room: session.t.room, peer: session.me, host: session.host, salt: session.salt || null, ...(session.invite || {})};
+      return {room: session.t.room, peer: session.me, host: session.host, salt: session.salt || null, suite: session.t.suite, ...(session.invite || {})};
     }
     function attachSessionInput(session) {
       session.lastCamera = host.view().camera();
@@ -1443,7 +1465,7 @@ globalThis.WaffleCollabPresence = (() => {
     const hello = to => S?.t?.send("hello", {...(to && {to}), name: (pref(PREF_NAME, "") || "Someone").slice(0, 64), has: !!S.r, vv: S.r?.vv() || {}, waypoints: true, personalUndo: 2, reviewRecords: 1, pagedVersions: 1,
       sharedRestore: isHost(S.me) ? "host" : S.host ? "guest" : null, joinRound: S.joinRound, base: S.r ? S.base || null : null,
       ...(isHost(S.me) && {acks: 1, ...((S.lan || S.hub) && {hub: 1})}),
-      app: appVersion(), format: FORMAT(), protocol: G.WaffleCollabTransport?.constants.PROTOCOL});
+      app: appVersion(), format: FORMAT(), protocol: S.t?.protocol ?? G.WaffleCollabTransport?.constants.PROTOCOL});
     const roundOf = body => Number.isSafeInteger(body.joinRound) && body.joinRound > 0 ? body.joinRound : 0;
     const stateKey = s => { const st = s.r.stats(); return st.clock + ":" + st.applied + ":" + (s.mergeGen || 0); };
     function clearSnapCache(session = S) {
@@ -1453,15 +1475,81 @@ globalThis.WaffleCollabPresence = (() => {
       session.snapCache = null;
     }
     function sendSnapshot(to, joinRound, reset = false) {
-      const session = S, key = stateKey(session);
-      const snap = session.snapCache?.r === session.r && session.snapCache.key === key
+      const session = S, t = session.t, key = stateKey(session);
+      const target = session.peers.get(to);
+      if (t?.rawFraming && G.WaffleDeflateRaw) {
+        let entry = session.snapCache?.r === session.r && session.snapCache.key === key && session.snapCache.ready ? session.snapCache : null;
+        if (!entry) {
+          const snap = session.r.snapshot();
+          const reviewRecords = !!snap.reviewRecords;
+          if (reviewRecords && !target?.reviewRecords) {
+            t.send("snapshot", {to, joinRound, error: "Update Waffle to join this project with shared Review records. Your current project is unchanged."}); return;
+          }
+          const tailBytes = utf8.encode(JSON.stringify(snap) + "}");
+          const rawLen = tailBytes.byteLength;
+          entry = {r: session.r, key, reviewRecords, rawLen, ready: null};
+          entry.ready = rawLen >= 1024
+            ? G.WaffleDeflateRaw.compress(tailBytes).then(
+                c => c.byteLength < rawLen - 8 ? {bytes: c, compressed: true} : {bytes: tailBytes, compressed: false},
+                err => { if (session.snapCache === entry) clearSnapCache(session); throw err; }
+              )
+            : Promise.resolve({bytes: tailBytes, compressed: false});
+          entry.ready.catch(() => { /* silent: optional-cache */ });
+          session.snapCache = entry;
+        }
+        clearTimeout(session.snapCacheTimer);
+        session.snapCacheTimer = setTimeout(() => { if (S === session) clearSnapCache(session); }, 5000);
+        if (entry.reviewRecords && !target?.reviewRecords) {
+          t.send("snapshot", {to, joinRound, error: "Update Waffle to join this project with shared Review records. Your current project is unchanged."}); return;
+        }
+        const snapHeader = {to, joinRound, ...(reset && {reset: true}), ...(isHost(session.me) && session.restoreBoundary)};
+        const fallback = () => {
+          if (S !== session || session.t !== t || session.connection !== "open" || !session.r) return;
+          const peerInfo = session.peers.get(to);
+          const snap = session.r.snapshot();
+          if (snap.reviewRecords && !peerInfo?.reviewRecords) {
+            t.send("snapshot", {to, joinRound, error: "Update Waffle to join this project with shared Review records. Your current project is unchanged."}); return;
+          }
+          const body = {to, joinRound, ...(reset && {reset: true}), ...(isHost(session.me) && session.restoreBoundary), snap};
+          sendVersion("snapshot", body, !!(peerInfo?.pagedVersions || peerInfo?.sharedRestore));
+        };
+        entry.ready.then(packed => {
+          if (S !== session || session.t !== t || session.connection !== "open" || !session.r) return;
+          if (session.r !== entry.r || stateKey(session) !== entry.key) { sendSnapshot(to, joinRound, reset); return; }
+          const prefix = utf8.encode(JSON.stringify(snapHeader).slice(0, -1) + ',"snap":');
+          const maxTransfer = t.maxTransfer || G.WaffleCollabTransport?.constants?.MAX_BIN_TRANSFER_BYTES || VERSION_LIMIT;
+          const maxBody = t.maxBody || VERSION_LIMIT;
+          try {
+            if (packed.compressed && prefix.byteLength <= 0xffff &&
+                5 + prefix.byteLength + packed.bytes.byteLength <= maxTransfer &&
+                prefix.byteLength + entry.rawLen <= maxBody) {
+              const len = prefix.byteLength;
+              const out = new Uint8Array(5 + len + packed.bytes.byteLength);
+              out[0] = 0x00; out[1] = len & 0xff; out[2] = len >> 8; out[3] = (~len) & 0xff; out[4] = ((~len) >> 8) & 0xff;
+              out.set(prefix, 5);
+              out.set(packed.bytes, 5 + len);
+              t.send("snapshot", null, {to, encoded: out, precompressed: true});
+              return;
+            }
+            if (!packed.compressed && prefix.byteLength + entry.rawLen <= maxTransfer && prefix.byteLength + entry.rawLen <= maxBody) {
+              const out = new Uint8Array(prefix.byteLength + packed.bytes.byteLength);
+              out.set(prefix, 0);
+              out.set(packed.bytes, prefix.byteLength);
+              t.send("snapshot", null, {to, encoded: out, compress: false});
+              return;
+            }
+          } catch { /* silent: optional-cache */ fallback(); return; }
+          fallback();
+        }, fallback);
+        return;
+      }
+      const snap = session.snapCache?.r === session.r && session.snapCache.key === key && session.snapCache.snap
         ? session.snapCache.snap
         : (session.snapCache = {r: session.r, key, snap: session.r.snapshot()}).snap;
       clearTimeout(session.snapCacheTimer);
       session.snapCacheTimer = setTimeout(() => { if (S === session) clearSnapCache(session); }, 5000);
-      const target = session.peers.get(to);
       if (snap.reviewRecords && !target?.reviewRecords) {
-        session.t.send("snapshot", {to, joinRound, error: "Update Waffle to join this project with shared Review records. Your current project is unchanged."}); return;
+        t.send("snapshot", {to, joinRound, error: "Update Waffle to join this project with shared Review records. Your current project is unchanged."}); return;
       }
       sendVersion("snapshot", {to, joinRound, ...(reset && {reset: true}), ...(isHost(session.me) && session.restoreBoundary), snap}, !!(target?.pagedVersions || target?.sharedRestore));
     }
@@ -1506,11 +1594,40 @@ globalThis.WaffleCollabPresence = (() => {
     // mutates the project until Drop or Escape settles its Undo mark.
     // Apply signed design messages in arrival order after that mark, including when the
     // user cancels. Presence, acknowledgements and restore readiness remain live.
+    function boundedJsonSize(val, limit) {
+      let size = 0;
+      const stack = [val];
+      while (stack.length) {
+        const v = stack.pop();
+        if (v == null) size += 4;
+        else if (typeof v === "string") size += v.length + 2;
+        else if (typeof v === "number") size += Number.isFinite(v) ? String(v).length : 4;
+        else if (typeof v === "boolean") size += v ? 4 : 5;
+        else if (Array.isArray(v)) {
+          size += 2 + (v.length > 1 ? v.length - 1 : 0);
+          if (size + v.length > limit) return size + v.length;
+          for (let i = 0; i < v.length; i++) stack.push(v[i]);
+        } else if (typeof v === "object") {
+          size += 2;
+          let first = true;
+          for (const k in v) {
+            if (!Object.hasOwn(v, k) || v[k] === undefined) continue;
+            size += k.length + (first ? 3 : 4);
+            first = false;
+            if (size > limit) return size;
+            stack.push(v[k]);
+          }
+        }
+        if (size > limit) return size;
+      }
+      return size;
+    }
     function waitForDrag(kind, body, sender) {
       if (!S.r || (kind !== "ops" && kind !== "snapshot") || !host.drag?.()?.before) return false;
       const waiting = S.dragMessages ||= {messages: [], size: 0};
-      const size = JSON.stringify(body).length;
-      if (waiting.messages.length >= 128 || waiting.size + size > G.WaffleCollabTransport.constants.MAX_BODY) {
+      const budget = G.WaffleCollabTransport.constants.MAX_BODY - waiting.size;
+      const size = waiting.messages.length >= 128 ? budget + 1 : boundedJsonSize(body, budget);
+      if (waiting.messages.length >= 128 || size > budget) {
         const session = S;
         host.setTool("select"); // Cancels the preview and drains the existing queue via move-end.
         if (S !== session) return true;
@@ -2106,16 +2223,38 @@ globalThis.WaffleCollabPresence = (() => {
     // arrive in addressed pages. Keep one incomplete version per sender and one bounded budget.
     const VERSION_PAGE = 1024 * 1024, VERSION_LIMIT = 64 * VERSION_PAGE;
     function sendVersion(kind, body, upgraded = true) {
+      const isV6Bulk = !!S.t?.rawFraming && (S.t.maxBody || 0) >= VERSION_LIMIT;
+      upgraded = upgraded || isV6Bulk;
       const json = JSON.stringify(body);
-      if (json.length <= G.WaffleCollabTransport.constants.MAX_BODY) { S.t.send(kind, body); return; }
+      const directLimit = isV6Bulk ? Math.min(S.t.maxTransfer || VERSION_LIMIT, S.t.maxBody) : G.WaffleCollabTransport.constants.MAX_BODY;
+      if (isV6Bulk) {
+        if (json.length <= directLimit) {
+          const raw = utf8.encode(json);
+          if (raw.byteLength <= directLimit) { S.t.send(kind, body, {encoded: raw}); return; }
+        }
+      } else if (json.length <= directLimit) {
+        S.t.send(kind, body, {json}); return;
+      }
       if (!upgraded || json.length > VERSION_LIMIT) {
         const message = upgraded ? "This project is too large to send as a shared version." : "Open this large shared project with the updated editor.";
         if (kind === "snapshot") { S.t.send(kind, {to: body.to, joinRound: body.joinRound, error: message}); return; }
         throw Error(message);
       }
-      const id = S.me + "." + (++restoreNumber), count = Math.ceil(json.length / VERSION_PAGE);
+      const pages = [];
+      for (let i = 0; i < json.length; ) {
+        let end = Math.min(json.length, i + VERSION_PAGE);
+        if (end < json.length && json.charCodeAt(end - 1) >= 0xD800 && json.charCodeAt(end - 1) <= 0xDBFF) end--;
+        pages.push(json.slice(i, end));
+        i = end;
+      }
+      if (pages.length > VERSION_LIMIT / VERSION_PAGE) {
+        const message = "This project is too large to send as a shared version.";
+        if (kind === "snapshot") { S.t.send(kind, {to: body.to, joinRound: body.joinRound, error: message}); return; }
+        throw Error(message);
+      }
+      const id = S.me + "." + (++restoreNumber), count = pages.length;
       for (let page = 0; page < count; page++) {
-        S.t.send(kind, {to: body.to, joinRound: body.joinRound, id, page, count, data: json.slice(page * VERSION_PAGE, (page + 1) * VERSION_PAGE)});
+        S.t.send(kind, {to: body.to, joinRound: body.joinRound, id, page, count, data: pages[page]});
       }
     }
     function receiveVersion(kind, msg, from) {
@@ -2398,7 +2537,7 @@ globalThis.WaffleCollabPresence = (() => {
       let b;
       try { b = session.r.discardHidden?.(); }
       catch (e) { notify("Could not discard set-aside objects: " + e.message, "warning"); return; }
-      if (b) { sendEdits(b); notify("Discarded the objects this Waffle cannot show, for everyone in the session."); }
+      if (b) { clearSnapCache(session); sendEdits(b); notify("Discarded the objects this Waffle cannot show, for everyone in the session."); }
       session.refreshDialog?.();
     }
     // The invitation link as a QR code (dark modules on white for any scanner, in both themes).
@@ -2438,7 +2577,7 @@ globalThis.WaffleCollabPresence = (() => {
       const P = G.WaffleCollabPair || await G.WaffleLazy.need("WaffleCollabPair");
       if (S !== session) throw Error("The session ended.");
       const carry = session.hub ? sock => session.hub.attach(sock) : sock => P.forward(sock, session.url);
-      const pairing = await P.offer({roomKey: session.roomKey, salt: session.salt, host: session.me, name: (pref(PREF_NAME, "") || "").slice(0, 64), relayed: !session.hub}, carry);
+      const pairing = await P.offer({roomKey: session.roomKey, salt: session.salt, host: session.me, name: (pref(PREF_NAME, "") || "").slice(0, 64), relayed: !session.hub, suite: session.t?.suite || session.suite}, carry);
       if (S !== session) { pairing.close(); throw Error("The session ended."); }
       (session.pairings ||= []).push(pairing);
       return pairing;
@@ -2530,10 +2669,10 @@ globalThis.WaffleCollabPresence = (() => {
     function sessionErrorNotice(K, session, closeDialog) {
       const retry = button("Try again", () => {
         const canRetry = session.url && session.url !== "pair" && !session.lan;
-        const saved = {mode: session.mode, url: session.url, roomKey: session.roomKey, host: session.host, salt: session.salt, manual: !!session.manual};
+        const saved = {mode: session.mode, url: session.url, roomKey: session.roomKey, host: session.host, salt: session.salt, manual: !!session.manual, suite: session.suite};
         closeDialog();
         leave(true);
-        if (canRetry) begin(saved.mode, saved.url, saved.roomKey, {host: saved.host, salt: saved.salt, manual: saved.manual}).then(ok => { if (ok) dialogLive(); }, e => { host?.info?.(e.message); notify(e.message, "error"); });
+        if (canRetry) begin(saved.mode, saved.url, saved.roomKey, {host: saved.host, salt: saved.salt, manual: saved.manual, suite: saved.suite}).then(ok => { if (ok) dialogLive(); }, e => { host?.info?.(e.message); notify(e.message, "error"); });
         else dialogLive();
       }, {variant: "secondary", size: "sm"});
       const prefsBtn = quiet("Preferences…", () => { closeDialog(); openCollabPrefs(); });
@@ -2742,8 +2881,9 @@ globalThis.WaffleCollabPresence = (() => {
         WebSocket = session.hub.hostSocket; address = "ws://pair.invalid"; path = "relay";
       } else if (url === "pair") {
         if (!o.socket) throw Error("Paste the host's pairing code into Join.");
+        if (o.pairing && o.pairing.dc?.readyState !== "open") { leave(); return null; }
         WebSocket = o.socket; address = "ws://pair.invalid"; path = o.path || "relay";
-        session.pairing = o.pairing;
+        session.pairing = o.pairing || null;
         o.pairing?.onEnd?.(() => {
           if (S !== session) return;
           const kept = !!session.r;
@@ -2810,7 +2950,11 @@ globalThis.WaffleCollabPresence = (() => {
           let m = null; try { m = JSON.parse(e.data); } catch { /* silent: probe */ }
           if (m?.t !== "info" || typeof m.salt !== "string") return;
           ws.onclose = null; ws.close();
-          finish(true, {salt: m.salt, name: typeof m.name === "string" ? m.name.slice(0, 64) : "", host: typeof m.host === "string" ? m.host : null});
+          if (m.proto !== undefined && (!Number.isInteger(m.proto) || m.proto < 1)) {
+            finish(false, Error("Invalid session protocol."));
+            return;
+          }
+          finish(true, {salt: m.salt, name: typeof m.name === "string" ? m.name.slice(0, 64) : "", host: typeof m.host === "string" ? m.host : null, proto: m.proto ?? null});
         };
         ws.onclose = ev => { if (ev?.reason && !lastError) lastError = String(ev.reason); fail(); };
       });
@@ -2860,12 +3004,14 @@ globalThis.WaffleCollabPresence = (() => {
         K.propRow("Your reply", reply, {help: "Send it back to " + who + ". It holds no key and works only with their code."}), wait)],
       actions: [copy, {label: "Cancel", role: "dismiss", variant: "secondary"}]});
       reply.focus(); reply.select();
-      d.addEventListener("close", () => { if (S?.pairing !== a) a.close(); }, {once: true});
+      let joined = false;
+      d.addEventListener("close", () => { if (!joined) { if (S?.pairing === a) leave(true); else a.close(); } }, {once: true});
       await a.ready;
       if (!d.open) return;
       wait.textContent = "Connected to " + who + ". Joining…";
       setPref(PREF_LIVE, true);
-      if (await begin("join", "pair", a.invite.roomKey, {...ready, host: a.invite.host, salt: a.invite.salt, socket: a.socket, pairing: a, path: a.invite.relayed ? pathPref() : "relay"})) opened("join");
+      const suite = resolveSuite(a.invite, transportConstants().LEGACY_SUITE);
+      if (await begin("join", "pair", a.invite.roomKey, {...ready, host: a.invite.host, salt: a.invite.salt, suite, socket: a.socket, pairing: a, path: a.invite.relayed ? pathPref() : "relay"})) { joined = true; opened("join"); }
     }
     // Share: host this project (through the relay server in Preferences) or join from an invitation. Enter in the
     // invitation or the session code joins; Enter in another field changes nothing; Escape closes.
@@ -2945,7 +3091,7 @@ globalThis.WaffleCollabPresence = (() => {
           if (!d.open) return;
           const filters = AP()?.nativeOptions?.(accessPolicy());
           if (filters?.corrupt || filters?.nonCidrAllow) throw Error(filters.reason || "Collaboration access policy cannot be applied to LAN listeners.");
-          const lan = await G.WaffleHost.lanStart(k.room, salt, lanName.value.trim() || "Waffle session", filters);
+          const lan = await G.WaffleHost.lanStart(k.room, salt, lanName.value.trim() || "Waffle session", {...(filters || {}), proto: transportConstants().PQ_PROTOCOL});
           let ok = false;
           try { ok = d.open && !!await begin("start", "ws://127.0.0.1:" + lan.port, code, {salt, lan: {...lan, code}}); }
           finally { if (!ok) G.WaffleHost.lanStop().catch(() => {}); }
@@ -2983,10 +3129,15 @@ globalThis.WaffleCollabPresence = (() => {
           if (!verdict.allowed) { showError(verdict.reason, invite); return; }
           if (code.replace(/-/g, "").length < 16) { showError("Enter the 16-character session code from the host.", codeInput); return; }
           const info = await lanInfo(url, dialogAbort.signal);
+          if (!G.WaffleCollabTransport) await G.WaffleLazy.need("WaffleCollabTransport");
+          if (!current()) return;
+          let suite;
+          try { suite = resolveSuite({protocol: info.proto}, transportConstants().LEGACY_SUITE); }
+          catch (e) { showError(e.message, invite); return; }
           const ready = await prepare("join");
           if (!ready) return;
           setPref(PREF_LIVE, true);
-          if (await begin("join", url, code, {...ready, salt: info.salt, host: info.host})) opened("join");
+          if (await begin("join", url, code, {...ready, salt: info.salt, host: info.host, suite})) opened("join");
           return;
         }
         await G.WaffleLazy?.need?.("WaffleCollabTransport");
@@ -2994,6 +3145,9 @@ globalThis.WaffleCollabPresence = (() => {
         if (what.kind === "offer") { await joinWithCode(K, d, invite.value, prepare, opened); return; }
         const parsed = G.WaffleCollabTransport.parseInvitation(invite.value);
         if (!parsed) { showError("Paste the complete invitation link or text from the host.", invite); return; }
+        let suite;
+        try { suite = resolveSuite(parsed, transportConstants().LEGACY_SUITE); }
+        catch (e) { showError(e.message, invite); return; }
         if (parsed.relay !== "local") {
           const verdict = checkTarget(parsed.relay);
           if (!verdict.allowed) { showError(verdict.reason, invite); return; }
@@ -3001,7 +3155,7 @@ globalThis.WaffleCollabPresence = (() => {
         const ready = await prepare("join");
         if (!ready) return;
         setPref(PREF_LIVE, true);
-        if (await begin("join", parsed.relay, parsed.roomKey, {...parsed, ...ready})) opened("join");
+        if (await begin("join", parsed.relay, parsed.roomKey, {...parsed, suite, ...ready})) opened("join");
       });
       invite.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!codeRow.hidden && !codeInput.value) codeInput.focus(); else joinNow(); } });
       codeInput.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); joinNow(); } });
@@ -3140,7 +3294,8 @@ globalThis.WaffleCollabPresence = (() => {
       if (!current()) return;
       const parsed = G.WaffleCollabTransport.parseInvitation(a);
       if (!parsed) throw Error("That is not a Waffle invitation.");
-      return Live.begin("join", parsed.relay, parsed.roomKey, parsed);
+      const suite = resolveSuite(parsed, transportConstants().LEGACY_SUITE);
+      return Live.begin("join", parsed.relay, parsed.roomKey, {...parsed, suite});
     }
     return Live.begin("join", a, b, c);
   }

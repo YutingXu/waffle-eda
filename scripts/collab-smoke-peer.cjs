@@ -16,7 +16,7 @@
 // getStats() (selected candidate pair, candidate types, protocols, relayProtocol). Exits 0 on pass,
 // 1 on test failure, 2 on usage or environment error.
 const {
-  opt, parseMdns, serve, launchBrowser, closePeerPage,
+  DEFAULT_SUITE, opt, defaultExpectPath, parseCommonOptions, serve, launchBrowser, closePeerPage,
   CONNECT_PEER, RUN_PEER, gradePeerResult
 } = require("./lib/collab-smoke-lib.cjs");
 
@@ -32,7 +32,7 @@ Options:
   --host-peer PEER_ID              Expected host peer ID (guest verifies identity match)
   --host-token TOKEN               Private-relay host token (env: WAFFLE_HOST_TOKEN / ATRIUM_HOST_TOKEN)
   --ice-filter udp|tcp|tls         Restrict ICE servers to UDP 3478, TCP 3478, or TURNS/TLS 5349
-  --suite NAME                     Crypto suite id (default: v5-aes256-ecdsa; Phase-2 PQ-E2EE hook)
+  --suite NAME                     Crypto suite id (default: v6-mlkem768-mldsa65; also v5-aes256-ecdsa)
   --rounds N                       Echo RTT rounds (default: 20; guest negotiates workload with host)
   --payload-bytes N                Chunked snapshot payload size in bytes, 0 to skip (default: 1048576)
   --expect-path PATH               Expected path: direct|turn|relay|webrtc (default derived from --mode)
@@ -50,21 +50,14 @@ if (args.includes("--help") || args.includes("-h")) {
 const role = opt(args, "role", "");
 const relay = opt(args, "relay", args.find(a => /^wss?:\/\//i.test(a)) || "");
 const mode = opt(args, "mode", "auto");
-const iceFilter = opt(args, "ice-filter", "") || null;
-const suite = opt(args, "suite", "") || null;
 const roomKeyArg = opt(args, "room-key", "") || null;
 const noSalt = args.includes("--no-salt");
 const saltArg = noSalt ? "" : opt(args, "salt", null);
 const hostPeerArg = opt(args, "host-peer", "") || null;
-const hostToken = opt(args, "host-token", process.env.WAFFLE_HOST_TOKEN || process.env.ATRIUM_HOST_TOKEN || "") || undefined;
-const rounds = Math.max(1, Number(opt(args, "rounds", "20")) || 20);
-const payloadBytesArg = opt(args, "payload-bytes", null);
-const payloadBytes = payloadBytesArg === null ? 1048576 : (/^\d+$/.test(String(payloadBytesArg).trim()) ? Number(payloadBytesArg) : NaN);
-const expectPath = opt(args, "expect-path", mode === "relay" ? "relay" : mode === "turn" ? "turn" : "webrtc");
-const browserKind = opt(args, "browser", "chromium");
-const {mdns, error: mdnsError} = parseMdns(args, "off");
-const timeoutMs = Math.max(2000, Number(opt(args, "timeout-ms", "30000")) || 30000);
-const asJSON = args.includes("--json");
+const expectPath = opt(args, "expect-path", defaultExpectPath(mode));
+const {hostToken, rounds, payloadBytes, iceFilter, suite, browserKind, mdns, timeoutMs, asJSON, error: commonError} = parseCommonOptions(args, {
+  rounds: 20, payloadBytes: 1048576, timeoutMs: 30000, mdns: "off"
+});
 
 function failUsage(msg) {
   console.error("collab-smoke-peer: " + msg);
@@ -74,11 +67,8 @@ function failUsage(msg) {
 if (role !== "host" && role !== "guest") failUsage("--role must be host or guest");
 if (!/^wss?:\/\//i.test(relay)) failUsage("--relay must be a ws:// or wss:// URL");
 if (!["auto", "turn", "relay"].includes(mode)) failUsage("--mode must be auto, turn, or relay");
-if (iceFilter && !["udp", "tcp", "tls"].includes(iceFilter)) failUsage("--ice-filter must be udp, tcp, or tls");
 if (!["direct", "turn", "relay", "webrtc"].includes(expectPath)) failUsage("--expect-path must be direct, turn, relay, or webrtc");
-if (!["chromium", "webkit"].includes(browserKind)) failUsage("--browser must be chromium or webkit");
-if (!Number.isSafeInteger(payloadBytes) || payloadBytes < 0 || payloadBytes > 7 * 1024 * 1024) failUsage("--payload-bytes must be between 0 and 7340032");
-if (mdnsError) failUsage(mdnsError);
+if (commonError) failUsage(commonError);
 if (role === "guest" && !roomKeyArg) failUsage("--room-key is required for --role guest");
 
 (async () => {
@@ -96,7 +86,7 @@ if (role === "guest" && !roomKeyArg) failUsage("--room-key is required for --rol
         hostToken, iceFilter, suite, timeoutMs
       });
       if (!joined.ok) {
-        result = {event: "result", role, relay, mode, iceFilter, suite: suite || "v5-aes256-ecdsa", expectPath, ok: false, error: joined.error, log: joined.log};
+        result = {event: "result", role, relay, mode, iceFilter, suite: suite || DEFAULT_SUITE, expectPath, ok: false, error: joined.error, log: joined.log};
       } else {
         if (role === "host") {
           process.stdout.write(JSON.stringify({

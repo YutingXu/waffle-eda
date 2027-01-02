@@ -1,7 +1,7 @@
 "use strict";
 // Pairing codes and in-window hub relay (collab-pair.js + collab-transport.js) in plain Node.
 const assert = require("node:assert/strict"), {webcrypto} = require("node:crypto"); const {loadApp, tick, until} = require("../support/project-test.cjs");
-Object.defineProperty(globalThis, "crypto", {value: webcrypto, configurable: true}); loadApp("collab-transport", "collab-pair"); const T = WaffleCollabTransport, P = WaffleCollabPair;
+Object.defineProperty(globalThis, "crypto", {value: webcrypto, configurable: true}); loadApp("base64", "zip", "zipjs-deflate", "deflate-raw", "noble", "collab-access-policy", "collab-transport", "collab-crypto-pq", "collab-pair"); const T = WaffleCollabTransport, P = WaffleCollabPair;
 function channels() {
   const make = () => ({readyState: "open", bufferedAmount: 0, onmessage: null, closers: [], addEventListener(type, fn) { if (type === "close") this.closers.push(fn); }, send(d) {
       if (this.readyState !== "open") throw Error("closed"); setImmediate(() => this.other.readyState === "open" && this.other.onmessage?.({data: d})); this.sent = (this.sent || 0) + 1;
@@ -227,32 +227,52 @@ require("../support/async-suite.cjs")(async () => {
       }
     };
   });
-  const binGot = {host: [], guest: []};
-  const binHost = await T.connect({url: "ws://pair.invalid", roomKey, salt, suite: "v6-pair-bin", path: "relay",
-    WebSocket: binHub.hostSocket, onMessage(kind, body, from) { binGot.host.push({kind, body, from}); }});
-  await until(() => binHost.state === "open", "binary pair host open");
-  const [pgMine, pgTheirs] = channels();
-  let seenBinaryChunks = 0;
-  const origSend = pgMine.send.bind(pgMine);
-  pgMine.send = d => { if (d instanceof Uint8Array) seenBinaryChunks++; return origSend(d); };
-  binHub.attach(P.channelSocket(pgTheirs));
-  let pgUsed = false;
-  const binGuest = await T.connect({url: "ws://pair.invalid", roomKey, salt, suite: "v6-pair-bin", path: "relay",
-    WebSocket: P.socketClass(() => pgUsed ? null : (pgUsed = true, P.channelSocket(pgMine))),
-    onMessage(kind, body, from) { binGot.guest.push({kind, body, from}); }});
-  await until(() => binGuest.state === "open" && binHost.paths().has(binGuest.peer), "binary pair guest bound");
+  async function openBinaryPair({roomKey: rk, salt: st, suite, waitBoth = false}) {
+    const keys = await T.keys(rk, st);
+    const hub = P.hub(keys.room, keys.auth);
+    const got = {host: [], guest: []};
+    const host = await T.connect({
+      url: "ws://pair.invalid", roomKey: rk, salt: st, suite, path: "relay",
+      WebSocket: hub.hostSocket,
+      onMessage(kind, body, from, info) { got.host.push({kind, body, from, info}); }
+    });
+    await until(() => host.state === "open", suite + " pair host open");
+    const [mine, theirs] = channels();
+    let seenBinaryChunks = 0;
+    const origSend = mine.send.bind(mine);
+    mine.send = d => { if (d instanceof Uint8Array) seenBinaryChunks++; return origSend(d); };
+    hub.attach(P.channelSocket(theirs));
+    let used = false;
+    const guest = await T.connect({
+      url: "ws://pair.invalid", roomKey: rk, salt: st, suite, path: "relay",
+      WebSocket: P.socketClass(() => used ? null : (used = true, P.channelSocket(mine))),
+      onMessage(kind, body, from, info) { got.guest.push({kind, body, from, info}); }
+    });
+    await until(
+      () => guest.state === "open" && host.paths().has(guest.peer) && (!waitBoth || guest.paths().has(host.peer)),
+      suite + " pair guest bound", 10000
+    );
+    return {
+      hub, host, guest, got,
+      binChunks: () => seenBinaryChunks,
+      close() { host.close(); guest.close(); hub.close(); }
+    };
+  }
+
+  const binPair = await openBinaryPair({roomKey, salt, suite: "v6-pair-bin"});
   openedMeta.length = 0;
   const binPayload = "B".repeat(40000);
-  await binGuest.send("ops", {binPayload});
-  await until(() => binGot.host.some(m => m.body?.binPayload === binPayload), "binary pair op=0x2 reaches host");
-  await binHost.send("ops", {to: binGuest.peer, reply: "ok-bin"});
-  await until(() => binGot.guest.some(m => m.body?.reply === "ok-bin"), "unicast binary pair op=0x2 reaches guest");
-  assert.ok(seenBinaryChunks > 2, "pairing DataChannel carried native binary Uint8Array chunks without base64 fallback");
-  assert.ok(openedMeta.some(m => m.peer === binHost.peer && (m.flags & T.constants.FLAGS.COMPRESSED) !== 0),
+  await binPair.guest.send("ops", {binPayload});
+  await until(() => binPair.got.host.some(m => m.body?.binPayload === binPayload), "binary pair op=0x2 reaches host");
+  await binPair.host.send("ops", {to: binPair.guest.peer, reply: "ok-bin"});
+  await until(() => binPair.got.guest.some(m => m.body?.reply === "ok-bin"), "unicast binary pair op=0x2 reaches guest");
+  assert.ok(binPair.binChunks() > 2, "pairing DataChannel carried native binary Uint8Array chunks without base64 fallback");
+  assert.ok(openedMeta.some(m => m.peer === binPair.host.peer && (m.flags & T.constants.FLAGS.COMPRESSED) !== 0),
     "hub preserves FLAG_COMPRESSED on broadcast op=0x2 frames");
-  assert.ok(openedMeta.some(m => m.peer === binGuest.peer && (m.flags & T.constants.FLAGS.COMPRESSED) !== 0),
+  assert.ok(openedMeta.some(m => m.peer === binPair.guest.peer && (m.flags & T.constants.FLAGS.COMPRESSED) !== 0),
     "hub preserves FLAG_COMPRESSED on unicast op=0x2 frames");
-  binHost.close(); binGuest.close(); binHub.close();
+  binPair.close();
+  binHub.close();
 
   // 2b. hub() sheds lane === 2 transient frames when recipient bufferedAmount > STALL / 4 without closing it.
   {
@@ -375,5 +395,75 @@ require("../support/async-suite.cjs")(async () => {
     await until(() => congestedWs.closed && bClient.readyState === "closed", "forward() closes on ws.bufferedAmount > STALL", 2000);
   }
 
-  console.log("collab-pair: ok (codes compressed and whitespace-tolerant, damaged codes refused, hub joins, host and guest messages, large bodies in pieces, the keepalive answered to its sender, wrong key refused, leaving, offer TTL, candidate check, socketClass early close and error propagation, hub joinTimeout, native binary channelSocket/hub/forward, empty 0x2B OOM, m.to dedup, forward byte cap)");
+  // ---- v6-mlkem768-mldsa65 pairing round-trip: p: 6 invite propagation & binary frame exchange ----
+  {
+    const v6Suite = "v6-mlkem768-mldsa65";
+    const v6Key = T.newRoomKey(), v6Salt = T.newSalt();
+    const v6HostId = "p" + "B".repeat(22);
+    const v6Offer = await P.offer({roomKey: v6Key, salt: v6Salt, host: v6HostId, suite: v6Suite, ttl: 60000}, () => {}, MockRTC);
+    const unpackedV6 = await P.unpack("atrium-offer.", v6Offer.code);
+    assert.equal(unpackedV6.p, 6, "v6 pairing offer packs p: 6");
+    const v6Ans = await P.answer(v6Offer.code, MockRTC, {timeout: 2000});
+    assert.equal(v6Ans.invite.suite, v6Suite, "v6 pairing answer propagates suite: v6-mlkem768-mldsa65");
+    assert.equal(v6Ans.invite.roomKey, v6Key);
+    assert.equal(v6Ans.invite.salt, v6Salt);
+    assert.equal(v6Ans.invite.host, v6HostId);
+    v6Ans.ready.catch(() => {});
+    v6Ans.close();
+    v6Offer.close();
+
+    // Legacy v5 offer omits p and leaves invite.suite unset.
+    const v5Offer = await P.offer({roomKey: v6Key, salt: v6Salt, host: v6HostId, ttl: 60000}, () => {}, MockRTC);
+    const unpackedV5 = await P.unpack("atrium-offer.", v5Offer.code);
+    assert.equal(unpackedV5.p, undefined, "legacy v5 pairing offer omits p");
+    const v5Ans = await P.answer(v5Offer.code, MockRTC, {timeout: 2000});
+    assert.equal(v5Ans.invite.suite, undefined, "legacy v5 pairing answer omits suite");
+    v5Ans.ready.catch(() => {});
+    v5Ans.close();
+    v5Offer.close();
+
+    // Future protocol > 6 and malformed o.p values are rejected cleanly by P.answer().
+    const futureOffer = await P.pack("atrium-offer.", {v: 1, i: "0123abcd", sdp: goodSdp, k: v6Key, s: v6Salt, h: v6HostId, p: 7});
+    await assert.rejects(P.answer(futureOffer, MockRTC), /Update Waffle to join this session\./, "P.answer rejects future o.p > 6");
+    for (const badP of [0, -1, "6", 1.5]) {
+      const badOffer = await P.pack("atrium-offer.", {v: 1, i: "0123abcd", sdp: goodSdp, k: v6Key, s: v6Salt, h: v6HostId, p: badP});
+      await assert.rejects(P.answer(badOffer, MockRTC), /damaged/, "P.answer rejects invalid o.p=" + JSON.stringify(badP));
+    }
+
+    // parseInvitation: validates exact integer 1..99, rejects malformed &v=abc, sets protocol: 7 for &v=7, omits both when absent.
+    const invV6 = T.invitation({relay: "wss://collab.example.org", roomKey: v6Key, salt: v6Salt, host: v6HostId, suite: v6Suite});
+    const invV5 = T.invitation({relay: "wss://collab.example.org", roomKey: v6Key, salt: v6Salt, host: v6HostId});
+    assert.equal(T.parseInvitation(invV6.link.replace("&v=6", "&v=abc")), null, "parseInvitation rejects malformed &v=abc");
+    assert.equal(T.parseInvitation(invV6.text.replace("Protocol: 6", "Protocol: abc")), null, "parseInvitation rejects malformed Protocol: abc");
+    assert.equal(T.parseInvitation(invV6.link.replace("&v=6", "&v=0")), null, "parseInvitation rejects &v=0");
+    const parsedV7 = T.parseInvitation(invV6.link.replace("&v=6", "&v=7"));
+    assert.equal(parsedV7?.protocol, 7, "parseInvitation sets protocol: 7 for &v=7");
+    assert.equal(parsedV7?.suite, undefined, "parseInvitation leaves suite unset for future &v=7");
+    assert.equal(T.parseInvitation(invV6.text.replace("Protocol: 6", "Protocol: 7"))?.protocol, 7, "parseInvitation sets protocol: 7 for Protocol: 7");
+    assert.deepEqual(T.parseInvitation(invV6.link), {relay: "wss://collab.example.org", roomKey: v6Key, host: v6HostId, salt: v6Salt, protocol: 6, suite: v6Suite});
+    const parsedV5 = T.parseInvitation(invV5.link);
+    assert.deepEqual(parsedV5, {relay: "wss://collab.example.org", roomKey: v6Key, host: v6HostId, salt: v6Salt});
+    assert.ok(!("protocol" in parsedV5) && !("suite" in parsedV5), "parseInvitation omits protocol and suite when absent");
+
+    // Real v6-mlkem768-mldsa65 host + guest binary frame exchange through P.hub + P.channelSocket.
+    const v6Pair = await openBinaryPair({roomKey: v6Key, salt: v6Salt, suite: v6Suite, waitBoth: true});
+    const {host: v6Host, guest: v6Guest, got: v6Got} = v6Pair;
+    assert.equal(v6Host.protocol, 6);
+    assert.equal(v6Guest.protocol, 6);
+
+    const v6Snap = {kind: "paired-v6", items: Array.from({length: 400}, (_, i) => ({id: "v" + i, x: i, y: i * 2}))};
+    await v6Host.send("snapshot", v6Snap);
+    await until(() => v6Got.guest.some(m => m.kind === "snapshot" && m.body?.kind === "paired-v6"), "v6 snapshot reaches paired guest", 5000);
+    assert.deepEqual(v6Got.guest.find(m => m.body?.kind === "paired-v6").body, v6Snap);
+
+    const v6Raw = crypto.getRandomValues(new Uint8Array(24 * 1024));
+    await v6Guest.sendBinary("ops", v6Raw, {to: v6Host.peer});
+    await until(() => v6Got.host.some(m => m.kind === "ops" && m.info?.binary === true), "v6 sendBinary reaches paired host", 5000);
+    assert.deepEqual([...v6Got.host.find(m => m.info?.binary === true).body], [...v6Raw]);
+    assert.ok(v6Pair.binChunks() >= 4, "v6 pairing channel carried native binary Uint8Array frames (got " + v6Pair.binChunks() + ")");
+    assert.deepEqual([v6Host.stats.bad, v6Guest.stats.bad], [0, 0]);
+    v6Pair.close();
+  }
+
+  console.log("collab-pair: ok (codes compressed and whitespace-tolerant, damaged codes refused, hub joins, host and guest messages, large bodies in pieces, the keepalive answered to its sender, wrong key refused, leaving, offer TTL, candidate check, socketClass early close and error propagation, hub joinTimeout, native binary channelSocket/hub/forward, empty 0x2B OOM, m.to dedup, forward byte cap, v6-mlkem768-mldsa65 pairing & p: 6 propagation)");
 }, {exit: true});

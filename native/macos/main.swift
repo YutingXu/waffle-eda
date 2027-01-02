@@ -3842,13 +3842,21 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                 guard let list = raw as? [String] else { reply(id, error: "Invalid collaboration blocklist."); return }
                 blockCidrs = list
             }
+            var proto: Int? = nil
+            if let rawProto = request["proto"], !(rawProto is NSNull) {
+                guard let parsed = Self.exactInt(rawProto) else {
+                    reply(id, error: "Invalid protocol version."); return
+                }
+                proto = parsed
+            }
             lan.start(room: request["room"] as? String ?? "",
                       salt: request["salt"] as? String ?? "",
                       name: request["name"] as? String ?? "",
                       includeTailscale: includeTailscale,
                       allowCidrs: allowCidrs,
                       blockCidrs: blockCidrs,
-                      host: request["host"] as? String) { [weak self] result in
+                      host: request["host"] as? String,
+                      proto: proto) { [weak self] result in
                 DispatchQueue.main.async {
                     guard let self else { return }
                     guard self.currentRequest(id) else {

@@ -5,6 +5,8 @@
 const http = require("node:http"), fs = require("node:fs"), path = require("node:path");
 
 const APP = path.resolve(__dirname, "..", "..", "app");
+const DEFAULT_SUITE = "v6-mlkem768-mldsa65";
+const VALID_SUITES = [DEFAULT_SUITE, "v5-aes256-ecdsa"];
 
 function opt(args, name, fallback) {
   const flag = "--" + name, prefix = flag + "=";
@@ -14,6 +16,14 @@ function opt(args, name, fallback) {
     if (a.startsWith(prefix)) return a.slice(prefix.length);
   }
   return fallback;
+}
+
+function parseSuite(args) {
+  const hasFlag = args.some(a => a === "--suite" || a.startsWith("--suite="));
+  if (!hasFlag) return {suite: DEFAULT_SUITE};
+  const raw = opt(args, "suite", "");
+  if (!VALID_SUITES.includes(raw)) return {error: "--suite must be " + VALID_SUITES.join(" or ")};
+  return {suite: raw};
 }
 
 function parseMdns(args, defaultMode = "off") {
@@ -26,6 +36,35 @@ function parseMdns(args, defaultMode = "off") {
   if (args.includes("--keep-mdns")) return {mdns: "on"};
   if (args.includes("--disable-mdns")) return {mdns: "off"};
   return {mdns: defaultMode};
+}
+
+function defaultExpectPath(mode) {
+  return mode === "relay" ? "relay" : mode === "turn" ? "turn" : "webrtc";
+}
+
+function parseCommonOptions(args, defaults = {}) {
+  const hostToken = opt(args, "host-token", process.env.WAFFLE_HOST_TOKEN || process.env.ATRIUM_HOST_TOKEN || "") || undefined;
+  const defaultRounds = defaults.rounds ?? 20;
+  const rounds = Math.max(1, Number(opt(args, "rounds", String(defaultRounds))) || defaultRounds);
+  const payloadBytesArg = opt(args, "payload-bytes", null);
+  const payloadBytes = payloadBytesArg === null
+    ? (defaults.payloadBytes ?? 0)
+    : (/^\d+$/.test(String(payloadBytesArg).trim()) ? Number(payloadBytesArg) : NaN);
+  const iceFilter = opt(args, "ice-filter", "") || null;
+  const {suite, error: suiteError} = parseSuite(args);
+  const browserKind = opt(args, "browser", "chromium");
+  const defaultTimeout = defaults.timeoutMs ?? 15000;
+  const timeoutMs = Math.max(2000, Number(opt(args, "timeout-ms", String(defaultTimeout))) || defaultTimeout);
+  const {mdns, error: mdnsError} = parseMdns(args, defaults.mdns ?? "off");
+  const asJSON = args.includes("--json");
+
+  let error = null;
+  if (iceFilter && !["udp", "tcp", "tls"].includes(iceFilter)) error = "--ice-filter must be udp, tcp, or tls";
+  else if (suiteError) error = suiteError;
+  else if (!["chromium", "webkit"].includes(browserKind)) error = "--browser must be chromium or webkit";
+  else if (!Number.isSafeInteger(payloadBytes) || payloadBytes < 0 || payloadBytes > 7 * 1024 * 1024) error = "--payload-bytes must be between 0 and 7340032";
+  else if (mdnsError) error = mdnsError;
+  return {hostToken, rounds, payloadBytes, iceFilter, suite, browserKind, mdns, timeoutMs, asJSON, error};
 }
 
 function expectedPaths(expectPath) {
@@ -108,17 +147,28 @@ async function collectRtcStats(trackedPCs, configuredIce) {
   };
 }
 
-// Local 127.0.0.1 page (a secure context for Web Crypto and WebRTC) serving base64 + transport + helpers.
+// Local 127.0.0.1 page (a secure context for Web Crypto and WebRTC) serving base64, deflate-raw,
+// noble post-quantum primitives, access policy, transport, v6 PQ crypto suite, and helpers.
 function serve() {
+  const scripts = [
+    ["/base64.js", path.join(APP, "shared/encoding-crypto/base64.js")],
+    ["/zip.js", path.join(APP, "shared/encoding-crypto/zip.js")],
+    ["/zipjs-deflate.js", path.join(APP, "shared/encoding-crypto/vendor/zipjs-deflate.js")],
+    ["/deflate-raw.js", path.join(APP, "shared/encoding-crypto/deflate-raw.js")],
+    ["/noble.js", path.join(APP, "shared/encoding-crypto/vendor/noble.js")],
+    ["/collab-access-policy.js", path.join(APP, "packages/collab-ui/collab-access-policy.js")],
+    ["/collab-transport.js", path.join(APP, "packages/collab-ui/collab-transport.js")],
+    ["/collab-crypto-pq.js", path.join(APP, "packages/collab-ui/collab-crypto-pq.js")]
+  ];
+  const fileMap = new Map(scripts.map(([u, f]) => [u, fs.readFileSync(f)]));
   const page = "<!doctype html><meta charset=utf-8><title>Waffle collab smoke</title>" +
-    "<script src=/base64.js></script><script src=/collab-transport.js></script><script src=/smoke-helpers.js></script>";
-  const base64File = path.join(APP, "shared/encoding-crypto/base64.js");
-  const transportFile = path.join(APP, "packages/collab-ui/collab-transport.js");
+    scripts.map(([u]) => `<script src=${u}></script>`).join("") +
+    "<script src=/smoke-helpers.js></script>";
   const helpersSrc = '"use strict";\nglobalThis.__smokeCollectRtcStats = ' + collectRtcStats.toString() + ";\n";
   const server = http.createServer((req, res) => {
     if (req.url === "/") { res.writeHead(200, {"content-type": "text/html"}); res.end(page); return; }
-    if (req.url === "/base64.js") { res.writeHead(200, {"content-type": "text/javascript"}); res.end(fs.readFileSync(base64File)); return; }
-    if (req.url === "/collab-transport.js") { res.writeHead(200, {"content-type": "text/javascript"}); res.end(fs.readFileSync(transportFile)); return; }
+    const body = fileMap.get(req.url);
+    if (body) { res.writeHead(200, {"content-type": "text/javascript"}); res.end(body); return; }
     if (req.url === "/smoke-helpers.js") { res.writeHead(200, {"content-type": "text/javascript"}); res.end(helpersSrc); return; }
     res.writeHead(404); res.end();
   });
@@ -247,10 +297,11 @@ const CONNECT_PEER = async ({relay, role, mode, roomKey, salt, noSalt, hostToken
     });
   };
 
+  const resolvedSuite = suite || "v6-mlkem768-mldsa65";
   const st = {
     role,
     mode,
-    suite: suite || "v5-aes256-ecdsa",
+    suite: resolvedSuite,
     roomKey: key,
     salt: usedSalt || null,
     other: null,
@@ -293,7 +344,7 @@ const CONNECT_PEER = async ({relay, role, mode, roomKey, salt, noSalt, hostToken
       url: relay,
       roomKey: key,
       salt: usedSalt || undefined,
-      suite: suite || undefined,
+      suite: resolvedSuite,
       path: mode,
       hostToken: role === "host" ? hostToken : undefined,
       owner: role === "host" ? "smoke-owner-" + key : undefined,
@@ -466,7 +517,10 @@ const RUN_PEER = async ({role, mode, expectPath, hostPeer, rounds, payloadBytes,
     const t0 = performance.now();
     const pong = new Promise(r => { st.resolveEcho = r; });
     t.send("ops", {ping: i, to: st.other});
-    const got = await Promise.race([pong, new Promise(r => setTimeout(() => r(null), 5000))]);
+    let echoTimer;
+    const got = await Promise.race([pong, new Promise(r => { echoTimer = setTimeout(() => r(null), 5000); })]);
+    clearTimeout(echoTimer);
+    st.resolveEcho = null;
     if (got !== i) {
       await notifyAbort("echo_timeout");
       return fail("edit " + i + " was not echoed", {workload: {rounds, payloadBytes}});
@@ -492,7 +546,10 @@ const RUN_PEER = async ({role, mode, expectPath, hostPeer, rounds, payloadBytes,
     const b0 = performance.now();
     const ackPromise = new Promise(r => { st.resolveBulkAck = r; });
     t.send("snapshot", {bulkId, bytes: payload.length, data: payload, to: st.other});
-    const ack = await Promise.race([ackPromise, new Promise(r => setTimeout(() => r(null), Math.max(timeoutMs, 30000)))]);
+    let bulkTimer;
+    const ack = await Promise.race([ackPromise, new Promise(r => { bulkTimer = setTimeout(() => r(null), Math.max(timeoutMs, 30000)); })]);
+    clearTimeout(bulkTimer);
+    st.resolveBulkAck = null;
     const transferMs = performance.now() - b0;
     if (!ack || ack.bulkAck !== bulkId) {
       await notifyAbort("bulk_timeout");
@@ -514,7 +571,10 @@ const RUN_PEER = async ({role, mode, expectPath, hostPeer, rounds, payloadBytes,
   const webrtc = await collect();
   const doneAck = new Promise(r => { st.resolveDoneAck = r; });
   await t.send("ops", {done: true, rounds, payloadBytes, to: st.other});
-  await Promise.race([doneAck, new Promise(r => setTimeout(r, 5000))]);
+  let doneTimer;
+  await Promise.race([doneAck, new Promise(r => { doneTimer = setTimeout(r, 5000); })]);
+  clearTimeout(doneTimer);
+  st.resolveDoneAck = null;
 
   return {
     error: null,
@@ -563,7 +623,8 @@ function gradePeerResult(run, {role, mode, expectPath, rounds, payloadBytes, ice
 }
 
 module.exports = {
-  opt, parseMdns, expectedPaths, playwright, chromePath,
+  DEFAULT_SUITE, VALID_SUITES, opt, parseSuite, parseMdns, defaultExpectPath, parseCommonOptions,
+  expectedPaths, playwright, chromePath,
   collectRtcStats, serve, launchBrowser, closePeerPage,
   CONNECT_PEER, RUN_PEER, gradePeerResult
 };
