@@ -140,7 +140,7 @@ DANGER_OK = {
     "app/shell/project-io-staging/leave-project.js": ["an editor's unapplied changes"],
     "app/shell/project-io-staging/project-archive-ui.js": ["retained import data"],
     "app/shell/project-io-staging/recover.js": ["every snapshot", "a draft", "a snapshot"],
-    "app/shell/project-io-staging/release-ui.js": ["unsaved changes to a job set"],
+    "app/packages/release/release-ui.js": ["unsaved changes to a job set"],
     "app/shell/workbench/dock.js": ["a saved layout"],
 }
 DIALOG_ACTIONS = re.compile(r"\bactions\s*:\s*\[(?:[^\[\]]|\[[^\[\]]*\])*\]")

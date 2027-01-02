@@ -2566,7 +2566,7 @@
       if(!board){info("Open a board layout first.");return false;}
       selectDocument(board.id);return true;
     };
-    return globalThis.WaffleEditorWorkflows?.open(a,{selectBoard,info,context:live=>workflowContext(a,live),retry:name=>lazyRetry(a,name,()=>workflow(a))});
+    return globalThis.WaffleEditorWorkflows?.open(a,{selectBoard,info,kind:doc()?.kind,context:live=>workflowContext(a,live),retry:name=>lazyRetry(a,name,()=>workflow(a))});
   }
   // The board's connections for a panel or a tool, which waits for the ratsnest's pass or one beside the editor's work.
   function readConnections(){

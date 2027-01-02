@@ -1,5 +1,8 @@
 {
  "comment": "Files over 1,500 lines and functions over 150 lines per app file (tests/core/code-size.cjs). May only shrink, and may not grow since origin/main (tests/support/ratchet.cjs).",
+ "moved": {
+  "packages/release/release-ui.js": "shell/project-io-staging/release-ui.js"
+ },
  "counts": {
   "lazy.js|file": 1,
   "packages/annotate/annotate.js|function": 1,
@@ -164,6 +167,7 @@
   "packages/query/query-lint.js|function": 1,
   "packages/query/query-service.js|function": 1,
   "packages/query/query-view.js|function": 1,
+  "packages/release/release-ui.js|function": 1,
   "packages/review/design-review.js|function": 1,
   "packages/review/revision-panel.js|function": 1,
   "packages/review/revision-review.js|function": 1,
@@ -218,7 +222,6 @@
   "shell/project-io-staging/folder-project-ui.js|function": 1,
   "shell/project-io-staging/folder-project.js|file": 1,
   "shell/project-io-staging/folder-project.js|function": 4,
-  "shell/project-io-staging/release-ui.js|function": 1,
   "shell/project-io-staging/save-cache.js|function": 1,
   "shell/ui/dialog.js|function": 1,
   "shell/ui/gallery.js|function": 1,
