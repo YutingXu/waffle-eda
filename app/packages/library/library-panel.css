@@ -94,7 +94,9 @@
 .lib-list {outline:none}
 .lib-group-row > .ui-row-text > .ui-row-title {font-weight:var(--fw-semibold)}
 .lib-tree-more {justify-self:start;margin:var(--s-2) var(--s-8)}
-.lib-badges {display:flex;align-items:center;gap:var(--s-4)}
+.lib-badges {display:flex;flex-wrap:wrap;align-items:center;justify-content:end;gap:var(--s-2) var(--s-4)}
+/* In a narrow panel the badges go under each other before the name gets too short to read. */
+.lib-row.ui-tree-row {grid-template-columns:var(--s-12) auto minmax(28px,1fr) auto}
 .lib-detail {overflow:auto;min-height:0;padding:var(--s-8)}
 .lib-detail > .ui-empty {margin:0}
 .lib-inspector-body {display:flex;flex-direction:column;gap:var(--s-6)}
@@ -113,7 +115,7 @@
 .lib-single-preview .cat-pv-pics canvas {height:160px}
 .lib-single-actions {display:flex;gap:var(--s-6)}
 /* The parameter filters popover: placed by script; its body scrolls under the head. A value no part has is faint. */
-.lib-facets-popover {position:fixed;z-index:var(--z-popover);display:flex;flex-direction:column;inline-size:min(340px,calc(100vw - 16px))}
+.lib-facets-popover {position:fixed;margin:0;z-index:var(--z-popover);display:flex;flex-direction:column;inline-size:min(340px,calc(100vw - 16px))}
 .lib-facets-scroll {overflow:auto;min-block-size:0}
 .lib-facet-row[data-zero] {color:var(--faint)}
 /* Library files: source picker */

@@ -921,6 +921,7 @@ const groups={
     "./project/browser-close-editors.js",
     "./library/browser-library-dialogs.js",
     "./library/browser-library-demand.js",
+    "./library/browser-library-choice.js",
     "./library/browser-library-harvest.js",
     "./library/browser-group-library.js",
     "./library/browser-component-match.js",

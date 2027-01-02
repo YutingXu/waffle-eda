@@ -127,7 +127,7 @@ globalThis.WaffleLibraryView = (() => {
     const filterBar = el("div", "lib-ws-filters");
     const facetChips = new Map();
     const facetGroup = k.chips([], "Parameter filters");
-    const WS_FACETS = [["state", "Lifecycle"], ["package", "Package"], ["value", "Value"], ["mounting", "Mounting"], ["pins", "Pins"], ["tolerance", "Tolerance"], ["voltage", "Voltage"]];
+    const WS_FACETS = [["state", "State"], ["package", "Package"], ["value", "Value"], ["mounting", "Mounting"], ["pins", "Pins"], ["tolerance", "Tolerance"], ["voltage", "Voltage"]];
     for (const [fk, label] of WS_FACETS) {
       const btn = el("button", "ui-chip");
       btn.type = "button";

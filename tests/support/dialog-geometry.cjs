@@ -270,11 +270,8 @@ function fieldClipResults(items) {
 // Text still cut for other causes (issue 528), as [surface, field, box or cut text, reason], for each walk. The lists
 // can only shrink: a full run fails on an entry that it no longer sees cut.
 const SMALLEST = " in the smallest window"; // names a leftover that only fitMinimum measures
-const BADGE_ROW = "a row's badges leave its title and detail little room: a row's own order of what gives way is still to be settled";
 const CUT_LEFTOVERS = {
   dialogs:[
-    ["Component library" + SMALLEST, ".ui-row-title", BADGE_ROW],
-    ["Component library" + SMALLEST, ".ui-row-detail", BADGE_ROW],
     ["Rules and constraints" + SMALLEST, ".ui-status-text", "between the docks the footer's status line gives way to its buttons"],
     ["Fab profiles · Sensor board", "td", "the rows' own tooltips (the rule, the source) hide the cut text"],
     ["Extensions", ".ui-row-title / Silkscreen Label Generator", "the unpacked extension's own tooltip hides the cut text"],
@@ -282,8 +279,6 @@ const CUT_LEFTOVERS = {
     ["To-do list", "Linked object", "a long option; its tooltip shows it in full"],
   ],
   docks:[
-    ["Dock · Library search and source" + SMALLEST, ".ui-row-title", BADGE_ROW],
-    ["Dock · Library search and source" + SMALLEST, ".ui-row-detail", BADGE_ROW],
     ["Dock · calculators at 1024", "Layer", "a long option; its tooltip shows it in full"],
     ["Narrow · Rules", ".ui-status-text", "between the docks the footer's status line gives way to its buttons"],
     ["Panel · selected board cell", "Board in this cell", "a long board name; its tooltip shows it in full"],

@@ -186,7 +186,7 @@ globalThis.WaffleLibraryRows = (() => {
     const k = K();
     const row = k.row({
       title,
-      meta: count != null ? k.count(count) : undefined,
+      meta: typeof count === "number" ? k.count(count) : count, // a text count is shown as it is
       depth,
       expanded: !!expanded,
       role: "treeitem"
@@ -261,10 +261,10 @@ globalThis.WaffleLibraryRows = (() => {
     }
   }
 
-  /** Render families (Family › Chip › Packages) followed by ungrouped category tree using .ui-tree-row. */
-  function componentTree(list, defs, buildRow, o = {}) {
+  /** Families (Family › Chip › Packages) using .ui-tree-row. Returns the parts that belong to none. */
+  function familyTree(list, defs, buildRow, o = {}) {
     const members = o.members, F = globalThis.WaffleComponentFamilies, C = globalThis.WaffleCatalogue;
-    if (!members?.size || !F) { categoryTree(list, defs, buildRow, o); return; }
+    if (!members?.size || !F) return defs;
     const scope = o.scope || o.owner || list;
     let opened = openFamilies.get(scope);
     if (!opened) { opened = new Set(); openFamilies.set(scope, opened); }
@@ -304,8 +304,11 @@ globalThis.WaffleLibraryRows = (() => {
         }
       });
     }
-    categoryTree(list, ordinary, buildRow, o);
+    return ordinary;
   }
+
+  /** Families, then the category tree of the other parts. */
+  const componentTree = (list, defs, buildRow, o) => categoryTree(list, familyTree(list, defs, buildRow, o), buildRow, o);
 
   /** Visible interactive rows inside a tree list (excluding rows inside collapsed branches). */
   function visibleRows(list) {
@@ -339,7 +342,7 @@ globalThis.WaffleLibraryRows = (() => {
     return true;
   }
 
-  return Object.freeze({presenceIcons, componentRow, groupRow, categoryTree, componentTree, visibleRows, handleTreeKey, startDragPlace, place, revealSource, splitterValue, lifecycleInfo, obsoleteMsg});
+  return Object.freeze({presenceIcons, componentRow, groupRow, categoryTree, familyTree, componentTree, visibleRows, handleTreeKey, startDragPlace, place, revealSource, splitterValue, lifecycleInfo, obsoleteMsg});
 })();
 
 // Shared parameter facet popover for the Library docked tab (Design A) and workspace (Design B): K.popover, its head the
@@ -357,7 +360,7 @@ globalThis.WaffleLibraryFacetsUI = (() => {
   function activeCount(key, onlyFacet) {
     const st = C()?.state?.(key);
     if (!st) return 0;
-    if (onlyFacet) return st.facets[onlyFacet]?.size || 0;
+    if (onlyFacet) return [onlyFacet].flat().reduce((n, fk) => n + (st.facets[fk]?.size || 0), 0);
     return Object.values(st.facets).reduce((n, m) => n + m.size, 0);
   }
 
@@ -396,13 +399,14 @@ globalThis.WaffleLibraryFacetsUI = (() => {
     }
   }
 
-  /** Fill the popover's body with one section per parameter (or the one facet's rows) and set Clear. */
+  /** Fill the popover's body with one section per parameter (all, or those onlyFacet lists; one alone shows just its rows)
+   *  and set Clear. */
   function fill(body, clearBtn, key, counts, onChange, onlyFacet) {
     const k = K(), cat = C();
     if (!cat) return;
     const st = cat.state(key);
     clearBtn.disabled = !activeCount(key, onlyFacet);
-    const list = onlyFacet ? cat.FACETS.filter(([fk]) => fk === onlyFacet) : cat.FACETS;
+    const list = onlyFacet ? cat.FACETS.filter(([fk]) => [onlyFacet].flat().includes(fk)) : cat.FACETS;
     const parts = [];
     for (const [fk, label] of list) {
       const m = counts?.[fk];
@@ -437,12 +441,12 @@ globalThis.WaffleLibraryFacetsUI = (() => {
         more.dataset.ref = "more|" + fk;
         rows.push(more);
       }
-      parts.push(...(onlyFacet ? rows : [k.section(label, {actions: sel.size ? [k.count(sel.size, {tone: "accent"})] : []}, ...rows)]));
+      parts.push(...(list.length === 1 ? rows : [k.section(label, {actions: sel.size ? [k.count(sel.size, {tone: "accent"})] : []}, ...rows)]));
     }
     body.replaceChildren(...(parts.length ? parts : [k.empty({text: "No parameters available to filter by."})]));
   }
 
-  /** After a refill, focus the control that had it, found by its key (data-ref, as WaffleCatalogue.facetsUI keeps it).
+  /** After a refill, focus the control that had it, found by its key (data-ref).
    *  A Show all that is gone hands focus to the first value it revealed; a disabled Clear to the first value. */
   function restoreFocus(pop, was) {
     if (!was) return;
@@ -464,14 +468,14 @@ globalThis.WaffleLibraryFacetsUI = (() => {
     const k = K(), body = k.el("div", "lib-facets-scroll");
     const clearBtn = k.button("Clear", {
       variant: "quiet", size: "sm",
-      title: onlyFacet ? "Clear this filter" : "Clear every parameter filter",
+      title: typeof onlyFacet === "string" ? "Clear this filter" : onlyFacet ? "Clear these filters" : "Clear every parameter filter",
       run: () => {
-        if (onlyFacet) C().state(key).facets[onlyFacet]?.clear();
+        if (onlyFacet) for (const fk of [onlyFacet].flat()) C().state(key).facets[fk]?.clear();
         else C().clearFacets(key);
         refresh();
       }
     });
-    clearBtn.dataset.ref = "clear"; // the focus keys of WaffleCatalogue.facetsUI: "clear", "facet|value", "more|facet"
+    clearBtn.dataset.ref = "clear"; // the focus keys: "clear", "facet|value", "more|facet"
     const dismiss = () => { close(); trigger.focus(); };
     const pop = k.popover({title: title || (onlyFacet ? "Filter" : "Filters"), headActions: [clearBtn], body: [body], onClose: dismiss});
     pop.classList.add("lib-facets-popover");
@@ -484,7 +488,10 @@ globalThis.WaffleLibraryFacetsUI = (() => {
       restoreFocus(pop, was);
     }
     fill(body, clearBtn, key, getCounts?.() || {}, refresh, onlyFacet);
-    document.body.append(pop);
+    // Over a modal dialog the popover joins it, in the top layer (as select-popup.js): outside it, it would be inert.
+    const host = trigger.closest("dialog[open]");
+    (host || document.body).append(pop);
+    if (host) { pop.popover = "manual"; pop.showPopover(); }
     globalThis.WaffleLayer.placed(pop, () => position(pop, trigger));
     trigger.setAttribute("aria-expanded", "true");
     const onDown = e => { if (!pop.contains(e.target) && !trigger.contains(e.target)) close(); };

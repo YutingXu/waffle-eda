@@ -319,7 +319,7 @@ globalThis.WaffleLazy = (() => {
     WaffleLibraryPairing: {scripts: ["packages/library/library-pairing.js"]},
     WaffleLibrary: {scripts: ["packages/library/library-store.js", "packages/library/library-ui.js", "packages/library/library-panel.js", "packages/library/library-panel-ui.js", "packages/library/library-diff.js", "packages/library/library-families-ui.js", "packages/library/footprint-wizard.js", "packages/library/footprint-wizard-ui.js", "packages/library/footprint-packages.js", "packages/library/footprint-editor.js", "packages/library/symbol-editor.js"], css: ["shell/ui/spreadsheet.css", "packages/library/library-panel.css", "packages/library/footprint-wizard.css", "packages/library/footprint-editor.css"], deps: ["WaffleGeometryCurves", "WafflePartBody", "WaffleKiCadModels", "WaffleComponentFamilies", "WaffleLibraryPairing", "WaffleCamera", "WaffleDocViews", "WaffleSpatialMotion", "WafflePCBText", "WaffleSHA256", "WafflePCBEdit", "WaffleUIKit", "WaffleI18nCore", "WaffleLayer"]},
     WaffleGroupLibraryUI: {scripts: ["packages/group-library/group-library.js", "packages/group-library/group-library-local.js", "packages/group-library/group-library-sync.js", "packages/group-library/group-library-ui.js"], deps: ["WaffleLibrary", "WaffleNetIntent"]},
-    // "New component…" in the component library dialog (editor.js showLibrary).
+    // "New component…" in the component library dialog (editor.js componentChoice).
     WaffleLibraryEditor: {scripts: ["packages/library/library-editor.js"], css: ["packages/library/library-editor.css"], deps: ["WafflePCBText"]},
     // Recovery prompt and File › Recover… (autosave.js keeps the storage side eager).
     WaffleRecover: {scripts: ["shell/project-io-staging/recover.js"], css: ["shell/project-io-staging/recover.css"], deps: ["WaffleUIKit"]},
@@ -798,6 +798,7 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleDFA"], "dfa-live");
   on(["WaffleChecks"], "check-design");
   on({pcb: ["WaffleViaStack","WaffleRules"]}, "via");
+  register("WaffleCatalogueUI", {scripts: ["packages/library/catalogue-ui.js"], deps: ["WaffleCatalogue", "WaffleLibrary"]}, ["library-catalogue"]);
   on(["WaffleLibrary"], "library-panel", "library-workspace", "library-sources", "footprint-wizard", "footprint-editor", "symbol-editor", "edit-footprint", "edit-symbol");
   // Symbol Wizard (symbol-wizard.js, and its dialog symbol-wizard-ui.js): a symbol from a datasheet pin table.
   register("WaffleSymbolWizard", {scripts: ["packages/library/symbol-wizard.js"], deps: ["WaffleLibrary"]});

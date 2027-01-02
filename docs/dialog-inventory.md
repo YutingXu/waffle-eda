@@ -165,7 +165,7 @@ These tools open on the tool surface (`WaffleShell.openTool`) instead of a dialo
 | app/packages/library/library-diff.js | shell | 1 | Update a component from its library |
 | app/packages/library/library-families-ui.js | shell | 2 | Component families, and Add package or Attach footprint or symbol |
 | app/packages/library/placeholder-ui.js | shell | 2 | Resolve a placed placeholder, and Resolve placeholder when there is none to resolve |
-| app/packages/library/catalogue.js | shell | 1 | Component library (Place › Component library…) |
+| app/packages/library/catalogue-ui.js | shell | 1 | Component library (Place › Component library…) |
 | app/packages/library/component-swap.js | shell | 1 | Replace a component, and Choose footprint |
 | app/packages/library/related-parts.js | shell | 1 | Related components |
 | app/packages/library/symbols.js | shell | 1 | Symbol styles and its skipped symbols report |

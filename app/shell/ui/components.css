@@ -600,7 +600,7 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-row):not(:where(.ui-list[data-layout=stacked] .ui-row)):focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
 :is(.ui-row):not(:where(.ui-list[data-layout=stacked] .ui-row)):is([aria-selected=true],[aria-current]:where(:not([aria-current=false])),[aria-checked=true]):focus-visible {outline-color:var(--selection-ink)}
 /* Tree rows add a disclosure chevron in the leading column; --ui-depth indents by 16 px a level. */
-:is(.ui-tree-row) {grid-template-columns:var(--s-12) auto minmax(0,1fr) auto auto}
+:is(.ui-tree-row) {grid-template-columns:var(--s-12) auto minmax(0,1fr) auto} /* and one for actions, when a row has them */
 :is(.ui-tree-row) > :is(.ui-disclosure) {grid-column:1}
 :is(.ui-tree-row) > :is(.ui-row-icon) {grid-column:2}
 :is(.ui-tree-row) > :is(.ui-row-text) {grid-column:3}

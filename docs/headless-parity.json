@@ -5561,6 +5561,7 @@
    ],
    "sources": [
     "index.html",
+    "packages/library/catalogue-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",

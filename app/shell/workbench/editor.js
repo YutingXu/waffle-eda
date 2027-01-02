@@ -13,11 +13,11 @@
   function refuse(text,quiet=false){refusedFor=WaffleKeymap.phrase(text);if(quiet)said=refusedFor;else info(text);setTimeout(()=>{refusedFor="";});return false;}
   // i18n: the status text may be shown translated (i18n-dom.js); compare with both.
   const loadingStatus=()=>{const t=$("status")?.textContent;return t==="Loading…"||t===globalThis.WaffleI18n?.text?.("Loading…","status");};
-  let project, current, defs, selected=null,tool="select",pending=null,ghostAngle=0,drag=null,pan=null,chain=[],routeNet="",routeWidth=globalThis.WafflePref?.get("pcb.trackWidth",.25)||.25,layer="Top",grid=true,highlight="",hidden=new Set(),refScale=1,showUnrouted=globalThis.WafflePref?.get("pcb.showRatsnest",true)!==false,focusedPart=null,swapFootprint=null;
+  let project, current, defs, selected=null,tool="select",pending=null,ghostAngle=0,drag=null,pan=null,chain=[],routeNet="",routeWidth=globalThis.WafflePref?.get("pcb.trackWidth",.25)||.25,layer="Top",grid=true,highlight="",hidden=new Set(),refScale=1,showUnrouted=globalThis.WafflePref?.get("pcb.showRatsnest",true)!==false,focusedPart=null;
   let revision=0,authoredRevision=0,pointer=null,dirty=false,dirtySaid=false,history=[],future=[],frame=0,openBusy=false,libraryTarget=null;
   let schematicNetHighlight=null;
   const emptyHighlightMembers={ids:new Set(),pins:[]};
-  let dialog=null; // the open Component library (WaffleCatalogue.open builds it)
+  let dialog=null; // the open Component library (componentChoice below)
   let selectedIds=new Set(),clipboard=null,paste=null,layerMode="all";
   let guideSession=null,guideResult=null,smartGuides=true,designatorFollow=false;
   let pcbEdit=null; // WafflePCBEdit controller (flip, lock, unions, multi-edit, Find Similar, snap, HUD)
@@ -1482,7 +1482,7 @@
     changeRouteLayer:v=>{if(routeSession)routerLayer(v);else showLayer(v);},
     setRouteWidth:v=>{routeWidth=v;routeWidthSet=true;routeSession?.setWidth?.(v);routePointer=null;draw();},
     setRouteNet:v=>{routeNet=v;},
-    placeLinkedFromInspector:(item,def)=>{focusedPart=item;if(def.footprint)placeLinked(def);else {swapFootprint=item;showLibrary("pcb");}}
+    placeLinkedFromInspector:(item,def)=>{focusedPart=item;if(def.footprint)placeLinked(def);else chooseFootprint(item);}
   });
   const {inspect,revealInspector,dropForms,field}=inspectorHost;
   const dockObserver=new ResizeObserver(entries=>{
@@ -1732,7 +1732,7 @@
     else if(kind==="pcb")info("Add a board layout first.");
     else info("Add a schematic sheet first.");
   }
-  function placeLinked(def,part=focusedPart||swapFootprint){if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return;}const board=A.currentBoard(project,current);if(!board){if(!readFirst("pcb",()=>placeLinked(def,part)))sayMissing("pcb");return;}selectDocument(board.id);beginPlace(def,part);swapFootprint=null;}
+  function placeLinked(def,part=focusedPart){if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return;}const board=A.currentBoard(project,current);if(!board){if(!readFirst("pcb",()=>placeLinked(def,part)))sayMissing("pcb");return;}selectDocument(board.id);beginPlace(def,part);}
   let schPlacementClicks=null,wirePlaceWait=null;
   // Whether the definition being placed is new to the library: the first part of it brings it in, in the same edit.
   let bringing=false;
@@ -1795,36 +1795,26 @@
   }
   // New component: the symbol editor (schematic) or the IPC wizard (board); library-editor.js is the fallback.
   function newComponent(owner){const L=globalThis.WaffleLazy,ready=globalThis.WaffleSymbolEditor&&globalThis.WaffleLibrary?Promise.resolve():L?.modules?.().includes("WaffleLibrary")?L.need("WaffleLibrary"):null;if(!ready)return false;const board=libraryTarget==="pcb";dialog?.close();ready.then(()=>owner()&&workflow(board?"footprint-wizard":"component-new"),e=>info(e.message));return true;}
-  function showLibrary(kind=null){
-    const session=folder(),owner=PS.capture(navHost,{document:true});
-    if(session && FUI().workflow(session,"library-catalogue",()=>{if(owner())showLibrary(kind);},info))return;
-    if(dialog?.open){dialog.search.focus();return;}
-    libraryTarget=kind||doc().kind;
-    if(libraryTarget==="schematic")prepareSchPlacement()?.catch(()=>{});
+  // What the Component library works with here; the module that registers library-catalogue opens it (opened is told).
+  // part: the placed part that a footprint is chosen for; otherwise a component is placed.
+  function componentChoice(part=null){
+    if(dialog?.open){dialog.search.focus();return null;}
+    const owner=PS.capture(navHost,{document:true}),target=libraryTarget=part?"pcb":doc().kind;
+    const take=def=>{dialog?.close();if(part)placeLinked(def,part);else beginPlace(def);};
+    if(target==="schematic")prepareSchPlacement()?.catch(()=>{});
     const newPart=()=>!owner()||newComponent(owner)||(globalThis.WaffleLibraryEditor||!globalThis.WaffleLazy?Promise.resolve(globalThis.WaffleLibraryEditor):WaffleLazy.need("WaffleLibraryEditor")).then(E=>owner()&&E.open({
-      library:project.library,target:libraryTarget,commit:(def,place)=>{
-        if(!owner()||!edit(()=>project.library.push(def),undefined,[{library:[def]}]))return;if(dialog?.open)dialog.search.value=def.name;renderLibrary();info(def.name+" added to the project library");
-        return ()=>{
-          if(place){dialog?.close();if(swapFootprint)placeLinked(def);else beginPlace(def);}
-          else dialog?.search.focus();
-        };
+      library:project.library,target,commit:(def,place)=>{
+        if(!owner()||!edit(()=>project.library.push(def),undefined,[{library:[def]}]))return;if(dialog?.open)dialog.reveal(def);info(def.name+" added to the project library");
+        return ()=>{if(place)take(def);else dialog?.search.focus();};
       }
     }),e=>info(e.message));
-    // The New menu: the four ways to make a component; Manage families… once the catalogue has the project's families.
-    const commands=sh=>[{label:"New component…",run:newPart},{label:"Manage families…",enabled:!!sh.manage,run:()=>sh.manage()},
-      {label:"Symbol wizard…",title:"Symbol from a datasheet pin table",run:()=>act("symbol-wizard")},{label:"IPC footprint wizard…",title:"IPC-7351B land patterns",run:()=>act("footprint-wizard")}];
-    WaffleLazy.need("WaffleCatalogue").then(()=>{
-      if(!owner()||dialog?.open)return;
-      dialog=WaffleCatalogue.open({commands,onCancel:()=>{swapFootprint=null;},onSearch:renderLibrary});
-      renderLibrary();
-    },()=>info("The component library could not be loaded."));
+    return {project:()=>project,target,footprints:!!part,current:owner,edit,info,act,newPart,opened:d=>{dialog=d;},
+      onPick:choice=>{const def=defs.get(choice.id);if(def&&A.geometries(def,target))take(def);else dialog?.render();}};
   }
-  function renderLibrary(){
-    const C=globalThis.WaffleCatalogue,target=libraryTarget||doc().kind;
-    if(!C||!dialog?.open)return;
-    const pool=project.library.filter(d=>!d.mirrorOf&&A.geometries(d,target));
-    C.render(dialog.list,{owner:project,pool,query:dialog.search.value,target,ids:new Set(project.library.map(d=>d.id)),footprints:target==="pcb"&&!!swapFootprint,key:"dialog",onChange:renderLibrary,manage:{currentProject:()=>project,edit,info},
-      onPick:choice=>{const def=defs.get(choice.id);if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return;}if(!A.geometries(def,target)){renderLibrary();return;}dialog.close();if(swapFootprint)placeLinked(def);else beginPlace(def);}});
+  // The linked part of a board gets a footprint chosen in the Component library.
+  function chooseFootprint(part){
+    const a="library-catalogue",session=folder(),current=PS.capture(navHost,{document:true}),again=()=>{if(current())chooseFootprint(part);};
+    if(!(session&&FUI().workflow(session,a,again,info))&&!lazyGate(a,again))navActions.get(a)?.(part);
   }
   const fileUI=()=>WaffleLazy.need("WaffleEditorFiles");
   const fileDialog=(method,args)=>globalThis.WaffleEditorFiles?WaffleEditorFiles[method](...args):fileUI().then(ui=>ui[method](...args));
@@ -2605,7 +2595,7 @@
       showUnrouted:()=>showUnrouted,toggleUnrouted:()=>dispatchAction("unrouted"),
       locate:front.whileCurrent(locatePoint),
       select:front.whileCurrent(locateDocumentItem),selection:()=>[...selectedIds],currentProject:()=>project,
-      showCatalogue:front.whileCurrent(k=>{swapFootprint=null;showLibrary(k);}),exportFile:WaffleIO.exportFile,pickFile:WaffleIO.pickFile,
+      showCatalogue:front.whileCurrent(()=>act("library-catalogue")),exportFile:WaffleIO.exportFile,pickFile:WaffleIO.pickFile,
       units:unit(),documentKind:()=>doc().kind,placeDef:front.whileCurrent((def,k)=>{placeDefinition(def,k,true);}),
       place:target.whileCurrent((items,message)=>beginPaste({kind:"pcb",doc:current,cut:false,origin:[0,0],items,library:[]},message)),
       placePlan:target.whileCurrent(placePlan),fit,pickPoint:target.whileCurrent(pickPoint,NO_POINT)});
@@ -2644,10 +2634,10 @@
   // there before the first of those still loading.
   function waitForAction(a,names,run){
     const asked=lazyWaiting.get(a);
-    if(asked?.current()){asked.focusMoved=watchFocus();return true;}
+    if(asked?.current()){asked.run=run;asked.focusMoved=watchFocus();return true;}
     const was=loadingStatus()?(routeArm||[...lazyWaiting.values()].at(-1))?.was:$("status")?.textContent;
     takeBack(a);
-    const L=globalThis.WaffleLazy,current=PS.capture(navHost,{document:true}),wait={order:replaying?.order??++commandsAsked,was,current,under:replaying?.under??modalDialog(),
+    const L=globalThis.WaffleLazy,current=PS.capture(navHost,{document:true}),wait={run,order:replaying?.order??++commandsAsked,was,current,under:replaying?.under??modalDialog(),
       held:replaying?.held??!!(drag?.before||drag?.sticky),focusMoved:watchFocus()};
     if(a==="view-3d"){
       const pane=activePane,board=doc();
@@ -2663,7 +2653,7 @@
       attachExtensions();
       if(!take())return;
       replaying=wait;wait.live=liveTool();
-      try{afterWait(wait.focusMoved,()=>run(a));}finally{replaying=null;}
+      try{afterWait(wait.focusMoved,()=>wait.run(a));}finally{replaying=null;}
       syncChecks();
     }),e=>{if(take())info(e.message);});
     return true;
@@ -2907,7 +2897,7 @@
       WaffleSwap.run(a,Object.assign(PS.command(navHost),{selection:()=>[...selectedIds]}));break;
     case "move-object":if(setTool("move-object")!==false)focusCanvas();break;
     case "library-panel":case "library-sources":case "footprint-wizard":case "footprint-editor":case "symbol-editor":case "edit-footprint":case "edit-symbol":case "symbol-wizard":workflow(a);break;
-    case "library":swapFootprint=null;workflow("library-place");break;case "library-catalogue":swapFootprint=null;showLibrary();break;case "close-dialog":dialog?.close();swapFootprint=null;break;
+    case "library":workflow("library-place");break;case "close-dialog":dialog?.close();break;
     case "copy":designClipboard.copy(false);break;
     case "cut":designClipboard.copy(true);break;
     case "paste":designClipboard.paste();break;
@@ -4303,7 +4293,7 @@
       setHighlight(net);armRouter();focusCanvas();info("Choose a pad or track of "+routeFromNet.join(" or ")+".");
     },
     addRenderer(f){navRenderers.add(f);return ()=>navRenderers.delete(f);},setCursor,clearCursor,routeSessionNow:()=>routeSession,startRoute(s){if(!mayStart()){s.cancel();return false;}const p=pointer;resetTools();pointer=p;single(null);useTool("route");routeSession=s;routeRead=authoredRevision;if(s?.state?.layer)showLayer(s.state.layer);syncTools();inspect();draw();},
-    registerAction(id,f){navActions.set(id,f);},
+    registerAction(id,f){navActions.set(id,f);},componentChoice,
     // integ-ui: the Properties panel's row helpers, so module sections look like the editor's.
     ui:inspectorHost.ui,
     // Autosave and recovery (autosave.js), recent projects (palette.js), board modules that load after first paint (lazy.js).

@@ -342,29 +342,29 @@ async function keyboardThenPointer(browser) {
 // Every menu has one active item. Opened from the keyboard, the pointer moving onto another row takes the
 // highlight (and focus) with it, and a key pressed while the pointer rests on a row moves the one highlight
 // on: never two lit rows. Covers each way menus are built (menu bar, context menu, Active Bar flyout, the
-// Quick Search Actions menu) and the component pick list, whose pointer moves the chosen row.
+// Quick Search Actions menu). The Component library is a list with a detail beside it: there the pointer leaves the
+// chosen row as it is, so the way to Place passes over other rows.
 async function oneActiveItem(browser) {
   const {context, page, errors} = await boot(browser, {name:"one active item"});
-  const lit = scope => page.evaluate(scope => {
-    const root = scope === "library" ? document.querySelector("dialog[open] .cat-list") : document.activeElement?.closest("[role=menu]");
-    const rows = [...root.querySelectorAll(scope === "library" ? "button.library-row" : "[role^=menuitem]")].filter(row => row.getClientRects().length);
+  const lit = () => page.evaluate(() => {
+    const root = document.activeElement?.closest("[role=menu]");
+    const rows = [...root.querySelectorAll("[role^=menuitem]")].filter(row => row.getClientRects().length);
     const face = getComputedStyle(root).backgroundColor;
     return {focused:document.activeElement?.textContent.trim(), rows:rows.filter(row => !["rgba(0, 0, 0, 0)", face].includes(getComputedStyle(row).backgroundColor)).map(row => row.textContent.trim())};
-  }, scope);
-  const rowsOf = scope => scope === "library" ? page.locator("dialog[open] .cat-list button.library-row") :
-    page.locator(":focus").locator("xpath=ancestor-or-self::*[@role='menu'][1]").locator(":scope > [role^=menuitem]:not(:disabled), :scope > * > [role^=menuitem]:not(:disabled):not(.submenu-trigger)");
-  async function check(label, scope = "menu") {
-    const before = await lit(scope);
+  });
+  const rowsOf = () => page.locator(":focus").locator("xpath=ancestor-or-self::*[@role='menu'][1]").locator(":scope > [role^=menuitem]:not(:disabled), :scope > * > [role^=menuitem]:not(:disabled):not(.submenu-trigger)");
+  async function check(label) {
+    const before = await lit();
     assert.equal(before.rows.length, 1, label + ": one row is lit when it opens " + JSON.stringify(before));
-    const target = rowsOf(scope).nth(2), box = await target.boundingBox();
+    const target = rowsOf().nth(2), box = await target.boundingBox();
     await page.mouse.move(box.x + 8, box.y + box.height / 2);
     await page.mouse.move(box.x + 16, box.y + box.height / 2, {steps:3});
-    const hovered = await lit(scope);
+    const hovered = await lit();
     assert.deepEqual(hovered.rows, [(await target.textContent()).trim()], label + ": the row under the pointer is the one lit row " + JSON.stringify(hovered));
     await page.keyboard.press("ArrowDown");
-    const keyed = await lit(scope);
+    const keyed = await lit();
     assert.equal(keyed.rows.length, 1, label + ": a key moves the one highlight away from the resting pointer " + JSON.stringify(keyed));
-    if (scope === "menu") assert.equal(keyed.rows[0], keyed.focused, label + ": the lit row is the focused row");
+    assert.equal(keyed.rows[0], keyed.focused, label + ": the lit row is the focused row");
   }
   try {
     await page.mouse.move(4, 400);
@@ -400,12 +400,14 @@ async function oneActiveItem(browser) {
     await page.evaluate(() => WaffleNavHost.act("library-catalogue"));
     await page.getByRole("dialog", {name:"Component library", exact:true}).getByRole("searchbox").fill("r");
     await page.locator("dialog[open] .cat-list button.library-row[aria-selected=true]").waitFor();
-    await check("component pick list", "library");
+    const chosen = () => page.locator("dialog[open] .cat-list [aria-selected=true]").getAttribute("data-def"), first = await chosen();
+    await page.locator("dialog[open] .cat-list .library-row").nth(2).hover();
+    assert.equal(await chosen(), first, "component pick list: the pointer leaves the chosen row");
     assert.deepEqual(errors, []);
   } finally {
     await context.close();
   }
-  console.log("PASS one active item in the menu bar, context menu, Active Bar flyout, Quick Search actions and component pick list");
+  console.log("PASS one active item in the menu bar, context menu, Active Bar flyout and Quick Search actions; the pointer leaves the chosen component");
 }
 
 module.exports = async function menuToggle(browser) {

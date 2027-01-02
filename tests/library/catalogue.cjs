@@ -101,15 +101,20 @@ assert.deepEqual(C.find("Sample Chip", {project: groupedProject}), []);
 assert.deepEqual(C.find("Renamed Chip", {project: groupedProject}).map(d => d.id), groupedIds);
 
 // ---- Facets: value, package and voltage.
-assert.deepEqual(C.facets(by("starter-r-0603")), {state: "Released", value: "10 kΩ", tolerance: "1%", voltage: "75 V", package: "0603", pins: "2", mounting: "SMD"});
+assert.deepEqual(C.facets(by("starter-r-0603")), {category: "Resistors", state: "Released", value: "10 kΩ", tolerance: "1%", voltage: "75 V", package: "0603", maker: "", pins: "2", mounting: "SMD"});
 assert.deepEqual(C.facets(by("starter-mcu-qfp48")).package, "LQFP-48");
 assert.equal(C.facets(by("starter-hdr-2x5")).package, "2×5 2.54 mm");
 assert.equal(C.facets(by("std-r")).package, "0603", "derived from the footprint name");
 assert.equal(C.facets(by("std-opamp")).package, "SOT-23-5");
 assert.equal(C.packageOf({footprint: {name: "RESC2012X65N"}}), "0805", "IPC chip names");
 assert.equal(C.packageOf({parameters: {Package: "TO-220"}, footprint: {name: "x"}}), "TO-220", "a Package parameter wins");
-assert.equal(C.subtitle(by("starter-r-0603"), "schematic"), "10 kΩ · 0603");
-assert.match(C.subtitle(by("starter-r-0603"), "pcb"), /^RESC1608/);
+// The category and the maker are counted like any other facet; a chosen one leaves its alternatives counted.
+const made = [["a", "Yageo", "Resistors"], ["b", "Murata", "Capacitors"], ["c", "Murata", "Resistors"]].map(([id, Manufacturer, category]) =>
+  ({...by("std-r"), id, name: id, category, parameters: {Manufacturer}}));
+const byMaker = C.query(made, "", {state: {category: new Map([["resistors", "Resistors"]])}});
+assert.deepEqual(byMaker.items.map(d => d.id), ["a", "c"]);
+assert.deepEqual([...byMaker.counts.category.values()].map(c => [c.label, c.n]), [["Resistors", 2], ["Capacitors", 1]]);
+assert.deepEqual([...byMaker.counts.maker.values()].map(c => [c.label, c.n]), [["Yageo", 1], ["Murata", 1]]);
 
 // ---- Starter descriptions say the parts are generic and need sourcing.
 for (const d of starter) assert.match(d.description, /^Generic .+ Not a specific part/, d.id);

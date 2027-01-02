@@ -425,7 +425,7 @@ async function workbench(page) {
     await h.selectDocument(board.id);
     if (owner === other) throw Error("Expected distinct project sessions");
     await WafflePrefs.set("butter.datasheets", true);
-    await lazy.need(["WaffleCatalogue", "WaffleBoardShapeUI", "WaffleDatasheetReader", "WaffleEditorWorkflows"]);
+    await lazy.need(["WaffleCatalogueUI", "WaffleBoardShapeUI", "WaffleDatasheetReader", "WaffleEditorWorkflows"]);
     // Discard import data is offered while the project retains some.
     const reports = await lazy.need("WaffleImportReports");
     globalThis.WaffleImportReports = {...reports, retained: () => [{}]};
@@ -434,10 +434,9 @@ async function workbench(page) {
       await h.activateProject(owner);
       await h.selectDocument(board.id);
       const pending = [];
-      globalThis.WaffleLazy = {...lazy, need(name, opts) {
-        if (name === "WaffleCatalogue" || name === "WaffleProjectArchiveUI")
-          return new Promise(resolve => pending.push(() => resolve(name === "WaffleCatalogue" ? WaffleCatalogue : archive)));
-        return lazy.need(name, opts);
+      const held = names => ["WaffleCatalogueUI", "WaffleProjectArchiveUI"].includes(String(names));
+      globalThis.WaffleLazy = {...lazy, has: names => !held(names) && lazy.has(names), need(names, opts) {
+        return held(names) ? new Promise(resolve => pending.push(() => resolve(archive))) : lazy.need(names, opts);
       }};
       try {
         h.act("library-catalogue");
@@ -447,7 +446,7 @@ async function workbench(page) {
       if (pending.length !== 3) throw Error("Expected three paused commands, got " + pending.length);
       if (switchProject) await h.activateProject(other);
       for (const resume of pending) resume();
-      await Promise.resolve();
+      await new Promise(requestAnimationFrame);
       const catalogue = document.querySelector("dialog.cat-dialog[open]");
       if (catalogue) { calls.push("catalogue"); catalogue.close(); }
       if (switchProject && calls.length) throw Error("Replayed on the copy: " + calls);
