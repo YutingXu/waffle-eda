@@ -18,7 +18,7 @@ APP_ASSETS = (
     "app/locales/*.js", "app/locales/en-XA.*",
     "app/engine-core.js", "app/engine-mvp.js", "app/engine-simd128.js",
     "app/extension-template.js", "app/packages/fab-outputs/presets/*.js", "app/search-data.js",
-    "app/getting-started-guide.js", "app/shell/commands-keymap/command-catalog.js", "app/shell/commands-keymap/legacy-command-contract.js",
+    "app/getting-started-guide.js", "app/butter-catalog.js", "app/shell/commands-keymap/legacy-command-contract.js",
     "app/packages/ai-assistant/agent-tool-list.js",
     "app/packages/notebook-authoring/notebook-fonts/faces.js",
 )

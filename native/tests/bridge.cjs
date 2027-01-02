@@ -15,7 +15,7 @@ const namedElsewhere = {
   "eco-netlist/netlist.js":"", "import-export-altium/altium-project-export.js":"", "library/library-panel-ui.js":"", "mcad-dxf/mcad-panel.js":"",
   "bom/bom-ui.js":".csv .xlsx .html", "review/revision-panel.js":".md .html .json", "bom-template/main.js":".csv .md", "spice/main.js":"!.end",
   "onboarding-compat/tutorial.js":".zip !.title !.body !.lead !.keys !.wait", "project-io-staging/project-archive-ui.js":".zip",
-  "panelize/panel-ui.js":".svg .step .zip", "problems-diagnostics/messages.js":".csv .html", "project-io-staging/release-ui.js":".md .json",
+  "panelize/panel-ui.js":".svg .step .zip", "problems-diagnostics/messages.js":".csv .html", "release/release-ui.js":".md .json",
   "history-diff-merge/merge-ui.js":member, "project-io-staging/folder-project-ui.js":member,
   "assemblies/assembly-view.js":".csv .xlsx .html .step", "assemblies/assembly-release-dialog.js":".zip",
   "workbench/update-check.js":"!.json !.sig" // A release's .dmg or .deb is a program: the host installs it itself or refuses it.

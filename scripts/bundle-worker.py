@@ -34,7 +34,7 @@ CAM_OPEN = (
 )
 FOLDER_WORKER = (
     "kernel/trace/kernel-host.js", "shared/encoding-crypto/base64.js", "shared/encoding-crypto/order-keys.js", "shared/geometry-graphics/geometry.js", "shared/encoding-crypto/sha256.js", "kernel/format2/source-file.js", "shared/encoding-crypto/uuid-v7.js", "kernel/geometry/copper.js", "kernel/geometry/resolved-geometry-curves.js", "kernel/geometry/board-shape-core.js", "kernel/model/layers.js", "kernel/format2/format-2-codec.js", "kernel/format2/format-2-upgrades.js", "kernel/format2/format-2-units.js", "kernel/format2/format-2-values.js", "kernel/records/link-record.js", "kernel/format2/format-2-model.js",
-    "shell/project-io-staging/folder-project-engine.js", "kernel/format2/format-2-closure.js", "packages/translator-worker/import-sidecars.js", "kernel/format2/format-2-models.js", "kernel/records/design-query-record.js", "kernel/records/datasheet-record.js",
+    "kernel/format2/folder-project-engine.js", "folder-worker-modules.js", "kernel/format2/format-2-closure.js", "kernel/format2/import-sidecars.js", "kernel/format2/format-2-models.js", "kernel/records/design-query-record.js", "kernel/records/datasheet-record.js",
     "shared/parsers/notebook-image-format.js", "kernel/records/notebook.js", "kernel/records/table-data.js", "kernel/records/table-format.js",
     "kernel/records/revision-record.js", "kernel/model/revision-store.js", "packages/translator-worker/translator-provenance.js", "shared/encoding-crypto/zip.js", "shell/project-io-staging/project-archive.js", "shared/encoding-crypto/vendor/zipjs-deflate.js",
 )
@@ -87,10 +87,13 @@ def refill_files():
 
 
 def design_files():
-    """The files the design worker loads, by the path literals of its source and of the query modules' list."""
-    lists = ("shell/loader-workers/design-worker.js", "packages/query/design-query-worker-modules.js")
+    """The files the design worker loads, by the path literals of its source, its manifest and the query modules' list."""
+    lists = ("shell/loader-workers/design-worker.js", "design-worker-modules.js", "packages/query/design-query-worker-modules.js")
     text = "".join((APP / name).read_text(encoding="utf-8") for name in lists)
-    return list(dict.fromkeys(re.findall(r'"(?:\.\./)*([a-z][a-z0-9-]*(?:/[a-z0-9-]+)*/[a-zA-Z0-9_.-]+\.js)"', text)))
+    return list(dict.fromkeys([
+        "design-worker-modules.js",
+        *re.findall(r'"(?:\.\./)*([a-z][a-z0-9-]*(?:/[a-z0-9-]+)*/[a-zA-Z0-9_.-]+\.js)"', text),
+    ]))
 
 
 def build():
