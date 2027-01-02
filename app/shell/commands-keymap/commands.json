@@ -8,7 +8,6 @@
     {"command": "save", "title": "Save project", "category": "File", "reach": "fields"},
     {"command": "save-as", "title": "Save as…", "category": "File", "reach": "views"},
     {"command": "close-project", "title": "Close project", "category": "File"},
-    {"command": "output-jobs", "title": "Release…", "category": "File", "order": 80},
     {"command": "undo", "title": "Undo", "category": "Edit", "repeatable": true, "reach": "tools", "order": 200},
     {"command": "redo", "title": "Redo", "category": "Edit", "repeatable": true, "reach": "tools"},
     {"command": "cut", "title": "Cut", "category": "Edit", "edits": "selection", "needs": "some", "reach": "drawing"},

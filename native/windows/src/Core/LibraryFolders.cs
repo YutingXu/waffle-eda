@@ -96,7 +96,7 @@ namespace Waffle.Windows
             var name = parts[parts.Length - 1].ToLowerInvariant();
             bool Ends(params string[] suffixes) => suffixes.Any(s => name.EndsWith(s, StringComparison.Ordinal));
             if (purpose == "models") return Ends(".step", ".stp") ? 32 << 20 : 0;
-            if (Ends(".atrlib", ".schlib", ".pcblib", ".kicad_sym")) return 64 << 20;
+            if (Ends(".atrlib", ".schlib", ".pcblib", ".kicad_sym", ".olb")) return 64 << 20;
             if (Ends(".kicad_mod")) return 8 << 20;
             if (new[] { "license", "licence", "license.md", "licence.md", "license.txt", "licence.txt" }.Contains(name)) return 64 << 10;
             if (name == "sym-lib-table" || name == "fp-lib-table" || (parts.Length == 1 && name == "library.json")) return 4 << 20;

@@ -15,7 +15,7 @@ require("../../app/packages/pcb-routing/length-tuning.js");
 require("../../app/packages/pcb-routing/xsignals.js");
 require("../../app/packages/pcb-routing/route-planner.js");
 const Commands = require("../support/command-host.cjs");
-for (const m of ["connectivity", "legacy-command-contract", "kernel/transactions/proposal", "kernel/transactions/commit", "headless-keeper", "shell/commands-keymap/commands-headless"])
+for (const m of ["connectivity", "legacy-command-contract", "kernel/transactions/proposal", "kernel/transactions/commit", "headless-keeper", "packages/automation/commands-headless"])
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 
 const R = globalThis.WaffleRouter;

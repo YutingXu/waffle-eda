@@ -1,0 +1,5 @@
+{
+  "commands": [
+    {"command": "output-jobs", "title": "Release…", "category": "File", "order": 80}
+  ]
+}

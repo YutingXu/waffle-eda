@@ -2,7 +2,7 @@
 // The OrCAD census rules (tests/e2e/census-orcad.cjs) can fail. Each case changes one thing of the imported model, or takes
 // a loss out of the Import Report, and names the row that must turn from accounted for to lost.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-const root = path.join(__dirname, "../.."), clone = v => JSON.parse(JSON.stringify(v));
+const root = path.join(__dirname, "../.."), clone = typeof structuredClone === "function" ? structuredClone : v => JSON.parse(JSON.stringify(v));
 require("../e2e/modules.cjs").load(root);
 const C = require("../e2e/census-orcad.cjs"), {uncovered} = require("../e2e/census.cjs");
 
@@ -113,13 +113,35 @@ const CASES = [
   ["Cache/part view/pin/display.font", (m, i) => silence(i, /Waffle's own places/)],
   ["Cache/part view/pin/property", (m, i) => silence(i, /properties of its pins/), "orcad-cutiepi"],
   ["Page/part/extension 2", (m, i) => silence(i, /mark on its designator/), "orcad-cutiepi"],
-  ["Text", (m, i) => silence(i, /alphabet/), "orcad-cutiepi"]
+  ["Text", (m, i) => silence(i, /alphabet/), "orcad-cutiepi"],
+  // Symbol library (.OLB) census rules: packages, views, pins, shapes, parameters, alternates, and power symbols.
+  ["Packages/package", m => { m.library.shift(); }, "orcad-clay-olb"],
+  ["Packages/package.name", m => { m.library[0].name = "OTHER"; }, "orcad-clay-olb"],
+  ["Packages/package.prefix", m => { m.library.find(d => d.prefix).prefix = "ZZ"; }, "orcad-clay-olb"],
+  [["Packages/part view/pin", "Packages/package/section/pin"], m => { for (const p of pins(m)) p.number += "x"; }, "orcad-clay-olb"],
+  ["Packages/part view/pin.name", m => { pins(m)[0].name += "x"; }, "orcad-clay-olb"],
+  ["Packages/part view/pin.type", m => { pins(m)[0].electrical = 9; }, "orcad-clay-olb"],
+  ["Packages/part view/pin.startX", m => { for (const p of pins(m)) p.length += 1; }, "orcad-clay-olb"],
+  ["Packages/part view/line", m => { for (const s of shapes(m)) if (!s.closed && s.points) s.points[0][0] += .5; }, "orcad-clay-olb"],
+  ["Packages/part view/property", m => { delete m.library.find(d => d.parameters?.WATTS).parameters.WATTS; }, "orcad-clay-olb"],
+  ["Packages/package.footprint", m => { m.library.find(d => d.footprintName).footprintName = "OTHER"; }, "orcad-beesafe-olb"],
+  ["Packages/part cell.views", m => { for (const d of m.library) delete d.symbol.alternate; }, "orcad-beesafe-olb"],
+  ["Packages/part view/text", m => { for (const s of shapes(m)) if (s.text) s.text += "x"; }, "orcad-beesafe-olb"],
+  ["Packages/part view/pin/display.font", (m, i) => silence(i, /Waffle's own places/), "orcad-beesafe-olb"],
+  ["Symbols/power symbol", m => { m.library.shift(); }, "orcad-power-olb"],
+  ["Symbols/power symbol.name", m => { m.library[0].name = "OTHER"; }, "orcad-power-olb"],
+  ["Symbols/power symbol/line", m => { for (const s of shapes(m)) if (s.points) s.points[0][0] += .5; }, "orcad-power-olb"],
+  ["Symbols/power symbol/pin.hotX", m => { for (const p of pins(m)) p.x += .5; }, "orcad-power-olb"],
+  ["Symbols/power symbol/pin.name", m => { for (const p of pins(m)) p.connectTo = "OTHER"; }, "orcad-power-olb"],
+  ["Symbols/power symbol/pin.name", m => { for (const d of m.library) for (const p of d.symbol.pins) p.name = d.name; }, "orcad-power-olb"],
+  ["Symbols/power symbol/pin.type", m => { for (const p of pins(m)) p.electrical = 4; }, "orcad-power-olb"]
 ];
 function silence(imported, reason) { for (const k of imported.report.kinds) for (const r of k.references || []) if (reason.test(r.reason)) { r.status = "kept"; delete r.reason; } }
 for (const [row, change, id = "orcad-beesafe"] of CASES) {
   const imported = clone(boards[id].imported);
   change(imported.model, imported);
-  assert.ok(failing({...boards[id], imported}).includes(row), row + " fails after " + change);
+  const failed = failing({...boards[id], imported});
+  for (const r of Array.isArray(row) ? row : [row]) assert.ok(failed.includes(r), r + " fails after " + change);
 }
 // The fixtures have few placements that say something else than their page, so here are some, for the app and for the census:
 // in the tree of the top design, a part of one block has a value, a property and pin numbers of its own, while a part with the
@@ -415,6 +437,232 @@ for (const mirror of [0, 1]) for (const turns of [0, 1, 2, 3]) {
   const badAlign = clone(board.imported), txt = items(badAlign.model, "label").find(i => i.text === "Line A");
   txt.schPaint.align = mirror ? "left" : "right";
   assert.ok(failing({entries: board.entries, imported: badAlign}).includes("Cache/title block symbol/text.font"), "wrong align fails Cache/title block symbol/text.font for mirror=" + mirror + " turns=" + turns);
+}
+
+// Library (.OLB) aliases and non-power Symbols/* (notApplicable): must fail when missing or unreported.
+{
+  const {entries, imported} = boards["orcad-beesafe-olb"], design = entries.find(e => e.kind === "Design");
+  const targetPkg = entries.find(e => e.kind === "Packages/package").fields.name;
+  const aliasEntry = {kind: "Part alias", id: "Part alias#syn", fields: {alias: "SYN_ALIAS", package: targetPkg}, extra: {file: design.extra.file, parent: design, kids: []}};
+  assert.ok(failing({entries: [...entries, aliasEntry], imported}).includes("Part alias"), "missing OLB alias fails Part alias");
+  const withAlias = clone(imported), baseDef = withAlias.model.library.find(d => d.name === targetPkg);
+  const aliasDef = {...clone(baseDef), id: "syn-alias-id", name: "SYN_ALIAS"};
+  withAlias.model.library.push(aliasDef);
+  (withAlias.provenance.fields ||= []).push({type: "library", id: aliasDef.id, values: {source: {kind: "orcad-olb", file: design.extra.file, entry: "SYN_ALIAS"}}});
+  assert.deepEqual(failing({entries: [...entries, aliasEntry], imported: withAlias}), [], "imported OLB alias passes census");
+  aliasDef.prefix = "ZZ";
+  assert.ok(failing({entries: [...entries, aliasEntry], imported: withAlias}).includes("Part alias.package"), "mismatched OLB alias fails Part alias.package");
+
+  const portSym = {kind: "Symbols/port symbol", id: "Symbols/port symbol#syn", fields: {name: "SYN_PORT", library: "", color: 48, x1: 0, y1: 0, x2: 10, y2: 10}, extra: {file: design.extra.file, parent: null, kids: []}};
+  const portLine = {kind: "Symbols/port symbol/line", id: "Symbols/port symbol/line#syn", fields: {x1: 0, y1: 0, x2: 10, y2: 0, style: 0, width: 0}, extra: {file: design.extra.file, parent: portSym, kids: [], drawing: "line"}};
+  portSym.extra.kids.push(portLine);
+  assert.ok(failing({entries: [...entries, portSym, portLine], imported}).includes("Symbols/port symbol"), "unreported non-power OLB symbol fails census");
+  const withPort = clone(imported);
+  withPort.report.kinds.push({kind: "Port symbol", status: "notApplicable", reason: "Port symbols are not library parts.", references: [{source: {file: design.extra.file, object: "SYN_PORT"}, status: "notApplicable", reason: "Port symbols are not library parts."}]});
+  assert.deepEqual(failing({entries: [...entries, portSym, portLine], imported: withPort}), [], "notApplicable non-power OLB symbol passes census");
+
+  // Report-row kind isolation: a Port symbol notApplicable row for PORT_IN must not mask a missing Package named PORT_IN.
+  const portPkgStream = {kind: "Packages", id: "Packages#portin", fields: {stream: "Packages/PORT_IN"}, extra: {file: design.extra.file, parent: null, kids: []}};
+  const portPkg = {kind: "Packages/package", id: "Packages/package#portin", fields: {name: "PORT_IN", library: "", prefix: "U", pcbLibrary: "", footprint: ""}, extra: {file: design.extra.file, parent: portPkgStream, kids: [], devices: [], props: new Map()}};
+  portPkgStream.extra.kids.push(portPkg);
+  const portInSym = {kind: "Symbols/port symbol", id: "Symbols/port symbol#portin", fields: {name: "PORT_IN", library: "", color: 48, x1: 0, y1: 0, x2: 10, y2: 10}, extra: {file: design.extra.file, parent: null, kids: []}};
+  const withPortInReport = clone(imported);
+  withPortInReport.report.kinds.push({kind: "Port symbol", status: "notApplicable", reason: "Port symbols are not library parts.", references: [{source: {file: design.extra.file, object: "PORT_IN"}, status: "notApplicable", reason: "Port symbols are not library parts."}]});
+  assert.ok(failing({entries: [...entries, portPkgStream, portPkg, portInSym], imported: withPortInReport}).includes("Packages/package"), "Port symbol notApplicable row must not mask missing Package of same name");
+
+  // Case-insensitive alias target lookup and Packages/copy outside rule.
+  const lowerAlias = {kind: "Part alias", id: "Part alias#lower", fields: {alias: "SYN_ALIAS_LC", package: targetPkg.toLowerCase()}, extra: {file: design.extra.file, parent: design, kids: []}};
+  const withLower = clone(imported), lcDef = {...clone(baseDef), id: "syn-alias-lc", name: "SYN_ALIAS_LC"};
+  withLower.model.library.push(lcDef);
+  (withLower.provenance.fields ||= []).push({type: "library", id: lcDef.id, values: {source: {kind: "orcad-olb", file: design.extra.file, entry: "SYN_ALIAS_LC"}}});
+  const copyEntry = {kind: "Packages/copy", id: "Packages/copy#syn", fields: {stream: "Packages/FOO_pDboPackage_Copy_1", bytes: new Uint8Array(4)}, extra: {file: design.extra.file, parent: null, kids: []}};
+  assert.deepEqual(failing({entries: [...entries, lowerAlias, copyEntry], imported: withLower}), [], "case-insensitive alias target and Packages/copy pass census");
+}
+
+// Strict multi-section .OLB part tagging: body shapes and section-specific pins require exact part tags, while shared pins may omit part.
+{
+  const {entries, imported} = boards["orcad-power-olb"], file = entries.find(e => e.kind === "Design").extra.file;
+  const extraEntries = [];
+  const add = (kind, parent, fields, extra = {}) => {
+    const e = {kind, id: kind + "#ms" + extraEntries.length, fields, extra: {file, parent, kids: [], props: new Map(), ...extra}};
+    parent?.extra.kids.push(e); extraEntries.push(e);
+    return e;
+  };
+  const stream = add("Packages", null, {stream: "Packages/DUAL_OPAMP"});
+  add("Packages/part cell", stream, {name: "DUAL_OPAMP", library: "", views: ["DUAL_OPAMP.Normal"]});
+  const view = add("Packages/part view", stream, {name: "DUAL_OPAMP.Normal", library: "", color: 48, x1: 0, y1: 0, x2: 20, y2: 20, contentsLibrary: "", contentsView: "", prefix: "U?", value: "", flags: 3, unknownFlags: 0});
+  add("Packages/part view/line", view, {x1: 0, y1: 0, x2: 20, y2: 0, style: 0, width: 0}, {drawing: "line"});
+  view.extra.pins = [
+    add("Packages/part view/pin", view, {name: "IN", startX: 0, startY: 10, hotX: -10, hotY: 10, shape: 0x20, unknownWord: 0, type: 0, typeEcho: 0, unknownA: 0, unknownB: 0, unknownC: 0, bus: 0}, {position: 1}),
+    add("Packages/part view/pin", view, {name: "VCC", startX: 10, startY: 0, hotX: 10, hotY: -10, shape: 0x20, unknownWord: 0, type: 7, typeEcho: 7, unknownA: 0, unknownB: 0, unknownC: 0, bus: 0}, {position: 2})
+  ];
+  const pkg = add("Packages/package", stream, {name: "DUAL_OPAMP", library: "", prefix: "U?", pcbLibrary: "", footprint: ""});
+  pkg.extra.devices = [["A", "1"], ["B", "2"]].map(([unit, num], index) => {
+    const sec = add("Packages/package/section", pkg, {unit, cell: "DUAL_OPAMP"}, {index});
+    sec.extra.pins = [
+      add("Packages/package/section/pin", sec, {number: num, group: 0, ignored: 0}, {position: 1}),
+      add("Packages/package/section/pin", sec, {number: "8", group: 0, ignored: 0}, {position: 2})
+    ];
+    return sec;
+  });
+  const base = clone(imported), msDef = {
+    id: "syn-dual-opamp", name: "DUAL_OPAMP", category: "SYMLIB", prefix: "U", value: "DUAL_OPAMP", footprintName: "", parameters: {}, state: "draft", sourceName: file,
+    symbol: {
+      parts: 2,
+      shapes: [
+        {points: [[0, 0], [20 * .254, 0]], closed: false, width: .1524, style: "body", part: 1},
+        {points: [[0, 0], [20 * .254, 0]], closed: false, width: .1524, style: "body", part: 2}
+      ],
+      pins: [
+        {x: -10 * .254, y: 10 * .254, number: "1", name: "IN", hidden: false, electrical: 0, length: 10 * .254, part: 1},
+        {x: -10 * .254, y: 10 * .254, number: "2", name: "IN", hidden: false, electrical: 0, length: 10 * .254, part: 2},
+        {x: 10 * .254, y: -10 * .254, number: "8", name: "VCC", hidden: false, electrical: 7, length: 10 * .254}
+      ]
+    }
+  };
+  base.model.library.push(msDef);
+  (base.provenance.fields ||= []).push({type: "library", id: msDef.id, values: {source: {kind: "orcad-olb", file, entry: "DUAL_OPAMP"}}});
+  const allEntries = [...entries, ...extraEntries];
+  assert.deepEqual(failing({entries: allEntries, imported: base}), [], "strict multi-section OLB package with U? prefix and shared pin passes census");
+  const untaggedShape = clone(base); delete untaggedShape.model.library.at(-1).symbol.shapes[0].part;
+  assert.ok(failing({entries: allEntries, imported: untaggedShape}).includes("Packages/part view/line"), "omitting part on multi-section body shape fails Packages/part view/line");
+  const untaggedPin = clone(base); delete untaggedPin.model.library.at(-1).symbol.pins[0].part;
+  const pinFails = failing({entries: allEntries, imported: untaggedPin});
+  assert.ok(pinFails.includes("Packages/part view/pin"), "omitting part on section-specific pin fails Packages/part view/pin");
+  assert.ok(pinFails.includes("Packages/package/section/pin"), "omitting part on section-specific pin fails Packages/package/section/pin");
+}
+
+// CIS VariantStore & Views/*/CISSchematic/* binary parsing (all 12 stream kinds, 0 unread bytes) and census rules + mutations.
+{
+  const CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
+  const {ERROR} = require("../e2e/orcad-reader.cjs");
+  const u32 = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n >>> 0, 0); return b; };
+  const pstr = s => { const buf = Buffer.from(s, "latin1"); const b = Buffer.alloc(2 + buf.length + 1); b.writeUInt16LE(buf.length, 0); buf.copy(b, 2); return b; };
+  const lenPayload = s => { const buf = Buffer.from(s, "latin1"); return Buffer.concat([u32(buf.length), buf]); };
+
+  const beeRaw = fs.readFileSync(path.join(root, "tests/fixtures/orcad/beesafe/BEESAFE.DSN"));
+  const beeCis = extra => {
+    const c = CFB.read(beeRaw, {type: "buffer"});
+    for (const [p, data] of Object.entries(extra)) CFB.utils.cfb_add(c, "/" + p, data);
+    const bytes = new Uint8Array(CFB.write(c, {type: "buffer"}));
+    // CFB.write adds SheetJS's own "\x01Sh33tJ5" marker stream; filter it out so only design streams are checked.
+    const entries = C.census([{name: "BEESAFE.DSN", bytes}]).filter(e => e.fields?.stream !== "\x01Sh33tJ5");
+    return {bytes, entries};
+  };
+  // occId 27 -> R14 (partId 66526), occId 57 -> U3, occId 379 -> C4 (partId 81231); occId 999999 -> stale deleted occurrence.
+  const {bytes: cisBytes, entries: cisEntries} = beeCis({
+    "CIS/VariantStore/VariantNames": Buffer.concat([u32(900), u32(2), pstr("Base_BOM"), pstr("Lite_BOM"), pstr("Lite_BOM")]),
+    "CIS/VariantStore/BOM/BOMDataStream": lenPayload("2\xf9Base_BOM\xf9Lite_BOM"),
+    "CIS/VariantStore/BOM/Base_BOM/Base_BOM": lenPayload("1\xf9Common"),
+    "CIS/VariantStore/BOM/Base_BOM/BOMAmbugity": lenPayload("0"),
+    "CIS/VariantStore/BOM/Base_BOM/BOMPartData": lenPayload("2\xf927\xf957"),
+    "CIS/VariantStore/BOM/Lite_BOM/Lite_BOM": lenPayload("3\xf9Common\xf9DNP_Opt\xf9Missing_Grp"),
+    "CIS/VariantStore/BOM/Lite_BOM/BOMAmbugity": u32(0),
+    "CIS/VariantStore/BOM/Lite_BOM/BOMPartData": lenPayload("1\xf957"),
+    "CIS/VariantStore/Groups/GroupsDataStream": lenPayload("Common\xb00\xb0\xb0DNP_Opt\xb01\xb0Sub1\xb0\xb0"),
+    "CIS/VariantStore/Groups/Common/Common": lenPayload("0\xb0\xb057~0\xb0"),
+    "CIS/VariantStore/Groups/Common/UpdateStorage/UpdateStorageGroupDataStream": Buffer.concat([u32(1), Buffer.from([0xfb])]),
+    "CIS/VariantStore/Groups/DNP_Opt/DNP_Opt": lenPayload("1\xb027~0\xb0999999~0\xb0\xb0379~0\xb0"),
+    "CIS/VariantStore/Groups/DNP_Opt/UpdateStorageGroupDataStream": lenPayload("379\xb0Value^Tolerance^PCB Footprint\xc01uF^5%^C0603~"),
+    "CIS/CISSchematicStore/CISSchematicStream": Buffer.concat([u32(1), pstr("RaspberryPi_Hat")]),
+    "Views/RaspberryPi_Hat/CISSchematic/VariantOCCStorage/VariantOCCStream": Buffer.concat([u32(0), u32(0)]),
+    "Views/RaspberryPi_Hat/CISSchematic/SchematicInfoStorage/SchematicInfoStream": Buffer.concat([u32(1), pstr("SARA-G3")]),
+    "Views/RaspberryPi_Hat/CISSchematic/SchematicInfoStorage/SARA-G3": Buffer.concat([
+      u32(1), u32(66526), u32(1), pstr("DNP_Opt"), u32(1), pstr("DNP"),
+      u32(1), u32(1), pstr("Value"), u32(1), pstr("0"), u32(1)
+    ])
+  });
+  assert.deepEqual(cisEntries.filter(e => e.kind === ERROR), [], "populated CIS streams parse with zero unread bytes");
+  for (const kind of [
+    "CIS/variant names", "CIS/BOM list", "CIS/BOM variant", "CIS/BOM ambiguity", "CIS/BOM part data",
+    "CIS/group list", "CIS/group", "CIS/group update", "CIS/schematic store", "CIS/variant occ",
+    "CIS/schematic info list", "CIS/schematic info"
+  ]) assert.ok(cisEntries.some(e => e.kind === kind), "orcad-reader emits " + kind);
+  const commonUpd = cisEntries.find(e => e.kind === "CIS/group update" && e.extra.stream.includes("UpdateStorage/UpdateStorageGroupDataStream"));
+  assert.equal(commonUpd?.fields.group, "Common", "nested UpdateStorage/UpdateStorageGroupDataStream resolves group to Common");
+  assert.deepEqual(commonUpd?.fields.updates, [], "0xFB sentinel in CIS/group update yields empty updates");
+
+  // Unknown streams under BOM/<dir>/ and Groups/<dir>/ must fail as Unread stream, and strict integer checks reject bad tokens.
+  const badUnread = beeCis({
+    "CIS/VariantStore/BOM/Base_BOM/UnknownStream": lenPayload("0"),
+    "CIS/VariantStore/Groups/Common/UnknownStream": lenPayload("0\xb0"),
+    "CIS/VariantStore/Groups/BadFlag/BadFlag": lenPayload("2\xb0")
+  }).entries.filter(e => e.kind === ERROR).map(e => e.fields.stream);
+  assert.ok(badUnread.includes("CIS/VariantStore/BOM/Base_BOM/UnknownStream"), "unknown BOM stream fails as Unread stream");
+  assert.ok(badUnread.includes("CIS/VariantStore/Groups/Common/UnknownStream"), "unknown Group stream fails as Unread stream");
+  assert.ok(badUnread.includes("CIS/VariantStore/Groups/BadFlag/BadFlag"), "non-0/1 hasUpdate flag fails as Unread stream");
+
+  // Import the synthetic CIS .DSN through real WaffleTranslators.import and verify the full census passes.
+  const withCis = WaffleTranslators.import([{name: "BEESAFE.DSN", bytes: cisBytes}], {name: "orcad-beesafe-cis", source_rules: "use"});
+  const r14 = first(withCis.model, "part", p => p.ref === "R14"), c4 = first(withCis.model, "part", p => p.ref === "C4");
+  assert.ok(r14?.link && c4?.link, "BEESAFE has R14 and C4 with links");
+  assert.deepEqual(failing({entries: cisEntries, imported: withCis}), [], "real WaffleTranslators.import of populated CIS DSN passes census");
+
+  const cisWrong = (row, edit, msg, board = {entries: cisEntries, imported: withCis}) => {
+    const copy = clone(board.imported);
+    edit(copy.model, copy);
+    assert.ok(failing({entries: board.entries, imported: copy}).includes(row), msg);
+  };
+
+  // Mutation 1: deleting a CIS BOM variant fails CIS/BOM variant.
+  cisWrong("CIS/BOM variant", m => { m.variants = m.variants.filter(v => v.name !== "Lite_BOM"); }, "deleting a CIS BOM variant fails CIS/BOM variant");
+
+  // Mutation 2: flipping a Section 0 DNP part's fitted flag to true fails CIS/BOM variant.groups.
+  cisWrong("CIS/BOM variant.groups", m => { m.variants.find(v => v.name === "Lite_BOM").parts[r14.link] = {fitted: true}; }, "flipping DNP part fitted=true fails CIS/BOM variant.groups");
+
+  // Mutation 3: removing a Section 0 DNP part override fails CIS/BOM variant.groups.
+  cisWrong("CIS/BOM variant.groups", m => { delete m.variants.find(v => v.name === "Lite_BOM").parts[r14.link]; }, "removing DNP part override fails CIS/BOM variant.groups");
+
+  // Mutation 4: deleting Section 1 alternate value or parameter fails CIS/BOM variant.groups.
+  cisWrong("CIS/BOM variant.groups", m => { delete m.variants.find(v => v.name === "Lite_BOM").parts[c4.link].alternate.value; }, "deleting Section 1 alternate value fails CIS/BOM variant.groups");
+  cisWrong("CIS/BOM variant.groups", m => { delete m.variants.find(v => v.name === "Lite_BOM").parts[c4.link].alternate.params.Tolerance; }, "deleting Section 1 alternate param fails CIS/BOM variant.groups");
+
+  // Mutation 5: silencing footprint-change, missing-group, or subgroup report rows fails CIS/BOM variant.groups.
+  for (const [label, pattern] of [
+    ["footprint-change", /Footprint change on/i],
+    ["missing-group", /CIS group .* is missing/i],
+    ["subgroup", /subgroups in group .* are not decoded/i]
+  ]) cisWrong("CIS/BOM variant.groups", (m, i) => silence(i, pattern), "silencing " + label + " report row fails CIS/BOM variant.groups");
+
+  // Mutation 6: over-DNP on Base_BOM (groups: ["Common"]) fails CIS/BOM variant.groups.
+  cisWrong("CIS/BOM variant.groups", m => { m.variants.find(v => v.name === "Base_BOM").parts[r14.link] = {fitted: false}; }, "over-DNP on Base_BOM fails CIS/BOM variant.groups");
+
+  // Mutation 7: orphan non-empty non-Common CIS/group with no BOM variants requires a dropped Assembly variant report row.
+  const {bytes: orphanBytes, entries: orphanEntries} = beeCis({
+    "CIS/VariantStore/Groups/GroupsDataStream": lenPayload("Common\xb00\xb0\xb0Orphan_Grp\xb00\xb0\xb0"),
+    "CIS/VariantStore/Groups/Common/Common": lenPayload("0\xb0\xb057~0\xb0"),
+    "CIS/VariantStore/Groups/Orphan_Grp/Orphan_Grp": lenPayload("0\xb027~0\xb0")
+  });
+  const orphanImported = WaffleTranslators.import([{name: "BEESAFE.DSN", bytes: orphanBytes}], {name: "orcad-beesafe-orphan-cis", source_rules: "use"});
+  assert.deepEqual(failing({entries: orphanEntries, imported: orphanImported}), [], "orphan non-empty CIS/group with dropped report row passes census");
+  cisWrong("CIS/group", (m, i) => silence(i, /not referenced by any BOM variant/i), "silencing dropped report row on orphan CIS/group fails CIS/group", {entries: orphanEntries, imported: orphanImported});
+
+  // Mutation 8: repeated-block hierarchical part (link@instId) must match the exact occurrence instance and reject baseKey leakage.
+  const placedBase = clone(boards.placed.imported);
+  const findOccByRef = ref => boards.placed.entries.find(e => e.kind === "Occurrences/part" && e.extra.parent?.kind === "Occurrences/part" && (e.fields.designator || e.fields.reference) === ref);
+  const repPart = items(placedBase.model, "part").find(p => p.instanceRefs && Object.keys(p.instanceRefs).length === 2 && Object.values(p.instanceRefs).some(findOccByRef));
+  assert.ok(repPart, "boards.placed has a repeated-block part with a named occurrence");
+  const instEntries = Object.entries(repPart.instanceRefs);
+  const [instB, refB] = instEntries.find(([, r]) => findOccByRef(r));
+  const [instA] = instEntries.find(([k]) => k !== instB);
+  const repOcc = findOccByRef(refB);
+  assert.ok(repOcc, "found repeated-block Occurrences/part for " + refB);
+  const origOccId = repOcc.fields.id;
+  repOcc.fields.id = 888001;
+  try {
+    const file = repOcc.extra.file;
+    const hierCis = [
+      ...boards.placed.entries,
+      {kind: "CIS/group", id: "CIS/group#hier", fields: {name: "OnlyB", hasUpdate: 0, section0: [{occId: 888001, subIndex: 0}], section1: []}, extra: {file, parent: null, kids: []}},
+      {kind: "CIS/BOM variant", id: "CIS/BOM variant#hier", fields: {name: "DropInstB", groups: ["OnlyB"]}, extra: {file, parent: null, kids: []}}
+    ];
+    placedBase.model.variants = [{id: "v-hier", name: "DropInstB", parts: {[repPart.link + "@" + instB]: {fitted: false}}}];
+    const hierBoard = {entries: hierCis, imported: placedBase};
+    assert.deepEqual(failing(hierBoard), [], "repeated-block link@instId CIS override passes census");
+    cisWrong("CIS/BOM variant.groups", m => { m.variants[0].parts = {[repPart.link + "@" + instA]: {fitted: false}}; }, "wrong instance link@instId fails CIS/BOM variant.groups", hierBoard);
+    cisWrong("CIS/BOM variant.groups", m => { m.variants[0].parts = {[repPart.link]: {fitted: false}}; }, "repeated-block baseKey fallback leaking fitted=false onto fitted sibling instA fails CIS/BOM variant.groups", hierBoard);
+    cisWrong("CIS/BOM variant.groups", m => { m.variants[0].parts = {[repPart.link + "@" + instB]: {fitted: true}}; }, "flipping repeated-block fitted=true fails CIS/BOM variant.groups", hierBoard);
+  } finally { repOcc.fields.id = origOccId; }
 }
 
 // A record that the reader finds and no rule knows is not passed over.

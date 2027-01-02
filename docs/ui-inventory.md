@@ -309,7 +309,7 @@ Library: `.ui-table`; editable grids `shell/ui/spreadsheet.css`. Used in 71 file
 | `.pl-grid` | `shell/workbench/nav.css` |
 | `.pm-table` | `packages/schematic-authoring/parameter-manager.css` |
 | `.pp-table` | `packages/pcb-pours/polygon-pour.css` |
-| `.rp-table` | `shell/project-io-staging/output-jobs.css` |
+| `.rp-table` | `packages/release/output-jobs.css` |
 | `.rset-table` | `packages/drc/rule-sets.css` |
 | `.rules-table` | `packages/drc/rules-editor.css` |
 | `.se-table` | `packages/library/library-panel.css` |
@@ -391,7 +391,7 @@ Library: `WaffleShell.dialog`, `adoptDialog`, `openDialog`. Used in 142 files.
 | `.peec-dialog` | `packages/peec/peec.css` |
 | `.pm-dialog` | `packages/schematic-authoring/parameter-manager.css` |
 | `.prf-dialog` | `shell/prefs-theme-i18n/prefs.css` |
-| `.rel-dialog` | `shell/project-io-staging/output-jobs.css` |
+| `.rel-dialog` | `packages/release/output-jobs.css` |
 | `.revisions-dialog` | `packages/history-diff-merge/revisions.css` |
 | `.rset-dialog` | `packages/drc/rule-sets.css` |
 | `.shell-dialog` | `shell/workbench/polish.css` |
@@ -467,7 +467,7 @@ Library: `.ui-progress`, `.ui-spinner`, `.ui-skeleton`. Used in 16 files.
 | --- | --- |
 | `.ar-progress` | `packages/pcb-autorouter/autorouter.css` |
 | `.dv-progress` | `packages/history-diff-merge/diff-view.css` |
-| `.is-busy` | `shell/project-io-staging/output-jobs.css` |
+| `.is-busy` | `packages/release/output-jobs.css` |
 | `.status-progress` | `style.css` |
 | `.tut-meter` | `packages/onboarding-compat/tutorial.css` |
 | `.wl-meter` | `packages/onboarding-compat/welcome.css` |

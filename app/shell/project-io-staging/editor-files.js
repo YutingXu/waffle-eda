@@ -182,6 +182,7 @@ globalThis.WaffleEditorFiles = (() => {
   const pending = host => host.fileSession().imported;
   const native = () => globalThis.WaffleHost;
   const retains = file => !!file && native()?.canConvertSibling?.(file) === true;
+  const isCompanion = file => globalThis.WaffleTranslatorRegistry?.isCompanion?.(file?.name) === true;
   function importStatus(state,host) {
     if (!state) return null;
     return {kind:"foreign",id:state.id,sourceKey:state.sourceKey,translator:state.translator,
@@ -212,7 +213,8 @@ globalThis.WaffleEditorFiles = (() => {
     const previous = host.fileSession(), revision = host.revision(), anchor = {};
     const sourceFiles = [...read.files], owned = sourceFiles.filter(retains), candidates = owned.length ? owned : sourceFiles;
     const extension = f => /\.[^./\\]+$/.exec(f.name.toLowerCase())?.[0];
-    const sourceFile = candidates.find(file => format.projectExtensions?.includes(extension(file))) || candidates[0];
+    const sourceFile = candidates.find(file => format.projectExtensions?.includes(extension(file))) ||
+      candidates.find(file => !isCompanion(file)) || candidates[0];
     const entry = reports.remember(anchor,read,plan.ids,names);
     const index = await WaffleLazy.need("WaffleImportSidecars");
     const inputs = (entry.provenance?.files || []).map(({name,path,sha256,byteLength,bytes}) =>
@@ -364,7 +366,8 @@ globalThis.WaffleEditorFiles = (() => {
   // carries the label. Determinate once the reader reports file counts. Display only.
   function openProgress(selection, info) {
     const status = globalThis.document?.getElementById?.("status");
-    const named = selection.find(f => /\.(prjpcb|kicad_pro|eprj3|waffle)$/i.test(f?.name || "")) || selection[0];
+    const named = selection.find(f => /\.(prjpcb|kicad_pro|eprj3|waffle)$/i.test(f?.name || "")) ||
+      selection.find(f => !isCompanion(f)) || selection[0];
     const name = String(named?.folderProject?.name || named?.name || "").replace(/\.[^./]+$/,"") || "files";
     let node = null;
     if (status?.parentNode) {

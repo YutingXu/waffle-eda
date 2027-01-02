@@ -5,7 +5,7 @@ Each command has a strict JSON schema for `args` (no unknown fields), checked he
 the engine is called. scripts/legacy-command-catalog.py projects the worker's base kinds
 and locked revision exceptions from this catalogue. Commands are either:
 
-  - DOM-free model transforms in app/shell/commands-keymap/commands-headless.js (align, rotate, teardrops, ...)
+  - DOM-free model transforms in app/packages/automation/commands-headless.js (align, rotate, teardrops, ...)
   - aliases of existing MCP tools (repour -> pour_copper, drc -> run_drc, ...)
 
 Editing commands run on the server's private working copy and finish like every other
@@ -38,7 +38,7 @@ MODULES.update({
     "diffpair": _mod("packages/pcb-routing/diffpair", "router", "rules"),
     "arrange": _mod("packages/pcb-placement/arrange", "geometry", "model", "pcb-draw", "board-edit"),
     "legacy-command-contract": _mod("shell/commands-keymap/legacy-command-contract", optional=False),
-    "commands-headless": _mod("shell/commands-keymap/commands-headless", "model", "wire-edit", "legacy-command-contract", "commit-followers", "headless-keeper", optional=False),
+    "commands-headless": _mod("packages/automation/commands-headless", "model", "wire-edit", "legacy-command-contract", "commit-followers", "headless-keeper", optional=False),
     "checks": _mod("shell/problems-diagnostics/checks", "model", "waivers", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "assembly-findings"),  # unified checks: check, waive, waivers
     "eco-findings": _mod("packages/eco-netlist/eco-findings"),  # Update PCB changes as cross.sync findings (checks-cross)
     "checks-cross": _mod("packages/cross-checks/cross-findings", "checks", "eco", "eco-findings", "signals"),  # cross-domain checks (check)

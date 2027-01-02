@@ -58,6 +58,8 @@ def translator_fixture(path):
         {"id": "altium", "import": True, "extensions": [".prjpcb", ".schdoc", ".pcbdoc", ".schlib", ".pcblib"],
          "libraryExtensions": [".schlib", ".pcblib"]},
         {"id": "kicad", "import": True, "extensions": [".kicad_sch", ".kicad_sym"], "libraryExtensions": [".kicad_sym"]},
+        {"id": "orcad", "import": True, "extensions": [".dsn", ".olb", ".lst"],
+         "libraryExtensions": [".olb"], "companionExtensions": [".lst"]},
         {"id": "gerber", "import": False, "export": True, "extensions": [".gbr"]},
     ]))
 
@@ -92,6 +94,7 @@ def linux_tests(tmp):
         ("A.SchDoc", "Sheets/A.SchDoc"), ("Parts.SchLib", "Parts.SchLib")]
     assert app.project_path(str(manifest)) == manifest.resolve()
     assert ".kicad_sym" in app.TRANSLATORS.libraries
+    assert ".lst" in app.TRANSLATORS.companions and ".lst" not in app.TRANSLATORS.libraries
     assert app.TRANSLATORS.open_types([".KICAD_SCH"]) == {".kicad_sch"}
     for requested in ([".gbr"], [".waffle", "*.txt"], []):
         expect_error(lambda: app.TRANSLATORS.open_types(requested), "Unrecognised import")
@@ -263,6 +266,11 @@ def linux_tests(tmp):
     sheet, library = work / "Sheets" / "A.SchDoc", work / "Parts.SchLib"
     assert opening.open([sheet, library]) == [] and windows[-1] == [sheet, library]
     assert opening.open([library])[0]["name"] == library.name and len(windows) == 3
+    orcad_design, orcad_variants = work / "board.dsn", work / "Variants.lst"
+    orcad_design.write_bytes(b"orcad design")
+    orcad_variants.write_bytes(b"orcad variants")
+    assert opening.open([orcad_variants])[0]["name"] == orcad_variants.name and len(windows) == 3, "standalone companion stays in the active window"
+    assert opening.open([orcad_design, orcad_variants]) == [] and windows[-1] == [orcad_design, orcad_variants] and len(windows) == 4, "design with companion opens a new window"
 
     # The close prompt's Save: the window closes only on a saved, clean report, once per Save.
     closing = app.SaveToClose()
@@ -364,6 +372,7 @@ def linux_tests(tmp):
     assert keep.read_text() == "old" and [p for p in work.iterdir() if p.name.startswith(".keep")] == []
     allowed = work / "Part.kicad_sym"
     allowed.write_text("symbol")
+    (work / "Parts.OLB").write_bytes(b"orcad")
     (outside / "Secret.kicad_sym").write_text("outside")
     target = work / "models"
     target.mkdir()
@@ -372,8 +381,9 @@ def linux_tests(tmp):
     read_grant = f.remember(work, "read")["grant"]
     f = app.LibraryFolders(support)
     expect_error(lambda: f.list("unchecked"), "Choose this library folder again")
-    assert "Part.kicad_sym" in {row["path"] for row in f.list(read_grant)["entries"]}
-    assert f.read(read_grant, ["Part.kicad_sym"]) == [{"data": "c3ltYm9s"}]
+    listed = {row["path"] for row in f.list(read_grant)["entries"]}
+    assert "Part.kicad_sym" in listed and "Parts.OLB" in listed
+    assert f.read(read_grant, ["Part.kicad_sym", "Parts.OLB"]) == [{"data": "c3ltYm9s"}, {"data": "b3JjYWQ="}]
     for path in ("../outside/Secret.kicad_sym", "linked/Secret.kicad_sym", "models/Test.step"):
         assert "error" in f.read(read_grant, [path])[0], path
     expect_error(lambda: f.write(read_grant, "components/part.json", "{}"), "Choose a library folder to save to")
@@ -440,6 +450,10 @@ for list in args[5...6].map({ URL(fileURLWithPath: $0) }) {
     expect(!shared.isEmpty && Set(TranslatorFiles.sharedTypes(list).map { "." + $0 }) == Set(shared), "every type of " + list.lastPathComponent + " is taken")
 }
 expect(translators.accepts(work.appendingPathComponent("Test.KICAD_SCH")) && translators.libraries.contains("kicad_sym"), "registered design and library")
+expect(translators.accepts(work.appendingPathComponent("Variants.lst")) && translators.companions.contains("lst") && !translators.libraries.contains("lst"), "registered companion extension")
+let orcadDesign = work.appendingPathComponent("board.dsn"), orcadVariants = work.appendingPathComponent("Variants.lst")
+expect(!translators.opensDesign([orcadVariants]), "standalone companion does not open a new design window")
+expect(translators.opensDesign([orcadDesign, orcadVariants]), "design with companion opens as an independent design")
 expect(try! translators.openTypes([".KICAD_SCH"]) == ["kicad_sch"], "narrowed design filter")
 fails("read-only Open filters", "Unrecognised import") { _ = try translators.openTypes([".gbr"]) }
 fails("malformed Open filters", "Unrecognised import") { _ = try translators.openTypes([".waffle", "*.txt"]) }
@@ -567,6 +581,7 @@ catch { expect(error.localizedDescription.contains("symbolic link"), "readRegula
 
 let allowed = work.appendingPathComponent("Part.kicad_sym")
 try! Data("symbol".utf8).write(to: allowed)
+try! Data("orcad".utf8).write(to: work.appendingPathComponent("Parts.OLB"))
 try! Data("outside".utf8).write(to: outside.appendingPathComponent("Secret.kicad_sym"))
 let modelFolder = work.appendingPathComponent("models")
 try! fm.createDirectory(at: modelFolder, withIntermediateDirectories: false)
@@ -574,8 +589,8 @@ try! Data("ISO-10303-21;".utf8).write(to: modelFolder.appendingPathComponent("Te
 let readGrant = try! LibraryFolders.remember(work, purpose: "read")["grant"]!
 fails("ungranted folder", "Choose this library folder again") { _ = try LibraryFolders.list("unchecked") }
 let entries = try! LibraryFolders.list(readGrant)["entries"] as! [[String: Any]]
-expect(entries.contains { $0["path"] as? String == "Part.kicad_sym" }, "granted folder lists relative names")
-expect((try! LibraryFolders.read(readGrant, ["Part.kicad_sym"])).first?["data"] == "c3ltYm9s", "granted library bytes")
+expect(entries.contains { $0["path"] as? String == "Part.kicad_sym" } && entries.contains { $0["path"] as? String == "Parts.OLB" }, "granted folder lists relative names")
+expect((try! LibraryFolders.read(readGrant, ["Part.kicad_sym", "Parts.OLB"])).map { $0["data"] } == ["c3ltYm9s", "b3JjYWQ="], "granted library bytes")
 for bad in ["../outside/Secret.kicad_sym", "linked/Secret.kicad_sym", "models/Test.step"] {
     expect((try! LibraryFolders.read(readGrant, [bad])).first?["error"] != nil, "blocked library path " + bad)
 }
