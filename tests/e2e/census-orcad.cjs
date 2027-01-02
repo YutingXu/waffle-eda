@@ -6,8 +6,10 @@
 // drawn. The census works out places, colours and fonts itself from what the format descriptions say (orcad-reader.cjs).
 // The Cache holds the definitions that the pages draw. A definition is compared through the parts that use it. Bytes that
 // nobody can explain are fields whose names begin with "unknown"; their reason says so, and the rows count them.
+// Fixtures: BeeSafe (github.com/itsBelinda/ENG5220-2020-Team13, MIT), CutiePi (github.com/cutiepi-io/cutiepi-board,
+// BSD-3-Clause), and Clay R6 (github.com/ah-cog/Clay, MIT); see tests/fixtures/orcad/*/LICENSE.txt and NOTICE.
 const {readDesign} = require("./orcad-reader.cjs"), {references} = require("./census-report.cjs");
-const {close, closeP, angleDiff, placeWaffle, HELD, lost, outside, same, ringMatch, accountRows} = require("./census-shared.cjs");
+const {close, closeP, angleDiff, turn, placeWaffle, HELD, lost, outside, same, ringMatch, accountRows} = require("./census-shared.cjs");
 
 const CLAY = "tests/fixtures/orcad/clay/", clay = (id, ...names) => ({id, files: names.map(n => CLAY + n + ".DSN")});
 const FIXTURES = [
@@ -71,7 +73,7 @@ function hierarchy(by) {
     const said = new Map(), place = {s, path, said, inside: new Map()};
     for (const k of node?.extra.kids || []) {
       if (!/^Occurrences\/(part|title block|off-page connector)$/.test(k.kind)) { if (own) spoken.add(k); continue; }
-      const e = objects(s).find(e => e.fields.id === k.fields.object && /^Page\/(part|block|title block|off-page connector)$/.test(e.kind) && /part|block$/.test(e.kind) === /part$/.test(k.kind) | e.kind === "Page/" + k.kind.split("/")[1]);
+      const e = objects(s).find(e => e.fields.id === k.fields.object && (/^Page\/(part|block)$/.test(e.kind) && /part$/.test(k.kind) || e.kind === "Page/" + k.kind.split("/")[1]));
       if (!e) continue;
       objectOf.set(k, e); placeOf.set(k, place); said.set(e, k);
       if (own && placements.has(e)) spoken.add(k); else { if (!placements.has(e)) placements.set(e, []); placements.get(e).push(k); }
@@ -130,14 +132,21 @@ function buildContext(entries, imported) {
     ctx.names.set(page, keyOf(file, title + "/Page settings"));
   }
   const add = (map, k, v) => { if (!map.has(k)) map.set(k, []); map.get(k).push(v); };
-  // The placed objects that draw a definition of the Cache.
+  // The placed objects that draw a definition of the Cache, partitioned by definition kind.
+  const CACHE_KIND = {"Page/power symbol": "Cache/power symbol", "Page/port": "Cache/port symbol", "Page/off-page connector": "Cache/off-page symbol", "Page/title block": "Cache/title block symbol", "Page/check mark": "Cache/check mark symbol"};
   ctx.users = new Map();
   for (const e of entries) if (e.fields.symbol && ctx.names.has(e)) {
-    const {library, symbol} = e.fields, {file} = e.extra, pack = ctx.packageOf(e), view = symbol.slice(symbol.lastIndexOf("."));
-    for (const name of new Set([symbol, ...(pack?.extra.devices.map(d => d.fields.cell + view) || [])])) add(ctx.users, keyOf(file, library, name), e);
-    if (pack) add(ctx.users, pack, e);
+    const {library, symbol} = e.fields, {file} = e.extra;
+    if (e.kind === "Page/part") {
+      const pack = ctx.packageOf(e), dot = symbol.lastIndexOf("."), view = dot >= 0 ? symbol.slice(dot) : "", cell = dot >= 0 ? symbol.slice(0, dot) : "";
+      for (const name of new Set([symbol, ...(pack?.extra.devices.map(d => d.fields.cell + view) || [])])) if (name) add(ctx.users, keyOf("Cache/part view", file, library, name), e);
+      for (const name of new Set([...(cell ? [cell] : []), ...(pack?.extra.devices.map(d => d.fields.cell) || [])])) if (name) add(ctx.users, keyOf("Cache/part cell", file, library, name), e);
+      if (pack) add(ctx.users, pack, e);
+    } else if (CACHE_KIND[e.kind]) {
+      add(ctx.users, keyOf(CACHE_KIND[e.kind], file, library, symbol), e);
+    }
   }
-  ctx.usersOf = definition => ctx.users.get(definition) || ctx.users.get(keyOf(definition.extra.file, definition.fields.library, definition.fields.name)) || [];
+  ctx.usersOf = definition => ctx.users.get(definition) || ctx.users.get(keyOf(definition.kind, definition.extra.file, definition.fields.library, definition.fields.name)) || [];
   const symbols = new Map(entries.filter(e => /^Cache\/[^/]* (view|symbol)$/.test(e.kind)).map(e => [keyOf(e.extra.file, e.fields.library, e.fields.name), e]));
   ctx.symbolOf = (e, name = e.fields.symbol) => symbols.get(keyOf(e.extra.file, e.fields.library, name));
   ctx.owner = e => ancestors(e).map(p => ctx.objectOf.get(p) || p).find(p => ctx.names.has(p)) || null;
@@ -187,8 +196,9 @@ function textBox(paint, angle) {
 }
 const cornerHeld = (paint, angle, rotation) => angleDiff(angle, rotation * 270) < .01 && closeP(textBox(paint, angle), [0, 0], 1e-6) ? HELD : lost("the text is turned by " + angle + " and held by " + paint.align + " " + paint.baseline);
 
+const textSlot = e => e.kind.startsWith("Cache/title block") ? SLOT.title : SLOT.comment;
 // The shapes of `list` that are this drawing, at the place that `place` gives. Lines of one text are one shape each.
-function shapesOf(e, list, place) {
+function shapesOf(e, list, place, ctx, rotation = 0) {
   const f = e.fields, at = (x, y) => mm(place([x, y])), paths = list.filter(s => s.points), drawing = e.extra.drawing;
   const ring = pts => paths.find(s => s.closed && !s.ellipse && s.points.length === pts.length + 1 && pts.every((p, n) => closeP(s.points[n], p)));
   const line = pts => paths.find(s => !s.closed && !s.ellipse && s.points.length === pts.length && pts.every((p, n) => closeP(s.points[n], p)));
@@ -207,25 +217,37 @@ function shapesOf(e, list, place) {
     return wrap(paths.find(s => !s.closed && s.ellipse && s.points.every(on) && angleDiff(angle(s.points[0]), ray(f.startX, f.startY)) < .1 && angleDiff(angle(s.points.at(-1)), ray(f.stopX, f.stopY)) < .1 && s.ellipse.sweep < 0));
   }
   if (drawing === "text") {
-    const wanted = f.text.split(/\r?\n/).filter(t => t.trim()), lines = wanted.map((t, n) => list.find(s => s.text === t && (n || closeP([s.x, s.y], at(f.x, f.y)))));
-    return lines.every(Boolean) ? lines : null;
+    const q = at(f.x, f.y), step = turn([0, Math.abs(ctx.fontOf(e, f.font, textSlot(e)).height) * UNIT], rotation * 270);
+    const rows = f.text.split(/\r?\n/), base = e.kind.startsWith("Cache/title block") || ((rotation % 4) + 4) % 4 < 2 ? 0 : rows.length - 1;
+    const used = new Set(), lines = [];
+    for (const [n, t] of rows.entries()) {
+      if (!t.trim()) continue;
+      const want = [q[0] + step[0] * (n - base), q[1] + step[1] * (n - base)];
+      const hit = list.find(s => !used.has(s) && s.text === t && closeP([s.x, s.y], want));
+      if (!hit) return null;
+      used.add(hit); lines.push(hit);
+    }
+    return lines;
   }
-  if (drawing === "picture") return wrap(list.find(s => s.kind === "image" && closeP([s.x, s.y], [Math.min(a[0], b[0]), Math.min(a[1], b[1])])));
+  if (drawing === "picture") {
+    const x = Math.min(a[0], b[0]), y = Math.min(a[1], b[1]), w = Math.abs(b[0] - a[0]), h = Math.abs(b[1] - a[1]);
+    return wrap(list.find(s => s.kind === "image" && closeP([s.x, s.y], [x, y]) && close(s.w, w) && close(s.h, h)));
+  }
   return null;
 }
 // Where the drawings of an entry are: each list is the symbol of one definition, or the drawings of a sheet.
 function surfaces(e, ctx) {
   const definition = ctx.definition(e), graphic = ancestors(e).find(p => p.kind === "Page/graphic");
-  if (graphic) return [{list: ctx.items(graphic), place: p => p, color: graphic.fields.color, rotation: graphic.fields.rotation}];
-  if (definition.kind === "Cache/part view") return ctx.defsOf(definition).map(d => ({list: d.symbol.shapes, place: p => p, color: definition.fields.color, rotation: 0}));
+  if (graphic) return [{list: ctx.items(graphic), place: p => p, color: graphic.fields.color, rotation: graphic.fields.rotation, mirror: graphic.fields.mirror, user: graphic}];
+  if (definition.kind === "Cache/part view") return ctx.defsOf(definition).map(d => ({list: d.symbol.shapes, place: p => p, color: definition.fields.color, rotation: 0, mirror: 0}));
   return ctx.usersOf(definition).map(u => { const f = definition.fields, b = boxOf([turned([f.x1, f.y1], u.fields), turned([f.x2, f.y2], u.fields)]);
-    return {list: ctx.items(u), place: p => { const q = turned(p, u.fields); return [q[0] + u.fields.x - b[0], q[1] + u.fields.y - b[1]]; }, color: DEFAULT, rotation: u.fields.rotation}; });
+    return {list: ctx.items(u), place: p => { const q = turned(p, u.fields); return [q[0] + u.fields.x - b[0], q[1] + u.fields.y - b[1]]; }, color: DEFAULT, rotation: u.fields.rotation, mirror: u.fields.mirror, user: u}; });
 }
 const offsetOf = e => ancestors(e).filter(p => p.extra.drawing === "group").reduce((at, p) => [at[0] + p.fields.x, at[1] + p.fields.y], [0, 0]);
 function findDrawing(e, ctx) {
-  const shift = offsetOf(e), all = surfaces(e, ctx), list = [];
-  for (const s of all) { const found = shapesOf(e, s.list.filter(i => !ctx.claimed.has(i)), ([x, y]) => s.place([x + shift[0], y + shift[1]])); if (!found) return {missing: "not drawn at its place"}; for (const i of found) ctx.claimed.add(i); list.push(...found); }
-  return all.length ? {...all[0], list} : null;
+  const shift = offsetOf(e), all = surfaces(e, ctx), list = [], bySurface = [];
+  for (const s of all) { const found = shapesOf(e, s.list.filter(i => !ctx.claimed.has(i)), ([x, y]) => s.place([x + shift[0], y + shift[1]]), ctx, s.rotation); if (!found) return {missing: "not drawn at its place"}; for (const i of found) ctx.claimed.add(i); list.push(...found); bySurface.push({surface: s, items: found}); }
+  return all.length ? {...all[0], list, surfaces: all, bySurface} : null;
 }
 const every = (t, test) => { for (const s of t.list) { const r = test(s, s.schPaint || {}); if (!r.held) return r; } return HELD; };
 const GEOMETRY = Object.fromEntries("x1 y1 x2 y2 startX startY stopX stopY points".split(" ").map(k => [k, held]));
@@ -238,7 +260,7 @@ const DRAWING = {
     fill: (v, e, ctx, t) => v === 2 ? {...lost("hatched"), told: /hatched fill is left out/} : every(t, (s, paint) => !!s.fill !== (v === 0) ? lost("filled: " + s.fill) : v === 0 && (t.color === DEFAULT || paint.fill !== PALETTE[t.color]) ? lost("the fill is not in the line's colour") : HELD),
     hatch: (v, e) => e.fields.fill === 2 ? {...lost("hatched"), told: /hatched fill is left out/} : outside("The pattern of a hatched fill. This drawing has none.")
   },
-  told: {style: /dash style is drawn as a solid line/, fill: /fill is drawn in the colour of the symbol's body/}
+  told: (e, name) => name === "style" ? /dash style is drawn as a solid line/ : (name === "fill" || name === "hatch") && e.fields.fill === 2 ? /hatched fill is left out/ : name === "fill" ? /fill is drawn in the colour of the symbol's body/ : null
 };
 const TEXT = {
   find: findDrawing,
@@ -246,14 +268,50 @@ const TEXT = {
     x1: held, y1: held, x: held, y: held, text: held,
     // The box is as high as its lines, unless Capture breaks them to fit it.
     x2: (v, e, ctx, t) => textFits(e, ctx, t), y2: (v, e, ctx, t) => textFits(e, ctx, t),
-    font: (v, e, ctx, t) => every(t, (s, paint) => { const r = fontHeld(ctx, e, SLOT.comment, paint); return r.held ? cornerHeld(paint, paint.angle + (s.angle && s.kind === "label" ? s.angle : 0), t.rotation) : r; })
+    font: (v, e, ctx, t) => {
+      const anchored = e.kind.startsWith("Cache/title block");
+      for (const {surface, items} of t.bySurface) for (const s of items) {
+        const paint = s.schPaint || {}, r = fontHeld(ctx, e, textSlot(e), paint);
+        if (!r.held) return r;
+        const a = paint.angle + (s.angle && s.kind === "label" ? s.angle : 0);
+        const c = anchored
+          ? (angleDiff(a, surface.rotation * 270) < .01 && paint.baseline === "top" && paint.align === (surface.mirror ? "right" : "left") ? HELD : lost("the text is turned by " + a + " and held by " + paint.align + " " + paint.baseline))
+          : cornerHeld(paint, a, surface.rotation);
+        if (!c.held) return c;
+      }
+      return HELD;
+    }
   },
   told: {font: /struck out/, x2: /breaks a long text/, y2: /breaks a long text/}, outside: {unknownHighFont: UNKNOWN}
 };
 function textFits(e, ctx, t) {
-  const f = e.fields, high = Math.abs(t.rotation % 2 ? f.x2 - f.x1 : f.y2 - f.y1), size = Math.abs(ctx.fontOf(e, f.font, SLOT.comment).height);
+  const f = e.fields, high = Math.abs(t.rotation % 2 ? f.x2 - f.x1 : f.y2 - f.y1), size = Math.abs(ctx.fontOf(e, f.font, textSlot(e)).height);
   return high < (f.text.split(/\r?\n/).length + .6) * size * 1.15 ? HELD : lost("the box is " + high + " high, and the text " + size);
 }
+const PICTURE_UNDRAWN = /Pictures (?:of this type|in its symbol) are not imported/;
+const PICTURE_TURNED = /rotated or mirrored picture is drawn upright/;
+const PICTURE = {
+  find: findDrawing,
+  fields: {
+    x1: held, y1: held, x2: held, y2: held,
+    data: (v, e, ctx, t) => {
+      if (!t || t.missing) return {...lost(t?.missing || "not drawn"), told: PICTURE_UNDRAWN};
+      if (!t.list.every(s => /^data:image\//.test(s.src))) return {...lost("no image data"), told: /(?!)/};
+      const rotated = t.surfaces.filter(s => s.rotation || s.mirror);
+      if (!rotated.length) return HELD;
+      if (rotated.length === t.surfaces.length) return {...lost("drawn upright"), told: PICTURE_TURNED};
+      return rotated.every(s => PICTURE_TURNED.test(ctx.rows.get(ctx.names.get(s.user))?.reason || "")) ? HELD : {...lost("drawn upright"), told: /(?!)/};
+    }
+  },
+  outside: {
+    rasterX: "Position of the bitmap inside its frame in Capture. Waffle fits the picture to its box.",
+    rasterY: "Position of the bitmap inside its frame in Capture. Waffle fits the picture to its box.",
+    pixelWidth: "Pixel dimensions of the source bitmap, carried inside the imported image.",
+    pixelHeight: "Pixel dimensions of the source bitmap, carried inside the imported image."
+  },
+  toldKind: PICTURE_UNDRAWN,
+  told: (e, name) => name === "data" ? new RegExp(PICTURE_UNDRAWN.source + "|" + PICTURE_TURNED.source) : PICTURE_UNDRAWN
+};
 
 // ------------------------------------------------------------------ shown texts of placed objects
 // A text that is not shown has no place, font or colour.
@@ -309,11 +367,12 @@ const PART_PROPERTY = {
   }}
 };
 // What a placement says of an object. Those after the first can only be told, but for the designator.
-const placed = (e, ctx) => { const o = ancestors(e).find(p => ctx.objectOf.has(p)); return {o, object: ctx.objectOf.get(o), first: ctx.shows(ctx.objectOf.get(o)).first === o}; };
+const placed = (e, ctx) => { const o = ancestors(e).find(p => /^Occurrences\/(part|title block|off-page connector)$/.test(p.kind)), object = o && ctx.objectOf.get(o); return {o, object, first: !!object && ctx.shows(object).first === o}; };
 const PLACED_PROPERTY = {
-  find: (e, ctx) => { const {object} = placed(e, ctx); return (ctx.item(object) || ctx.items(object).length) && {}; },
-  fields: {name: held, value: (v, e, ctx) => {
-    const {object, first} = placed(e, ctx), {name} = e.fields, has = object.kind === "Page/title block" ? ctx.docOf(object).parameters?.[name] ?? "" : object.kind === "Page/part" ? modelValue(ctx, object, name) : null;
+  find: (e, ctx) => { const {object} = placed(e, ctx); return object && (ctx.item(object) || ctx.items(object).length) ? {} : {missing: "it places nothing on its page"}; },
+  fields: {name: (v, e, ctx, t) => t && !t.missing ? HELD : lost("it places nothing on its page"), value: (v, e, ctx) => {
+    const {object, first} = placed(e, ctx); if (!object) return lost("it places nothing on its page");
+    const {name} = e.fields, has = object.kind === "Page/title block" ? ctx.docOf(object).parameters?.[name] ?? "" : object.kind === "Page/part" ? modelValue(ctx, object, name) : null;
     return has === v.trim() ? HELD : first ? {...lost(name + " is " + JSON.stringify(has)), told: /Its properties are not kept/} : {...lost("another placement says " + has), told: SEVERAL};
   }}
 };
@@ -458,7 +517,10 @@ function expectedNets(ctx) {
 // Waffle joins what the file joins, in every placement of a sheet, and no more. -> what is wrong, by pin
 function netFaults(ctx) {
   const out = new Map(), pins = expectedNets(ctx), by = key => { const m = new Map(); for (const q of pins) { if (!m.has(q[key])) m.set(q[key], []); m.get(q[key]).push(q); } return m; };
-  for (const list of by("group").values()) { const other = list.find(q => q.net !== list[0].net); if (other) for (const q of list) out.set(q.p, "it is not joined with " + (q.net === other.net ? list[0] : other).name + ", which is on its net"); }
+  for (const list of by("group").values()) {
+    const other = list.find(q => q.net !== list[0].net);
+    if (other || list.length > 1 && !list[0].net) for (const q of list) out.set(q.p, "it is not joined with " + (other ? (q.net === other.net ? list[0] : other) : q === list[0] ? list[1] : list[0]).name + ", which is on its net");
+  }
   for (const [net, list] of by("net")) { const other = net && list.find(q => q.group !== list[0].group); if (other) for (const q of list) out.set(q.p, "it is joined with " + (q.group === other.group ? list[0] : other).name); }
   return out;
 }
@@ -497,13 +559,25 @@ const CONNECTOR = {
     rotation: points, mirror: points, color: v => v === DEFAULT ? HELD : lost("no colour"), unusedTransform: reserved,
     // Its record names its wire, and it is at an end of that. Without one it is where its pin is.
     wire: (v, e, ctx, t) => !v || ctx.items(e.extra.parent.extra.kids.find(k => /wire|bus$/.test(k.kind) && k.fields.id === v)).some(w => w.points?.some(p => closeP(p, [t.item.x, t.item.y]))) ? HELD : lost("it is not at its wire"),
-    x: (v, e, ctx, t) => near(e, t) ? HELD : lost("it is at " + [t.item.x, t.item.y]), y: (v, e, ctx, t) => near(e, t) ? HELD : lost("it is at " + [t.item.x, t.item.y]),
+    x: connectorCoord(0), y: connectorCoord(1),
     symbol: () => lost("Waffle draws its own"), type: (v, e, ctx, t) => same(["input", "bidirectional", "output"][v], t.item.io, "the pin type"), onBus: v => outside("Whether its wire is a bus, which the wire says.")
   },
   outside: {library: SOURCE, id: IDENTITY, x1: EXTENT, y1: EXTENT, x2: EXTENT, y2: EXTENT, typeEcho: FRAME, symbolKind: FRAME, unknownByte: UNKNOWN}, told: {symbol: OWN, color: OWN, type: /pin type is not kept/}
 };
 // Its own place is a corner of its box, which has the size of its symbol.
 const near = (e, t) => Math.hypot(t.item.x - e.fields.x * UNIT, t.item.y - e.fields.y * UNIT) < 50 * UNIT;
+function connectorAt(e, ctx) {
+  const s = ctx.symbolOf(e), pin = s?.extra.pins.find(Boolean)?.fields;
+  if (!pin) return null;
+  const up = v => Math.ceil(v / 10) * 10;
+  const span = (a, b) => { const lo = Math.min(a, b), hi = Math.max(a, b); return lo >= 0 ? [0, up(hi)] : [lo, lo + up(hi - lo)]; };
+  const xs = span(s.fields.x1, s.fields.x2), ys = span(s.fields.y1, s.fields.y2);
+  const b = boxOf([turned([xs[0], ys[0]], e.fields), turned([xs[1], ys[1]], e.fields)]), hot = turned([pin.hotX, pin.hotY], e.fields);
+  return mm([e.fields.x - b[0] + hot[0], e.fields.y - b[1] + hot[1]]);
+}
+function connectorCoord(axis) {
+  return (v, e, ctx, t) => { const exact = !e.fields.wire && connectorAt(e, ctx); return (exact ? close([t.item.x, t.item.y][axis], exact[axis]) : near(e, t)) ? HELD : lost("it is at " + [t.item.x, t.item.y]); };
+}
 const CONNECTOR_DISPLAY = {
   find: (e, ctx) => { const item = ctx.item(e.extra.parent); return item && {item}; },
   fields: {name: v => same("Name", v, "the text"), mode: v => v < 2 ? HELD : lost("the name of the property"), ...Object.fromEntries("x y font color rotation".split(" ").map(k => [k, shown(() => lost("Waffle places it"))]))},
@@ -668,6 +742,7 @@ const inOrder = (s, ctx) => { const at = [...ctx.pagesOf.get(s)].sort((a, b) => 
 const SCHEMATIC = {find: (e, ctx) => ctx.reached.has(e) && allDrawn(e, ctx) ? {} : null, fields: {reserved,
   name: (v, e, ctx) => ctx.pagesOf.get(e).every(p => ctx.docOf(p).netScope === "hierarchical") ? HELD : lost("its labels would reach other sheets, or its ports not their block")}, outside: {highestId: COUNTER, objectIds: "The numbers of the objects on its pages, which the census reads one by one."}};
 
+const openedAbove = (e, ctx) => ancestors(e).slice(1).every(p => p.kind !== "Occurrences/part" || ctx.placeOf.get(p)?.inside.has(ctx.objectOf.get(p)) && !!ctx.item(ctx.objectOf.get(p))?.sheet);
 const ALPHABET = /Letters beyond ASCII are read as Western European/;
 const RULES = {
   Text: {find: () => ({missing: "its letters beyond ASCII can be of another alphabet"}), toldKind: ALPHABET, told: () => ALPHABET, fields: {text: () => lost("its letters beyond ASCII can be of another alphabet")}},
@@ -675,7 +750,7 @@ const RULES = {
   "Design properties/property": {find: e => e.fields.name === "Library guid" ? {} : {missing: "a property of the design"}, outside: {name: IDENTITY, value: IDENTITY}},
   "Net bundles": {outside: {version: "The version of this list."}, find: () => ({}), fields: {count: usual(0)}},
   Occurrences: {find: () => ({}), fields: {name: held, reservedA: reserved, reservedB: reserved, reservedC: reserved}},
-  "Occurrences/net": {find: (e, ctx) => /^N\d+$/.test(e.fields.name) ? {} : named(e, ctx), outside: {id: IDENTITY}, fields: {name: (v, e, ctx) => named(e, ctx).missing ? outside("Capture made this name up, for pins that touch without a wire. import-orcad.cjs compares the pins of every net with Capture's netlist.") : HELD}}, "Occurrences/port": {find: named, fields: {name: held}, outside: {id: IDENTITY}},
+  "Occurrences/net": {find: (e, ctx) => !openedAbove(e, ctx) ? {missing: "its block's sheets are not opened"} : /^N\d+$/.test(e.fields.name) ? {} : named(e, ctx), outside: {id: IDENTITY}, fields: {name: (v, e, ctx, t) => !t || t.missing ? lost(t?.missing || "not opened") : named(e, ctx).missing ? outside("Capture made this name up, for pins that touch without a wire. import-orcad.cjs compares the pins of every net with Capture's netlist.") : HELD}}, "Occurrences/port": {find: named, fields: {name: held}, outside: {id: IDENTITY}},
   "Occurrences/part": {
     find: (e, ctx) => {
       const {object, first} = ctx.objectOf.has(e) ? placed(e, ctx) : {}, item = object && ctx.item(object), ref = e.fields.designator || e.fields.reference;
@@ -685,11 +760,14 @@ const RULES = {
     fields: {contents: (v, e, ctx, t) => v ? same(t.object.fields.contentsView, v, "the schematic inside") : HELD, reference: held, designator: held}, outside: {id: IDENTITY, object: IDENTITY}},
   "Occurrences/part/property": PLACED_PROPERTY, "Occurrences/title block/property": PLACED_PROPERTY, "Occurrences/off-page connector/property": PLACED_PROPERTY,
   "Occurrences/part/pin/property": {
-    find: (e, ctx) => { const {object, first} = placed(e, ctx), {position} = e.extra.parent.fields; return {first, object, pin: object.extra.pins.find(p => p.fields.ordinal === position + 1)}; },
+    find: (e, ctx) => { const {object, first} = placed(e, ctx), {position} = e.extra.parent.fields; return object ? {first, object, pin: object.extra.pins.find(p => p.fields.ordinal === position + 1)} : {missing: "it places nothing on its page"}; },
     fields: {
-      name: v => v === "Number" ? HELD : {...lost("a pin has no properties"), told: PIN_TOLD},
-      value: (v, e, ctx, t) => e.fields.name !== "Number" ? {...lost("a pin has no properties"), told: PIN_TOLD} : t.first ? ctx.shows(t.object).section < 0 ? {...lost("no section has it"), told: NO_SECTION} : t.pin && PLACED_PIN.find(t.pin, ctx).pin?.number === v ? HELD : lost("no pin has the number")
-        : ctx.shows(t.object).numbers.get(e.extra.parent.fields.position + 1) === v ? HELD : {...lost("another placement has its own number"), told: SEVERAL}
+      name: (v, e, ctx, t) => { if (!t || t.missing) return lost("it places nothing on its page"); return v === "Number" ? HELD : {...lost("a pin has no properties"), told: PIN_TOLD}; },
+      value: (v, e, ctx, t) => {
+        if (!t || t.missing) return lost("it places nothing on its page");
+        return e.fields.name !== "Number" ? {...lost("a pin has no properties"), told: PIN_TOLD} : t.first ? ctx.shows(t.object).section < 0 ? {...lost("no section has it"), told: NO_SECTION} : t.pin && PLACED_PIN.find(t.pin, ctx).pin?.number === v ? HELD : lost("no pin has the number")
+          : ctx.shows(t.object).numbers.get(e.extra.parent.fields.position + 1) === v ? HELD : {...lost("another placement has its own number"), told: SEVERAL};
+      }
     }},
   "Occurrences/net/property": NAMED_PROPERTY, "Occurrences/port/property": NAMED_PROPERTY,
   "Page/net": {find: () => ({}), fields: {name: usual(""), reserved, color: usual(DEFAULT), style: usual(5), width: usual(3)}, outside: {id: IDENTITY}},
@@ -706,7 +784,7 @@ const RULES = {
   "Cache/part view/pin/property": PIN_PROPERTY, "Page/part/pin/property": PIN_PROPERTY,
   "Cache/part view/empty pin": {outsideKind: "A place without a pin."},
   "Cache/part view/display": {outsideKind: "Where a new part starts with its texts. Each placed part has its own."},
-  "Cache/part cell": {find: VIEW.find, fields: {name: held, views: (v, e, ctx) => v.every(n => n.endsWith(".Normal")) ? HELD : lost("another view of the part")}, outside: {library: SOURCE, id: IDENTITY}, told: {views: /Only the view that the sheet draws/}},
+  "Cache/part cell": {find: VIEW.find, fields: {name: held, views: (v, e, ctx) => v.every(n => n.endsWith(".Normal") || n.endsWith(".Convert") && ctx.defsOf(e).length > 0 && ctx.defsOf(e).every(d => d.symbol?.alternate)) ? HELD : lost("another view of the part")}, outside: {library: SOURCE, id: IDENTITY}, told: {views: /Only the view that the sheet draws/}},
   "Cache/package": PACKAGE, "Cache/package/section": SECTION, "Cache/package/section/pin": SECTION_PIN,
   "Cache/title block symbol": {find: (e, ctx) => ctx.usersOf(e).some(u => ctx.items(u).length) ? {} : {missing: "nothing is drawn"}, fields: {name: held, color: usual(DEFAULT)}, told: {color: SYMBOL_COLOUR}, outside: VIEW.outside},
   "Cache/title block symbol/property": {outsideKind: "What a new title block starts with. Each title block has its own."},
@@ -724,7 +802,7 @@ function ruleOf(kind) {
   const last = kind.split("/").at(-1);
   if (SYMBOL_OF_WAFFLE.test(kind)) return {toldKind: OWN, told: () => OWN};
   if (CONNECTOR_PROPERTY.test(kind)) return {toldKind: /Its properties are not kept/, told: () => /Its properties are not kept/};
-  if (/^(Page\/graphic\/object|Cache\/(part view|title block symbol))\//.test(kind)) return last === "text" ? TEXT : last === "group" ? {find: () => ({}), fields: {x: held, y: held}, outside: {name: IDENTITY}} : last in {rectangle: 1, line: 1, arc: 1, ellipse: 1, polygon: 1, polyline: 1, bezier: 1} ? DRAWING : {};
+  if (/^(Page\/graphic\/object|Cache\/(part view|title block symbol))\//.test(kind)) return last === "text" ? TEXT : last === "picture" ? PICTURE : last === "group" ? {find: () => ({}), fields: {x: held, y: held}, outside: {name: IDENTITY}} : last in {rectangle: 1, line: 1, arc: 1, ellipse: 1, polygon: 1, polyline: 1, bezier: 1} ? DRAWING : {};
   return {};
 }
 function outsideOf(e, ctx) {
@@ -739,7 +817,7 @@ function outsideOf(e, ctx) {
   if (e.kind === "Font" && !ctx.texts.includes(e.fields)) return "No text uses this row.";
   if (e.kind === "Cache/part view/pin" || e.kind === "Page/part/pin") { const why = leftOut(e, ctx); if (why) return why; }
   const definition = ctx.definition(e);
-  if (definition && !ctx.usersOf(definition).length && !(definition.kind === "Cache/part cell" && ctx.defsOf(definition).length)) return UNUSED;
+  if (definition && !ctx.usersOf(definition).length) return UNUSED;
   if (e.kind.endsWith("/property") && !/^Occurrences/.test(e.kind) && e.fields.value !== undefined && !nonempty(e)) return e.kind === "Page/part/property" && libraryValue(e, ctx) ? null : EMPTY;
   return null;
 }
@@ -749,6 +827,7 @@ function leftOut(e, ctx) {
   const gone = ([part, at]) => { const devices = ctx.packageOf(part)?.extra.devices || [], d = devices[ctx.shows(part).section], view = d && ctx.symbolOf(part, d.fields.cell + ".Normal"); return !!d?.extra.pins[at - 1]?.fields.ignored && !(view && joined(view, d, at, devices)); };
   return uses.length && uses.every(gone) ? "The package has no such pin: it is marked as ignored." : null;
 }
+const toldOf = (spec, e, field) => field === null ? spec.toldKind : typeof spec.told === "function" ? spec.told(e, field) : spec.told?.[field];
 // What the Import Report says of an entry: the row of its object, or for a definition those of the objects that draw it. An
 // approximation answers for a whole entry only where its reason names it.
 function reportOf(ctx, e, field) {
@@ -758,16 +837,20 @@ function reportOf(ctx, e, field) {
   if (why && UNLINKED.test(why) && !ctx.objectOf.has(e) && !ancestors(e).some(p => p.kind.startsWith("Occurrences/part/") && p.extra.parent === block)) return {status: "dropped", reason: why};
   const owner = ctx.owner(e), definition = ctx.definition(e), {file} = e.extra, page = ancestors(e).at(-1), unused = ctx.schematicOf.get(page) || page, net = ancestors(e).find(p => /^Occurrences\/(net|port)$/.test(p.kind));
   const word = e.kind === "Text" ? "Texts" : e.kind === "CIS data" ? "CIS" : net ? (net.kind.endsWith("net") ? "Net " : "Port ") + net.fields.name : unused.kind === "Schematic" && !ctx.reached.has(unused) ? unused.fields.name : null;
-  const list = word ? [ctx.row(file, word)].filter(Boolean) : (owner ? [owner] : definition ? ctx.usersOf(definition) : []).map(o => ctx.rows.get(ctx.names.get(o))).filter(Boolean);
-  if (!list.length) return null;
-  const status = list.every(r => r.status === "dropped") ? "dropped" : list.some(r => r.reason) ? "approximated" : "kept", reason = list.map(r => r.reason).join(" ");
-  return field !== null || status === "dropped" || status === "approximated" && ruleOf(e.kind).toldKind?.test(reason) ? {status, reason} : null;
+  const raw = word ? [ctx.row(file, word)] : (owner ? [owner] : definition ? ctx.usersOf(definition) : []).map(o => ctx.rows.get(ctx.names.get(o)));
+  if (!raw.length || raw.some(r => !r)) return null;
+  if (raw.every(r => r.status === "dropped")) return {status: "dropped", reason: raw[0].reason};
+  const active = raw.filter(r => r.status !== "dropped"), told = toldOf(ruleOf(e.kind), e, field);
+  if (active.some(r => r.status !== "approximated" || !r.reason)) return field !== null ? {status: "kept", reason: ""} : null;
+  if (active.length === 1) return field !== null || told?.test(active[0].reason) ? {status: "approximated", reason: active[0].reason} : null;
+  return told && active.every(r => told.test(r.reason)) ? {status: "approximated", reason: active[0].reason} : field !== null ? {status: "kept", reason: ""} : null;
 }
+const slotOf = e => /\/label$/.test(e.kind) ? SLOT.label : e.extra.drawing === "text" ? textSlot(e) : SLOT.display;
 function account(entries, imported) {
   const ctx = buildContext(entries, imported);
   // The row of the font list that each text on a page or in a used symbol has.
   ctx.texts = entries.filter(e => e.fields.font !== undefined && e.kind !== "Default font" && e.fields.mode !== 0 && !/^(Packages|Symbols)/.test(e.kind) && (!ctx.definition(e) || ctx.usersOf(ctx.definition(e)).length))
-    .map(e => ctx.fontOf(e, e.fields.font, /label$/.test(e.kind) ? SLOT.label : SLOT.display));
+    .map(e => ctx.fontOf(e, e.fields.font, slotOf(e)));
   return accountRows(entries, ctx, {ruleOf, outside: OUTSIDE, outsideOf: e => outsideOf(e, ctx), reportOf: (e, field) => reportOf(ctx, e, field), parentReportOf: () => null, notesOf: () => ctx.notes});
 }
 module.exports = {FIXTURES, census, account};

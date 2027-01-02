@@ -352,6 +352,7 @@ globalThis.WaffleImportFormats = (() => {
       if (e === "kicad_sym" || e === "kicad_mod") return globalThis.WaffleLibraryImportKiCad || missing("KiCad library");
       return K || missing("KiCad");
     }
+    if (format === "orcad") return globalThis.WaffleOrcadImport || missing("OrCAD");
     if (e === "kicad_pro" || e === "kicad_sch" || e === "kicad_pcb" || e === "kicad_dru") return K || missing("KiCad");
     // KiCad symbol and footprint libraries: paired into components across the chosen files (library-import-kicad.js).
     if (e === "kicad_sym" || e === "kicad_mod") return globalThis.WaffleLibraryImportKiCad || missing("KiCad library");

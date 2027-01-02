@@ -179,6 +179,7 @@ require("../support/async-suite.cjs")(async () => {
   }
 
   // The worker has every file that the import of a revision needs, whatever the format.
+  // Third-party fixtures: PiDP-11 (sstallion/PCB-PiDP11IOExpander, BSD-2-Clause) and CutiePi V2.3 (cutiepi-io/cutiepi-board, BSD-3-Clause); see THIRD_PARTY_NOTICES.md.
   for (const file of ["altium/pidp11-io-expander/PiDP11IOExpander.PcbDoc", "altium/pidp11-io-expander/PiDP11IOExpander.SchDoc", "import/demo.kicad_pcb",
     "import/child.kicad_sch", "import/demo-eagle.brd", "import/demo-easyeda-pcb.json", "import/demo-easyeda.epro", "orcad/cutiepi/CutiePi_V2.3-20210409.DSN"]) {
     const reader = coldWorker("packages/history-diff-merge/diff-worker.js"), data = fs.readFileSync(path.join(__dirname, "../fixtures", file)).toString("base64");

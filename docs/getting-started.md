@@ -10,7 +10,7 @@ This guide takes you from an empty project to fabrication files. Menu paths are 
 - It runs in a practice project, never yours. If you open another project the tutorial pauses; **Back to the tutorial** returns to the practice board. At the end, **Back to …** reopens your own project.
 - Progress is saved: closing the card and choosing the command again resumes it. **Restart** starts over.
 
-**Coming from KiCad?** The default keys follow Altium. Choose **KiCad-like** in **Preferences → Keyboard → Key preset** for W to draw a wire, X to route a track, and M to move. Allegro users can pick **Allegro-like** (F2 zoom fit, F3 add connect, F6 done, F7 oops, F8 cancel, X for typed coordinates), and Mac users who prefer ⌘ and one-letter tools **Modern (Mac)** ([docs/keymap-modern-mac.md](keymap-modern-mac.md)). Quick search (`Mod+Shift+P` or `/`) also understands KiCad words: *ERC*, *zone*, *edge cuts*, *gerber*, *netlist* and so on.
+**Coming from KiCad?** The default keys follow Altium. Choose **KiCad-like** in **Preferences → Keyboard → Key preset** for W to draw a wire, X to route a track, and M to move. Allegro® users can pick **Allegro-like** (F2 zoom fit, F3 add connect, F6 done, F7 oops, F8 cancel, X for typed coordinates), and Mac users who prefer ⌘ and one-letter tools **Modern (Mac)** ([docs/keymap-modern-mac.md](keymap-modern-mac.md)). Quick search (`Mod+Shift+P` or `/`) also understands KiCad words: *ERC*, *zone*, *edge cuts*, *gerber*, *netlist* and so on.
 
 ## 1. Install and open
 

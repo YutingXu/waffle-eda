@@ -9,7 +9,7 @@ Waffle is a local-first desktop EDA tool with Altium-style workflows, live desig
 history of your design, and an extension and AI interface built in from the start. It works offline,
 needs no account and sends nothing anywhere unless you turn a feature on.
 
-> **Status: 0.8 "Butter", early release.** Waffle is young. Expect rough edges and keep backups.
+> **Status: 0.9 "Coconut", early release.** Waffle is young. Expect rough edges and keep backups.
 > Always check fabrication outputs in your manufacturer's viewer before ordering boards.
 
 ![PCB layout in the dark theme, with the Properties panel and Selection Filter](docs/images/pcb-layout.png)
@@ -26,7 +26,7 @@ needs no account and sends nothing anywhere unless you turn a feature on.
 - **Notes directly on schematics.** Write rich formatted notes, live `{field}` values, LaTeX
   equations, unit-aware calculations, `@mentions`, images, markup and interactive widgets right
   alongside your circuits.
-- **Bring your designs.** Open Altium, KiCad 6–9, EAGLE and EasyEDA projects and OrCAD schematics. An import report
+- **Bring your designs.** Open Altium®, KiCad 6–9, EAGLE and EasyEDA projects and OrCAD® schematics. An import report
   lists what was converted and what was left out.
 - **History you can see.** Visual undo history, object and file history, and side-by-side visual
   comparison of revisions, including Git. The `.waffle` format is readable, line-oriented JSON
@@ -135,6 +135,8 @@ own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) or **Help →
 Waffle is provided as is, without warranty of any kind. You are responsible for verifying any
 design, check result or fabrication output before you build hardware with it.
 
-Waffle EDA is an independent project, not affiliated with or endorsed by Altium LLC or any other
-vendor. Altium® and Altium Designer® are trademarks of Altium LLC. KiCad, EAGLE, EasyEDA, OrCAD, VS Code,
-Gerber and other names belong to their owners and are used only to describe compatibility.
+Waffle EDA is an independent project, not affiliated with or endorsed by Altium LLC, Cadence Design
+Systems, Inc., or any other vendor. Altium® and Altium Designer® are trademarks of Altium LLC.
+Cadence®, OrCAD® and Allegro® are registered trademarks of Cadence Design Systems, Inc. KiCad,
+EAGLE, EasyEDA, VS Code, Gerber and other names belong to their owners and are used only to describe
+compatibility.

@@ -458,5 +458,45 @@ function inspectSheet(proj, sch, defs, sym, hostOverrides = {}) {
   rmBtns[0].onclick();
   rmBtns[2].onclick();
   assert.deepEqual(dir.rules.map(r => r.name), ["R1"], "deleting first then third rule leaves only the second");
+
+  // #4: bus draw(), box(), and hit() honor schPaint.ink and schPaint.width, with selection & explicit width precedence.
+  const strokes = [];
+  const recCtx = {
+    strokeStyle: "", lineWidth: 0, lineCap: "",
+    beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+    stroke() { strokes.push({ink: this.strokeStyle, width: this.lineWidth, cap: this.lineCap}); }
+  };
+  const styledBus = {id:"b1", kind:"bus", points:[[0, 0], [10, 0]], schPaint:{ink:"#008000", width:1.2}};
+  const explicitBus = {id:"b2", kind:"bus", points:[[0, 0], [10, 0]], width:0.9, schPaint:{ink:"#008000", width:1.2}};
+  const plainBus = {id:"b3", kind:"bus", points:[[0, 0], [10, 0]]};
+  S.draw(recCtx, styledBus, {scale:4});
+  S.draw(recCtx, styledBus, {scale:4, selected:true});
+  S.draw(recCtx, explicitBus, {scale:4});
+  S.draw(recCtx, plainBus, {scale:4});
+  assert.deepEqual(strokes, [
+    {ink:"#008000", width:1.2, cap:"round"},
+    {ink:S.INK.select, width:1.2, cap:"round"},
+    {ink:"#008000", width:0.9, cap:"round"},
+    {ink:S.INK.bus, width:0.6, cap:"round"}
+  ], "bus draw honors schPaint.ink/width with selection, explicit width and default fallbacks");
+  assert.deepEqual(S.box(styledBus).map(v => +v.toFixed(6)), [-0.8, -0.8, 10.8, 0.8], "bus box expands by schPaint.width / 2 + 0.2");
+  assert.ok(Math.abs(S.hit(styledBus, [5, 0.6], 0.1)) < 1e-9, "bus hit uses schPaint.width / 2");
+  assert.ok(Math.abs(S.hit(plainBus, [5, 0.3], 0.1)) < 1e-9, "plain bus hit falls back to default width / 2");
+
+  // #5: invalid schPaint.width and non-string schPaint.ink fall back cleanly in box(), hit(), and draw().
+  for (const badWidth of [-5, 0, Infinity, "bad", NaN]) {
+    strokes.length = 0;
+    const badBus = {id:"bBad", kind:"bus", points:[[0, 0], [10, 0]], schPaint:{ink:123, width:badWidth}};
+    S.draw(recCtx, badBus, {scale:4});
+    assert.deepEqual(strokes, [{ink:S.INK.bus, width:0.6, cap:"round"}], "invalid bus schPaint falls back in draw for width=" + String(badWidth));
+    assert.deepEqual(S.box(badBus).map(v => +v.toFixed(6)), [-0.5, -0.5, 10.5, 0.5], "invalid bus schPaint falls back in box for width=" + String(badWidth));
+    assert.ok(Math.abs(S.hit(badBus, [5, 0.3], 0.1)) < 1e-9, "invalid bus schPaint falls back in hit for width=" + String(badWidth));
+  }
+  strokes.length = 0;
+  const fallbackToPaint = {id:"bFallback", kind:"bus", points:[[0, 0], [10, 0]], width:-2, schPaint:{ink:"#008000", width:1.2}};
+  S.draw(recCtx, fallbackToPaint, {scale:4});
+  assert.deepEqual(strokes, [{ink:"#008000", width:1.2, cap:"round"}], "invalid explicit bus width falls through to valid schPaint.width");
+  assert.deepEqual(S.box(fallbackToPaint).map(v => +v.toFixed(6)), [-0.8, -0.8, 10.8, 0.8]);
+  assert.ok(Math.abs(S.hit(fallbackToPaint, [5, 0.6], 0.1)) < 1e-9);
 }
 console.log("sch-objects: all checks passed");

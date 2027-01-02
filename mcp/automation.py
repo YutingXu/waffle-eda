@@ -1102,12 +1102,13 @@ class Automation:
         tool("list_translators", "List the design translators shared by the editor, command line and MCP. Shows format IDs, filename extensions and supported directions. "
              "Set direction to see only implemented import or export operations.", {"direction": {"enum": ["import", "export"]}})
         from board_runner import translator_table
-        vendor_ids = [t["id"] for t in translator_table() if t.get("group") == "design"]
+        vendor_ids = [t["id"] for t in translator_table() if t.get("group") == "design" and t.get("export")]
         edition = {"enum": ["standard", "pro"], "description": "EasyEDA export edition. Defaults to the imported edition. Choose one for mixed inputs."}
         destination = {"type": "string", "minLength": 1, "maxLength": 1024,
                        "description": "Fresh target relative to --output-root or the selected source's parent. A single-file export may name its output file. The parent must exist."}
         tool("import_design", "Translate explicitly selected source files (see list_translators). Include a project's manifest, sheets and board to resolve links. "
-             "For Altium, KiCad, Eagle and EasyEDA choose mode preview, save-as or export. Preview returns the import report. Save-as (also target_format 2.0) creates a new native sibling with retained originals. "
+             "For Altium, KiCad, Eagle, EasyEDA and OrCAD choose mode preview, save-as or export (OrCAD is import-only: use preview, save-as, or export with an alternate target_format). "
+             "Preview returns the import report. Save-as (also target_format 2.0) creates a new native sibling with retained originals. "
              "Export requires a fresh destination and uses the source format unless target_format explicitly selects another design writer. "
              "Returns per-document counts, a fidelity report (per object kind: kept, approximated and dropped counts, and the count of each reason an object was not kept), "
              "and source identities. report_page lists one kind's object references. For standalone mechanical exchange with no Waffle design, path is null. "

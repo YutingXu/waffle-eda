@@ -1,7 +1,10 @@
 "use strict";
-// Reads a real OrCAD Capture design and compares its nets with the netlist Capture writes for it.
+// Reads real OrCAD Capture designs and compares their nets with the netlists Capture wrote for them.
+// Fixtures (sources, hashes and licences in tests/fixtures/orcad/*/NOTICE and THIRD_PARTY_NOTICES.md):
+// CutiePi V2.3 (cutiepi-io/cutiepi-board, BSD-3-Clause; pstxnet.dat via IntelligentElectron/test-fixtures),
+// BeeSafe (itsBelinda/ENG5220-2020-Team13, MIT), and Clay R6 (ah-cog/Clay, MIT).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-for (const mod of ["model", "sch-semantics", "sch-objects", "hierarchy", "multichannel", "import-link", "spatial", "net-intent", "zip", "source-file", "import-formats", "sch-curves", "orcad-records", "import-orcad"])
+for (const mod of ["model", "sch-semantics", "sch-objects", "sch-appearance", "hierarchy", "multichannel", "import-link", "spatial", "net-intent", "zip", "source-file", "import-formats", "sch-curves", "orcad-records", "import-orcad"])
   require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
 const CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 const fixture = (folder, file) => fs.readFileSync(path.join(__dirname, "../fixtures/orcad", folder, file)), name = "CutiePi.dsn";
@@ -1510,6 +1513,376 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
       const sRes = Waffle.withRevisionIds("a".repeat(64), () => WaffleOrcadImport.read("survive.dsn", eFiles[3].bytes, {file: eFiles[3], files: eFiles}));
       assert.equal(sRes.documents.length, 1001 + 1, "evicting failed cross-file design frees its sheets from budget");
     } finally { globalThis.WaffleOrcadRecords = R; }
+  }
+}
+// PR-B F1: Styling, Geometry, Properties, Fidelity Sink & Performance/Memory
+{
+  const R = WaffleOrcadRecords, placed = {displays: [], pairs: [], turns: 0, mirror: false, name: "", library: "", box: []};
+  const SHOWN = 0x20, SIGNAL = 4;
+  const pin = (name, hot, shape = SHOWN, type = SIGNAL) => ({name, start: [hot[0] - 20, hot[1]], hot, shape, type, displays: [], pairs: []});
+  const symbol = (box, ...pins) => ({box, pins, primitives: [], flags: 1, prefix: "U", pairs: []});
+  const pack = (cell, ...sections) => ({prefix: "U", footprint: "", devices: sections.map(numbers => ({cell, pins: numbers.map(n => ({number: n.replace("!", ""), ignored: n.startsWith("!")}))}))});
+  const wire = (id, a, b, more) => ({id, net: id, a, b, dots: 0, aliases: [], displays: [], pairs: [], width: 3, style: 5, ...more});
+  const label = (text, at) => ({aliases: [{text, at, turn: 0, font: 0}]});
+  const part = (id, ref, name, at, wires, device = 0) => ({...placed, id, ref, value: "", block: null, package: name, device, symbol: name + ".Normal", at, box: [...at, at[0] + 40, at[1] + 20],
+    pins: wires.map((w, n) => ({index: n + 1, flagged: !w, at: [at[0] + 60, at[1] + 10 + n * 10], wire: w, net: w, displays: [], pairs: []}))});
+  const conn = (id, name, [x, y], wireId, sym = "PORT", extra = {}) => ({...placed, id, name, symbol: sym, at: [x, y], wire: wireId, type: 0, ...extra});
+  const block = (id, ref, schematic, wires, file = "", blkExtra = {}) => ({...part(id, ref, "", [0, id * 10], wires), block: {...symbol([0, 0, 60, 20], pin("IN", [60, 10])), ...blkExtra}, file, schematic});
+  const pair = symbol([0, 0, 40, 20], pin("A", [60, 10]), pin("B", [60, 20]));
+  const PORT = symbol([0, 0, 10, 10], pin("P", [0, 0]));
+  const disp = (name, mode = 1, extra = {}) => ({name, at: [0, 0], font: 0, turn: 0, colour: 48, mode, hold: 1, ...extra});
+  const occ = (of, ref, more = {}) => ({of, ref, values: [], numbers: new Map(), pinNames: [], named: [], objects: new Map(), children: [], ...more});
+  function design(pages, symbols = {}, packages = {}, {created = 1, below = {}, tree = [], named = [], objects = new Map(), fonts = [], slots = []} = {}) {
+    const empty = {width: 100, height: 100, nets: new Map(), ports: [], offPage: [], titleBlocks: [], wires: [], globals: [], parts: [], busEntries: [], graphics: [], checkMarks: [], titled: true, plain: true};
+    const folders = new Map(Object.entries({S: pages, ...below}).map(([n, list]) => [n.toUpperCase(), {name: n, pages: list.map((_, k) => "Page" + k), list: list.map((p, k) => ({name: "Page" + k, ...empty, ...p, parts: (p.parts || []).map(x => ({...x}))}))}]));
+    return {version: [R.NEWEST, 0], created, fonts, slots, text: s => s, root: folders.get("S"), folders,
+      page: (f, pn) => f.list.find(p => p.name === pn),
+      occurrences: () => ({named, objects, children: tree.map(o => o)}),
+      symbol: (_, n) => symbols[n] || null, package: (_, n) => packages[n] || null};
+  }
+  function run(makers, {compileNets = true} = {}) {
+    const rows = [], produced = [];
+    const fidelity = {
+      add(kind, status, ref, reason) { rows.push({kind, status, ref, reason}); },
+      track(kind, status, ref, items, reason) { rows.push({kind, status, ref, reason}); },
+      produced(kind, ref, item) { produced.push({kind, ref, item}); }
+    };
+    const files = Object.keys(makers).map((n, i) => ({name: n, bytes: Uint8Array.of(i)}));
+    globalThis.WaffleOrcadRecords = {...R, open: bytes => makers[files[bytes[0]].name]()};
+    try {
+      const results = Waffle.withRevisionIds("a".repeat(64), () => WaffleImportFormats.readSet(files, {fidelity}));
+      const m = {documents: results.flatMap(r => r.documents), library: results.flatMap(r => r.library), notes: results.flatMap(r => r.notes)}, items = m.documents.flatMap(d => d.items);
+      Waffle.validate(Object.assign(Waffle.project("F1", []), {documents: m.documents, library: m.library}));
+      return {...m, rows, produced, of: k => items.filter(i => i.kind === k), nets: compileNets ? Object.fromEntries(netsOf(m).map(n => [n.name, pinsOf(n)])) : {}};
+    } finally { globalThis.WaffleOrcadRecords = R; }
+  }
+  const one = (...args) => run({"F1.dsn": () => design(...args)});
+
+  // 1. Case-insensitive property merging, canonical display spelling, VALUE/LibOnly shadowing, display lookup, and trimming.
+  {
+    const libSym = {...pair, value: " 4k7 ", pairs: [["LibOnly", "FromLib"], ["Vendor", "LibV"]]};
+    const libPkg = {...pack("DUO", ["1", "2"]), footprint: " RC0402 "};
+    const p1 = {...part(1, "R1", "DUO", [0, 0], [0, 0]), value: " 10k ", pairs: [["Maker", "Old"], ["Note", "Hi"]],
+      displays: [disp("maker", 1), disp("vendor", 1), disp("libonly", 1)]};
+    const p2 = {...part(2, "R2", "DUO", [100, 0], [0, 0]), value: " 10k ", pairs: []};
+    const m = one([{parts: [p1, p2]}], {"DUO.Normal": libSym}, {DUO: libPkg}, {
+      tree: [
+        occ(1, "R1", {values: [["MAKER", "New"], ["VALUE", " 22k "], ["libonly", ""]]}),
+        occ(2, "R2", {values: [["Value", "10k"]]})
+      ]
+    });
+    const r1 = m.of("part").find(p => p.ref === "R1"), r2 = m.of("part").find(p => p.ref === "R2");
+    const def = m.library.find(d => d.id === r1.def);
+    assert.equal(def.footprintName, "RC0402", "pack.footprint is trimmed");
+    assert.equal(def.value, "4k7", "own.value is trimmed");
+    assert.equal(r1.value, "22k", "uppercase VALUE updates item.value");
+    assert.equal(r1.parameters.VALUE, undefined, "uppercase VALUE does not leak into parameters");
+    assert.equal(r1.parameters.Maker, "New", "MAKER occurrence overrides Maker with canonical spelling");
+    assert.equal(r1.parameters.MAKER, undefined, "no duplicate MAKER key in parameters");
+    assert.equal(def.parameters.LibOnly, "FromLib");
+    assert.equal(r1.parameters.LibOnly, "", "clearing ['libonly', ''] shadows def.parameters.LibOnly");
+    assert.equal(r1.paramShow.Maker, true, "display 'maker' resolves 'Maker'/'MAKER'");
+    assert.equal(r1.schPaint.parameters.Maker.text, "New");
+    assert.equal(r1.paramShow.Vendor, true, "display 'vendor' resolves inherited 'Vendor'");
+    assert.equal(r1.paramShow.LibOnly, undefined, "cleared 'libonly' is not shown");
+    assert.equal(r2.value, "10k", "text(q.value) is trimmed");
+    const r2Row = m.rows.find(r => r.kind === "Part" && r.ref.object.includes("R2"));
+    assert.ok(!/does not show/.test(r2Row.reason || ""), "trimmed q.value matches occurrence without false replaced() warning");
+  }
+
+  // 2. Geometry & Bitmaps: multiline text turns 2/3, DIB biClrUsed on 24-bit & invalid <=8-bit, origin() pinless box.
+  {
+    const f10 = [{family: "Arial", size: 10, bold: false, italic: false, underline: false, struck: false}];
+    const mkTxt = (turns, at) => ({kind: "text", a: at, b: [at[0] + 40, at[1] + 40], at, font: 1, colour: 48, turns, text: "L0\nL1\nL2"});
+    const m = one([{graphics: [mkTxt(2, [100, 100]), mkTxt(3, [200, 100])]}], {}, {}, {fonts: f10});
+    const labels = m.of("label");
+    const t2 = labels.filter(l => l.schPaint.angle === 180), t3 = labels.filter(l => l.schPaint.angle === 90);
+    assert.equal(t2.length, 3);
+    assert.ok(t2.every(l => l.y >= 25.4 - 1e-6), "turns=2 multiline text stays inside top-left box (y >= q.y)");
+    assert.deepEqual(t2.map(l => l.y), [30.48, 27.94, 25.4]);
+    assert.equal(t3.length, 3);
+    assert.ok(t3.every(l => l.x >= 50.8 - 1e-6), "turns=3 multiline text stays inside top-left box (x >= q.x)");
+    assert.deepEqual(t3.map(l => l.x), [55.88, 53.34, 50.8]);
+
+    // 24-bit DIB with biClrUsed = 2 (8-byte optional palette table before pixel data [B=10, G=20, R=30]).
+    const dib24 = new Uint8Array(40 + 8 + 4), v24 = new DataView(dib24.buffer);
+    v24.setUint32(0, 40, true); v24.setInt32(4, 1, true); v24.setInt32(8, 1, true); v24.setUint16(12, 1, true); v24.setUint16(14, 24, true); v24.setUint32(32, 2, true);
+    dib24.set([0xaa, 0xbb, 0xcc, 0, 0xdd, 0xee, 0xff, 0], 40); // palette entries (must be skipped)
+    dib24.set([10, 20, 30, 0], 48); // real 1x1 BGR pixel
+    // 8-bit DIB with biClrUsed = 257 (> 256) -> rejected!
+    const bad8 = new Uint8Array(40 + 257 * 4 + 4), vb8 = new DataView(bad8.buffer);
+    vb8.setUint32(0, 40, true); vb8.setInt32(4, 1, true); vb8.setInt32(8, 1, true); vb8.setUint16(12, 1, true); vb8.setUint16(14, 8, true); vb8.setUint32(32, 257, true);
+    // 8-bit DIB with biClrUsed = 2 and pixel idx = 5 (>= colours) -> clamps safely to entry 0.
+    const idx8 = new Uint8Array(40 + 8 + 4), vi8 = new DataView(idx8.buffer);
+    vi8.setUint32(0, 40, true); vi8.setInt32(4, 1, true); vi8.setInt32(8, 1, true); vi8.setUint16(12, 1, true); vi8.setUint16(14, 8, true); vi8.setUint32(32, 2, true);
+    idx8.set([11, 22, 33, 0, 44, 55, 66, 0], 40); idx8[48] = 5;
+    const mBmp = one([{graphics: [
+      {kind: "bitmap", a: [0, 0], b: [10, 10], data: dib24},
+      {kind: "bitmap", a: [20, 0], b: [30, 10], data: bad8},
+      {kind: "bitmap", a: [40, 0], b: [50, 10], data: idx8}
+    ]}]);
+    const imgs = mBmp.of("image");
+    assert.equal(imgs.length, 2, "24-bit DIB with biClrUsed and clamped 8-bit DIB decode; over-large 8-bit biClrUsed is rejected");
+    const pngBytes = WaffleBase64.decode(imgs[0].src.split(",")[1]);
+    // Uncompressed zlib in storedZlib puts filter byte 0 then RGB [30, 20, 10] right before zlib adler32 + IDAT crc + IEND (20 bytes from end).
+    const rgbOff = pngBytes.length - 20 - 3;
+    assert.deepEqual([...pngBytes.subarray(rgbOff, rgbOff + 3)], [30, 20, 10], "24-bit DIB skips biClrUsed palette table to read real pixel RGB");
+
+    // Pinless symbol origin() with x1 > 0, y1 > 0 (and reversed box) under turns = 2 does not double-count lo.
+    const symA = {...symbol([20, 30, 60, 80]), primitives: [{kind: "rect", a: [20, 30], b: [60, 80], fill: 1}]};
+    const symB = {...symbol([60, 80, 20, 30]), primitives: [{kind: "rect", a: [20, 30], b: [60, 80], fill: 1}]};
+    const mOrig = one([{titleBlocks: [
+      {...placed, id: 1, symbol: "SA", at: [100, 100], turns: 2, displays: []},
+      {...placed, id: 2, symbol: "SB", at: [100, 100], turns: 2, displays: []}
+    ]}], {SA: symA, SB: symB});
+    const rects = mOrig.of("graphic");
+    assert.equal(rects.length, 2);
+    // origin = [100 - (-60), 100 - (-80)] = [160, 180]; rect [20,30]..[60,80] rotated 180 -> [100,100]..[140,150] (in mm: [25.4,25.4]..[35.56,38.1]).
+    const xs = rects[0].points.map(p => p[0]), ys = rects[0].points.map(p => p[1]);
+    assert.deepEqual([Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)], [25.4, 35.56, 25.4, 38.1], "origin() pinless symbol with x1>0,y1>0 does not double-count lo");
+    assert.deepEqual(rects[1].points, rects[0].points, "origin() normalizes reversed box coordinates");
+  }
+
+  // 3. Title blocks (cleared built-ins, rotation/mirror/colour/bitmap, SLOT.title LOOKS, 0-item dropped reason),
+  //    part display modes 2/3/4 empty handling, connector showName, UNDRAWN losses, block() unkept, cover() sink & bus port merge, Occurrences/{net,port}.
+  {
+    const fonts = [
+      {family: "Arial", size: 9, bold: false, italic: false, underline: false, struck: false},
+      {family: "Arial", size: 9, bold: false, italic: false, underline: false, struck: true}
+    ];
+    const slots = Array(15).fill(1); slots[14] = 2; // SLOT.title = 14 is struck, SLOT.comment = 13 is NOT struck!
+    const dib1 = new Uint8Array(44), vd1 = new DataView(dib1.buffer);
+    vd1.setUint32(0, 40, true); vd1.setInt32(4, 1, true); vd1.setInt32(8, 1, true); vd1.setUint16(12, 1, true); vd1.setUint16(14, 24, true);
+    const tbSym = {...symbol([0, 0, 100, 50]), primitives: [
+      {kind: "text", a: [0, 0], b: [50, 10], at: [10, 10], font: 0, colour: 48, text: "HEAD"},
+      {kind: "bitmap", a: [0, 0], b: [10, 10], data: dib1},
+      {kind: "ole"}
+    ]};
+    const tbEmpty = symbol([0, 0, 50, 20]);
+    const tb1 = {...placed, id: 10, symbol: "TB", at: [0, 0], turns: 1, colour: 8, pairs: [["Title", "MyBoard"]],
+      displays: [disp("Page Number", 1), disp("Title", 1)]};
+    const tb2 = {...placed, id: 11, symbol: "TBE", at: [0, 0], displays: []};
+    const tbMir = {...placed, id: 12, symbol: "TBM", at: [0, 0], mirror: true, displays: []};
+    const mTb = one([{titleBlocks: [tb1, tb2, tbMir]}],
+      {TB: tbSym, TBE: tbEmpty, TBM: {...symbol([0, 0, 50, 20]), primitives: [{kind: "text", a: [0, 0], b: [20, 10], at: [0, 0], font: 1, colour: 48, text: "MIR"}]}},
+      {}, {fonts, slots, objects: new Map([[10, {values: [["Page Number", ""]]}]])});
+    assert.equal(mTb.documents[0].parameters.Title, "MyBoard");
+    assert.equal(mTb.documents[0].parameters["Page Number"], undefined, "empty cleared title-block property omitted from doc.parameters");
+    assert.ok(!mTb.of("label").some(l => l.text === "1"), "cleared built-in Page Number stays cleared instead of reverting to 1");
+    const head = mTb.of("label").find(l => l.text === "HEAD");
+    assert.equal(head.schPaint.angle, 270, "rotated title-block text primitive gets rotated angle");
+    assert.equal(head.schPaint.align, "left");
+    const mir = mTb.of("label").find(l => l.text === "MIR");
+    assert.equal(mir.schPaint.align, "right", "mirrored title-block text gets mirrored alignment");
+    const r10 = mTb.rows.find(r => r.kind === "Title block" && r.ref.object.endsWith("10"));
+    assert.match(r10.reason, /colour is not kept/, "title block reports q.colour");
+    assert.match(r10.reason, /struck out/, "LOOKS uses SLOT.title for title-block text");
+    assert.match(r10.reason, /rotated or mirrored picture/, "rotated title-block bitmap is reported");
+    assert.match(r10.reason, /Embedded objects/, "dropped OLE primitive in title block is reported");
+    const r11 = mTb.rows.find(r => r.kind === "Title block" && r.ref.object.endsWith("11"));
+    assert.equal(r11.status, "dropped");
+    assert.ok(r11.reason && r11.reason.length > 0, "0-item visible title block never has undefined reason");
+
+    // Part display modes 2/3/4 empty handling, UNDRAWN in part symbols, connector showName, block() unkept.
+    const symUndrawn = {...pair, primitives: [{kind: "bitmap", a: [0, 0], b: [10, 10], data: dib1}, {kind: "unknown"}]};
+    const pEmpty = {...part(20, "U1", "UN", [0, 0], [0, 0]), value: "", displays: [
+      disp("Value", 3), disp("Empty3", 3), disp("Empty4", 4), disp("Ref", 4)
+    ]};
+    const pRefEmpty = {...part(21, "", "UN", [100, 0], [0, 0]), value: "", displays: [disp("Reference", 2), disp("Value", 4)]};
+    const mDisp = one([{
+      wires: [wire(1, [0, 100], [100, 100]), wire(2, [0, 120], [100, 120]), wire(3, [0, 140], [100, 140])],
+      parts: [pEmpty, pRefEmpty, block(30, "B1", "SUB", [0], "", {pairs: [["BlkSymProp", "v1"]], pins: [{...pin("IN", [60, 10]), pairs: [["BlkPinSymProp", "v2"]]}]})],
+      globals: [
+        conn(40, "VCC", [0, 100], 1, "PWR", {displays: [disp("Other", 1)]}),
+        conn(41, "GND", [100, 100], 1, "PWR", {displays: [disp("name", 1)]})
+      ],
+      ports: [conn(42, "P1", [0, 120], 2, "PORT", {displays: [disp("Other", 1)]})]
+    }], {"UN.Normal": symUndrawn, PWR: PORT, PORT}, {UN: pack("UN", ["1", "2"])}, {below: {SUB: [{}]}});
+    const rU1 = mDisp.rows.find(r => r.kind === "Part" && r.ref.object.includes("U1"));
+    assert.match(rU1.reason, /Pictures in its symbol/, "UNDRAWN bitmap reported in part symbol losses");
+    assert.match(rU1.reason, /Unknown drawings in its symbol/, "UNDRAWN unknown reported in part symbol losses");
+    assert.match(rU1.reason, /Value has no value/, "empty Value with mode=3 reports cannot be drawn");
+    assert.match(rU1.reason, /Empty3 has no value/, "empty param with mode=3 reports cannot be drawn");
+    assert.ok(!/shows only the name/.test(rU1.reason), "empty mode=3 does not emit false 'value is shown too'");
+    assert.ok(!/Empty4/.test(rU1.reason), "empty mode=4 is intentionally hidden with no warning");
+    const rRef = mDisp.rows.find(r => r.kind === "Part" && r.ref.object.endsWith(" 21"));
+    assert.match(rRef.reason, /Reference has no value/, "empty Reference with mode=2 reports cannot be drawn");
+    assert.ok(!/Value has no value/.test(rRef.reason), "empty Value with mode=4 emits no warning");
+    const pwrs = mDisp.of("power");
+    assert.equal(pwrs.find(p => p.text === "VCC").showName, false, "power symbol showName ignores non-Name visible display");
+    assert.equal(pwrs.find(p => p.text === "GND").showName, true, "power symbol showName matches Name case-insensitively");
+    const rPort = mDisp.rows.find(r => r.kind === "Port" && r.ref.object.includes("P1"));
+    assert.match(rPort.reason, /Capture hides its name/, "port with only non-Name visible display reports hidden name");
+    const rBlk = mDisp.rows.find(r => r.kind === "Hierarchical block");
+    assert.match(rBlk.reason, /BlkSymProp/, "block() reports unkept(q.block)");
+    assert.match(rBlk.reason, /BlkPinSymProp/, "block() reports pinsUnkept(q.block.pins)");
+
+    // cover() sink.produced completeness + reversed/sub-range bus port merging (single-file & cross-file link)
+    // + Occurrences/{net,port} approximated under top file & merged across placements in settle()!
+    const busBlk = (id, ref, sch, wires, file = "") => ({...part(id, ref, "", [0, id * 10], wires), block: symbol([0, 0, 60, 20], pin("D[3:0]", [60, 10])), file, schematic: sch});
+    const subP0 = {nets: new Map([[1, ["D[1:0]"]], [2, ["D0"]]]),
+      wires: [wire(1, [0, 10], [60, 10], {bus: true}), wire(2, [60, 20], [90, 20], label("D0", [70, 20]))],
+      ports: [conn(10, "D[1:0]", [0, 10], 1, "PORT", {type: 0})], parts: [part(11, "R1", "DUO", [0, 10], [2, 0])]};
+    const subP1 = {nets: new Map([[1, ["D[0:1]"]], [2, ["D[3:0]"]], [3, ["D2"]]]),
+      wires: [wire(1, [0, 10], [60, 10], {bus: true}), wire(2, [0, 40], [60, 40], {bus: true}), wire(3, [60, 20], [90, 20], label("D2", [70, 20]))],
+      ports: [conn(12, "D[0:1]", [0, 10], 1, "PORT", {type: 2}), conn(13, "D[3:0]", [0, 40], 2, "PORT", {type: 0})],
+      parts: [part(14, "R2", "DUO", [0, 10], [3, 0])]};
+    const topPage = {nets: new Map([[1, ["D[3:0]"]], [2, ["D0"]], [3, ["D2"]]]),
+      wires: [wire(1, [60, 1010], [90, 1010], {bus: true}), wire(2, [60, 20], [90, 20], label("D0", [70, 20])), wire(3, [60, 30], [90, 30], label("D2", [70, 30]))],
+      parts: [busBlk(100, "B1", "S", [1], "LOW.DSN"), busBlk(200, "B2", "S", [0], "LOW.DSN"), part(50, "U0", "DUO", [0, 10], [2, 3])]};
+    const mMulti = run({
+      "TOP.DSN": () => design([topPage], {"DUO.Normal": pair, PORT}, {DUO: pack("DUO", ["1", "2"])}, {
+        created: 10,
+        tree: [
+          occ(100, "B1", {named: []}), // first placement has empty named
+          occ(200, "B2", {named: [{kind: "Net", name: "D0", values: [["Diff", "1"]]}, {kind: "Port", name: "D[3:0]", values: [["Class", "BUS"]]}]})
+        ]
+      }),
+      "LOW.DSN": () => design([subP0, subP1], {"DUO.Normal": pair, PORT}, {DUO: pack("DUO", ["1", "2"])}, {created: 20})
+    });
+    const coverDoc = mMulti.documents.find(d => d.name === "LOW");
+    assert.ok(coverDoc, "cross-file multi-page schematic has cover sheet");
+    const coverPorts = coverDoc.items.filter(i => i.kind === "port");
+    assert.equal(coverPorts.length, 1, "reversed & sub-range bus ports merge onto a single synthesized port on cover sheet");
+    assert.equal(coverPorts[0].text, "D[3..0]");
+    assert.equal(coverPorts[0].io, "bidirectional", "merged bus port merges input+output IO to bidirectional");
+    const producedSet = new Set(mMulti.produced.map(p => p.item));
+    for (const d of mMulti.documents) for (const i of d.items) assert.ok(producedSet.has(i), "sink.produced covers every item including cover sheet " + d.name + " " + i.kind);
+    assert.ok(mMulti.nets.D0.includes("U0.1") && mMulti.nets.D0.includes("R1.1"), "D0 connects through merged cover bus port");
+    assert.ok(mMulti.nets.D2.includes("U0.2") && mMulti.nets.D2.includes("R2.1"), "D2 connects through merged cover bus port");
+    const occNet = mMulti.rows.find(r => r.kind === "Net" && r.ref.object === "Net D0");
+    const occPort = mMulti.rows.find(r => r.kind === "Port" && r.ref.object === "Port D[3:0]");
+    assert.deepEqual([occNet?.status, occNet?.ref.file], ["approximated", "TOP.DSN"], "multi-file Occurrences/net emitted as approximated under owning top file");
+    assert.deepEqual([occPort?.status, occPort?.ref.file], ["approximated", "TOP.DSN"], "multi-file Occurrences/port emitted as approximated under owning top file");
+  }
+
+  // 4. Performance & Memory: joinedPins O(N) on 400 pins/nets + link() cleanup in finally.
+  {
+    const nets = new Map(), parts = [];
+    for (let i = 1; i <= 400; i++) {
+      nets.set(i, [i <= 2 ? "DUP" : "NET_" + i]);
+      const q = part(i, "U" + i, "DUO", [i * 100, 0], [0, 0]);
+      Object.assign(q.pins[0], {flagged: false, net: 1});
+      Object.assign(q.pins[1], {flagged: false, net: i});
+      parts.push(q);
+    }
+    const t0 = Date.now();
+    const mPerf = one([{nets, parts}], {"DUO.Normal": pair}, {DUO: pack("DUO", ["1", "2"])});
+    assert.ok(Date.now() - t0 < 2000, "joinedPins handles 400-pin net & 400 nets in linear time");
+    assert.ok(mPerf.of("netlabel").some(l => l.text === "DUP_1"), "joinedPins detects duplicate net name via frequency map");
+    assert.doesNotThrow(() => WaffleOrcadImport.link([{documents: mPerf.documents}]), "link() safely handles single-file results not stored in designs");
+  }
+
+  // 5. PR-B Review Fixes (Track B-Fix-1)
+  {
+    const f10 = [{family: "Arial", size: 10, bold: false, italic: false, underline: false, struck: false}];
+    // [R1 HIGH] Empty q.ref with non-empty occurrence q.placed.ref preserves Reference display.
+    {
+      const pOccRef = {...part(1, "", "DUO", [0, 0], [0, 0]), value: "10k", displays: [disp("Reference", 1)]};
+      const m = one([{parts: [pOccRef]}], {"DUO.Normal": pair}, {DUO: pack("DUO", ["1", "2"])}, {
+        tree: [occ(1, "R99")]
+      });
+      const [item] = m.of("part");
+      assert.equal(item.ref, "R99");
+      assert.equal(item.showRef, true, "empty q.ref with non-empty q.placed.ref keeps Reference visible");
+      assert.ok(item.schPaint?.ref, "Reference paint is populated");
+      const row = m.rows.find(r => r.kind === "Part");
+      assert.ok(!/Reference has no value/.test(row?.reason || ""), "no false Reference has no value warning");
+    }
+
+    // [R2 HIGH] Title-block multiline text stays inside transformed box & keeps row order for all 8 (mirror, turns) combos.
+    {
+      const tbSym = {...symbol([0, 0, 120, 80]), primitives: [
+        {kind: "rect", a: [0, 0], b: [120, 80], fill: 1},
+        {kind: "text", a: [20, 20], b: [90, 60], at: [20, 20], font: 1, colour: 48, text: "L0\nL1\nL2"}
+      ]};
+      for (const mirror of [false, true]) for (const turns of [0, 1, 2, 3]) {
+        const tb = {...placed, id: 10 + (mirror ? 4 : 0) + turns, symbol: "TBMULTI", at: [100, 100], mirror, turns, displays: []};
+        const m = one([{titleBlocks: [tb]}], {TBMULTI: tbSym}, {}, {fonts: f10});
+        const [rect] = m.of("graphic");
+        const xs = rect.points.map(p => p[0]), ys = rect.points.map(p => p[1]);
+        const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+        const labels = m.of("label");
+        assert.equal(labels.length, 3, `mirror=${mirror} turns=${turns} emits 3 lines`);
+        for (const lbl of labels) {
+          const quad = WaffleSchAppearance.textQuad(lbl.text, [lbl.x, lbl.y], lbl.schPaint);
+          for (const [qx, qy] of quad) {
+            assert.ok(qx >= minX - 1e-6 && qx <= maxX + 1e-6 && qy >= minY - 1e-6 && qy <= maxY + 1e-6,
+              `mirror=${mirror} turns=${turns} line ${lbl.text} quad [${qx},${qy}] inside box [${minX},${minY}]..[${maxX},${maxY}]`);
+          }
+        }
+        const [l0, l1, l2] = ["L0", "L1", "L2"].map(t => labels.find(l => l.text === t));
+        const [sx, sy] = Waffle.rotate([0, l0.size], (turns * 270) % 360);
+        assert.ok(Math.abs((l1.x - l0.x) - sx) < 1e-5 && Math.abs((l1.y - l0.y) - sy) < 1e-5,
+          `mirror=${mirror} turns=${turns} preserves L0->L1 row order`);
+        assert.ok(Math.abs((l2.x - l1.x) - sx) < 1e-5 && Math.abs((l2.y - l1.y) - sy) < 1e-5,
+          `mirror=${mirror} turns=${turns} preserves L1->L2 row order`);
+      }
+    }
+
+    // [R1 MEDIUM] Validate d.mode in applyPartDisplays and showsName; check badKey on resolved paramKey and titleBlock.
+    {
+      const pBad = {...part(1, "U1", "DUO", [0, 0], [0, 0]), value: "10k",
+        pairs: [["Note", "Hi"], ["constructor", "bad"]],
+        displays: [disp("Note", 9), disp("Value", -1), disp("CONSTRUCTOR", 3, {hold: 2})]};
+      const tbForbid = {...placed, id: 9, symbol: "TBF", at: [0, 0],
+        pairs: [["__proto__", "x"], ["constructor", "y"]], displays: []};
+      const m = one([{
+        wires: [wire(1, [0, 100], [100, 100]), wire(2, [0, 120], [100, 120])],
+        parts: [pBad],
+        globals: [conn(40, "VCC", [0, 100], 1, "PWR", {displays: [disp("Name", 9), disp("Name", -1)]})],
+        ports: [conn(42, "P1", [0, 120], 2, "PORT", {displays: [disp("Name", 9)]})],
+        titleBlocks: [tbForbid]
+      }], {"DUO.Normal": pair, PWR: PORT, PORT, TBF: symbol([0, 0, 50, 20])}, {DUO: pack("DUO", ["1", "2"])});
+      const [u1] = m.of("part");
+      assert.equal(u1.showValue, false, "mode=-1 does not show Value");
+      assert.equal(u1.paramShow, undefined, "unknown mode and forbidden resolved paramKey do not initialize paramShow");
+      assert.equal(u1.schPaint?.parameters, undefined, "forbidden resolved paramKey does not initialize schPaint.parameters");
+      const rU1 = m.rows.find(r => r.kind === "Part");
+      assert.match(rU1.reason, /Note uses an unknown display mode/, "part unknown mode=9 reported");
+      assert.match(rU1.reason, /Value uses an unknown display mode/, "part unknown mode=-1 reported");
+      assert.match(rU1.reason, /CONSTRUCTOR cannot be kept as a parameter/, "forbidden resolved paramKey reported");
+      assert.ok(!/shows only the name of CONSTRUCTOR/.test(rU1.reason), "forbidden paramKey skips mode=3 reason");
+      assert.ok(!/another point than its top left/.test(rU1.reason), "forbidden paramKey skips HELD reason");
+      assert.equal(m.of("power")[0].showName, false, "showsName rejects invalid d.mode 9 and -1 on power symbol");
+      assert.match(m.rows.find(r => r.kind === "Port").reason, /Capture hides its name/, "showsName rejects invalid d.mode on port");
+      assert.equal(m.documents[0].parameters, undefined, "titleBlock skips forbidden keys before initializing doc.parameters");
+    }
+
+    // [R1 LOW] replaced(q) empty q.value, PCB Footprint canonical key, settle() trimmed comparison; [R3 LOW] titleBlock empty-with-colour & block() merged unkept.
+    {
+      const pRep = {...part(1, "R1", "DUO", [0, 0], [0, 0]), value: "",
+        pairs: [["Value", "10k"], ["PCB Footprint", "SOIC8"]],
+        displays: [disp("pcb footprint", 1)]};
+      const blkBoth = {...block(30, "B1", "SUB", [0], "", {pairs: [["SymProp", "v2"], ["instprop", "dup"]]}), pairs: [["InstProp", "v1"]]};
+      const blk2 = block(31, "B2", "SUB", [0]);
+      const tbCol = {...placed, id: 15, symbol: "TBC", at: [0, 0], colour: 8, displays: []};
+      const tbOle = {...placed, id: 16, symbol: "TBO", at: [0, 0], colour: 8, displays: []};
+      const m = one([{parts: [pRep, blkBoth, blk2], titleBlocks: [tbCol, tbOle]}],
+        {"DUO.Normal": pair, TBC: symbol([0, 0, 50, 20]), TBO: {...symbol([0, 0, 50, 20]), primitives: [{kind: "ole"}]}},
+        {DUO: pack("DUO", ["1", "2"])}, {
+          below: {SUB: [{parts: [part(50, "C1", "DUO", [0, 0], [0, 0])]}]},
+          tree: [
+            occ(1, "R1", {values: [["Value", "22k"]]}),
+            occ(30, "B1", {children: [occ(50, "C1", {values: [["Note", " 10u "]]})]}),
+            occ(31, "B2", {children: [occ(50, "C2", {values: [["NOTE", "10u"]]})]})
+          ]
+        });
+      const r1 = m.of("part").find(p => p.ref === "R1");
+      assert.equal(r1.paramShow["PCB Footprint"], true, "PCB Footprint display canonicalizes key casing");
+      assert.equal(r1.schPaint.parameters["PCB Footprint"].text, "SOIC8");
+      const rR1 = m.rows.find(r => r.kind === "Part" && r.ref.object.includes("R1"));
+      assert.match(rR1.reason, /other values that Capture does not show: Value/, "empty q.value does not wipe page-pair Value in replaced()");
+      assert.ok(!m.notes.some(n => /different properties/.test(n)), "settle() trims string values before comparing across placements");
+      const rCol = m.rows.find(r => r.kind === "Title block" && r.ref.object.endsWith("15"));
+      assert.match(rCol.reason, /colour is not kept.*nothing to draw/, "empty titleBlock with colour loss still explains nothing to draw");
+      const rOle = m.rows.find(r => r.kind === "Title block" && r.ref.object.endsWith("16"));
+      assert.match(rOle.reason, /Embedded objects/, "OLE-only titleBlock reports UNDRAWN loss");
+      assert.ok(!/nothing to draw/.test(rOle.reason), "OLE-only titleBlock does not also add generic nothing-to-draw");
+      const rBlk = m.rows.find(r => r.kind === "Hierarchical block" && r.ref.object.includes("B1"));
+      assert.equal((rBlk.reason.match(/Its properties are not kept:/g) || []).length, 1, "block() merges unkept properties from q and q.block into one sentence");
+      assert.match(rBlk.reason, /Its properties are not kept: InstProp, SymProp\./, "merged block() unkept properties deduplicate case-insensitively");
+    }
   }
 }
 console.log("OrCAD import: nets match Capture's own netlist");

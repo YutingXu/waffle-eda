@@ -34,6 +34,13 @@ assert.equal(detect("rates.csv","Date,Rate\n2026-01-01,1"),undefined);
 assert.equal(detect("ports.txt","Net,Designator,Pin\nCLK,U1,2"),"netlist-csv");
 assert.equal(detect("future.waffle",'{"kind":"project","formatVersion":"2.0"}\n{"id":"one"}'),undefined);
 assert.equal(detect("future.waffle",'{"kind":"project","formatVersion":"2.1","format":"waffle"}\n{"id":"one"}'),undefined);
+assert.equal(detect("board.dsn",'(pcb "board.dsn" (parser))'),undefined,"Specctra ASCII .dsn is not misclassified as OrCAD");
+assert.equal(detect("empty.dsn",new Uint8Array()),undefined,"empty .dsn is not misclassified as OrCAD");
+assert.equal(detect("short.dsn",Uint8Array.of(0xd0,0xcf,0x11,0xe0)),undefined,"truncated .dsn header is not misclassified as OrCAD");
+assert.equal(detect("DESIGN.DSN",Uint8Array.of(0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1,0,0)),"orcad","CFB .dsn detects as OrCAD");
+assert.match(R.unrecognised("board.dsn").message,/not an OrCAD Capture design.*Specctra.*board\.dsn/);
+assert.throws(()=>WaffleTranslators.import([{name:"board.dsn",bytes:new TextEncoder().encode('(pcb "board.dsn" (parser))')}]),
+  /not an OrCAD Capture design.*Specctra/);
 assert.equal(R.forName("SHEET.SCHDOC").id,"altium");
 assert.ok(R.isLibrary("parts.KICAD_SYM") && R.isProject("power.PrjPcb"));
 assert.equal(R.get("odb").import,false);

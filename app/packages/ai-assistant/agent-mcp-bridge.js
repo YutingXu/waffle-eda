@@ -339,7 +339,7 @@ globalThis.WaffleAgentBridge = (() => {
     if (method === "initialize") {
       return reply(rpcOk(id, {
         protocolVersion: PROTOCOL_VERSION,
-        serverInfo: {name: "waffle-eda-live", version: G.WaffleAbout?.VERSION || "0.8.10"},
+        serverInfo: {name: "waffle-eda-live", version: G.WaffleAbout?.VERSION || "0.9.0"},
         capabilities: {tools: {listChanged: false}}
       }));
     }

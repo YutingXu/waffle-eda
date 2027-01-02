@@ -3,6 +3,7 @@
 // File filters and capability discovery work offline in the browser and the desktop hosts.
 // translator-table.js is the generated script form of translators.json.
 globalThis.WaffleTranslatorRegistry = (() => {
+  const CFB = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
   const limits = Object.freeze({sniffBytes: 8192, files: 500, fileBytes: 256 * 1048576, totalBytes: 1024 * 1048576});
   const directions = ["import", "export"];
   const rows = globalThis.WaffleTranslatorTable;
@@ -93,6 +94,7 @@ globalThis.WaffleTranslatorRegistry = (() => {
     if (ext === ".tsv") return null;
     if (ext === ".xlsx") return bytes[0] === 0x50 && bytes[1] === 0x4b ? get("altium-dblib") : null;
     if (ext === ".xml") return null;
+    if (ext === ".dsn") return bytes.length >= 8 && CFB.every((b, i) => bytes[i] === b) ? get("orcad") : null;
     return named;
   }
 
@@ -143,5 +145,7 @@ globalThis.WaffleTranslatorRegistry = (() => {
     isLibrary: name => libraries.has(suffix(name)), isProject: name => projects.has(suffix(name)),
     // A file that a design tool keeps beside its documents and Waffle does not read. Opened with them, it is left out and reported.
     isUnread: name => unread.has(suffix(name)), unrecognised: name =>
-      Error("Choose a Waffle project or a supported design, library, netlist or mechanical file. Unrecognised input: " + name)});
+      Error(suffix(name) === ".dsn"
+        ? "This is not an OrCAD Capture design. Other programs, such as Specctra autorouters, also write files named .dsn. Unrecognised input: " + name
+        : "Choose a Waffle project or a supported design, library, netlist or mechanical file. Unrecognised input: " + name)});
 })();

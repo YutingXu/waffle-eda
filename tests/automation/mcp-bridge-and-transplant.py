@@ -1056,6 +1056,199 @@ class McpBridgeAndTransplantTests(unittest.TestCase):
         })
         self.assertTrue(applied["written"])
 
+    def test_orcad_discovery_atomic_open_enums_and_round_trip(self):
+        """OrCAD MCP regressions: CFB magic sniff in workspace discovery, atomic failed open_project,
+        exportable-only vendor enums, audit prompt description, and read-only round_trip_report."""
+        target_dir = self.ws / "my-board"
+        target_dir.mkdir()
+        target_waffle = make_target_project(target_dir)
+
+        orcad_dir = self.ws / "orcad"
+        orcad_dir.mkdir()
+        # Third-party fixture: CutiePi V2.3 (https://github.com/cutiepi-io/cutiepi-board, BSD-3-Clause);
+        # see tests/fixtures/orcad/cutiepi/NOTICE and LICENSE.txt.
+        cutiepi_src = FIXTURES / "orcad/cutiepi/CutiePi_V2.3-20210409.DSN"
+        cutiepi_dst = orcad_dir / "CutiePi_V2.3-20210409.DSN"
+        shutil.copyfile(cutiepi_src, cutiepi_dst)
+        # Specctra ASCII .dsn, empty .dsn, and damaged CFB .dsn beside the real OrCAD .DSN
+        (orcad_dir / "specctra.dsn").write_text('(pcb "demo.dsn"\n  (parser (string_quote ")))\n', encoding="utf-8")
+        (orcad_dir / "empty.dsn").write_bytes(b"")
+        (orcad_dir / "damaged.dsn").write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 64)
+
+        # Broken native Format 2.0 folder to verify atomic failure in native open_project
+        broken_native = self.ws / "broken-native"
+        broken_native.mkdir()
+        (broken_native / "broken.waffle").write_text("{not valid json", encoding="utf-8")
+
+        # Direct unit checks for _is_orcad_dsn: O_BINARY/O_NONBLOCK flags and FIFO non-blocking
+        mcp_dir = str(ROOT / "mcp")
+        if mcp_dir not in sys.path:
+            sys.path.insert(0, mcp_dir)
+        from unittest import mock
+        import foreign_design
+        self.assertTrue(foreign_design._is_orcad_dsn(cutiepi_dst))
+        self.assertFalse(foreign_design._is_orcad_dsn(orcad_dir / "specctra.dsn"))
+        self.assertFalse(foreign_design._is_orcad_dsn(orcad_dir / "empty.dsn"))
+        seen_flags = []
+        real_open = os.open
+        has_o_binary = hasattr(os, "O_BINARY")
+        fake_o_binary = os.O_BINARY if has_o_binary else (1 << 30)
+
+        def spy_open(p, flags, *args, **kwargs):
+            seen_flags.append(flags)
+            # Strip synthetic O_BINARY on POSIX before calling real os.open
+            real_flags = flags if has_o_binary else (flags & ~fake_o_binary)
+            return real_open(p, real_flags, *args, **kwargs)
+
+        with mock.patch.object(os, "O_BINARY", fake_o_binary, create=True), mock.patch.object(os, "open", side_effect=spy_open):
+            self.assertTrue(foreign_design._is_orcad_dsn(cutiepi_dst))
+        self.assertEqual(len(seen_flags), 1)
+        self.assertTrue(seen_flags[0] & fake_o_binary, "O_BINARY must be passed to os.open")
+        if hasattr(os, "O_NONBLOCK"):
+            self.assertTrue(seen_flags[0] & os.O_NONBLOCK, "O_NONBLOCK must be passed to os.open")
+        if hasattr(os, "mkfifo"):
+            fifo_dsn = orcad_dir / "fifo.dsn"
+            os.mkfifo(fifo_dsn)
+            try:
+                self.assertFalse(foreign_design._is_orcad_dsn(fifo_dsn))
+            finally:
+                fifo_dsn.unlink()
+
+        client = McpClient(target_waffle, "--allow-write", "--workspace-root", str(self.ws))
+        self.addCleanup(client.close)
+
+        # 1. list_workspace_projects() sniffs MS-CFB magic for .dsn: keeps real OrCAD, skips Specctra & empty .dsn
+        ws_list = client.tool("list_workspace_projects")
+        by_path = {p["path"]: p for p in ws_list["projects"]}
+        self.assertIn("orcad/CutiePi_V2.3-20210409.DSN", by_path)
+        self.assertEqual(by_path["orcad/CutiePi_V2.3-20210409.DSN"]["format"], "orcad")
+        self.assertEqual(by_path["orcad/CutiePi_V2.3-20210409.DSN"]["kind"], "foreign")
+        self.assertNotIn("orcad/specctra.dsn", by_path)
+        self.assertNotIn("orcad/empty.dsn", by_path)
+
+        # 2. prompts/list mentions OrCAD in audit-foreign-board
+        prompts = {p["name"]: p for p in client.request("prompts/list", {})["result"]["prompts"]}
+        self.assertIn("OrCAD", prompts["audit-foreign-board"]["description"])
+
+        # 3. tools/list excludes non-exportable "orcad" & "altium-dblib" from target_format enum and documents OrCAD
+        native_tools = {t["name"]: t for t in client.request("tools/list", {})["result"]["tools"]}
+        import_schema = native_tools["import_design"]["inputSchema"]["properties"]
+        self.assertNotIn("orcad", import_schema["target_format"]["enum"])
+        self.assertNotIn("altium-dblib", import_schema["target_format"]["enum"])
+        self.assertTrue({"2.0", "altium", "kicad", "eagle", "easyeda"} <= set(import_schema["target_format"]["enum"]))
+        self.assertIn("OrCAD", native_tools["import_design"]["description"])
+
+        # 4. Atomic open_project: failing on Specctra/empty/damaged .dsn or corrupt native .waffle leaves active session intact
+        client.drain_notifications()
+        for bad_path, expect_specctra in (
+            ("orcad/specctra.dsn", True),
+            ("orcad/empty.dsn", True),
+            ("orcad/damaged.dsn", False),
+            ("broken-native/broken.waffle", False),
+        ):
+            with self.subTest(bad_open=bad_path):
+                err = client.tool("open_project", {"path": bad_path}, expect_error=True)
+                self.assertTrue(err["message"], bad_path)
+                self.assertNotIn("Select the importer for the bound EDA source", err["message"])
+                if expect_specctra:
+                    self.assertIn("not an OrCAD Capture design", err["message"])
+                    self.assertIn("Specctra", err["message"])
+                notes = client.drain_notifications()
+                self.assertFalse(any(n.get("method") == "notifications/tools/list_changed" for n in notes), notes)
+                after = client.tool("list_workspace_projects")
+                self.assertEqual(after["active_project"]["path"], str(target_waffle))
+                self.assertEqual(after["active_project"]["kind"], "native")
+                self.assertTrue(after["active_project"]["allow_write"])
+                self.assertEqual([p["path"] for p in after["open_projects"]], [str(target_waffle)])
+                summary = client.tool("project_summary")
+                self.assertEqual(summary["name"], "TargetBoard")
+
+        # 5. Open real OrCAD CutiePi .DSN -> succeeds, emits list_changed, and foreign export_design enum excludes non-exporters
+        opened = client.tool("open_project", {"path": "orcad/CutiePi_V2.3-20210409.DSN"})
+        self.assertEqual(opened["kind"], "foreign")
+        self.assertEqual(opened["format"], "foreign:orcad")
+        self.assertTrue(opened["read_only"])
+        notes = client.drain_notifications()
+        self.assertTrue(any(n.get("method") == "notifications/tools/list_changed" for n in notes), notes)
+
+        foreign_tools = {t["name"]: t for t in client.request("tools/list", {})["result"]["tools"]}
+        export_enum = foreign_tools["export_design"]["inputSchema"]["properties"]["translator"]["enum"]
+        self.assertNotIn("orcad", export_enum)
+        self.assertNotIn("altium-dblib", export_enum)
+        self.assertTrue({"altium", "kicad", "eagle", "easyeda"} <= set(export_enum))
+        import_enum = foreign_tools["import_design"]["inputSchema"]["properties"]["target_format"]["enum"]
+        self.assertNotIn("orcad", import_enum)
+        self.assertNotIn("altium-dblib", import_enum)
+
+        # 6. round_trip_report() without target_format on bound OrCAD returns explicit read-only / import-only report
+        rt = client.tool("round_trip_report")
+        self.assertEqual(rt["target_format"], "orcad")
+        self.assertEqual(rt["source_format"], "orcad")
+        self.assertFalse(rt["export_supported"])
+        self.assertEqual(rt["would_write_files"], [])
+        self.assertIn("import_fidelity", rt)
+        self.assertGreater(rt["import_fidelity"]["kept"], 0)
+        self.assertIn("project_summary", rt["boundary"]["safe_operations"])
+        self.assertIn("round_trip_report", rt["boundary"]["safe_operations"])
+        eb = rt["boundary"]["edit_and_export_back"]
+        self.assertFalse(eb["safe_for_round_trip"])
+        self.assertFalse(eb["supported"])
+        self.assertEqual(eb["risk_level"], "unsupported")
+        self.assertIn("import_design", rt["note"])
+        self.assertIn("target_format", rt["note"])
+        self.assertTrue(any("no OrCAD Capture exporter" in w for w in rt["warnings"]), rt["warnings"])
+
+        # Targeting an exportable format (e.g. kicad) on the bound OrCAD design still runs the exporter dry-run
+        # and reports schema-parity export_supported=True / supported=True
+        rt_kicad = client.tool("round_trip_report", {"target_format": "kicad"})
+        self.assertEqual(rt_kicad["target_format"], "kicad")
+        self.assertEqual(rt_kicad["source_format"], "orcad")
+        self.assertTrue(rt_kicad["export_supported"])
+        self.assertTrue(rt_kicad["boundary"]["edit_and_export_back"]["supported"])
+        self.assertIn("export_fidelity", rt_kicad)
+
+        # Explicit target_format="orcad" and empty string "" are rejected (never fall back silently)
+        client.tool("round_trip_report", {"target_format": "orcad"}, expect_error=True)
+        client.tool("round_trip_report", {"target_format": ""}, expect_error=True)
+        from server import Server
+        import round_trip
+        srv = Server(cutiepi_dst, allow_write=False, read_only=True, workspace_roots=[self.ws])
+        self.addCleanup(srv.close)
+        srv.automation.sync()
+        with self.assertRaisesRegex(ValueError, "does not support export"):
+            round_trip.round_trip_report(srv.automation, {"target_format": "orcad"})
+        with self.assertRaisesRegex(ValueError, "does not support export"):
+            round_trip.round_trip_report(srv.automation, {"target_format": ""})
+
+        # Native project with retained import-only ("orcad") provenance branches round_trip_report() note for native source
+        native_srv = Server(target_waffle, allow_write=False, read_only=True, workspace_roots=[self.ws])
+        self.addCleanup(native_srv.close)
+        native_srv.automation.sync()
+        real_folder_run = native_srv.folder.run
+
+        def stub_orcad_prov(action, *args, **kwargs):
+            if action == "export_provenance":
+                return {}, json.dumps([{"translator": "orcad"}])
+            return real_folder_run(action, *args, **kwargs)
+
+        with mock.patch.object(native_srv.folder, "run", side_effect=stub_orcad_prov):
+            rt_native = round_trip.round_trip_report(native_srv.automation, {})
+        self.assertEqual(rt_native["source_kind"], "native")
+        self.assertEqual(rt_native["target_format"], "orcad")
+        self.assertFalse(rt_native["export_supported"])
+        self.assertFalse(rt_native["boundary"]["edit_and_export_back"]["supported"])
+        self.assertFalse(rt_native["boundary"]["edit_and_export_back"]["requires_save_as"])
+        self.assertNotIn("import_design(mode='save-as'", rt_native["note"])
+        self.assertIn("native Waffle project", rt_native["note"])
+        self.assertIn("target_format", rt_native["note"])
+
+        # Failed open_project from an active foreign OrCAD session also preserves the OrCAD session intact
+        spec_err = client.tool("open_project", {"path": "orcad/specctra.dsn"}, expect_error=True)
+        self.assertIn("Specctra", spec_err["message"])
+        still_orcad = client.tool("list_workspace_projects")
+        self.assertEqual(still_orcad["active_project"]["path"], str(cutiepi_dst))
+        self.assertEqual(still_orcad["active_project"]["kind"], "foreign")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,11 +2,11 @@
 // Reads every byte of an OrCAD Capture design (.DSN) for census-orcad.cjs. No app code but the vendored compound-file
 // library, so the census cannot share a blind spot with app/packages/import-export-orcad/.
 //
-// The layouts are those of universal-netlist's format description (Apache-2.0, docs/cadence-dsn-format.md at a02ddfd0) and
-// OpenOrCadParser (MIT); THIRD_PARTY_NOTICES.md names both. Nothing is skipped: each read names a field, each stream must
-// end at its last byte, and each record at the boundary its prefix gives. Bytes that neither source can explain are fields
-// too, whose names begin with "unknown"; a word that is zero in every known file begins with "reserved". Only the frame
-// of a record (its type, its lengths and its mark) and the counts of lists are checked here and not listed.
+// Derived from universal-netlist (Apache-2.0, Copyright 2024-2026 Valentino Zegna; docs/cadence-dsn-format.md at a02ddfd0,
+// app/packages/import-export-orcad/universal-netlist-LICENSE) and OpenOrCadParser (MIT, Copyright (c) 2021 Dominik Wernberger;
+// app/packages/import-export-orcad/OpenOrCadParser-LICENSE): the .DSN record layouts were rewritten and adapted in JavaScript
+// for Waffle EDA (see THIRD_PARTY_NOTICES.md). Nothing is skipped: each read names a field, each stream must end at its last
+// byte, and each record at the boundary its prefix gives. Unknown bytes start with "unknown", zero words with "reserved".
 const CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 const text1252 = new TextDecoder("windows-1252"), MARK = 0x395ce4ff;
 

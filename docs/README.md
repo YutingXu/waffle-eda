@@ -9,7 +9,7 @@
 | [High-speed design](high-speed.md) | Signals and tags, xSignals, time-domain matching, topology, return paths, crosstalk screening, 2D field solver and length tuning |
 | [Autorouter and fanout](autorouter.md) | BGA/HDI fanout and full-board autorouting (Engine v1 and Engine v2 proposals) |
 | [Release codenames](releases.md) | Release names, highlights and compatibility |
-| [Butter release notes](release-notes.md) | What’s new in Waffle EDA 0.8.0 and installing it on macOS, Windows and Linux |
+| [Coconut release notes](release-notes.md) | What’s new in Waffle EDA 0.9.0 and installing it on macOS, Windows and Linux |
 | [Preview notes](preview-notes.md) | Installing Waffle EDA 0.7.0 Apricot Preview, keeping a complete 2.0 folder, Experimental features and measured limits |
 | [Windows](windows.md) | Installing and building on Windows, its keys, and what the Windows host does and does not do |
 | [Footprint wizard](footprint-wizard.md) | The IPC-7351B footprint wizard: 50 package families, density levels, presets, batch generation, sources and limits |
@@ -20,7 +20,7 @@
 | [MCP and command line](mcp-and-cli.md) | Connecting an AI client, proposals, `--allow-write`, CI recipes |
 | [Extensions](extensions.md) | Writing, permissions, testing and publishing a sandboxed extension |
 | [Theming](theming.md) | Presets, accent, density, theme JSON, VS Code® theme and keybinding import |
-| [Importing from other tools](importing.md) | Altium®, KiCad, Eagle, EasyEDA and OrCAD designs, DXF, rules; exporting back |
+| [Importing from other tools](importing.md) | Altium®, KiCad, Eagle, EasyEDA and OrCAD® designs, DXF, rules; exporting back |
 | [Extension registry](extension-registry.md) | Browse extensions, the index format, publishing an extension, and the security model |
 | [VS Code extension](../integrations/vscode/README.md) | Preview `.waffle` files, DRC/ERC in the Problems panel, outputs, schema validation, change summaries |
 | [Upgrading Waffle](upgrading.md) | Native 2.0 projects, preserving designs and settings, opt-in update checks and rollback |
