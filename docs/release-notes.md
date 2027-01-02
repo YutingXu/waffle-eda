@@ -48,7 +48,7 @@ Compare your download’s SHA-256 with the checksum supplied beside it.
 - **JLCPCB angles of bottom parts.** With the JLCPCB setting, the pick and place angle of a bottom part is now 180° minus its angle seen from the top, plus JLCPCB’s offset for the package. Compared with 0.8.10, many bottom parts turn by 180°, some stay, and parts at angles such as 45° turn by another amount.
   - Check every bottom part in JLCPCB’s placement preview before you order.
   - Rotation corrections for bottom parts were subtracted with this setting and are now added. A saved correction of 90° can now be wrong by 180°.
-  - **A project keeps the earlier angles if its pick and place settings were saved with Save to project in an earlier version,** even if you never chose a **Bottom-side rotation**. To change it, choose another assembler in the pick and place settings, choose JLCPCB again, and save. A **Bottom-side rotation** chosen in an output job also still decides.
+  - **A project keeps the earlier angles if its pick and place settings were saved with Save to project in an earlier version,** even if you never chose a **Bottom rotation**. To change it, open **Overrides and preview…**, choose another assembler, choose JLCPCB again, and choose **Save to project**. An output job that names JLCPCB itself does not follow the project: it writes the new angles, unless a **Bottom-side rotation** is chosen in the job.
 - **More packages get JLCPCB’s offset.** USON, VSON and XSON packages turn by 270° with the JLCPCB setting, as WSON did already.
 - **The placement file lists placeable parts only.** Parts without a pad to solder are left out, and the export does not name them.
 - **The BOM can differ.** Parts whose symbol has no pins and whose footprint has no pads are left out: logos, but also a heat sink or a screw drawn that way. Parts marked as virtual, and parts marked “No BOM” on the sheet or the board, are left out too. Compare the part count before you order.
@@ -57,7 +57,7 @@ Compare your download’s SHA-256 with the checksum supplied beside it.
 - **Boards can look different in 3D.** Pads are no longer gold where the layer stack names another finish, and silkscreen on a white board is black.
 - **Tools of the MCP server have new names,** for example `find_objects` (was `query`), `delete_objects` (was `delete_items`) and `move_parts` (was `move_component`). The old names still answer. **If your client blocks or allows tools by name, change the list: a block on an old name does not block the new one.** [All names](https://github.com/YutingXu/waffle-eda/blob/v0.9.0/mcp/README.md#renamed-tools)
 - **Problem markers** is one setting for sheets and boards (was DRC markers). If you turned the markers off on boards, they are off on sheets too.
-- **Live sessions:** use the same version for everyone. A session that is **Visible on this network** can now also be reached over Tailscale, still only with its code. **Network and access…** can turn that off.
+- **Live sessions:** use the same version for everyone. A session that is **Visible on this network** can now also be reached over Tailscale, still only with its code. To prevent that, turn off **Include Tailscale** in **Network and access…** before you start the session.
 
 ## Going back to 0.8.10
 
