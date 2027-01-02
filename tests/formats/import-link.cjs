@@ -72,4 +72,25 @@ for(const first of ["pcb","schematic"]){
   L.reconcile(p,[later]);assert.deepEqual(p.netColors,{GND:"#111111",Main_Reset:"#ff0000",Absent:"#00ff00"});
   L.reconcile(p,[],"",{OTHER:"#123456"});assert.equal(p.netColors.OTHER,undefined,"an import that brings nothing brings no colours");
 }
+{
+  // namingFile matches normalized paths before basename fallback, and basename fallback excludes files matching a below document.
+  const {p,imp}=fixture(),child=imp("schematic","Block",[]),top=imp("schematic","Top",[]);
+  child.sourceName="BLOCK.DSN"; top.sourceName="TOP.DSN";
+  top.items.push({id:"s1",kind:"sheetsymbol",x:0,y:0,w:10,h:10,name:"B1",sheet:child.id,entries:[]});
+  assert.equal(L.namingFile([child,top],[{name:"dir/BLOCK.DSN"},{name:"dir/TOP.DSN"}]).name,"dir/TOP.DSN");
+  // Slash/case-normalized path match selects the exact top sheet over an earlier same-basename file.
+  child.sourceName="sub/Main.DSN"; top.sourceName="root/Main.DSN";
+  assert.equal(L.namingFile([child,top],[{name:"other/Main.DSN"},{name:"ROOT\\main.dsn"}]).name,"ROOT\\main.dsn");
+  // Basename fallback excludes a file whose normalized path matches a child (below) document.
+  top.sourceName="Main.DSN";
+  assert.equal(L.namingFile([child,top],[{name:"sub\\Main.DSN"},{name:"root/Main.DSN"}]).name,"root/Main.DSN");
+  // reconcile does not require/load WaffleProjectRules when doc.netScope is "global" or empty, and lazy-loads it for non-global netScope.
+  assert.equal(globalThis.WaffleProjectRules,undefined,"rules not preloaded");
+  top.netScope="global"; child.netScope="";
+  L.reconcile(p,[child,top]);
+  assert.equal(globalThis.WaffleProjectRules,undefined,"global/empty doc.netScope does not load rules");
+  top.netScope="hierarchical"; child.netScope="hierarchical";
+  L.reconcile(p,[child,top]);
+  assert.equal(WaffleHierarchy.scopeSetting(p),"hierarchical","doc.netScope survives CommonJS reconcile");
+}
 console.log("PASS separate imports in either order, stable links, pin/package compatibility, ambiguous hierarchy, explicit counterpart preservation and safe placeholder cleanup");

@@ -61,33 +61,35 @@ globalThis.WaffleSourceFile = (() => {
     for (let slot = 0; slot < 109; slot++) if (!fatRef(76 + slot * 4)) break;
     let next = u32(68);
     for (let n = 0; n < difCount && next !== FREE && next !== END; n++) { claim(next, claimed); needSector(next); difIds.push(next); const at = offset(next); for (let j = 0; j < words - 1; j++) if (!fatRef(at + j * 4)) break; next = u32(at + size - 4); }
-    if (next !== END && next !== FREE || fatIds.length !== fatCount || fatCount * words < sectors) invalid("incomplete FAT");
+    if (difCount && next !== END && next !== FREE || fatIds.length !== fatCount || fatCount * words < sectors) invalid("incomplete FAT");
     const wordAt = (ids, i) => u32(offset(ids[Math.floor(i / words)]) + 4 * (i % words));
     for (const id of fatIds) if (wordAt(fatIds, id) !== FAT) invalid("FAT marker"); for (const id of difIds) if (wordAt(fatIds, id) !== DIF) invalid("DIFAT marker");
     const chain = (first, table, owners, expected, check) => {
       if (expected != null && expected > owners.length) invalid("stream length exceeds storage");
-      const ids = []; if (expected === 0 && (first === END || first === FREE)) return ids;
+      const ids = []; if (expected === 0 && (first === END || first === FREE || first === 0)) return ids;
       for (let id = first; id !== END; id = wordAt(table, id)) { if (expected != null && ids.length >= expected) invalid("overlong sector chain"); claim(id, owners); if (check) needSector(id); ids.push(id); }
       if (expected != null && ids.length !== expected) invalid("short sector chain"); return ids;
     };
     const dir = chain(u32(48), fatIds, claimed, ver === 4 ? u32(40) : null, true), miniFat = chain(u32(60), fatIds, claimed, miniFatCount, true);
     if (!dir.length) invalid("missing directory");
     const entries = dir.length * (size / 128), dirOffset = i => offset(dir[Math.floor(i * 128 / size)]) + (i * 128) % size;
-    const lengthAt = at => { const n = u32(at) + 0x100000000 * u32(at + 4); if (!Number.isSafeInteger(n) || n > bytes.length) invalid("unsupported stream length"); return n; };
+    const lengthAt = at => { const n = ver === 3 ? u32(at) : u32(at) + 0x100000000 * u32(at + 4); if (!Number.isSafeInteger(n) || n > bytes.length) invalid("unsupported stream length"); return n; };
     const rootAt = dirOffset(0), rootSize = lengthAt(rootAt + 120), rootChain = chain(u32(rootAt + 116), fatIds, claimed, Math.ceil(rootSize / size), true);
     if (bytes[rootAt + 66] !== 5 || rootSize % SMALL) invalid("root mini stream");
     if (rootSize / SMALL > miniFat.length * words) invalid("mini FAT is too short");
+    const MAX_DEPTH = 64, MAX_PATH = 4096;
     const miniClaimed = new Uint8Array(rootSize / SMALL), visited = new Uint8Array(entries), streams = new Map(), stack = [];
-    const enqueue = (id, parent) => { if (id !== FREE) stack.push({id, parent}); };
-    enqueue(u32(rootAt + 76), ""); visited[0] = 1;
+    const enqueue = (id, parent, depth) => { if (id !== FREE) { if (depth > MAX_DEPTH) invalid("directory nesting too deep"); stack.push({id, parent, depth}); } };
+    enqueue(u32(rootAt + 76), "", 0); visited[0] = 1;
     while (stack.length) {
-      const {id, parent} = stack.pop(); if (id >= entries || visited[id]) invalid("invalid directory tree"); visited[id] = 1;
+      const {id, parent, depth} = stack.pop(); if (id >= entries || visited[id]) invalid("invalid directory tree"); visited[id] = 1;
       const at = dirOffset(id), chars = u16(at + 64), type = bytes[at + 66];
       if (type !== 1 && type !== 2 || chars < 4 || chars > 64 || chars % 2 || u16(at + chars - 2) !== 0) invalid("invalid directory entry");
       let name = ""; for (let pos = 0; pos < chars - 2; pos += 2) name += String.fromCharCode(u16(at + pos));
       if (name.includes("/") || name.includes("\0")) invalid("invalid entry name");
-      const path = parent + name; enqueue(u32(at + 68), parent); enqueue(u32(at + 72), parent);
-      if (type === 1) { enqueue(u32(at + 76), path + "/"); continue; }
+      const path = parent + name; if (path.length > MAX_PATH) invalid("stream path too long");
+      enqueue(u32(at + 68), parent, depth); enqueue(u32(at + 72), parent, depth);
+      if (type === 1) { enqueue(u32(at + 76), path + "/", depth + 1); continue; }
       if (u32(at + 76) !== FREE) invalid("stream with child directory");
       const length = lengthAt(at + 120), mini = length < CUTOFF, ids = length ? chain(u32(at + 116), mini ? miniFat : fatIds, mini ? miniClaimed : claimed, Math.ceil(length / (mini ? SMALL : size))) : [];
       if (!mini) for (let i = 0; i < ids.length; i++) needSector(ids[i], Math.min(size, length - i * size));

@@ -21,7 +21,7 @@ globalThis.WaffleStartPage = (() => {
     "start.setup_done": "{help} · {done} done",
     "start.opening_project": "Opening {name}…",
   });
-  const FOREIGN_EXTS = [".prjpcb", ".schdoc", ".pcbdoc", ".schlib", ".pcblib", ".kicad_pro", ".kicad_sch", ".kicad_pcb", ".kicad_sym", ".kicad_mod"];
+  const FOREIGN_EXTS = [".prjpcb", ".schdoc", ".pcbdoc", ".schlib", ".pcblib", ".kicad_pro", ".kicad_sch", ".kicad_pcb", ".kicad_sym", ".kicad_mod", ".dsn"];
   const ORIGINS = [
     ["altium", "Altium", "Altium keys"],
     ["kicad", "KiCad", "KiCad keys"],
@@ -104,7 +104,8 @@ globalThis.WaffleStartPage = (() => {
   const recentTypes = new Map([
     ["waffle",["project"]], ["wpcb",["pcb"]], ["wsch",["schematic"]], ["wlib",["library"]], ["wdraw",["drawing"]], ["wpanel",["panel"]],
     ["prjpcb",["project","Altium"]], ["pcbdoc",["pcb","Altium"]], ["schdoc",["schematic","Altium"]],
-    ["kicad_pro",["project","KiCad"]], ["kicad_pcb",["pcb","KiCad"]], ["kicad_sch",["schematic","KiCad"]]
+    ["kicad_pro",["project","KiCad"]], ["kicad_pcb",["pcb","KiCad"]], ["kicad_sch",["schematic","KiCad"]],
+    ["dsn",["schematic","OrCAD"]]
   ]);
   const recentTimeKinds = new Set(["accessed","autosaved","modified"]);
   const text = v => typeof v === "string" ? v.trim() : "";
@@ -478,10 +479,10 @@ globalThis.WaffleStartPage = (() => {
     d.autofocus = true;
     const body = el("div", "sp-body"), left = el("aside", "sp-col sp-left"), right = el("div", "sp-col sp-right");
     const head = el("header", "sp-head"), mark = el("img", "sp-mark");
-    mark.src = "brand/waffle-mark-butter.svg"; mark.alt = ""; mark.width = mark.height = 48;
+    mark.src = "brand/waffle-mark-coconut.svg"; mark.alt = ""; mark.width = mark.height = 48;
     const release = globalThis.WaffleAbout;
     head.append(mark, welcomeWordmark(), el("p", "sp-release", t("start.release_label", {
-      name:release?.CODENAME ?? "Butter", version:release?.VERSION ?? "0.8.10",
+      name:release?.CODENAME ?? "Coconut", version:release?.VERSION ?? "0.9.0",
     })));
     const actions = el("nav", "sp-actions"); actions.setAttribute("aria-label", "Start");
     const fresh = startAction("new", "New project…", "plus", () => pend(h => h?.act?.("new")));

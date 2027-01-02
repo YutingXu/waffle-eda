@@ -562,6 +562,9 @@ globalThis.WaffleCanvas = (() => {
       const rotation=-(i.direction||0)*90,d=A.rotate([1,0],rotation),mark=objects.POWER[i.style];
       const offset=A.rotate([mark===4||mark===8?5.3:3.25,0],rotation),at=[i.x+offset[0],i.y+offset[1]];
       b=union(b,paintedTextBox(i.text,size,d[0]>.5?"left":d[0]<-.5?"right":"center",at,0,d[1]>.5?"top":d[1]<-.5?"bottom":"middle"));
+    }else if(i.kind==="compilemask"){
+      const caption=objects.maskCaptionAt(i);
+      if(caption)b=union(b,caption.bounds);
     }
     return expand(b,.25);
   }
@@ -769,7 +772,9 @@ globalThis.WaffleCanvas = (() => {
       if(!band)continue;
       const i=doc.schRestored && SCH?SCH.displayItem(doc,raw):raw;
       if(!hopPath(ctx,i,doc,opts.wireHops) && !drawItemPath(ctx,i))continue;
+      const faint=fade(ctx,raw,opts);
       ctx.strokeStyle=band;ctx.lineWidth=schematicStrokeWidth(i)+WIRE_BAND;ctx.stroke();
+      if(faint)ctx.restore();
     }
     return k+1; // where the next bands go: after that shape
   }
@@ -862,6 +867,19 @@ globalThis.WaffleCanvas = (() => {
       ctx.restore();
       if(selected) pcb ? boardSelectionBox(ctx,textBox(i,pcb,doc,proj),scale) : schBox(textBox(i,pcb,doc,proj));
     }
+  }
+  const maskedIds=(doc,defs)=>globalThis.WaffleSchObjects?.maskedIds(doc,defs);
+  // An object of a sheet, and the band of a net's colour under it, is faint when it is among opts.masked: what a
+  // compile mask leaves out. Junction dots and what is selected keep their colour, as in Altium.
+  function fade(ctx,i,opts){
+    const faint=opts.masked?.has(i.id)&&i.kind!=="junction"&&!chosen(i,opts);
+    if(faint){ctx.save();ctx.globalAlpha*=.3;}
+    return faint;
+  }
+  function drawSheetItem(ctx,i,doc,defs,scale,opts,substrate){
+    const faint=fade(ctx,i,opts);
+    drawItem(ctx,i,doc,defs,scale,opts,substrate);
+    if(faint)ctx.restore();
   }
   // Objects that are not in the document, as it draws its own: what is placed, pasted or suggested.
   function drawLoose(ctx,items,doc,defs,scale,opts){
@@ -1199,7 +1217,8 @@ globalThis.WaffleCanvas = (() => {
     if(doc.schRestored && SCH)i=SCH.displayItem(doc,i);
     if(doc.kind==="schematic" && globalThis.WaffleMarkup?.kind(i))return WaffleMarkup.hit(i,doc,p,tol,opts);
     if(i.dimension && doc.kind==="pcb" && globalThis.WafflePCBDraw)return WafflePCBDraw.dimensionHit(i,p);
-    if(doc.kind!=="pcb"&&globalThis.WaffleSchObjects?.KINDS.has(i.kind))return WaffleSchObjects.hit(i,p,tol);
+    const schObj=doc.kind!=="pcb"&&globalThis.WaffleSchObjects;
+    if(schObj&&schObj.KINDS.has(i.kind))return schObj.hit(i,p,tol);
     if (i.points) {
       if(doc.kind==="schematic" && doc.hopOvers && i.kind==="wire"){
         const distance=distanceToWireHop(i,p,doc,opts.wireHops);
@@ -1917,6 +1936,10 @@ globalThis.WaffleCanvas = (() => {
       // itemsKnown: changed and removed are every item that changed (box covers them), even when the
       // pours changed too; known also says the pours did not change. structural: objects came, went or
       // moved in the list.
+      // What a compile mask covers changes its look with the mask, its captions outside the mask included.
+      if(box&&(changed.some(i=>i.kind==="compilemask")||removed.some(r=>r.item.kind==="compilemask"))){
+        const at=box;for(const b of c.boxes.values())if(WaffleSpatial.overlaps(b,at))box=union(box,b);
+      }
       c.delta={from:c.rev,to:++revs,changed,removed,appendOnly,box,poursChanged,known:known&&!poursChanged,itemsKnown:known||complete&&!structural,sizeDelta,structural};c.rev=c.delta.to;
       globalThis.WaffleCanvasFast?.damage?.(I,c.doc,c.delta);
       globalThis.WaffleCanvasGPU?.damage?.(I,c,c.delta);
@@ -2882,7 +2905,7 @@ globalThis.WaffleCanvas = (() => {
       }
       else{
         if(!area){lodUsed=false;orderUsed=null;}
-        opts={...opts,imageViewport:viewport};
+        opts={...opts,imageViewport:viewport,masked:maskedIds(doc,defs)};
         if(!opts.notesDeferred && globalThis.WaffleMarkup && doc.kind==="schematic"){
           opts={...opts,leaderDrawn:true,noteIndexes:new Map(),drawnGestures:new Set(),notesPolicy:WaffleMarkup.policy(doc,opts),notesDark:WaffleMarkup.darkPaper(opts)};
           WaffleMarkup.drawLeaders(ctx,doc,defs,opts,viewport);
@@ -2895,7 +2918,7 @@ globalThis.WaffleCanvas = (() => {
           let next=bands?0:-1;
           for(let k=0;k<level.length;k++){
             if(k===next)next=drawWireBands(ctx,level,k,doc,opts);
-            drawItem(ctx,level[k],doc,defs,scale,opts,false);
+            drawSheetItem(ctx,level[k],doc,defs,scale,opts,false);
           }
         }
       }
@@ -3284,7 +3307,7 @@ globalThis.WaffleCanvas = (() => {
     };
   }
   // Cropped schematic previews share the editor's exact artwork and culling bounds.
-  const schematicArtwork = {box:objectBox, order:drawingOrder, draw:drawItem, prepare:syncPaintGeometry};
+  const schematicArtwork = {box:objectBox, order:drawingOrder, draw:drawSheetItem, masked:maskedIds, prepare:syncPaintGeometry};
   WaffleKernelHost.provide("routingLayers", routingLayers);
   return {create,preview,staticOptions,resizeBacking,webKitGTK,referencePositions,partBox,partTextDistance,boardText,partVectorText,itemVectorText,monoFont,lightInk:light,schematicArtwork,drawLoose,artBounds,needsBoardBatches,canContact,routingLayers,tint,eachGridLine,contentPrint:snapshot,edited(libraryPossible=true){
     editEpoch++;

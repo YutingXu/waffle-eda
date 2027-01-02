@@ -1236,8 +1236,10 @@ globalThis.WaffleHeadless = (() => {
     S.inputs = null;
     if (options.boundSource) {
       const bound = WaffleTranslators.detect(files[0].name, files[0].bytes);
-      if (bound?.group !== "design" || translator != null && translator !== bound.id)
+      if (translator != null && bound && translator !== bound.id)
         fail("Select the importer for the bound EDA source. An alternate writer belongs in target_format.");
+      if (!bound) throw WaffleTranslatorRegistry.unrecognised(files[0].name);
+      if (bound.group !== "design") fail("The selected file does not contain a supported EDA design.");
       translator = bound.id;
     }
     const {model, report, provenance} = WaffleTranslators.import(files, {...options, translator, release: true});

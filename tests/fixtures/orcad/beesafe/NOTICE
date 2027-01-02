@@ -5,13 +5,15 @@ Commit:   91da5e6f63bc2e210854c9a1289419084503fa7c
 Licence:  MIT, Copyright (c) 2020 Belinda Kneubuhler, Zsuzsanna Szugyi, Daniels Vasiljevs; the full
           text is in LICENSE.txt.
 
-Files (unmodified, byte-for-byte copies from hardware/OrCAD/Design):
+Files (unmodified, byte-for-byte copies from hardware/OrCAD/Design; pstxnet.dat from hardware/OrCAD/Design/allegro):
 
-  BEESAFE.DSN           sha256 e91bf64bbd2648a658b4812357bb25db30bd8011a677772e8aed36fe9e43a08a
-  allegro/pstxnet.dat   sha256 838d2d5e54876fda07743bc644f5f6d14d6772d3c2f0e7b2a77f48ba0cc50f8d
+  BEESAFE.DSN   sha256 e91bf64bbd2648a658b4812357bb25db30bd8011a677772e8aed36fe9e43a08a
+  pstxnet.dat   sha256 838d2d5e54876fda07743bc644f5f6d14d6772d3c2f0e7b2a77f48ba0cc50f8d
 
 pstxnet.dat is the netlist OrCAD Capture itself wrote for this design.
 
-Used by tests/formats/import-orcad.cjs, which compares the nets Waffle reads with that netlist.
-Waffle is not affiliated with the authors or with Cadence Design Systems, Inc. OrCAD and Allegro are
-trademarks of Cadence Design Systems, Inc.
+Used by tests/formats/import-orcad.cjs (netlist comparison), tests/importer-robustness/corpus.cjs,
+tests/formats/translator-design.cjs, tests/e2e/census-orcad.cjs, and
+tests/formats/census-orcad-rules.cjs.
+Waffle is not affiliated with the authors or with Cadence Design Systems, Inc. Cadence®, OrCAD® and
+Allegro® are registered trademarks of Cadence Design Systems, Inc.

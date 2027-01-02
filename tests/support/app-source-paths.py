@@ -28,7 +28,7 @@ CHECK = textwrap.dedent(
       assert.equal(real.appFileFrom(base, "zip.js"), path.join(base, "shared/encoding-crypto/zip.js"));
       assert.equal(real.appFileFrom(base, "motion.js"), path.join(base, "shell/workbench/editor-motion.js"));
       assert.notEqual(real.appFileFrom(base, "motion.js"), path.join(base, table.get("motion.js")));
-      assert.equal(real.appFileFrom(base, "butter-catalog.js"), path.join(base, "shell/commands-keymap/command-catalog.js"));
+      assert.equal(real.appFileFrom(base, "butter-catalog.js"), path.join(base, "butter-catalog.js"));
       assert.equal(real.appFileFrom(base, "butter-ai-ui"), path.join(base, "packages/ai-assistant/ai-ui.js"));
       assert.equal(real.appFileFrom(base, "butter-intel-ui.css"), path.join(base, "shell/workbench/workspace-tools.css"));
       assert.equal(real.appFileFrom(base, "vendor", "cfb.min.js"), path.join(base, "shared/encoding-crypto/vendor/cfb.min.js"));
@@ -59,13 +59,13 @@ CHECK = textwrap.dedent(
     for (const relative of ["shell/ui/motion.js", "shell/workbench/editor-motion.js", "shared/encoding-crypto/zip.js"])
       emptyFile(app, relative);
     const clean = load(source, support);
-    assert.equal(clean.inventoryFrom().has("command-catalog.js"), false, "clean fixture has no generated catalog");
-    assert.equal(clean.appFileFrom(bases[0], "butter-catalog.js"), path.join(bases[0], "shell/commands-keymap/command-catalog.js"));
+    assert.equal(clean.inventoryFrom().has("butter-catalog.js"), false, "clean fixture has no generated catalog");
+    assert.equal(clean.appFileFrom(bases[0], "butter-catalog.js"), path.join(bases[0], "butter-catalog.js"));
 
-    emptyFile(app, "shell/commands-keymap/command-catalog.js");
+    emptyFile(app, "butter-catalog.js");
     const prepared = load(source, support);
-    assert.equal(prepared.inventoryFrom().get("command-catalog.js"), "shell/commands-keymap/command-catalog.js");
-    assert.equal(prepared.appFileFrom(bases[0], "butter-catalog.js"), path.join(bases[0], "shell/commands-keymap/command-catalog.js"));
+    assert.equal(prepared.inventoryFrom().get("butter-catalog.js"), "butter-catalog.js");
+    assert.equal(prepared.appFileFrom(bases[0], "butter-catalog.js"), path.join(bases[0], "butter-catalog.js"));
     assert.equal(prepared.appFileFrom(bases[0], "motion.js"), path.join(bases[0], "shell/workbench/editor-motion.js"));
 
     const mutatedSource = source.replace(JSON.stringify("packages/ai-assistant/ai-ui.js"), JSON.stringify("butter-ai-ui.js"));

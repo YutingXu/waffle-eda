@@ -31,7 +31,6 @@ APP_TOOLKIT_SOURCES = {
     'shell/ui/whole-pixels.js',
 }
 _APP_RENAMED_SOURCES = {
-    'shell/commands-keymap/command-catalog.js': 'butter-catalog.js',
     'packages/ai-assistant/ai-ui.js': 'butter-ai-ui.js',
     'packages/ai-assistant/ai-service.js': 'butter-ai.js',
     'packages/datasheets/datasheet-commands.js': 'butter-datasheets.js',

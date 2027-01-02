@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
 // A source set retains the translator's file order, report, object bindings and exact bytes.
 // Only verified original payloads have a content-addressed name. Each independent import has
@@ -19,8 +19,7 @@ globalThis.WaffleImportSidecars = (() => {
   };
   const check = (ok, message) => { if (!ok) throw Error(message); };
   // Command-line and worker readers use the same English notes without the editor language UI.
-  const WaffleI18n = G.WaffleI18n || {define:table => (id,args) => table[id].replace(/\{(\w+)\}/g,(token,key)=>args?.[key] ?? token)};
-  const t = WaffleI18n.define({
+  const t = G.WaffleKernelHost.define({
     "import_bindings.exactOmitted": "{file}: its {count} exact source values are more than a project can keep ({reason}) and were left out. The project opens and edits normally. Saving back to the source format uses values rounded to 1 nm.",
     "import_bindings.recordOmitted": "{file}: its import record is more than a project can keep ({reason}) and was left out, with its copy of the original. The project opens and edits normally. Saving back to the source format uses values rounded to 1 nm and cannot copy the original.",
     "import_bindings.tooLarge": "The import record {path} is larger than Waffle reads ({reason}). The project opens without it and keeps the record and its original file: its import report and exact source values are unavailable, and saving back to the source format uses values rounded to 1 nm.",

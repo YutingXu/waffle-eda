@@ -21,6 +21,7 @@ Files (unmodified, byte-for-byte copies from Circuit/R6 and its folders; pstxnet
 
 pstxnet.dat is the netlist OrCAD Capture itself wrote for this design.
 
-Used by tests/formats/import-orcad.cjs, which compares the nets Waffle reads with that netlist.
-Waffle is not affiliated with the author or with Cadence Design Systems, Inc. OrCAD and Allegro are
-trademarks of Cadence Design Systems, Inc.
+Used by tests/formats/import-orcad.cjs (netlist comparison), tests/importer-robustness/corpus.cjs,
+tests/e2e/census-orcad.cjs, and tests/formats/census-orcad-rules.cjs.
+Waffle is not affiliated with the author or with Cadence Design Systems, Inc. Cadence®, OrCAD® and
+Allegro® are registered trademarks of Cadence Design Systems, Inc.
