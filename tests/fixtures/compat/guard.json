@@ -17,7 +17,7 @@
   "stores/theme-v1.atrium-theme.json": "1073117b39c2d3b2e1d300e2499dbdb41cd962f37196afa5a02dbaedf06dd6c8"
  },
  "folder": {
-  "contract": "cfe13f4d60e0872112a7f97c3823a6742a679aab9f561925a2d8a671d7b8d9df",
+  "contract": "b98e3391e3037ca3af950d4fdc313700bc7007f3476f6d95e6993d9d458c355d",
   "files": {
    "native/tests/folder-transaction/additive.json": "717b36e415c53491c0cbfc97b67414278fa68edc7bd846dcebfafbcc5a76f45c",
    "tests/fixtures/format-2/altium-details/Altium Details.waffle": "6dadcbc47bc983afbfaf8f4baf0c5615462eead7a210db94f977420b81e7b335",
@@ -306,6 +306,11 @@
    "contract": "cfe13f4d60e08721",
    "version": "2.0",
    "why": "native compatibility corpus updated"
+  },
+  {
+   "contract": "b98e3391e3037ca3",
+   "version": "2.0",
+   "why": "Guard zip, format-2-models, and zipjs-deflate individually in packCodec so decode-only loads do not skip deflate on revision saves"
   }
  ],
  "history": [
