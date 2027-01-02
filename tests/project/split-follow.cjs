@@ -2,8 +2,8 @@
 // Schematic | Board split with Follow (split-follow.js): counterpart resolution, follow target,
 // in-view test & camera clamp, eased glide (full/reduced/off), end-to-end two-pane host, and multichannel/hierarchy.
 const assert = require("node:assert/strict"), {loadApp, clone, partByRef: part, withGlobals, boardOf, sheetOf, defsOf} = require("../support/project-test.cjs");
-loadApp("model", "parts", "import-link", "connectivity", "hierarchy", "nav-common", "crossprobe", "editor-motion", "split-follow");
-const A = Waffle, C = WaffleNavCommon, X = WaffleCrossProbe, F = WaffleSplitFollow, M = WaffleMotion;
+loadApp("model", "parts", "import-link", "connectivity", "hierarchy", "counterparts", "nav-common", "crossprobe", "editor-motion", "split-follow");
+const A = Waffle, C = WaffleNavCommon, X = WaffleCounterparts, F = WaffleSplitFollow, M = WaffleMotion;
 const project = WaffleParts.example(), defs = defsOf(project), sch = sheetOf(project), pcb = boardOf(project);
 const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps * Math.max(1, Math.abs(a), Math.abs(b));
 

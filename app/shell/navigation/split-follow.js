@@ -20,13 +20,13 @@
 //   WaffleSplitFollow.counterpartFor(project, defs, docId, ids)       -> docId | null
 //   WaffleSplitFollow.followTarget(project, defs, fromId, ids, opts)  -> {docId, ids, box, label} | null
 //        opts: {toId, point, highlight, instanceId, hierarchy}; point picks the pin under a click; hierarchy: the
-//        compiled project nets and pins come from (WaffleCrossProbe.resolve), omitted it compiles
+//        compiled project nets and pins come from (WaffleCounterparts.resolve), omitted it compiles
 //   WaffleSplitFollow.inView(box, cam, w, h, kind, least, size)       -> true when no camera move is needed; size: of the smallest object in it
 //   WaffleSplitFollow.cameraFor(box, w, h, cam, kind)                 -> camera with margin and minimum view span
 //   WaffleSplitFollow.glide(pane, box, {kind, level, force, near, size, to}) -> "moved" | "jumped" | "in-view" | null
 globalThis.WaffleSplitFollow = (() => {
   const G = globalThis;
-  const X = () => G.WaffleCrossProbe, N = () => G.WaffleNavCommon, M = () => G.WaffleMotion;
+  const CP = () => G.WaffleCounterparts, X = () => G.WaffleCrossProbe, N = () => G.WaffleNavCommon, M = () => G.WaffleMotion;
   const KEY = "atrium-split-follow-v1", HINT = "atrium-split-follow-hint-v1";
   const DEBOUNCE = 140;
   // Smallest world span (mm) a Follow camera shows on the canvas's shorter side: one 0402 never fills the pane.
@@ -90,7 +90,7 @@ globalThis.WaffleSplitFollow = (() => {
     const kind = otherKind(from.kind), docs = project.documents.filter(d => d.kind === kind);
     if (!docs.length) return null;
     if (docs.length === 1) return docs[0].id;
-    const XP = X(), channels = G.WaffleHierarchy.projectChannels(project);
+    const XP = CP(), channels = G.WaffleHierarchy.projectChannels(project);
     // 1. The document holding the selected parts (most matches wins).
     const sel = ids?.length ? partKeys(from, ids, channels) : null;
     if (sel && (sel.links.size || sel.refs.size)) {
@@ -133,7 +133,7 @@ globalThis.WaffleSplitFollow = (() => {
   // What the other document shows for a selection in `fromId`: matching parts (link, then designator),
   // a clicked pin's pad, or the copper / wires of the selected nets; else the highlighted net.
   function followTarget(project, defs, fromId, ids, {toId = null, point = null, highlight = "", instanceId = null, hierarchy = undefined} = {}) {
-    const XP = X(), C = N();
+    const XP = CP(), C = N();
     const from = project?.documents?.find(d => d.id === fromId);
     if (!from || !XP || !C) return null;
     const kind = otherKind(from.kind);
@@ -360,7 +360,7 @@ globalThis.WaffleSplitFollow = (() => {
     if (kind === "schematic") {
       let nextInst = t.instanceId || null;
       if (!nextInst && t.net) {
-        const occs = X().compiledHighlightScope(host.project(), host.defs(), t.net, hierarchy)?.get(t.docId);
+        const occs = CP().compiledHighlightScope(host.project(), host.defs(), t.net, hierarchy)?.get(t.docId);
         const curInst = N()?.paletteInstance?.(host, t.docId) || null;
         if (occs?.size && (!curInst || !occs.has(curInst))) nextInst = occs.keys().next().value;
       }

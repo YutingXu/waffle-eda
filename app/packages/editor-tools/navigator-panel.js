@@ -414,7 +414,7 @@ globalThis.WaffleNavigatorPanel = (() => {
   }
   // ------------------------------------------------------------------ probing
   function boxFor(doc, part, pin) {
-    const sub = globalThis.WaffleCrossProbe.terminal(doc,host.defs(),part,{pin,includeNet:false});
+    const sub = globalThis.WaffleCounterparts.terminal(doc,host.defs(),part,{pin,includeNet:false});
     if (!sub) return null;
     const [x,y]=sub.at, r=Math.max(sub.w || 0,sub.h || 0,doc.kind === "pcb" ? .3 : 1)/2;
     return {sub,box:[x-r,y-r,x+r,y+r]};
@@ -441,9 +441,9 @@ globalThis.WaffleNavigatorPanel = (() => {
     if (pending?.then) pending.then(() => {if (host.project() === project && host.doc() === doc) fn();});
     else fn();
   }
-  // hierarchy: the compiled project the probe read (WaffleCrossProbe.resolve); a pin or net needs one not to compile here.
+  // hierarchy: the compiled project the probe read (WaffleCounterparts.resolve); a pin or net needs one not to compile here.
   function counterpart(docId, target, members, hierarchy) {
-    const CP = globalThis.WaffleCrossProbe, panes = host.panes?.() || [];
+    const CP = globalThis.WaffleCounterparts, panes = host.panes?.() || [];
     if (!CP || panes.length < 2) return;
     let res = null;
     if (members && host.docById(docId)?.kind === "pcb") {
@@ -462,11 +462,12 @@ globalThis.WaffleNavigatorPanel = (() => {
     }
   }
   function probeCompiledNet(row, modes, hierarchy) {
-    const CP = globalThis.WaffleCrossProbe, Q = globalThis.WaffleQueryView, defs = host.defs();
+    const CP = globalThis.WaffleCounterparts, Q = globalThis.WaffleQueryView, defs = host.defs();
     const members = CP.compiledNetMembers(row.compiled), active = host.doc();
+    const cacheKey = !host.drag?.()?.before ? host.revision?.() : null;
     for (const doc of [active, ...host.project().documents.filter(d => d !== active)]) {
       const member = doc.kind === "schematic" ? memberOn(members, doc.id) : null;
-      const ids = member ? [...member.ids] : doc.kind === "pcb" ? CP?.netObjects(doc, defs, row.name)?.ids || [] : [];
+      const ids = member ? [...member.ids] : doc.kind === "pcb" ? CP?.netObjects(doc, defs, row.name, undefined, host.project(), cacheKey)?.ids || [] : [];
       const subs = memberPins(member);
       if (!ids.length && !subs.length) continue;
       onDocument(doc, () => {
@@ -549,7 +550,7 @@ globalThis.WaffleNavigatorPanel = (() => {
       onDocument(doc, () => {
         Q?.applyIds(r.docId, [part.id], b ? [b.sub] : [], {...m, zoom:m.zoom && !b, highlight:!m.mask});
         const compiled = hierarchy?.nets.find(n => n.name === r.net) || current?.nets.find(n => n.name === r.net)?.compiled;
-        if (r.net) host.setHighlight(r.net, compiled ? WaffleCrossProbe.compiledNetMembers(compiled) : null);
+        if (r.net) host.setHighlight(r.net, compiled ? WaffleCounterparts.compiledNetMembers(compiled) : null);
         activateInstance(doc, r.instanceId, r.net);
         if (b && m.zoom) host.zoomTo(b.box);
         counterpart(r.docId, {kind:"pin", partId:part.id, ref:part.ref, link:part.link, pin:r.pin, docId:r.docId, instanceId:r.instanceId}, null, hierarchy);
@@ -562,12 +563,13 @@ globalThis.WaffleNavigatorPanel = (() => {
       if (compiled) return probeCompiledNet({name:r.name, compiled}, m, hierarchy);
     }
     if (r.type === "net" || r.type === "bus") {
-      const name = r.name, CP = globalThis.WaffleCrossProbe, defs = host.defs();
+      const name = r.name, CP = globalThis.WaffleCounterparts, defs = host.defs();
+      const cacheKey = !host.drag?.()?.before ? host.revision?.() : null;
       const docs = [host.doc(), ...host.project().documents.filter(d => d !== host.doc() && (d.kind === "pcb" || d.kind === "schematic"))];
       const members = r.type === "bus" ? (globalThis.WaffleSchObjects?.busMembers?.(name) || [name]) : [name];
       host.setHighlight(r.type === "net" ? name : "");
       for (const d of docs) {
-        const ids = [], subs = [], found = CP?.netObjectsBatch(d,defs,members);
+        const ids = [], subs = [], found = CP?.netObjectsBatch(d,defs,members,{project:host.project(),cacheKey,revisionHost:host});
         let byId = null; // parts by id, built once per document (a net can have hundreds of pins)
         for (const net of members) {
           for (const id of found?.get(net)?.ids || []) ids.push(id);

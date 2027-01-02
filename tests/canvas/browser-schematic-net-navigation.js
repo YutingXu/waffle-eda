@@ -232,7 +232,7 @@ async function run(browser, {observe = false} = {}) {
     }
     const masks = await page.evaluate(async () => {
       const host = WaffleNavHost;
-      const raw = WaffleCrossProbe.targetAt(host.doc(), host.defs(), host.doc().items.find(i => i.id === "input-wire-b"))?.net;
+      const raw = WaffleCounterparts.targetAt(host.doc(), host.defs(), host.doc().items.find(i => i.id === "input-wire-b"))?.net;
       await host.openSplit("right", "child-a");
       host.select([]);
       return raw;
@@ -254,7 +254,7 @@ async function run(browser, {observe = false} = {}) {
       const h = WaffleNavHost, doc = h.doc(), item = doc.items.find(i => i.id === "input-wire-b"), compile = WaffleHierarchy.compileCached;
       window.restoreCompile = () => {WaffleHierarchy.compileCached = compile;};
       window.altClickCompiles = 0;
-      WaffleHierarchy.compileCached = (...args) => {if (new Error().stack.includes("/crossprobe.js")) altClickCompiles++; return compile(...args);};
+      WaffleHierarchy.compileCached = (...args) => {if (/\/(?:crossprobe|counterparts)\.js/.test(new Error().stack)) altClickCompiles++; return compile(...args);};
       h.clearHighlight();
       WaffleCrossProbe.highlightHit({doc, item});
     });

@@ -1,16 +1,16 @@
 "use strict";
 const assert = require("node:assert/strict");
 for (const name of ["model","parts","spatial","sch-objects","hierarchy","multichannel","rules","project-rules","component-match",
-  "component-classes","eco","erc","insights","insights-sch","nav-common","crossprobe","undo-store"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
+  "component-classes","eco","erc","insights","insights-sch","counterparts","nav-common","crossprobe","undo-store"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 require("./sch-bench-project.js");
-const A=Waffle, U=WaffleUndoStore, J = WaffleJournal, H=WaffleHierarchy, X=WaffleCrossProbe, E=WaffleERC, I=WaffleInsights;
+const A=Waffle, U=WaffleUndoStore, J = WaffleJournal, H=WaffleHierarchy, X=WaffleCounterparts, XP=WaffleCrossProbe, E=WaffleERC, I=WaffleInsights;
 let project=makeAtriumSchBenchProject({sheets:6,cells:3,channels:2}).project, revision=0, dragged=null, active=null;
 const history=[], future=[], cache=new WeakMap(), time=new Date(0);
 const definitions=p=>new Map(p.library.map(d=>[d.id,d]));
 let defs=definitions(project);
 const host={project:()=>project,doc:()=>active,defs:()=>defs,drag:()=>dragged,revision:()=>revision,
   registerAction(){},on(){},addRenderer(){}};
-globalThis.WaffleNavHost=host; WaffleKernelHost.provide("editor", host); X.attach(host);
+globalThis.WaffleNavHost=host; WaffleKernelHost.provide("editor", host); XP.attach(host);
 const ids=project.documents.filter(d=>d.kind==="schematic").map(d=>d.id);
 const sheet=id=>project.documents.find(d=>d.id===id);
 function edit(fn,hint) {const mark=U.mark(project); fn(); U.checkpoint(history,future,mark); J.record(project,hint); revision++; defs=definitions(project);}

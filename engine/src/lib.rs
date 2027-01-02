@@ -11,15 +11,17 @@
 
 pub mod airwire;
 pub mod jskey;
+pub mod kicad;
+pub(crate) mod kicad_fast;
 pub mod pairs;
 pub mod pour;
 
 #[cfg(target_arch = "wasm32")]
 mod abi {
-    use crate::{airwire, pairs, pour};
+    use crate::{airwire, kicad, pairs, pour};
     use core::cell::UnsafeCell;
 
-    pub const SLOTS: usize = 4;
+    pub const SLOTS: usize = 5;
     /// The largest input buffer, in bytes (each buffer; wasm32 memory is 4 GiB at most).
     pub const MAX_BYTES: usize = 512 * 1024 * 1024;
 
@@ -29,9 +31,11 @@ mod abi {
         u32_in: [Vec<u32>; SLOTS],
         u16_in: [Vec<u16>; SLOTS],
         i32_in: [Vec<i32>; SLOTS],
+        u8_in: [Vec<u8>; SLOTS],
         f64_out: [Vec<f64>; SLOTS],
         u32_out: [Vec<u32>; SLOTS],
         i32_out: [Vec<i32>; SLOTS],
+        u8_out: [Vec<u8>; SLOTS],
     }
 
     // WebAssembly here is single-threaded and never calls back into JS, so exactly one
@@ -59,9 +63,10 @@ mod abi {
     }
 
     // The ABI revision engine/bridge.js accepts (exact match). 4 added `pour_component`, 6 the
-    // two sides and owners of `pairs_grid`, 7 the closed flag of mode 4's holes.
+    // two sides and owners of `pairs_grid`, 7 the closed flag of mode 4's holes, 8 `kicad_parse`
+    // and `u8` input/output buffers.
     #[no_mangle]
-    extern "C" fn engine_version() -> u32 { 7 }
+    extern "C" fn engine_version() -> u32 { 8 }
 
     #[no_mangle]
     extern "C" fn in_f64(slot: u32, n: u32) -> *mut f64 { input(&mut state().f64_in, slot, n) }
@@ -71,6 +76,8 @@ mod abi {
     extern "C" fn in_u16(slot: u32, n: u32) -> *mut u16 { input(&mut state().u16_in, slot, n) }
     #[no_mangle]
     extern "C" fn in_i32(slot: u32, n: u32) -> *mut i32 { input(&mut state().i32_in, slot, n) }
+    #[no_mangle]
+    extern "C" fn in_u8(slot: u32, n: u32) -> *mut u8 { input(&mut state().u8_in, slot, n) }
 
     #[no_mangle]
     extern "C" fn out_f64(slot: u32) -> *const f64 { state().f64_out.get(slot as usize).map_or(core::ptr::null(), |b| b.as_ptr()) }
@@ -84,6 +91,10 @@ mod abi {
     extern "C" fn out_i32(slot: u32) -> *const i32 { state().i32_out.get(slot as usize).map_or(core::ptr::null(), |b| b.as_ptr()) }
     #[no_mangle]
     extern "C" fn out_i32_len(slot: u32) -> u32 { state().i32_out.get(slot as usize).map_or(0, |b| b.len() as u32) }
+    #[no_mangle]
+    extern "C" fn out_u8(slot: u32) -> *const u8 { state().u8_out.get(slot as usize).map_or(core::ptr::null(), |b| b.as_ptr()) }
+    #[no_mangle]
+    extern "C" fn out_u8_len(slot: u32) -> u32 { state().u8_out.get(slot as usize).map_or(0, |b| b.len() as u32) }
 
     /// Releases every buffer (the bridge calls it after a large job).
     #[no_mangle]
@@ -254,6 +265,47 @@ mod abi {
                 0
             }
             Err(e) => code(e),
+        }
+    }
+
+    // ---- KiCad S-expression parser & bulk PCB/points extractor (kicad.rs).
+    // Input: u8_in[0] raw UTF-8 bytes; flags bit 0 = fast pts, bit 1 = fast PCB records,
+    // bit 2 = strip one UTF-8 BOM.
+    // Outputs: u32_out[0] header + tape; u32_out[1] UTF-16 string offsets; u8_out[0] UTF-8 string
+    // bytes; f64_out[0] pts; f64_out[1]/u32_out[2] fp_lines; f64_out[2]/u32_out[3] segments;
+    // f64_out[3]/u32_out[4] vias. Returns 0 on success, -2 to fall back to JS, or -11..-16 for
+    // syntax errors matching sexpr.js (with UTF-16 offset in u32_out[0][0] on -13). ----
+
+    #[no_mangle]
+    extern "C" fn kicad_parse(flags: u32) -> i32 {
+        let s = state();
+        for b in s.u32_out.iter_mut() { *b = Vec::new(); }
+        for b in s.f64_out.iter_mut() { *b = Vec::new(); }
+        for b in s.u8_out.iter_mut() { *b = Vec::new(); }
+        match kicad::parse(&s.u8_in[0], flags) {
+            Ok(out) => {
+                s.u32_out[0] = out.tape;
+                s.u32_out[1] = out.str_offsets;
+                s.u8_out[0] = out.str_bytes;
+                s.f64_out[0] = out.pts_f64;
+                s.f64_out[1] = out.fp_lines_f64;
+                s.u32_out[2] = out.fp_lines_u32;
+                s.f64_out[2] = out.segs_f64;
+                s.u32_out[3] = out.segs_u32;
+                s.f64_out[3] = out.vias_f64;
+                s.u32_out[4] = out.vias_u32;
+                0
+            }
+            Err(e) => {
+                let c = e.code();
+                if let kicad::ParseError::UnbalancedParen(off) = e {
+                    if s.u32_out[0].try_reserve(1).is_err() {
+                        return kicad::ParseError::Fallback.code();
+                    }
+                    s.u32_out[0].push(off);
+                }
+                c
+            }
         }
     }
 }

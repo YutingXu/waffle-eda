@@ -80,16 +80,32 @@ globalThis.WafflePCBPours = (() => {
   const nativeContours = r => { const rings = []; walk(decode(r.data), r.count, (ri, i, n, x, y, u, v) => { if (!i) rings.push([]); rings[ri].push([u, v]); }); return rings; };
 
   // ---- board signature & memoised hashing ----
-  const geometryFields = ["kind", "x", "y", "angle", "points", "w", "h", "width", "diameter", "drill", "shape", "layer", "fromLayer", "toLayer", "plated", "net", "pinNets", "footprintName", "closed", "fill", "size", "text", "keepoutRestrictions", "stackMode", "padStack", "backdrill", "tent", "ipc4761", "slotLength", "slotAngle", "holeOnly", "roundrectRadiusRatio"];
   const zoneFields = ["outline", "priority", "pourIndex", "clearance", "clearanceMode", "pourOverSameNet", "removeDeadCopper", "connectStyle", "viaConnectStyle", "connectOverrides", "reliefConductorWidth", "reliefEntries", "reliefAngle", "reliefAirGap", "minPrimLength", "arcApproximation", "islandAreaThreshold", "boardClearance", "cutout", "shelved", "fillMode", "hatchPitch", "hatchWidth", "hatchAngle", "powerPlane"];
+  const FNV_PRIME = 16777619, COPPER_LABEL_RE = /^(?:Top|Bottom|Multi|Inner \d+)$/;
   const hashWords = new Int32Array(2), TEXT_SPAN = 65536, TEXT_PAGE = 1 << 18, DIGITS = new Uint8Array(32), TENS = Array.from({length: 16}, (_, p) => Number("1e" + p));
   const COPPER_RULES = new Set(["clearance", "polygonConnect", "width"]), NEAR = /\bnear\s+(?:origin\s+of\s+)?\S+\s+within\b/i;
   let projectProvider = null, sourceScopeProvider = null, resigning = false;
   const setProjectProvider = fn => { projectProvider = typeof fn === "function" ? fn : null; }, setSourceScopeProvider = p => { sourceScopeProvider = p || null; };
   const projectOf = doc => globalThis.Waffle?.projectOf?.(doc) || globalThis.WaffleSignals?.projectOf?.(doc) || (p => p?.documents?.includes(doc) ? p : null)(projectProvider?.(doc));
   function signalScope(doc, p) { const S = globalThis.WaffleSignals; try { if (S?.toLegacy && S.canonicalLegacy) return S.canonicalLegacy(S.toLegacy(p || null, doc)); } catch { /* silent: probe: raw store below */ } return p?.signals ?? null; }
-  function hashKept(s) { let a = hashWords[0], b = hashWords[1]; for (let i = 0, n = s.length; i < n; i++) { const c = s.charCodeAt(i);
-      a = Math.imul(a ^ c, 16777619); b = Math.imul(b, 33) ^ c; } hashWords[0] = a; hashWords[1] = b; }
+  function mixStr(words, s) { let a = words[0], b = words[1]; for (let i = 0, m = s.length; i < m; i++) { const c = s.charCodeAt(i);
+      a = Math.imul(a ^ c, FNV_PRIME); b = Math.imul(b, 33) ^ c; } words[0] = a; words[1] = b; }
+  function mixTaggedStr(words, s) {
+    let a = Math.imul(words[0] ^ 115, FNV_PRIME), b = Math.imul(words[1], 33) ^ 115;
+    const m = s.length;
+    if (m < 10) { const c = 48 + m; a = Math.imul(a ^ c, FNV_PRIME); b = Math.imul(b, 33) ^ c; }
+    else {
+      let len = m, at = DIGITS.length;
+      while (len > 0) { const q = (len / 10) | 0; DIGITS[--at] = 48 + len - q * 10; len = q; }
+      for (let i = at; i < DIGITS.length; i++) { const c = DIGITS[i]; a = Math.imul(a ^ c, FNV_PRIME); b = Math.imul(b, 33) ^ c; }
+    }
+    a = Math.imul(a ^ 58, FNV_PRIME); b = Math.imul(b, 33) ^ 58;
+    for (let i = 0; i < m; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, FNV_PRIME); b = Math.imul(b, 33) ^ c; }
+    words[0] = a; words[1] = b;
+  }
+  function mixBuf(words, buf, at, end = buf.length) { let a = words[0], b = words[1]; for (let i = at; i < end; i++) { const c = buf[i];
+      a = Math.imul(a ^ c, FNV_PRIME); b = Math.imul(b, 33) ^ c; } words[0] = a; words[1] = b; }
+  const hashKept = s => mixStr(hashWords, s);
   function keepText(memo, t) {
     const n = t.length; if (n >= TEXT_SPAN) return t;
     const pool = memo.pool || (memo.pool = {pages: [], used: 0}); let o = pool.used % TEXT_PAGE, page = (pool.used - o) / TEXT_PAGE; if (o + n > TEXT_PAGE) { page++; o = 0; }
@@ -98,16 +114,33 @@ globalThis.WafflePCBPours = (() => {
     pool.used = start + n; return start * TEXT_SPAN + n;
   }
   function hashKeptBytes(pool, at) {
-    const n = at % TEXT_SPAN, start = (at - n) / TEXT_SPAN, o = start % TEXT_PAGE, u = pool.pages[(start - o) / TEXT_PAGE]; let a = hashWords[0], b = hashWords[1];
-    for (let i = o, end = o + n; i < end; i++) { const c = u[i]; a = Math.imul(a ^ c, 16777619); b = Math.imul(b, 33) ^ c; }
-    hashWords[0] = a; hashWords[1] = b; return n;
+    const n = at % TEXT_SPAN, start = (at - n) / TEXT_SPAN, o = start % TEXT_PAGE;
+    mixBuf(hashWords, pool.pages[(start - o) / TEXT_PAGE], o, o + n); return n;
   }
   function numberDigits(x, out = DIGITS) {
     const size = Math.abs(x); if (!(size < 1e9) || size < 1e-6 && x !== 0) return 0;
-    let dec = 0, m = Math.round(size); while (m / TENS[dec] !== size) { if (++dec > 15) return 0; m = Math.round(size * TENS[dec]); if (m >= 1e15) return 0; }
+    let dec = 0, m = Math.round(size);
+    if (m !== size) {
+      const m6 = Math.round(size * 1e6);
+      if (m6 < 1e15 && m6 / 1e6 === size) { m = m6; dec = 6; while (dec > 0 && m % 10 === 0) { m /= 10; dec--; } }
+      else while (m / TENS[dec] !== size) { if (++dec > 15) return 0; m = Math.round(size * TENS[dec]); if (m >= 1e15) return 0; }
+    }
     let at = out.length; out[--at] = 44;
     for (let k = 0; m > 0 || k <= dec; k++) { if (k === dec && k) out[--at] = 46; const next = Math.floor(m / 10); out[--at] = 48 + m - next * 10; m = next; }
     if (x < 0) out[--at] = 45; return out.length - at;
+  }
+  function sortKeys(ks) {
+    const n = ks.length;
+    if (n <= 1) return;
+    if (n <= 16) {
+      for (let i = 1; i < n; i++) {
+        const cur = ks[i];
+        if (ks[i - 1] <= cur) continue;
+        let j = i - 1;
+        while (j >= 0 && ks[j] > cur) { ks[j + 1] = ks[j]; j--; }
+        ks[j + 1] = cur;
+      }
+    } else ks.sort();
   }
   function measuredCopper(rules, types = COPPER_RULES) {
     if (!Array.isArray(rules?.list)) return false;
@@ -126,27 +159,40 @@ globalThis.WafflePCBPours = (() => {
   function* signatureSteps(doc, defs, chunk = Infinity, project, verify = false, ruleBook, publication, memo = null) {
     ({doc, project} = baseBoard(doc, project));
     const H = new Int32Array(2); H[0] = 2166136261; H[1] = 5381;
-    let n = 0, published = null, sink = null, live = 0;
-    const numberText = new Map(), digest = (a, b) => (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0"), FNV_PRIME = 16777619;
-    function mixStr(words, s) { let a = words[0], b = words[1]; for (let i = 0, m = s.length; i < m; i++) { const c = s.charCodeAt(i);
-        a = Math.imul(a ^ c, FNV_PRIME); b = Math.imul(b, 33) ^ c; } words[0] = a; words[1] = b; }
-    function mixBuf(words, buf, at) { let a = words[0], b = words[1]; for (let i = at, m = buf.length; i < m; i++) { const c = buf[i];
-        a = Math.imul(a ^ c, FNV_PRIME); b = Math.imul(b, 33) ^ c; } words[0] = a; words[1] = b; }
+    let published = null, sink = null, live = 0;
+    const numberText = new Map(), digest = (a, b) => (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0");
     function mixChar(c) { H[0] = Math.imul(H[0] ^ c, FNV_PRIME); H[1] = Math.imul(H[1], 33) ^ c;
       if (published) { published[0] = Math.imul(published[0] ^ c, FNV_PRIME); published[1] = Math.imul(published[1], 33) ^ c; } }
     const text = s => { if (sink) { sink.push(s); return; } mixStr(H, s); if (published) mixStr(published, s); };
+    const str = s => { if (sink) { sink.push("s" + s.length + ":"); sink.push(s); return; } mixTaggedStr(H, s); if (published) mixTaggedStr(published, s); };
     const projectNumber = globalThis.Waffle?.projectNumber || null;
-    const digits = x => { const m = numberDigits(x); if (m) { const at = DIGITS.length - m; mixBuf(H, DIGITS, at); if (published) mixBuf(published, DIGITS, at); } return m > 0; };
+    function num(v) {
+      const q = projectNumber ? projectNumber(v) : v;
+      if (!sink) {
+        const m = numberDigits(q);
+        if (m) { const at = DIGITS.length - m; mixBuf(H, DIGITS, at); if (published) mixBuf(published, DIGITS, at); return; }
+      }
+      let tok = numberText.get(v); if (tok === undefined) numberText.set(v, tok = String(q) + ",");
+      text(tok);
+    }
     function value(v) {
-      if (typeof v === "number") { const q = projectNumber ? projectNumber(v) : v; if (!sink && digits(q)) return;
-        let tok = numberText.get(v); if (tok === undefined) numberText.set(v, tok = String(q) + ",");
-        text(tok); }
-      else if (typeof v === "string") { text("s" + v.length + ":"); text(v); }
-      else if (Array.isArray(v)) { if (!sink) mixChar(91); else sink.push("["); for (let k = 0; k < v.length; k++) value(v[k]); if (!sink) mixChar(93); else sink.push("]"); }
-      else if (v !== null && typeof v === "object") {
+      const t = typeof v;
+      if (t === "number") num(v);
+      else if (t === "string") str(v);
+      else if (Array.isArray(v)) {
+        if (!sink) mixChar(91); else sink.push("[");
+        for (let k = 0, len = v.length; k < len; k++) {
+          const el = v[k];
+          if (!sink && Array.isArray(el) && el.length === 2 && typeof el[0] === "number" && typeof el[1] === "number") {
+            mixChar(91); num(el[0]); num(el[1]); mixChar(93);
+          } else value(el);
+        }
+        if (!sink) mixChar(93); else sink.push("]");
+      }
+      else if (v !== null && t === "object") {
         if (!sink) mixChar(123); else sink.push("{");
-        const keys = Object.keys(v); if (keys.length > 1) keys.sort();
-        for (let k = 0; k < keys.length; k++) if (keys[k] !== "sourceDrillTool") { value(keys[k]); value(v[keys[k]]); }
+        const keys = Object.keys(v); sortKeys(keys);
+        for (let k = 0; k < keys.length; k++) { const key = keys[k]; if (key !== "sourceDrillTool") { str(key); value(v[key]); } }
         if (!sink) mixChar(125); else sink.push("}");
       } else text(String(v) + ",");
     }
@@ -169,20 +215,41 @@ globalThis.WafflePCBPours = (() => {
       else if (verify) return null; else text("unverified");
       published = before;
     }
-    const flat = [], itemText = i => {
-      for (const f of geometryFields) {
-        const m = f === "points" ? G.WafflePackedBoard.readPoints(i, flat) : -1;
-        if (m >= 0) { text(f); text("["); for (let k = 0; k < 2 * m; k += 2) { text("["); value(flat[k]); value(flat[k + 1]); text("]"); } text("]"); }
-        else if (i[f] !== undefined) { text(f); value(i[f]); }
-      }
+    const flat = [], isPackedFn = G.WafflePackedBoard.is, readPtsFn = G.WafflePackedBoard.readPoints;
+    const prop = (name, val) => { if (val !== undefined) { text(name); value(val); } };
+    function itemText(i) {
+      const packed = isPackedFn(i);
+      prop("kind", i.kind); prop("x", i.x); prop("y", i.y); prop("angle", i.angle);
+      const m = packed ? readPtsFn(i, flat) : -1;
+      if (m >= 0) {
+        text("points");
+        if (!sink) {
+          mixChar(91);
+          for (let k = 0, end = 2 * m; k < end; k += 2) { mixChar(91); num(flat[k]); num(flat[k + 1]); mixChar(93); }
+          mixChar(93);
+        } else {
+          sink.push("[");
+          for (let k = 0, end = 2 * m; k < end; k += 2) { sink.push("["); num(flat[k]); num(flat[k + 1]); sink.push("]"); }
+          sink.push("]");
+        }
+      } else prop("points", i.points);
+      prop("w", i.w); prop("h", i.h); prop("width", i.width); prop("diameter", i.diameter); prop("drill", i.drill);
+      prop("shape", i.shape); prop("layer", i.layer); prop("fromLayer", i.fromLayer); prop("toLayer", i.toLayer); prop("plated", i.plated);
+      prop("net", i.net); prop("pinNets", i.pinNets); prop("footprintName", i.footprintName); prop("closed", i.closed); prop("fill", i.fill);
+      prop("size", i.size); prop("text", i.text); prop("keepoutRestrictions", i.keepoutRestrictions); prop("stackMode", i.stackMode); prop("padStack", i.padStack);
+      prop("backdrill", i.backdrill); prop("tent", i.tent); prop("ipc4761", i.ipc4761); prop("slotLength", i.slotLength); prop("slotAngle", i.slotAngle);
+      prop("holeOnly", i.holeOnly); prop("roundrectRadiusRatio", i.roundrectRadiusRatio);
       if (i.kind === "polygon") for (const f of zoneFields) if (i[f] !== undefined) { text(f); value(i[f]); }
       if (i.keepout) { text("keepout"); value(i.keepout); }
       if (i.mirror) { text("mirror"); value(true); }
       if (i.poly) { text("poly"); value(i.poly); }
-      for (const k of ["arc", "fillRect", "sourcePour", "planeVoid"]) if (i[k] != null) { text(k); value(i[k]); }
+      if (i.arc != null) { text("arc"); value(i.arc); }
+      if (i.fillRect != null) { text("fillRect"); value(i.fillRect); }
+      if (i.sourcePour != null) { text("sourcePour"); value(i.sourcePour); }
+      if (i.planeVoid != null) { text("planeVoid"); value(i.planeVoid); }
       if (scoped) value([i.name, i.ref, i.number]);
       if (i.kind === "part" && variable) { const def = defs.get(i.def); value([i.ref, i.value, def?.name, def?.value, def?.footprintName, Waffle.placedFootprint(defs, i, doc)?.name]); }
-    };
+    }
     const footprintText = g => { value(g?.pads || []); value(g?.shapes || []); };
     if (memo && (memo.scoped !== scoped || memo.variable !== variable || memo.defs !== defs || !memo.items)) Object.assign(memo, {scoped, variable, defs, items: new WeakMap(), footprints: new WeakMap(), pool: null});
     const feed = (w, pool, s) => { hashWords[0] = w[0]; hashWords[1] = w[1]; const len = pool ? hashKeptBytes(pool, s) : (hashKept(s), 0); w[0] = hashWords[0]; w[1] = hashWords[1]; return len; };
@@ -192,14 +259,21 @@ globalThis.WafflePCBPours = (() => {
       const pool = typeof s === "number" ? memo.pool : null;
       live += feed(H, pool, s); if (published) feed(published, pool, s);
     };
-    for (const i of doc.items) {
-      if (++n >= chunk) { n = 0; yield; }
-      if (i.kind === "netlabel" || i.kind === "label" && !/^(?:Top|Bottom|Multi|Inner \d+)$/.test(i.layer)) continue;
-      if (memo) kept(memo.items, i, itemText); else itemText(i);
-      if (i.kind === "part") { const g = Waffle.placedFootprint(defs, i, doc); if (!used.has(g)) { used.set(g, used.size);
-          if (memo) kept(memo.footprints, g, footprintText); else footprintText(g); } text("def" + used.get(g)); }
-      text(";");
+    function hashItemSlice(items, start, end) {
+      for (let idx = start; idx < end; idx++) {
+        const i = items[idx];
+        if (i.kind === "netlabel" || i.kind === "label" && !COPPER_LABEL_RE.test(i.layer)) continue;
+        if (memo) kept(memo.items, i, itemText); else itemText(i);
+        if (i.kind === "part") {
+          const g = Waffle.placedFootprint(defs, i, doc);
+          if (!used.has(g)) { used.set(g, used.size); if (memo) kept(memo.footprints, g, footprintText); else footprintText(g); }
+          text("def" + used.get(g));
+        }
+        text(";");
+      }
     }
+    const items = doc.items, total = items.length, step = chunk === Infinity ? total : Math.max(1, chunk);
+    for (let start = 0; start < total; start += step) { if (start) yield; hashItemSlice(items, start, Math.min(total, start + step)); }
     if (memo?.pool && memo.pool.used > 2 * live + (1 << 20)) { memo.items = null; memo.pool = null; }
     const stamp = digest(H[0], H[1]); if (publication) publication.sig = published ? digest(...published) : stamp; return stamp;
   }
@@ -992,7 +1066,7 @@ globalThis.WafflePCBPours = (() => {
     }
     return false;
   }
-  const api = {settings, DEFAULTS, SETTINGS, STYLES, FIXED, outlineOf, regionFromBytes, numberDigits, signalScope, signScopeLayers, measuredCopper, signature, signatureSteps, textDigest, artworkSignature, heldArtwork, matchesSignature, heldStamp, heldStampSteps, storeSignature, keepSigned, contours, storedRings, edgeBands, contourEdges, contourSegments, contourRings, contourRingsSteps, nativeContours, contoursTouch, regionsTouch, hasLinkedPours, warm, release, region, regionLike, regionAgain, copperChange, pourIndexOf, pourOrder,
+  const api = {settings, DEFAULTS, SETTINGS, STYLES, FIXED, outlineOf, regionFromBytes, numberDigits, sortKeys, mixStr, mixTaggedStr, mixBuf, signalScope, signScopeLayers, measuredCopper, signature, signatureSteps, textDigest, artworkSignature, heldArtwork, matchesSignature, heldStamp, heldStampSteps, storeSignature, keepSigned, contours, storedRings, edgeBands, contourEdges, contourSegments, contourRings, contourRingsSteps, nativeContours, contoursTouch, regionsTouch, hasLinkedPours, warm, release, region, regionLike, regionAgain, copperChange, pourIndexOf, pourOrder,
     table, runsOf, ringBoxes, eachRing, holdsAny, cached, copperOf, withCopper, isCopper, heldField, heldFields, dataKey, sameData, dataLength, hasData, fieldsOf, runLookup, runIds, fromRuns, runMessage, runRecord, copperRuns, copperArcs, copperBytes, copperRunSizes, copperDelta, copperText, arcsText,
     runEntries, ringsOf, sameGeometry, verticesOf, listCopy, unedited, forEachCachedRun, onRunDrop, onRelease, setWarm, setPainter, painter, setProjectProvider, setSourceScopeProvider, setDisplaySlot, displaySlot, setPaintStats,
     runStats: () => ({runs: runCache.size, vertices: runVertices, ...(paintStatsHook ? paintStatsHook() : {pathVertices: 0, lodVertices: 0, regionPaths: 0})})};

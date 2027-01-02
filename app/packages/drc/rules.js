@@ -759,10 +759,12 @@ globalThis.WaffleRules = (() => {
   // Scope relations and fields by what they read (compile().members). A member relation tests a named
   // set of nets or components; an own relation or field reads the object alone; a variant field can
   // differ between the rule subjects of one object (a via on one layer, a pad's hole).
+  const fieldOf = k => k.startsWith("field:") ? k.slice(6).toLowerCase() : null;
   const MEMBER_RELATIONS = new Set(["netclass","diffpair","diffpairclass","signal","tag","xsignal","xsignalclass","componentclass"]);
   const OWN_RELATIONS = new Set(["net","layer","component","pad","polygon","sheet"]);
   const SIGNAL_FIELDS = new Set(["signal","signal.name","polarity","paired"]);
-  const VARIANT_FIELDS = new Set(["layer","layer.name","side"]);
+  const LAYER_FIELDS = new Set(["layer","layer.name","multilayer","signallayer","innerlayer","outerlayer"]);
+  const VARIANT_FIELDS = new Set([...LAYER_FIELDS,"side"]);
   const NET_NAME_FIELDS = new Set(["net","net.name","hasnet"]), DESIGNATOR_FIELDS = new Set(["component","component.designator","designator","ref"]);
   const OWN_FIELDS = new Set(["kind","layer","layer.name","net","net.name","component","component.designator","designator","ref","side","pin","pin.number",
     "hole","holesize","holediameter","drill","throughhole","smd","hasnet","inpolygon","teardrop","locked","fitted","dnp","diameter","width","height","length","room",
@@ -774,14 +776,14 @@ globalThis.WaffleRules = (() => {
   // component class, and the signal fields of its net. Every other dependency (a geometry, a measurement, a rule
   // value, an xSignal, a room, a pad, a polygon, a sheet, any other field, a part type) reads more.
   const NET_READS = new Set(["field:net.name","field:net","relation:net","relation:netclass","relation:diffpair","relation:diffpairclass","relation:signal","relation:tag","kind:object"]);
-  const KEY_READS = new Set([...NET_READS,"field:hasnet","field:hasNet","field:signal","field:signal.name","field:polarity","field:paired","derived:signals",
-    "relation:layer","field:layer","field:layer.name","relation:component","relation:componentclass","field:component","field:component.designator","field:designator","field:ref","field:pin","field:pin.number"]);
+  const KEY_RELATIONS = new Set(["relation:layer","relation:component","relation:componentclass"]);
+  const KEY_FIELDS = new Set(["hasnet",...SIGNAL_FIELDS,...LAYER_FIELDS,"kind","component","component.designator","designator","ref","pin","pin.number"]);
   const PART_TYPE_KINDS = new Set(["kind:resistor","kind:capacitor","kind:inductor","kind:led"]);
   const netRead = k => k.startsWith("reference:") || NET_READS.has(k);
   // What it reads of an object that states its net as a name and no pair (extract's features): the net alone, with its signal.
-  const SIGNAL_READS = new Set(["field:hasnet","field:hasNet","field:signal","field:signal.name","field:polarity","field:paired","derived:signals"]);
-  const namedNetRead = k => netRead(k) || SIGNAL_READS.has(k);
-  const keyRead = k => netRead(k) || KEY_READS.has(k) || k.startsWith("kind:") && !PART_TYPE_KINDS.has(k);
+  const namedNetRead = k => netRead(k) || k === "derived:signals" || SIGNAL_FIELDS.has(fieldOf(k)) || fieldOf(k) === "hasnet";
+  const keyRead = k => netRead(k) || k === "derived:signals" || KEY_RELATIONS.has(k) || KEY_FIELDS.has(fieldOf(k)) || k.startsWith("kind:") && !PART_TYPE_KINDS.has(k);
+  const isLayerDep = k => k === "relation:layer" || VARIANT_FIELDS.has(fieldOf(k));
   // Ordinary optional fields may be absent. Only a measurement the evaluated
   // condition actually needed makes a check incomplete.
   function scopeTest(plan,subject) {
@@ -941,40 +943,151 @@ globalThis.WaffleRules = (() => {
     // round and pair() the scopes in order, so one pair key can have a different answer for each.
     // The pad number is in the keys once a keyed scope reads one: the pads of a net share a key otherwise.
     const answers=new Map();
-    let byPin=false;
-    function keyed(type,question){
+    const F_NET=1,F_LAYER=2,F_COMP=4,F_PIN=8,F_PKG=16;
+    function keyedGroup(type){
       let m=answers.get(type);
       // (Scopes that read nothing, All, answer at once: a key would cost more than it saves.)
       if(m===undefined){
         const plans=byType[type].flatMap(r=>[r.scopePlan,r.scope2Plan]).filter(Boolean);
-        answers.set(type,m=plans.some(p=>p.dependencies.length)&&plans.every(p=>p.dependencies.every(keyRead))?{first:new Map(),either:new Map(),pair:new Map()}:null);
-        if(m&&!byPin)byPin=plans.some(p=>p.dependencies.some(k=>k==="field:pin"||k==="field:pin.number"));
+        let fields=type==="fanoutControl"?F_PKG:0;
+        const ok=plans.some(p=>p.dependencies.length)&&plans.every(p=>p.dependencies.every(keyRead));
+        if(ok)for(const p of plans)for(const k of p.dependencies){
+          const f=fieldOf(k);
+          if((NET_READS.has(k)&&k!=="kind:object")||k==="derived:signals"||SIGNAL_FIELDS.has(f)||f==="hasnet")fields|=F_NET;
+          else if(k==="relation:layer"||LAYER_FIELDS.has(f))fields|=F_LAYER;
+          else if(k==="relation:component"||k==="relation:componentclass"||DESIGNATOR_FIELDS.has(f))fields|=F_COMP;
+          else if(f==="pin"||f==="pin.number")fields|=F_PIN;
+        }
+        answers.set(type,m=ok?{first:new Map(),either:new Map(),pair:new Map(),subj:new Map(),fields}:null);
       }
-      return m&&m[question];
+      return m;
     }
     // Whether every scope of a type reads only what a subject key holds: none reads an outline, a place or a measurement.
     const byKey=type=>byType[type].every(r=>[r.scopePlan,r.scope2Plan].every(p=>!p||p.dependencies.every(keyRead)));
-    // The key holds each field a keyed scope reads, as its readers read it: the query context (its raw
-    // fields: o.net, else item.net; the net row's name; a label's text; the layer, else item.layer)
-    // and the relations above (o.net, o.pair, o.component, o.span) read different fields, so each is
-    // held as it is, never one in place of another. Subjects with one key are one subject to them all.
-    function subjectKey(o){
-      const item=o.item||o,k=o.kind||item.kind,span=Array.isArray(o.span)?o.span:null;
-      if(!span&&(k==="pad"||k==="via"))return null;
-      const named=(v,field)=>v&&typeof v==="object"?"\u0003"+v[field]:v;
-      // JSON keeps "" apart from an absent field (null and undefined are one: every reader takes both as absent).
-      return JSON.stringify([queryContext?queryContext.kindOf(o):k,k,o.name,item.name,item.text,named(o.net,"name"),item.net,o.pair,o.layer,item.layer,span?.[0],span?.[1],
-        named(o.component,"ref"),(o.part||item).ref,o.designator,item.designator,o.xSignal,o.package,byPin?o.pin??o.number??item.number:null]);
+    // Whether any active scope of `type` can depend on layer or span (including uncompiled, non-keyed, or Altium-above rules).
+    const readsLayer=type=>{
+      if(waiting.has(type))return true;
+      const rows=byType[type];
+      if(!rows?.length)return false;
+      if(!byKey(type)||type==="clearance"&&above().size>0)return true;
+      return rows.some(r=>{
+        const dual=Object.hasOwn(r,"scope2");
+        if(allScope(r.scope)&&(!dual||allScope(r.scope2)))return false;
+        const plans=dual?[r.scopePlan,r.scope2Plan]:[r.scopePlan];
+        return plans.some(p=>!p||p.dependencies.some(isLayerDep));
+      });
+    };
+    // The key holds only the fields a rule type's keyed scopes actually read, as their readers read them:
+    // subjects with one key are one subject to every scope of that type.
+    const named=(v,field)=>v&&typeof v==="object"?[v[field]]:v;
+    const badKeyStr=s=>typeof s!=="string"||s.indexOf("\u0001")>=0||s.indexOf("\u0002")>=0;
+    function fallbackKey(o,k0,fields){
+      const item=o.item||o,span=o.span,k=o.kind||item.kind;
+      const isNet=k0==="net"||k0==="netlabel"||k==="net"||k==="netlabel";
+      return "\u0004"+JSON.stringify([
+        k0,k,
+        fields&F_NET&&isNet?o.name:null,fields&F_NET&&isNet?item.name:null,fields&F_NET&&isNet?item.text:null,
+        fields&F_NET?named(o.net,"name"):null,fields&F_NET?item.net:null,fields&F_NET?o.pair:null,
+        fields&F_LAYER?o.layer:null,fields&F_LAYER?item.layer:null,fields&F_LAYER?span?.[0]:null,fields&F_LAYER?span?.[1]:null,
+        fields&F_COMP?named(o.component,"ref"):null,fields&F_COMP?(o.part||item).ref:null,fields&F_COMP?o.designator:null,fields&F_COMP?item.designator:null,
+        fields&F_PKG?o.package:null,fields&F_PIN?o.pin??o.number??item.number:null
+      ]);
     }
-    const pairKey=(a,b)=>{const x=subjectKey(a),y=x==null?null:subjectKey(b);return y==null?null:x<y?x+"\u0002"+y:y+"\u0002"+x;};
-    function remember(type,question,key,ask){
-      const m=key!=null&&keyed(type,question);
-      if(!m)return ask();
+    function subjectKey(o,fields){
+      const item=o.item||o,k=o.kind||item.kind,k0=queryContext?queryContext.kindOf(o):k;
+      let span=null;
+      if(fields&F_LAYER){
+        if(o.span!=null){
+          if(!Array.isArray(o.span)||o.span.length<2||typeof o.span[0]!=="number"||typeof o.span[1]!=="number")return null;
+          span=o.span;
+        }else{
+          const kl=typeof k==="string"?k.toLowerCase():k;
+          if(k0==="pad"||k0==="via"||kl==="pad"||kl==="via")return null;
+        }
+      }
+      let mask=0,s="";
+      if(k0!=null){if(badKeyStr(k0))return fallbackKey(o,k0,fields);mask|=1;s+="\u0001"+k0;}
+      if(k!=null){if(badKeyStr(k))return fallbackKey(o,k0,fields);mask|=2;s+="\u0001"+k;}
+      if(fields&F_NET){
+        if(k0==="net"||k0==="netlabel"||k==="net"||k==="netlabel"){
+          const n2=o.name,n3=item.name,n4=item.text;
+          if(n2!=null){if(badKeyStr(n2))return fallbackKey(o,k0,fields);mask|=4;s+="\u0001"+n2;}
+          if(n3!=null){if(badKeyStr(n3))return fallbackKey(o,k0,fields);mask|=8;s+="\u0001"+n3;}
+          if(n4!=null){if(badKeyStr(n4))return fallbackKey(o,k0,fields);mask|=16;s+="\u0001"+n4;}
+        }
+        const onet=o.net,objNet=!!(onet&&typeof onet==="object"),n5=objNet?onet.name:onet,n6=item.net,n7=o.pair;
+        if(objNet)mask|=262144;
+        if(n5!=null){if(badKeyStr(n5))return fallbackKey(o,k0,fields);mask|=32;s+="\u0001"+n5;}
+        if(n6!=null){if(badKeyStr(n6))return fallbackKey(o,k0,fields);mask|=64;s+="\u0001"+n6;}
+        if(n7!=null){if(badKeyStr(n7))return fallbackKey(o,k0,fields);mask|=128;s+="\u0001"+n7;}
+      }
+      if(fields&F_LAYER){
+        const n8=o.layer,n9=item.layer;
+        if(n8!=null){if(badKeyStr(n8))return fallbackKey(o,k0,fields);mask|=256;s+="\u0001"+n8;}
+        if(n9!=null){if(badKeyStr(n9))return fallbackKey(o,k0,fields);mask|=512;s+="\u0001"+n9;}
+        if(span){mask|=3072;s+="\u0001"+span[0]+"\u0001"+span[1];}
+      }
+      if(fields&F_COMP){
+        const oc=o.component,objComp=!!(oc&&typeof oc==="object"),n12=objComp?oc.ref:oc,n13=(o.part||item).ref,n14=o.designator,n15=item.designator;
+        if(objComp)mask|=524288;
+        if(n12!=null){if(badKeyStr(n12))return fallbackKey(o,k0,fields);mask|=4096;s+="\u0001"+n12;}
+        if(n13!=null){if(badKeyStr(n13))return fallbackKey(o,k0,fields);mask|=8192;s+="\u0001"+n13;}
+        if(n14!=null){if(badKeyStr(n14))return fallbackKey(o,k0,fields);mask|=16384;s+="\u0001"+n14;}
+        if(n15!=null){if(badKeyStr(n15))return fallbackKey(o,k0,fields);mask|=32768;s+="\u0001"+n15;}
+      }
+      if(fields&F_PKG){
+        const n17=o.package;
+        if(n17!=null){if(badKeyStr(n17))return fallbackKey(o,k0,fields);mask|=65536;s+="\u0001"+n17;}
+      }
+      if(fields&F_PIN){
+        const n18=o.pin??o.number??item.number;
+        if(n18!=null){
+          if(typeof n18==="number"){mask|=1179648;s+="\u0001"+n18;}
+          else{if(badKeyStr(n18))return fallbackKey(o,k0,fields);mask|=131072;s+="\u0001"+n18;}
+        }
+      }
+      return mask+s;
+    }
+    const pairKey=(a,b,fields)=>{const x=subjectKey(a,fields),y=x==null?null:subjectKey(b,fields);return y==null?null:x<y?x+"\u0002"+y:y+"\u0002"+x;};
+    function rememberMap(m,key,ask){
+      if(!m||key==null)return ask();
       let r=m.get(key);
-      if(r===undefined)m.set(key,r=ask());
+      if(r===undefined){if(m.size>=65536)m.clear();m.set(key,r=ask());}
       return r;
     }
-    function first(type,o){return remember(type,"first",keyed(type,"first")&&subjectKey(o),()=>{for(const r of byType[type])if(extra(r,o)&&r.m1(o))return r;return null;});}
+    function matchCachedPair(type,a,b,group){
+      const {pair:pairMap,subj,fields}=group;
+      const xa=subjectKey(a,fields),xb=xa==null?null:subjectKey(b,fields);
+      if(xb==null)return byType[type].find(r=>pairMatches(r,a,b))??null;
+      const list=byType[type],n=list.length;
+      if(subj.size>=65536){subj.clear();pairMap.clear();}
+      let ea=subj.get(xa);if(!ea)subj.set(xa,ea={id:subj.size,c:new Uint8Array(n<<1)});
+      let eb=subj.get(xb);if(!eb)subj.set(xb,eb={id:subj.size,c:new Uint8Array(n<<1)});
+      const lo=ea.id<eb.id?ea.id:eb.id,hi=ea.id<eb.id?eb.id:ea.id;
+      const pk=hi<67108864?lo*67108864+hi:lo+":"+hi;
+      const hit=pairMap.get(pk);
+      if(hit!==undefined)return hit;
+      const ca=ea.c,cb=eb.c;
+      let found=null;
+      for(let i=0;i<n;i++){
+        const r=list[i],i1=i<<1,i2=i1+1;
+        if(r.m2.byNet){
+          let v=cb[i2];if(!v)cb[i2]=v=r.m2(b)?2:1;
+          if(v===2){let u=ca[i1];if(!u)ca[i1]=u=r.m1(a)?2:1;if(u===2){found=r;break;}}
+          v=ca[i2];if(!v)ca[i2]=v=r.m2(a)?2:1;
+          if(v===2){let u=cb[i1];if(!u)cb[i1]=u=r.m1(b)?2:1;if(u===2){found=r;break;}}
+        }else{
+          let u=ca[i1];if(!u)ca[i1]=u=r.m1(a)?2:1;
+          if(u===2){let v=cb[i2];if(!v)cb[i2]=v=r.m2(b)?2:1;if(v===2){found=r;break;}}
+          u=cb[i1];if(!u)cb[i1]=u=r.m1(b)?2:1;
+          if(u===2){let v=ca[i2];if(!v)ca[i2]=v=r.m2(a)?2:1;if(v===2){found=r;break;}}
+        }
+      }
+      if(pairMap.size>=65536)pairMap.clear();
+      pairMap.set(pk,found);
+      return found;
+    }
+    function first(type,o){const g=keyedGroup(type);return rememberMap(g?.first,g&&subjectKey(o,g.fields),()=>{for(const r of byType[type])if(extra(r,o)&&r.m1(o))return r;return null;});}
     // Preferences, land limits and hole limits each take the first matching
     // rule that supplies them. Keep the limit's own rule for DRC attribution.
     function viaStyle(o){
@@ -990,7 +1103,7 @@ globalThis.WaffleRules = (() => {
       return {first,land,hole,diameter,drill};
     }
     // Both scopes of a rule are tried both ways round, so a pair's answer is that of its two keys in either order.
-    function either(type,a,b){return remember(type,"either",keyed(type,"either")&&pairKey(a,b),()=>eitherRule(type,a,b));}
+    function either(type,a,b){const g=keyedGroup(type);return rememberMap(g?.either,g&&pairKey(a,b,g.fields),()=>eitherRule(type,a,b));}
     function eitherRule(type,a,b){
       for(const r of byType[type]){
         if(!r.measured){if(r.m1(a)||r.m1(b))return r;continue;}
@@ -1025,8 +1138,12 @@ globalThis.WaffleRules = (() => {
     function pair(type,a,b){
       const k=kindsRead(type),one=a,two=b;
       if(type==="clearance"){a=clearanceSubject(a);b=clearanceSubject(b);}
-      let r=k&&!k.kinds.has(queryContext.kindOf(a))&&!k.kinds.has(queryContext.kindOf(b))?k.rule:
-        remember(type,"pair",keyed(type,"pair")&&pairKey(a,b),()=>byType[type].find(r=>pairMatches(r,a,b))??null);
+      let r;
+      if(k&&!k.kinds.has(queryContext.kindOf(a))&&!k.kinds.has(queryContext.kindOf(b)))r=k.rule;
+      else{
+        const all=keyedGroup(type);
+        r=all?matchCachedPair(type,a,b,all):byType[type].find(r=>pairMatches(r,a,b))??null;
+      }
       if(type==="clearance"&&r&&above().size)r=leastAbove(r,a,b);
       return r&&footprintPads(r,one,two)?null:r;
     }
@@ -1188,7 +1305,6 @@ globalThis.WaffleRules = (() => {
       const doc=cx?.doc,library=cx?.defs??new Map((project?.library||[]).map(d=>[d.id,d]));
       const netSets=new Map(),componentSets=new Map(),distances=[],roomNames=new Set(),objectLeaves=new Map(),netPlans=[],forced=new Set(),rules=[];
       let signalFields=false;
-      const fieldOf=k=>k.startsWith("field:")?k.slice(6).toLowerCase():null;
       function side(r,which,scope,plan){
         if(allScope(scope))return {all:true};
         const key=r.id+"/"+which;
@@ -1350,7 +1466,7 @@ globalThis.WaffleRules = (() => {
       return {pair:r,width:byType.width.find(w=>/^(?:fab|fp)-/.test(presetRuleKey(w)??"")&&w.m1(t))??null};
     }
 
-    return {set,...judgement(cx?.doc),byType,first,viaStyle,either,pair,directed,clearanceRule,clearanceTable,heldApart,isStock,altium,trackWidth,above,waiting,clearanceReady:!waiting.has("clearance"),classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,recheckBoardItems,recheckFor,members,byKey};
+    return {set,...judgement(cx?.doc),byType,first,viaStyle,either,pair,directed,clearanceRule,clearanceTable,heldApart,isStock,altium,trackWidth,above,waiting,clearanceReady:!waiting.has("clearance"),classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,recheckBoardItems,recheckFor,members,byKey,readsLayer};
   }
 
   // ---------------------------------------------------------------- query API

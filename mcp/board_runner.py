@@ -84,7 +84,8 @@ MODULES = ModuleTable({
     "project-session": _app("kernel/runtime/project-session", "kernel-host", "uuid-v7", "revision-record"),
     "revision-record": _app("kernel/records/revision-record"),
     "order-keys": _app("shared/encoding-crypto/order-keys"),
-    "format-2-model": _app("kernel/format2/format-2-model", "board-shape-core", "table-format", "order-keys", "layers", "revision-record", "base64", "uuid-v7", "copper", "format-2-codec", "format-2-values", "notebook-image-format", "design-query-record", "link-record", "datasheet-record"),
+    "format-2-quantize": _app("kernel/format2/format-2-quantize", "format-2-codec", "format-2-values", "copper"),
+    "format-2-model": _app("kernel/format2/format-2-model", "board-shape-core", "table-format", "order-keys", "layers", "revision-record", "base64", "uuid-v7", "copper", "format-2-codec", "format-2-values", "format-2-quantize", "notebook-image-format", "design-query-record", "link-record", "datasheet-record"),
     "format-2-git": _app("packages/history-diff-merge/format-2-git", "format-2-model"),
     "saved-views": _app("packages/slides-views/saved-views", "format-2-model"),
     "slides": _app("packages/slides-views/slides", "saved-views", "sch-objects"),
@@ -153,6 +154,7 @@ MODULES = ModuleTable({
     "altium-records": _app("shared/parsers/altium-records", "geometry"),
     "kicad-records": _app("shared/parsers/kicad-records", "geometry"),
     "kicad-copper": _app("packages/import-export-kicad/kicad-copper", "geometry", "model", "layers", "resolved-land"),
+    "kicad-pcb-fast": _app("packages/import-export-kicad/kicad-pcb-fast", "geometry"),
     "altium-rules": _app("packages/drc/altium-rules", "altium-records"),
     "resolved-land": _app("kernel/geometry/resolved-land", "geometry", "model", "layers"),
     "pcb-appearance": _app("packages/pcb-editing/pcb-appearance", "resolved-land", "geometry-curves", "layers"),
@@ -308,7 +310,7 @@ MODULES = ModuleTable({
     "sch-note-layer": _app("packages/notebook-authoring/sch-note-layer"),
     "review-notes-model": _app("packages/review/review-notes-model", "rich-text", "review-comments", "sheet-widgets",
                                "sch-note-ink", "sch-note-leader", "sch-note-layer"),
-    "nets-panel": _app("shell/navigation/nets-panel", "model", "hierarchy"),  # the net colours of a sheet's wires
+    "nets-panel": _app("packages/connectivity/nets-panel", "model", "hierarchy"),  # the net colours of a sheet's wires
     "print": _app("packages/fab-outputs/print", "nets-panel", "notebook-output", "pdf", "dejavu", "pdf-fonts", "pcb-text", "canvas", "fab-outputs", "sheet-connections"),
     # Embedded Unicode font for PDF output and drawing documents (draftsman).
     "dejavu": _app("shared/pdf-fonts/vendor/dejavu-sans"),
@@ -322,7 +324,7 @@ MODULES = ModuleTable({
     "sexpr": _app("shared/parsers/sexpr"),
     "import-scrub": _app("packages/translator-worker/import-scrub"),
     "import-formats-base": _app("packages/translator-worker/import-formats", "base64", "zip", "geometry", "sexpr", "import-scrub", "kicad-records", "model", "geometry-curves"),
-    "import-kicad": _app("packages/import-export-kicad/import-kicad", "import-formats-base", "kicad-records", "kicad-copper", "sch-curves", "land-contours", "rules", "flex-transfer"),
+    "import-kicad": _app("packages/import-export-kicad/import-kicad", "import-formats-base", "kicad-records", "kicad-copper", "kicad-pcb-fast", "sch-curves", "land-contours", "rules", "flex-transfer"),
     # KiCad symbol and footprint libraries paired into components; folder libraries (library-sources.js).
     "library-import-kicad": _app("packages/import-export-kicad/library-import-kicad", "kicad-records", "import-kicad", "library-store"),
     "catalogue": _app("packages/library/catalogue", "model", "component-families"),

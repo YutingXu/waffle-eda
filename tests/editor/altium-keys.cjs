@@ -2,7 +2,7 @@
 // Altium chord helpers (app/packages/onboarding-compat/altium-keys.js), headless: Un-Route scopes and the net highlight mask.
 const assert=require("node:assert/strict");
 require("../../app/kernel/model/model.js");require("../../app/kernel/model/spatial.js");require("../../app/packages/library/parts.js");require("../../app/packages/translator-worker/import-link.js");require("../../app/packages/connectivity/connectivity.js");
-require("../../app/shell/workbench/nav-common.js");require("../../app/shell/navigation/crossprobe.js");require("../../app/packages/onboarding-compat/altium-keys.js");require("../../app/packages/pcb-editing/rooms.js");
+require("../../app/kernel/model/counterparts.js");require("../../app/shell/workbench/nav-common.js");require("../../app/shell/navigation/crossprobe.js");require("../../app/packages/onboarding-compat/altium-keys.js");require("../../app/packages/pcb-editing/rooms.js");
 const K=WaffleAltiumKeys;
 
 // ------------------------------------------------------------ Un-Route scopes on a synthetic board

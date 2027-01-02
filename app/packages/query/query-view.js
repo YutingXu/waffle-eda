@@ -239,8 +239,8 @@ globalThis.WaffleQueryView = (() => {
         revision===host.revision() && (o.isCurrent?.() ?? true);
       const r=await runIndexed(project,doc,text,{defs:host.defs(),revision,signal:controller.signal,isCurrent,
         timeLimit:o.timeLimit ?? 3000,suggestions:o.suggestions});
-      if(r.kind==="net" && r.count && !globalThis.WaffleCrossProbe && isCurrent())
-        await globalThis.WaffleLazy.need("WaffleCrossProbe");
+      if(r.kind==="net" && r.count && !globalThis.WaffleCounterparts && isCurrent())
+        await globalThis.WaffleLazy.need("WaffleCounterparts");
       if(!isCurrent())return null;
       if(r.ok && (r.complete || r.count))applyResult(doc,text,r,m,o,started);
       return r;
@@ -253,8 +253,8 @@ globalThis.WaffleQueryView = (() => {
     }
   }
   function applyResult(doc,text,r,m,o,started) {
-    const nets = r.kind==="net" && globalThis.WaffleCrossProbe?.netObjectsBatch(doc,host.defs(),
-      r.ids.map(id=>id.slice(4)),{terminals:true});
+    const nets = r.kind==="net" && globalThis.WaffleCounterparts?.netObjectsBatch(doc,host.defs(),
+      r.ids.map(id=>id.slice(4)),{project:host.project(),terminals:true,revisionHost:host});
     const members = nets ? [...nets.values()] : null;
     applyIds(doc.id,members ? [...new Set(members.flatMap(row=>row.ids))] : r.ids,
       members ? members.flatMap(row=>row.subs) : r.subs,m,{text,scope:o.scope});
@@ -780,11 +780,11 @@ globalThis.WaffleQueryView = (() => {
         await globalThis.WaffleIntelUI.probe(target, {focus:false, current:currentScope});
         return;
       }
-      const cp = globalThis.WaffleCrossProbe ?? await globalThis.WaffleLazy?.need?.("WaffleCrossProbe").catch(() => null);
+      const cp = globalThis.WaffleCounterparts ?? await globalThis.WaffleLazy?.need?.("WaffleCounterparts").catch(() => null);
       if (!currentScope() || !cp?.resolveLocal) return;
       if (h.currentId?.() !== doc.id && h.selectDocument) await h.selectDocument(doc.id);
       if (!currentScope() || h.doc() !== doc) return;
-      const hit = cp.resolveLocal(doc, defs || h.defs?.(), target);
+      const hit = cp.resolveLocal(doc, defs || h.defs?.(), target, {project: h.project?.()});
       if (!hit) { h.info?.("This object is no longer in " + (doc.name || "this board") + "."); return; }
       if (hit.ids?.length) h.select?.(hit.ids);
       if (hit.net) h.setHighlight?.(hit.net);

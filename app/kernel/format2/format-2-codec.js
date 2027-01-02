@@ -46,28 +46,39 @@ globalThis.WaffleFormat2 = (() => {
   let repairs = 0;
   const textRepairs = () => repairs, textRepairNote = n => n + (n === 1 ? " character was" : " characters were") + " half of a Unicode pair and saved as \ufffd.";
   const hasSurrogate = v => /[\ud800-\udfff]/.test(v);
-  const repaired = v => hasSurrogate(v) && /[\ud800-\udfff]/u.test(v) ? v.replace(/[\ud800-\udfff]/gu, () => { repairs++; return "\ufffd"; }) : v;
+  const repairWith = (v, onHit) => hasSurrogate(v) && /[\ud800-\udfff]/u.test(v) ? v.replace(/[\ud800-\udfff]/gu, () => { onHit(); return "\ufffd"; }) : v;
+  const repaired = v => repairWith(v, () => { repairs++; });
+  const repairText = (v, counter) => repairWith(v, () => { counter.n++; });
+  const commitTextRepairs = n => { repairs += n; };
+  function repairKeys(keys, onHit, active) {
+    let any = false;
+    for (let i = 0; i < keys.length; i++) if (hasSurrogate(keys[i]) && (!active || active(keys[i]))) { any = true; break; }
+    if (!any) return null;
+    const seen = new Set(), renamed = new Set(), pairs = new Array(keys.length);
+    let n = 0;
+    for (let i = 0; i < keys.length; i++) {
+      const raw = keys[i];
+      if (active && !active(raw)) continue;
+      const name = repairWith(raw, onHit);
+      if (seen.has(name)) invalid("Repaired object keys collide: " + JSON.stringify(name) + ".");
+      seen.add(name);
+      if (name !== raw) renamed.add(raw);
+      pairs[n++] = [name, raw];
+    }
+    pairs.length = n;
+    return {pairs, renamed};
+  }
   function writtenEntries(val) {
     const ks = Object.keys(val);
-    let surrogate = false;
-    for (let i = 0; i < ks.length; i++) if (hasSurrogate(ks[i])) { surrogate = true; break; }
-    if (!surrogate) {
+    let delta = 0;
+    const res = repairKeys(ks, () => { delta++; });
+    if (!res) {
       for (let i = 1; i < ks.length; i++) if (keyOrder(ks[i - 1], ks[i]) > 0) { ks.sort(keyOrder); break; }
       return ks;
     }
-    const pairs = new Array(ks.length), seen = new Set();
-    let delta = 0;
-    for (let i = 0; i < ks.length; i++) {
-      const raw = ks[i];
-      let name = raw;
-      if (/[\ud800-\udfff]/u.test(raw)) name = raw.replace(/[\ud800-\udfff]/gu, () => { delta++; return "\ufffd"; });
-      if (seen.has(name)) invalid("Repaired object keys collide: " + JSON.stringify(name) + ".");
-      seen.add(name);
-      pairs[i] = [name, raw];
-    }
     repairs += delta;
-    pairs.sort((a, b) => keyOrder(a[0], b[0]));
-    return pairs;
+    res.pairs.sort((a, b) => keyOrder(a[0], b[0]));
+    return res.pairs;
   }
   function quote(v) {
     if (!/["\\\u0000-\u001f\u2028\u2029\ud800-\udfff]/.test(v)) return '"' + v + '"';
@@ -546,7 +557,8 @@ globalThis.WaffleFormat2 = (() => {
     for (const e of entries) { u32(e.name.length); put(e.name); put(e.digest); }
     return sha256(framed);
   }
-  return Object.freeze({FORMAT, textRepairs, textRepairNote, tableFeature, withTable, tableReference, documentSuffix, headerKinds,
+  const checkFileId = (kind, id) => { recordIdentity({kind, id}); if (byteLength(id) > 1024) invalid("The native file ID is too long."); };
+  return Object.freeze({FORMAT, textRepairs, textRepairNote, repairText, repairKeys, commitTextRepairs, hasSurrogate, recordIdentity, checkFileId, tableFeature, withTable, tableReference, documentSuffix, headerKinds,
     isOptionalManifestKind: k => own(manifestAdditions, k), FormatError, compare, canonical, written, portablePath, memberPath, pathKey,
     sha256, checkDigest, readVersion, checkMemberVersion, unsupportedMessage, decodeText: decode, parse, create, release, applyDelta,
     edit: (file, delta) => applyDelta(file, delta).file, lines, rowTokens, serialize: f => serializeRows(f, false), serializePhysical: f => serializeRows(f, true),

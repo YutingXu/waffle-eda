@@ -167,8 +167,8 @@ sharedHierarchyWork();
 
 function multichannelPinCounterpart() {
   const {appFile} = require("../support/app-source-paths.cjs");
-  for (const name of ["rooms", "nav-common", "crossprobe"]) require(appFile(name + ".js"));
-  const A = Waffle, N = WaffleNavigatorPanel, H = WaffleHierarchy, M = WaffleMultichannel, CP = WaffleCrossProbe;
+  for (const name of ["rooms", "nav-common", "counterparts", "crossprobe"]) require(appFile(name + ".js"));
+  const A = Waffle, N = WaffleNavigatorPanel, H = WaffleHierarchy, M = WaffleMultichannel, CP = WaffleCounterparts;
   const p = WaffleParts.example(), child = p.documents[0], board = p.documents[1];
   const top = A.sheet("schematic", "Top"); p.documents.unshift(top);
   top.items.push(WaffleSchObjects.make("sheetsymbol", [40, 0], {name:"Repeat(CH,1,4)", sheet:child.id}));

@@ -58,7 +58,7 @@ globalThis.WaffleDesignWorkerModules = (() => {
         loadRules(load);
         load("shared/encoding-crypto/sha256.js","kernel/format2/source-file.js","kernel/format2/format-2-codec.js","packages/pcb-routing/length-tuning.js",
           "packages/query/query-presentation.js","packages/query/query-service.js");
-        if (operation==="query-selection") load("shell/workbench/nav-common.js","shell/navigation/crossprobe.js");
+        if (operation==="query-selection") load("kernel/model/counterparts.js");
         if (operation==="query-lint") load("packages/query/query-lint.js");
       }
       load("packages/query/design-query-worker.js");
@@ -66,8 +66,8 @@ globalThis.WaffleDesignWorkerModules = (() => {
     }
     if (operation.startsWith("schematic-")) {
       loadModel(load);
-      if (operation==="schematic-navigator") load("shell/navigation/navigator-panel.js");
-      else if (operation==="schematic-nets" || operation==="schematic-wires") load("shell/navigation/nets-panel.js");
+      if (operation==="schematic-navigator") load("packages/editor-tools/navigator-panel.js");
+      else if (operation==="schematic-nets" || operation==="schematic-wires") load("packages/connectivity/nets-panel.js");
       else if (operation==="schematic-connections") load("packages/schematic-authoring/sheet-connections.js");
       else if (operation==="schematic-insights") {
         load("shell/prefs-theme-i18n/i18n-core.js","shared/geometry-graphics/geometry.js","kernel/geometry/resolved-land.js","packages/pcb-editing/pcb-appearance.js","kernel/model/net-ties.js","kernel/geometry/land-contours.js","kernel/model/signals.js",

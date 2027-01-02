@@ -22,7 +22,7 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
   }
   function accept(instance, module) {
     const e = instance.exports;
-    if (!(e.memory instanceof WebAssembly.Memory) || e.engine_version() !== 7) throw Error("Unsupported Waffle engine module");
+    if (!(e.memory instanceof WebAssembly.Memory) || e.engine_version() !== 8) throw Error("Unsupported Waffle engine module");
     api = e; memory = e.memory; compiled = module;
   }
   if (base64 && mode !== "js") {
@@ -42,6 +42,7 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
   const u32 = (address, n) => new Uint32Array(memory.buffer, address >>> 0, n);
   const u16 = (address, n) => new Uint16Array(memory.buffer, address >>> 0, n);
   const i32 = (address, n) => new Int32Array(memory.buffer, address >>> 0, n);
+  const u8 = (address, n) => new Uint8Array(memory.buffer, address >>> 0, n);
   // A trap (out of memory, a bug) may leave the module's heap inconsistent: stop using it.
   function refuse(error) {
     stats.fallbacks++;
@@ -62,13 +63,14 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
   // (AFC v4: 156 MiB on the page after Repour All), and the JS fallback has room. Nothing reads the
   // old memory afterwards: every view over it is made within one call and every result is a copy.
   function retire() {
-    if (memory.buffer.byteLength <= RETAINED_MAX) return;
+    if (memory.buffer.byteLength <= RETAINED_MAX) return false;
     api = memory = null; stats.retired++;
     try { accept(new WebAssembly.Instance(compiled, {}), compiled); }
     catch (error) {
       compiled = null;
       failure = String(error.message || error);
     }
+    return true;
   }
   // After each call: a thread without another call for IDLE_MS gives up what smaller calls grew too.
   // The memory of a retired instance returns only at the thread's next collection, so
@@ -320,6 +322,112 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
     }
   }
 
+  // KiCad S-expression parser + fast PCB/points extractor (engine/src/kicad.rs, kicad_fast.rs).
+  // flags: bit 0 = fast pts (Float64Array), bit 1 = fast PCB records, bit 2 = strip one UTF-8 BOM.
+  // Returns the root array (with non-enumerable `_kPools` when fast PCB records are present),
+  // `{errorCode, offset}` on syntax errors -11..-16 (formatted by single owner sexpr.js), or null to fall back to JS.
+  let utf8NoBom = null;
+  const isU8 = v => ArrayBuffer.isView(v) && Object.prototype.toString.call(v) === "[object Uint8Array]";
+  const KICAD_MAX_BYTES = 512 * 1024 * 1024, KICAD_MAX_STRING = 0x1fffffe8;
+  const TAG_ATOM = 0, TAG_LIST = 1, TAG_PTS_F64 = 2, TAG_FP_LINE_RUN = 3, TAG_SEG_RUN = 4, TAG_VIA_RUN = 5;
+  const KICAD_LAYOUT = Object.freeze({
+    fpLineF64: 5,
+    segF64: 5, segU32: 6, segSib: 0, segLayer: 1, segNetA: 2, segNetB: 3, segUuid: 4, segFlags: 5,
+    viaF64: 4, viaU32: 7, viaSib: 0, viaLayerA: 1, viaLayerB: 2, viaNetA: 3, viaNetB: 4, viaUuid: 5, viaFlags: 6,
+    none: 0xffffffff, locked: 1, micro: 2
+  });
+  function kicadParse(bytes, flags = 0) {
+    if (!api || !api.kicad_parse || !isU8(bytes)) return null;
+    if (!utf8NoBom) {
+      if (typeof TextDecoder !== "function") return null;
+      utf8NoBom = new TextDecoder("utf-8", {ignoreBOM: true});
+    }
+    const byteLength = bytes.byteLength;
+    if (byteLength > KICAD_MAX_BYTES) return null;
+    const largeInput = byteLength > 1 << 20;
+    let retiredEarly = false;
+    stats.calls++;
+    try {
+      const pIn = api.in_u8(0, byteLength);
+      if (!pIn) return refuse();
+      u8(pIn, byteLength).set(bytes);
+      bytes = null;
+      const status = api.kicad_parse(flags >>> 0);
+      if (status <= -11 && status >= -16) {
+        const offset = status === -13 ? u32(api.out_u32(0), 1)[0] : 0;
+        return {errorCode: status, offset};
+      }
+      if (status !== 0) return refuse();
+      let tape = u32(api.out_u32(0), api.out_u32_len(0));
+      const tapeStart = tape[0], strCount = tape[1], fpLineCount = tape[2], segCount = tape[3], viaCount = tape[4], ptsF64Len = tape[5];
+      const strBytesLen = api.out_u8_len(0);
+      if (strBytesLen >= KICAD_MAX_STRING) return refuse();
+      const strs = new Array(strCount);
+      {
+        let strText = "";
+        if (strBytesLen) {
+          try { strText = utf8NoBom.decode(u8(api.out_u8(0), strBytesLen)); }
+          catch { /* silent: probe (host string limit; fall back cleanly without retiring instance) */
+            return refuse();
+          }
+        }
+        const strOffs = u32(api.out_u32(1), strCount + 1);
+        for (let i = 0; i < strCount; i++) {
+          const a = strOffs[i], b = strOffs[i + 1];
+          let s = strText.slice(a, b);
+          if (b - a > 12) s = (" " + s).slice(1);
+          strs[i] = s;
+        }
+      }
+      const ptsF64 = ptsF64Len ? f64(api.out_f64(0), ptsF64Len).slice() : null;
+      const fpLinesF64 = fpLineCount ? f64(api.out_f64(1), fpLineCount * KICAD_LAYOUT.fpLineF64).slice() : null;
+      const fpLinesU32 = fpLineCount ? u32(api.out_u32(2), fpLineCount).slice() : null;
+      const segsF64 = segCount ? f64(api.out_f64(2), segCount * KICAD_LAYOUT.segF64).slice() : null;
+      const segsU32 = segCount ? u32(api.out_u32(3), segCount * KICAD_LAYOUT.segU32).slice() : null;
+      const viasF64 = viaCount ? f64(api.out_f64(3), viaCount * KICAD_LAYOUT.viaF64).slice() : null;
+      const viasU32 = viaCount ? u32(api.out_u32(4), viaCount * KICAD_LAYOUT.viaU32).slice() : null;
+      // Free oversized WASM linear memory before allocating JS AST nodes (with zero views still pointing into it).
+      if (memory.buffer.byteLength > RETAINED_MAX) {
+        tape = tape.slice();
+        retiredEarly = retire();
+      }
+      let ti = tapeStart;
+      function readNode() {
+        const w = tape[ti++], tag = w >>> 29, n = w & 0x1fffffff;
+        if (tag === TAG_ATOM) return strs[n];
+        if (tag === TAG_LIST) {
+          if (n === 2) return [readNode(), readNode()];
+          if (n === 3) return [readNode(), readNode(), readNode()];
+          if (n === 4) return [readNode(), readNode(), readNode(), readNode()];
+          const out = new Array(n);
+          for (let k = 0; k < n; k++) out[k] = readNode();
+          return out;
+        }
+        if (tag === TAG_PTS_F64) { const off = tape[ti++]; return n ? ["pts", ptsF64.subarray(off, off + n * 2)] : ["pts"]; }
+        if (tag === TAG_FP_LINE_RUN) return {_kRun: "fp_line", start: tape[ti++], count: n};
+        if (tag === TAG_SEG_RUN) return {_kRun: "segment", start: tape[ti++], count: n};
+        if (tag === TAG_VIA_RUN) return {_kRun: "via", start: tape[ti++], count: n};
+        throw Error("Unknown KiCad tape tag: " + tag);
+      }
+      const root = readNode();
+      if (fpLineCount || segCount || viaCount) {
+        Object.defineProperty(root, "_kPools", {
+          value: {layout: KICAD_LAYOUT, strs, fpLinesF64, fpLinesU32, segsF64, segsU32, viasF64, viasU32},
+          configurable: true
+        });
+      }
+      return root;
+    } catch (error) {
+      return refuse(error);
+    } finally {
+      if (memory) {
+        const retiredNow = retire();
+        if (!retiredEarly && !retiredNow && largeInput && api) api.engine_reset();
+      }
+      rest();
+    }
+  }
+
   const workerSource = () => api ? "globalThis.WaffleEngine=(" + createWaffleEngine.toString() + ")(" +
     JSON.stringify(kind) + "," + JSON.stringify(base64) + ");\n" : "";
   return Object.freeze({
@@ -329,7 +437,7 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
     get components() { return !!api?.pour_component; },
     componentWords: MAX_POUR_VALUES,
     get failure() { return failure ? String(failure.message || failure) : null; },
-    get variant() { return api ? kind : null; }, mode, ready, stats, airwires, pourSolve, gridPairs, workerSource,
+    get variant() { return api ? kind : null; }, mode, ready, stats, airwires, pourSolve, gridPairs, kicadParse, workerSource,
     // gridPairs takes split and owner (ABI 6). An engine built before them lacks this flag, and
     // rules.js pairs() then runs its own loop for a two-sided or owned broad phase.
     pairSides: true

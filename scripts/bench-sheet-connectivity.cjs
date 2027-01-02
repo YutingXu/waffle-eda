@@ -4,15 +4,15 @@
 const path = require("node:path");
 const root = path.resolve(process.argv[2] || path.join(__dirname, ".."));
 for (const mod of ["kernel/model/model","packages/library/parts","kernel/model/spatial","packages/schematic-authoring/sch-objects","kernel/model/hierarchy","packages/schematic-authoring/multichannel","packages/pcb-editing/rooms","packages/drc/rules","kernel/records/project-rules","packages/erc/erc",
-  "packages/library/component-match","packages/eco-netlist/eco","packages/insights/insights","packages/insights/insights-sch","shell/workbench/nav-common","shell/navigation/crossprobe","kernel/transactions/undo-store"]) require(path.join(root,"app",mod+".js"));
+  "packages/library/component-match","packages/eco-netlist/eco","packages/insights/insights","packages/insights/insights-sch","kernel/model/counterparts","kernel/transactions/undo-store"]) require(path.join(root,"app",mod+".js"));
 require(path.join(root,"tests/schematic/sch-bench-project.js"));
 if (!global.gc) throw Error("Run Node with --expose-gc to measure retained memory.");
 const {project,stats} = makeAtriumSchBenchProject({sheets:100});
 const sheets = project.documents.filter(d => d.kind === "schematic"), doc = sheets[3], cache = new WeakMap();
 const defs = new Map(project.library.map(d => [d.id,d])), engine = WaffleInsights.engine(), U = WaffleUndoStore, J = WaffleJournal;
 let revision = 0, seq = null;
-WaffleCrossProbe.attach({project:() => project, doc:() => doc, defs:() => defs, revision:() => revision,
-  registerAction(){}, on(){}, addRenderer(){}});
+const host = {project:() => project, doc:() => doc, defs:() => defs, revision:() => revision};
+WaffleKernelHost.provide("editor", host);
 U.mark(project); U.prime();
 function heap() { global.gc(); global.gc(); return process.memoryUsage().heapUsed / 1048576; }
 function pass() {
@@ -21,7 +21,7 @@ function pass() {
     const x=J.documentVersions(d,project); return [x.floor,x.items,x.outer,x.library].join("/");
   }});
   const eco = WaffleECO.plan(project,{scope:doc.id});
-  const nets = sheets.reduce((n,d) => n + WaffleCrossProbe.schematicNets(d,defs).byPin.size, 0);
+  const nets = sheets.reduce((n,d) => n + WaffleCounterparts.schematicNets(d,defs,{project,revisionHost:host}).byPin.size, 0);
   const changes = J.recordedChanges(doc,seq), it = engine.update(project,doc,defs,{...changes,from:seq,to:changes.seq},
     {prefs:false, checks:["singlePin"], outer:J.outer(), sheetChanged:s => s === doc});
   let r = it.next(); while (!r.done) r = it.next(); seq=changes.seq;

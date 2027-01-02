@@ -1143,7 +1143,7 @@ module.exports = async function liveTools(browser, share = 1, shares = 1) {
       await WaffleLazy.need("WaffleCrossProbe"); h.select(["j1"], "j1"); h.canvas().focus();
     }, {DEF, PART:part("j1", "J1", 20, 10), kind});
     const alt = async () => { await page.keyboard.down("Alt"); await click([15, 32]); await page.keyboard.up("Alt"); };
-    const probe = () => inPage(() => { const h = WaffleNavHost, d = h.doc(); WaffleCrossProbe.probe(WaffleCrossProbe.targetAt(d, h.defs(), d.items.find(i => /^[cb]w$/.test(i.id)), [15, 32])); });
+    const probe = () => inPage(() => { const h = WaffleNavHost, d = h.doc(); WaffleCrossProbe.probe(WaffleCounterparts.targetAt(d, h.defs(), d.items.find(i => /^[cb]w$/.test(i.id)), [15, 32])); });
     // scoped: each sheet lights the net's objects on it that the project names, and none by its own names.
     const answer = () => inPage(() => ({net:WaffleNavHost.highlight(), scoped:WaffleNavHost.project().documents.every(d => d.kind !== "schematic" || !!WaffleNavHost.highlightMembers(d))}));
     for (const kind of ["schematic", "pcb"]) for (const ask of [alt, probe]) {
