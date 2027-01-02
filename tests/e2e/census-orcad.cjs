@@ -925,9 +925,58 @@ const inOrder = (s, ctx) => { const at = [...ctx.pagesOf.get(s)].sort((a, b) => 
 const SCHEMATIC = {find: (e, ctx) => ctx.reached.has(e) && allDrawn(e, ctx) ? {} : null, fields: {reserved,
   name: (v, e, ctx) => ctx.pagesOf.get(e).every(p => ctx.docOf(p).netScope === "hierarchical") ? HELD : lost("its labels would reach other sheets, or its ports not their block")}, outside: {highestId: COUNTER, objectIds: "The numbers of the objects on its pages, which the census reads one by one."}};
 
+function cisVariantKey(o, ctx) {
+  const partEntry = ctx.objectOf.get(o);
+  if (partEntry?.kind !== "Page/part") return null;
+  const item = ctx.item(partEntry);
+  if (!item) return null;
+  const baseKey = item.link || item.id, place = ctx.placeOf.get(o), inst = place ? ctx.instance(place, partEntry) : null;
+  const instKey = inst && (item.instanceRefs || inst.suffix) ? baseKey + "@" + inst.id : null;
+  return {baseKey, instKey, ref: (place && ctx.refAt(place, partEntry)) || item.ref};
+}
+function cisLiveOccMap(file, ctx) {
+  if (!ctx.cisOccs) ctx.cisOccs = new Map();
+  if (ctx.cisOccs.has(file)) return ctx.cisOccs.get(file);
+  const map = new Map();
+  for (const o of ctx.by("Occurrences/part")) {
+    if (ancestors(o).at(-1).extra.file !== file || ctx.spoken.has(o)) continue;
+    const target = cisVariantKey(o, ctx);
+    if (target) map.set(o.fields.id, target);
+  }
+  ctx.cisOccs.set(file, map);
+  return map;
+}
+const CIS_BOM_VARIANT = {
+  find: (e, ctx) => {
+    const list = ctx.model.variants || [], want = e.fields.name, wantUp = want.toUpperCase();
+    const variant = list.find(v => v.name === want) || list.find(v => v.name?.toUpperCase() === wantUp);
+    return variant ? {variant} : {missing: "no assembly variant named " + want};
+  },
+  fields: {
+    name: held,
+    groups: (groupNames, e, ctx, t) => {
+      const occs = cisLiveOccMap(e.extra.file, ctx), parts = t.variant.parts || {};
+      const byName = new Map();
+      for (const g of ctx.by("CIS/group")) if (g.extra.file === e.extra.file) byName.set(g.fields.name.toUpperCase(), g);
+      for (const gName of groupNames) {
+        const g = byName.get(gName.toUpperCase());
+        if (!g) continue;
+        for (const {occId} of g.fields.section0 || []) {
+          const hit = occs.get(occId);
+          if (!hit) continue;
+          const entry = hit.instKey && Object.hasOwn(parts, hit.instKey) ? parts[hit.instKey]
+            : Object.hasOwn(parts, hit.baseKey) ? parts[hit.baseKey] : null;
+          if (entry?.fitted !== false) return lost("occurrence " + occId + " (" + hit.ref + ") in group " + gName + " is not marked fitted=false in variant " + t.variant.name);
+        }
+      }
+      return HELD;
+    }
+  }
+};
 const openedAbove = (e, ctx) => ancestors(e).slice(1).every(p => p.kind !== "Occurrences/part" || ctx.placeOf.get(p)?.inside.has(ctx.objectOf.get(p)) && !!ctx.item(ctx.objectOf.get(p))?.sheet);
 const ALPHABET = /Letters beyond ASCII are read as Western European/;
 const RULES = {
+  "CIS/BOM variant": CIS_BOM_VARIANT,
   Text: {find: () => ({missing: "its letters beyond ASCII can be of another alphabet"}), toldKind: ALPHABET, told: () => ALPHABET, fields: {text: () => lost("its letters beyond ASCII can be of another alphabet")}},
   Design: DESIGN, Font: FONT, "Default font": DEFAULT_FONT, Schematic: SCHEMATIC, Page: PAGE, "Schematic/page": {find: (e, ctx) => ctx.pagesOf.get(e.extra.parent).some(p => p.fields.name === e.fields.name && ctx.docOf(p)) ? {} : null, fields: {name: held, position: (v, e, ctx) => inOrder(e.extra.parent, ctx) ? HELD : lost("its sheets are in another order")}},
   "Design properties/property": {find: e => e.fields.name === "Library guid" ? {} : {missing: "a property of the design"}, outside: {name: IDENTITY, value: IDENTITY}},
@@ -995,7 +1044,18 @@ const OUTSIDE = {
   "Cache/name without a definition": "A name with nothing behind it.", "Default page": "What a new page starts with. Each page has its own settings.", "Part field": "What Capture's list of parts calls its columns.",
   "Schematic/next number": COUNTER, "Occurrences/part/pin": "The number of a pin. What stands in place of the page's is one of its properties.", "Occurrences/title block": IDENTITY, "Occurrences/off-page connector": IDENTITY,
   "Design properties": "The list of the design's properties, each read by itself.",
-  "Packages/copy": "A Capture editor backup copy stream, skipped by the importer."
+  "Packages/copy": "A Capture editor backup copy stream, skipped by the importer.",
+  "CIS/variant names": "CIS Variant Manager's name registry and last-active view selection; each BOM variant is verified from its BOM definition stream.",
+  "CIS/BOM list": "Index of CIS BOM variant streams; each BOM variant stream is checked directly against model.variants.",
+  "CIS/BOM ambiguity": "Cached CIS BOM ambiguity diagnostic payload written by Capture.",
+  "CIS/BOM part data": "Cached CIS BOM occurrence list; live part exclusions are verified at CIS/BOM variant.",
+  "CIS/group list": "Index of CIS variant group streams; group exclusions are checked through each CIS BOM variant.",
+  "CIS/group": "CIS variant group membership table; live Section 0 exclusions are verified at each CIS BOM variant that references the group.",
+  "CIS/group update": "Cached CIS part-database property-update snapshot for a variant group.",
+  "CIS/schematic store": "Index of schematics with cached CIS variant state.",
+  "CIS/variant occ": "Cached per-schematic CIS variant occurrence counts.",
+  "CIS/schematic info list": "Index of per-page CIS schematic info caches.",
+  "CIS/schematic info": "Cached per-page CIS variant display metadata written by Capture; authoritative BOM variant membership is verified at CIS/BOM variant."
 };
 const SYMBOL_OF_WAFFLE = /^Cache\/(power|port|off-page) symbol/, CONNECTOR_PROPERTY = /^Page\/(port|power symbol|off-page connector|wire|bus|block)\/property$/;
 function ruleOf(kind) {
@@ -1013,7 +1073,6 @@ function outsideOf(e, ctx) {
   if (ancestors(e).some(p => ctx.spoken.has(p))) return "Another of the opened designs places this sheet, and Capture shows what that one says.";
   if (/^Occurrences/.test(e.kind) && !ctx.isRoot(ctx.by("Schematic").find(s => s.extra.file === e.extra.file && s.extra.folder === ancestors(e).at(-1).extra.folder))) return "What Capture would show if this schematic were the root of the design.";
   if (/^Occurrences\/(part|title block|off-page connector)\/property$/.test(e.kind) && e.fields.name.startsWith("BiasValue ")) return "A result of a simulation, which PSpice writes again.";
-  if (e.kind === "CIS data") return e.fields.unknownBytes.length <= 16 ? UNKNOWN : null;
   if (e.kind === "Text") return e.extra.used && /[^\0-\x7f]/.test(e.fields.text) && (ctx.written ||= JSON.stringify([ctx.model.documents, ctx.model.library])).includes(JSON.stringify(e.fields.text.trim()).slice(1, -1)) ? null : e.extra.used ? "A text that a record names by its number. It is compared there." : "No record of the file names this text.";
   if (e.kind === "Part alias" && !ctx.isLibraryFile(e.extra.file)) return "Another name to find a library part by.";
   if (!ctx.isLibraryFile(e.extra.file) && /^(Packages|Symbols)(\/[^$]|$)/.test(e.kind)) return COPY;
@@ -1065,8 +1124,9 @@ function reportOf(ctx, e, field) {
   const block = ancestors(e).slice(1).find(p => ctx.objectOf.get(p)?.kind === "Page/block"), why = block && ctx.rows.get(ctx.names.get(ctx.objectOf.get(block)))?.reason;
   if (why && UNLINKED.test(why) && !ctx.objectOf.has(e) && !ancestors(e).some(p => p.kind.startsWith("Occurrences/part/") && p.extra.parent === block)) return {status: "dropped", reason: why};
   const owner = ctx.owner(e), definition = ctx.definition(e), {file} = e.extra, page = ancestors(e).at(-1), unused = ctx.schematicOf.get(page) || page, net = ancestors(e).find(p => /^Occurrences\/(net|port)$/.test(p.kind));
-  const word = e.kind === "Text" ? "Texts" : e.kind === "CIS data" ? "CIS" : net ? (net.kind.endsWith("net") ? "Net " : "Port ") + net.fields.name : unused.kind === "Schematic" && !ctx.reached.has(unused) ? unused.fields.name : null;
-  const raw = word ? [ctx.row(file, word)] : (owner ? [owner] : definition ? ctx.usersOf(definition) : []).map(o => ctx.rows.get(ctx.names.get(o)));
+  const word = e.kind === "Text" ? "Texts" : net ? (net.kind.endsWith("net") ? "Net " : "Port ") + net.fields.name : unused.kind === "Schematic" && !ctx.reached.has(unused) ? unused.fields.name : null;
+  const raw = e.kind === "CIS/BOM variant" ? [ctx.rowKind(file, "Assembly variant", e.fields.name)]
+    : word ? [ctx.row(file, word)] : (owner ? [owner] : definition ? ctx.usersOf(definition) : []).map(o => ctx.rows.get(ctx.names.get(o)));
   if (!raw.length || raw.some(r => !r)) return null;
   if (raw.every(r => r.status === "dropped")) return {status: "dropped", reason: raw[0].reason};
   const active = raw.filter(r => r.status !== "dropped"), told = toldOf(ruleOf(e.kind), e, field);
