@@ -29,7 +29,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 //
 // The target model (levels, labels, anchors) is DOM-free and tested in tests/review-annotate.cjs.
 globalThis.WaffleReviewAnnotate = (() => {
-  const A = () => globalThis.Waffle, RC = () => globalThis.WaffleReviewComments, RCUI = () => globalThis.WaffleReviewCommentsUI, XP = () => globalThis.WaffleCrossProbe;
+  const A = () => globalThis.Waffle, RC = () => globalThis.WaffleReviewComments, RCUI = () => globalThis.WaffleReviewCommentsUI, XP = () => globalThis.WaffleCounterparts;
   // Motion tokens (WaffleMotion): the box eases in --motion-fast, the pulse takes --motion-slow.
   const ms = n => Math.max(1, globalThis.WaffleMotion?.duration?.(n) ?? {fast: 140, slow: 320}[n]);
   const NEAR_PX = 56, MAX_NEAR = 12;
@@ -140,10 +140,10 @@ globalThis.WaffleReviewAnnotate = (() => {
     }
     return out;
   }
-  function levelBox(doc, defs, level, at) {
+  function levelBox(doc, defs, level, at, opts) {
     if (level.box) return level.box;
     if (level.kind === "net") {
-      try { level.box = XP()?.netObjects?.(doc, defs, level.net)?.box || null; } catch { level.box = null; }
+      try { level.box = XP()?.netObjects?.(doc, defs, level.net, undefined, opts?.project, opts)?.box || null; } catch { level.box = null; }
     }
     if (!level.box && at) level.box = [at[0], at[1], at[0], at[1]];
     return level.box;
@@ -195,6 +195,7 @@ globalThis.WaffleReviewAnnotate = (() => {
 
   // ------------------------------------------------------------------ mode state
   let host = null, on = false, offRenderer = null, observer = null;
+  const netOpts = () => host ? {project: host.project?.(), cacheKey: !host.drag?.()?.before ? host.revision?.() : null, revisionHost: host} : undefined;
   const clock = () => globalThis.performance?.now?.() ?? Date.now();
   const ease = k => 1 - (1 - k) * (1 - k) * (1 - k);
   // Box easing state (world mm). Typed arrays: the frame path writes into them in place.
@@ -373,7 +374,7 @@ globalThis.WaffleReviewAnnotate = (() => {
     if (!S.levels.length) return;
     const n = S.levels.length;
     S.level = ((i % n) + n) % n;
-    const L = S.levels[S.level], b = levelBox(host.doc(), host.defs(), L, S.world);
+    const L = S.levels[S.level], b = levelBox(host.doc(), host.defs(), L, S.world, netOpts());
     setText(L.label, S.levels.map(l => l.crumb));
     S.textDirty = true;
     retarget(b, fresh);
@@ -383,7 +384,7 @@ globalThis.WaffleReviewAnnotate = (() => {
   function candidate() {
     const L = S.levels[S.level], locked = S.locked;
     const taken = !L || locked && (sameLevel(L, locked) || locked.group?.some(g => sameLevel(g, L)));
-    S.cand = taken ? null : levelBox(host.doc(), host.defs(), L, S.world);
+    S.cand = taken ? null : levelBox(host.doc(), host.defs(), L, S.world, netOpts());
     again();
   }
   function clearHover() {
@@ -456,7 +457,7 @@ globalThis.WaffleReviewAnnotate = (() => {
       else if (!S.locked) announce("Drag to mark an area, or point at an object.");
       return;
     }
-    levelBox(host.doc(), host.defs(), L, S.world);
+    levelBox(host.doc(), host.defs(), L, S.world, netOpts());
     if (shift) {
       // Shift: add to (or remove from) one group comment.
       if (S.locked && !S.locked.group && !S.group.length) S.group.push(S.locked);
@@ -717,7 +718,7 @@ globalThis.WaffleReviewAnnotate = (() => {
     S.world = at || S.world;
     S.levels = item ? levels(doc, defs, item, point, {unit: host.units?.()}) : [];
     S.group = [];
-    if (S.levels.length) { S.level = 0; levelBox(doc, defs, S.levels[0], at); retarget(S.levels[0].box, true); lock({...S.levels[0]}); }
+    if (S.levels.length) { S.level = 0; levelBox(doc, defs, S.levels[0], at, netOpts()); retarget(S.levels[0].box, true); lock({...S.levels[0]}); }
     else { const p = pointLevel(at || [0, 0]); retarget(p.box, true); lock(p); }
   }
   function attach(h) {

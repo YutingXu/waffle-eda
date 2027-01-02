@@ -464,7 +464,7 @@ async function schProbe(options) {
     }
   }
   if (want("crossprobe")) {
-    const XP = globalThis.WaffleCrossProbe;
+    const XP = globalThis.WaffleCounterparts;
     if (XP) {
       const part = partAt(7);
       const samples = [];

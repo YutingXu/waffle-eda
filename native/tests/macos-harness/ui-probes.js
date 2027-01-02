@@ -281,7 +281,7 @@ globalThis.__uiProbes = (() => {
   }
   // A point on copper (pcb) or a wire (schematic) that belongs to a net.
   function netPoint() {
-    const h = host(), c = h.canvas(), X = globalThis.WaffleCrossProbe;
+    const h = host(), c = h.canvas(), X = globalThis.WaffleCounterparts;
     const kinds = h.doc().kind === "pcb" ? ["track", "via", "part"] : ["wire", "part"];
     for (const k of kinds) for (const it of h.doc().items.filter(i => i.kind === k).slice(0, 40)) {
       const p = pointOn(it); if (!p) continue;
@@ -581,7 +581,7 @@ globalThis.__uiProbes = (() => {
     let start = null;
     for (const it of h.doc().items.filter(i => i.kind === "part").slice(0, 20)) {
       const p = pointOn(it); if (!p) continue;
-      const hit = h.hit(h.canvas(), ...p), net = hit?.item && globalThis.WaffleCrossProbe?.targetAt?.(hit.doc, h.defs(), hit.item, hit.point)?.net;
+      const hit = h.hit(h.canvas(), ...p), net = hit?.item && globalThis.WaffleCounterparts?.targetAt?.(hit.doc, h.defs(), hit.item, hit.point)?.net;
       if (net) {start = p; break;}
     }
     const t = netPoint();

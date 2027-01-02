@@ -395,8 +395,8 @@ assert.throws(() => A.validate({...world.p, documents:world.p.documents.map(d =>
 // 10. Cross-probe and cross-select across multichannel designs (links, channel suffixes, index/custom naming, named channels, and power/port/offsheet nets).
 {
   const appFile = require("../support/app-source-paths.cjs").appFile;
-  for (const m of ["nav-common", "crossprobe"]) require(appFile(m + ".js"));
-  const X = WaffleCrossProbe;
+  for (const m of ["counterparts", "nav-common", "crossprobe"]) require(appFile(m + ".js"));
+  const X = WaffleCounterparts, XP = WaffleCrossProbe;
   const resolveItem = (proj, ds, doc, item, pt = null, extra) => X.resolve(proj, ds, doc.id, {...X.targetAt(doc, ds, item, pt), ...extra});
   const stdRProj = name => {
     const proj = A.project(name, [A.clone(WaffleParts.catalogue.find(d => d.id === "std-r"))]);
@@ -586,11 +586,11 @@ assert.throws(() => A.validate({...world.p, documents:world.p.documents.map(d =>
     assert.deepEqual(X.mirror(hp, hdefs, hsub.id, [subPort.id], htop.id).sort(), ["h-top-label", "h-top-wire"]);
     assert.deepEqual(X.mirror(hp, hdefs, hpcb.id, [bTrack.id], hsub.id).sort(), ["h-sub-port", "h-sub-wire"]);
     // With a host attached, sheet-local netObjects(doc, defs, localNet) still returns sheet-local objects.
-    X.attach(makeHost(hp, hdefs, hsub));
+    XP.attach(makeHost(hp, hdefs, hsub));
     assert.deepEqual(X.netObjects(hsub, hdefs, "OUT_A").ids.sort(), ["h-sub-port", "h-sub-wire"], "sheet-local netObjects works with host attached on hierarchical child");
     assert.deepEqual(X.netObjectsBatch(hsub, hdefs, ["OUT_A"], {project: hp, idsOnly: true}).get("OUT_A").ids.sort(), ["h-sub-port", "h-sub-wire"], "design-query-worker sheet-local batch stays sheet-local when compiled is not set");
     const mcHost = makeHost(p, defs, child, ch3Inst.id);
-    X.attach(mcHost);
+    XP.attach(mcHost);
     assert.deepEqual(X.netObjects(child, defs, "VIN").ids.sort(), [vinLabel.id, vinWire.id].sort(), "sheet-local netObjects works with host attached on multichannel sheet");
     assert.deepEqual(X.netObjectsBatch(child, defs, ["VIN"], {project: p, idsOnly: true}).get("VIN").ids.sort(), [vinLabel.id, vinWire.id].sort(), "design-query-worker batch on multichannel sheet stays sheet-local without compiled:true");
     // PCB pad -> schematic pin cross-probe returns the compiled PCB net (VIN_CH2), not sheet-local VIN.
@@ -598,18 +598,18 @@ assert.throws(() => A.validate({...world.p, documents:world.p.documents.map(d =>
     r1Ch2.pinNets = {1: "VIN_CH2", 2: "VOUT_CH2"};
     assert.equal(X.resolve(p, defs, board.id, {kind: "pin", ref: r1Ch2.ref, link: r1Ch2.link, pin: "1", net: "VIN_CH2"}).net, "VIN_CH2", "PCB pad -> schematic pin preserves compiled net");
     // Probing from CH3 fills in the active occurrence so R1 and VIN land on CH3, not CH1.
-    assert.equal(X.probe(X.targetAt(child, defs, r1Sch, null)), true);
+    assert.equal(XP.probe(X.targetAt(child, defs, r1Sch, null)), true);
     assert.deepEqual(mcHost.state.sel, [byRef(board, "R1_CH3").id], "probe() from CH3 selects R1_CH3");
     mcHost.selectDocument(child.id);
-    assert.equal(X.probe(X.targetAt(child, defs, vinWire, null)), true);
+    assert.equal(XP.probe(X.targetAt(child, defs, vinWire, null)), true);
     assert.equal(mcHost.state.lit, "VIN_CH3", "probe() net from CH3 highlights VIN_CH3");
     assert.ok(mcHost.state.members instanceof Map && mcHost.state.members.has(child.id), "go() passes compiledNetMembers to setHighlight");
     // Probing board track VIN_CH2 back to schematic passes compiledNetMembers so schematic dims only non-members.
     mcHost.selectDocument(board.id);
-    assert.equal(X.probe(X.targetAt(board, defs, vinCh2Track, null)), true);
+    assert.equal(XP.probe(X.targetAt(board, defs, vinCh2Track, null)), true);
     assert.deepEqual([mcHost.state.doc.id, mcHost.state.lit], [child.id, "VIN_CH2"]);
     assert.ok(mcHost.state.members instanceof Map && mcHost.state.members.has(child.id));
-    X.attach({project: () => null, registerAction() {}, on() {}, addRenderer() {}});
+    XP.attach({project: () => null, registerAction() {}, on() {}, addRenderer() {}});
   }
 
   // Linked part-only mirror skips hierarchy compilation and channel expansion.
@@ -692,8 +692,8 @@ assert.throws(() => A.validate({...world.p, documents:world.p.documents.map(d =>
     const cb = {id:"h-cb", kind:"schematic", name:"ChildB", items:[{id:"wb", kind:"wire", points:[[0,0],[10,0]]}, {id:"lb", kind:"netlabel", text:"SENSE", x:5, y:0}]};
     const hp = {format:"atrium", version:1, name:"HierCollision", rules:{version:3, list:[{id:"ns", type:"ercNetScope", enabled:true, scope:WaffleDesignQueryRecord.selector("all"), netScope:"hierarchical"}]}, documents:[top, ca, cb], library:[]};
     const hHost = makeHost(hp, new Map(), cb);
-    X.attach(hHost);
-    assert.equal(X.highlightHit({doc:cb, item:cb.items[0]}), true);
+    XP.attach(hHost);
+    assert.equal(XP.highlightHit({doc:cb, item:cb.items[0]}), true);
     assert.ok(hHost.state.members && hHost.state.members.has(cb.id) && !hHost.state.members.has(ca.id), "highlightHit on ChildB highlights ChildB's compiled net, not ChildA's colliding name");
 
     // split-follow counterpartFor: exact part.link (+3) beats ref-only mismatch (+2) and bare channel ref (+1).
@@ -724,8 +724,8 @@ assert.throws(() => A.validate({...world.p, documents:world.p.documents.map(d =>
     const prevCP = globalThis.WaffleConnectionPreview;
     globalThis.WaffleConnectionPreview = {location: () => ({occurrence: {doc: {id: idxChild.id}, id: idxInsts[0].id}}), activeInstance: id => id === idxChild.id ? idxInsts[0].id : null, activateInstance: (docId, instId) => { activated = [docId, instId]; }};
     try {
-      X.attach(makeHost(idxP, idxDefs, idxBoard, undefined, {panes: () => [{docId: idxBoard.id, active: true}, {docId: idxChild.id, active: false}]}));
-      assert.equal(X.highlightHit({doc:idxBoard, item:ch3Track}), true);
+      XP.attach(makeHost(idxP, idxDefs, idxBoard, undefined, {panes: () => [{docId: idxBoard.id, active: true}, {docId: idxChild.id, active: false}]}));
+      assert.equal(XP.highlightHit({doc:idxBoard, item:ch3Track}), true);
       assert.deepEqual(activated, [idxChild.id, ch3.id], "highlightHit on PCB per-channel net activates CH3 on visible schematic pane");
     } finally { globalThis.WaffleConnectionPreview = prevCP; }
   }

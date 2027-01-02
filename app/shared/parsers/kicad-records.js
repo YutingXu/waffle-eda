@@ -67,7 +67,7 @@ globalThis.WaffleKiCadRecords = (() => {
   const numOf = (v, fallback = 0) => { const x = parseFloat(v); return Number.isFinite(x) ? x : fallback; };
   const flagOf = (nd, word) => isL(nd) && (nd.includes(word) || (oneOf(nd, word)?.[1] === "yes"));
   // A source lock, in each way KiCad writes one: bare "locked" (KiCad 6-7), "(locked)", or "(locked yes)" (KiCad 8+).
-  const lockedOf = (nd, from = 1) => isL(nd) && (nd.slice(from).includes("locked") || (l => !!l && (l.length === 1 || l[1] === "yes"))(oneOf(nd, "locked")));
+  const lockedOf = (nd, from = 1) => isL(nd) && (nd.includes("locked", from) || (l => !!l && (l.length === 1 || l[1] === "yes"))(oneOf(nd, "locked")));
   const strokeWidth = nd => numOf(valOf(nd, "width") ?? valOf(oneOf(nd, "stroke"), "width"), 0);
   const fillType = nd => { const f = oneOf(nd, "fill"); return f && isL(f[1]) ? f[1][1] : f?.[1]; };
   function fillOn(nd) {
@@ -447,7 +447,7 @@ globalThis.WaffleKiCadRecords = (() => {
     lockedOf, strokeWidth, fillType, fillOn, textSize, textBaseline, hidden, unescapeString, plain, wildcard,
     n360, normAngle, symPointFromKiCad, symPointToKiCad,
     uid,
-    TECH_LAYERS, PAD_FILMS_FROM_KICAD,
+    TECH_LAYERS, TECH_FROM_KICAD, PAD_FILMS_FROM_KICAD,
     isWaffleCopperLayer, isKiCadCopperLayer, kicadLayerToWaffle, waffleLayerToKiCad, expandLayerWildcard,
     PAD_SHAPES_FROM_KICAD, signedArea, parametricPad,
     PIN_ELECTRICAL_FROM_KICAD, PIN_ELECTRICAL_TO_KICAD, kicadPinElectricalToWaffle, wafflePinElectricalToKiCad,

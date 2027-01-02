@@ -89,6 +89,7 @@
     candidates: Object.freeze(candidates),
     airwires: (nets, names) => current.airwires(nets, names), pourSolve: (task, mode, data) => current.pourSolve(task, mode, data),
     gridPairs: (boxes, size, reach, split, owner) => current.gridPairs(boxes, size, reach, split, owner),
+    kicadParse: (bytes, flags) => current.kicadParse(bytes, flags),
     workerSource: () => current.workerSource()
   });
   if (readLocal) loadLocal(readLocal);

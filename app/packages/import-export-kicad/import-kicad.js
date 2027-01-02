@@ -1,6 +1,7 @@
 "use strict";
 if (!globalThis.WaffleKiCadRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/kicad-records.js"); else if (typeof require === "function") require("../../shared/parsers/kicad-records.js"); }
 if (!globalThis.WaffleKiCadCopper) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../packages/import-export-kicad/kicad-copper.js"); else if (typeof require === "function") require("./kicad-copper.js"); }
+if (!globalThis.WaffleKiCadPCBFast) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../packages/import-export-kicad/kicad-pcb-fast.js"); else if (typeof require === "function") require("./kicad-pcb-fast.js"); }
 if (!globalThis.WaffleSchCurves) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../packages/schematic-authoring/sch-curves.js"); else if (typeof require === "function") require("../schematic-authoring/sch-curves.js"); }
 if (!globalThis.WaffleFlexTransfer) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../packages/pcb-stackup/flex-transfer.js"); else if (typeof require === "function") require("../pcb-stackup/flex-transfer.js"); }
 // KiCad 6 to 10 importer: .kicad_pcb boards, .kicad_sch sheets and .kicad_pro project
@@ -12,7 +13,7 @@ if (!globalThis.WaffleLandContours && typeof require === "function") require("..
 if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 
 globalThis.WaffleKiCadImport = (() => {
-  const A = Waffle, {all, one, val, num, xy, flag} = WaffleSexpr, KR = globalThis.WaffleKiCadRecords;
+  const A = Waffle, {all, one, val, num, xy, flag} = WaffleSexpr, KR = globalThis.WaffleKiCadRecords, KF = globalThis.WaffleKiCadPCBFast;
   const F = () => WaffleImportFormats, G = () => WaffleImportFormats.geom;
   const isL = Array.isArray;
   const P = p => G().P(p);
@@ -73,9 +74,11 @@ globalThis.WaffleKiCadImport = (() => {
   const linkOf = uuid => "kicad-" + uuid;
   // KiCad 6+ UUIDs and earlier board timestamps identify source objects across revisions.
   // Generated Waffle IDs still belong to the editable copy and avoid collisions on import.
+  const isRawSource = v => typeof v === "string" || WaffleSexpr.isBytes(v);
+  const isF64 = v => ArrayBuffer.isView(v) && Object.prototype.toString.call(v) === "[object Float64Array]";
   function sourceIdentity(node, path) {
-    const id = String(val(node, "uuid") || val(node, "tstamp") || "");
-    if (/^[0-9a-f-]{1,64}$/i.test(id) && /[1-9a-f]/i.test(id)) return {kicadSourceId: id.toLowerCase()};
+    const id = KF.sourceIdFrom(String(val(node, "uuid") || val(node, "tstamp") || ""));
+    if (id) return {kicadSourceId: id};
     if (typeof path === "string" && /^\/[0-9a-f/-]{1,240}$/i.test(path) && /[1-9a-f]/i.test(path)) return {kicadSourceId: "path:" + path.toLowerCase()};
     return {};
   }
@@ -89,7 +92,7 @@ globalThis.WaffleKiCadImport = (() => {
   }
   // KiCad refuses a file with a bare word between its records.
   function requireRecords(t) {
-    const word = t.find((k, i) => i && !isL(k));
+    const word = t.find((k, i) => i && !isL(k) && !k?._kRun);
     if (word !== undefined) throw Error("The file is damaged: " + JSON.stringify(String(word).slice(0, 40)) + " stands between its records.");
   }
 
@@ -99,7 +102,13 @@ globalThis.WaffleKiCadImport = (() => {
     if (!sink) return null;
     const places = new WeakMap();
     function children(node, parent = "") {
-      for (let i = 1; i < node.length; i++) if (isL(node[i])) places.set(node[i], {parent, i});
+      let sib = 1;
+      for (let i = 1; i < node.length; i++) {
+        const c = node[i];
+        if (c && c._kRun) { sib += c.count; continue; }
+        if (isL(c)) places.set(c, {parent, i: sib});
+        sib++;
+      }
     }
     // Put together when asked for: a large board has several hundred thousand drawings that nothing asks about.
     function address(node) {
@@ -213,10 +222,20 @@ globalThis.WaffleKiCadImport = (() => {
     if (c.length !== 4) return {points: c};
     return {points: bezier(c).map(P), bezier: {controlPoints: c.map(q => P([q[0] - c[0][0], q[1] - c[0][1]]))}};
   }
-  // (pts (xy x y) ... (arc (start) (mid) (end))) -> points.
-  function pts(n) {
+  // (pts (xy x y) ... (arc (start) (mid) (end))) -> points (rounded to 6 decimals when round = true).
+  function pts(n, round = false) {
+    const p = one(n, "pts");
+    if (!p) return [];
+    if (isF64(p[1])) {
+      const f = p[1], m = f.length >> 1, out = new Array(m), r6 = round ? G().r6 : null;
+      F().spend(m);
+      if (r6) for (let i = 0; i < m; i++) out[i] = [r6(f[2 * i]), r6(f[2 * i + 1])];
+      else for (let i = 0; i < m; i++) out[i] = [f[2 * i], f[2 * i + 1]];
+      return out;
+    }
     const out = [];
-    for (const k of one(n, "pts") || []) {
+    for (let i = 1; i < p.length; i++) {
+      const k = p[i];
       if (!isL(k)) continue;
       if (k[0] === "xy") out.push(requiredPoint(k));
       else if (k[0] === "arc") {
@@ -226,7 +245,7 @@ globalThis.WaffleKiCadImport = (() => {
       }
     }
     F().spend(out.length);
-    return out;
+    return round ? out.map(P) : out;
   }
   // A rectangle with rounded corners (KiCad 10): its exact edges, and the points they follow.
   function roundedRect(a, b, radius) {
@@ -419,20 +438,27 @@ globalThis.WaffleKiCadImport = (() => {
   // ownClasses: the boards that hold their net classes themselves (KiCad 5).
   const storedNets = new WeakMap(), ownClasses = new WeakSet();
   function netTable(t, notes) {
-    const byId = new Map(), stored = new Map(), routedIds = new Set(), routedNames = new Set(), padIdCount = new Map(), padNameCount = new Map();
+    const byId = new Map(), stored = new Map(), routedIds = new Set(), routedNames = new Set(), padIdCount = new Map(), padNameCount = new Map(), notedCollisions = new Set();
+    const pools = t._kPools;
     const bump = (map, k) => { if (k != null && k !== "") map.set(k, (map.get(k) || 0) + 1); };
+    const markRoutedPair = (a, b) => {
+      if (a != null) {
+        routedIds.add(a);
+        if (b == null && !/^\d+$/.test(a)) routedNames.add(a);
+      }
+      if (b) routedNames.add(b);
+    };
     const markRouted = node => {
       const n = one(node, "net");
-      if (n?.[1] != null) {
-        routedIds.add(String(n[1]));
-        if (n.length === 2 && !/^\d+$/.test(String(n[1]))) routedNames.add(String(n[1]));
-      }
-      if (n?.length >= 3 && n[2]) routedNames.add(String(n[2]));
+      if (n) markRoutedPair(n[1] != null ? String(n[1]) : null, n.length >= 3 ? String(n[2] ?? "") : null);
       const nn = val(node, "net_name");
       if (nn) routedNames.add(String(nn));
     };
     for (const k of t) {
-      if (!isL(k)) continue;
+      if (!isL(k)) {
+        if (pools && (k?._kRun === "segment" || k?._kRun === "via")) KF.scanFastNets(k, pools, markRoutedPair);
+        continue;
+      }
       const head = k[0];
       if (head === "segment" || head === "arc" || head === "via" || head === "zone" && !one(k, "keepout") || BOARD_GRAPHIC.test(head) && one(k, "net")) {
         markRouted(k);
@@ -451,8 +477,14 @@ globalThis.WaffleKiCadImport = (() => {
       }
     }
     let written;
-    const isWritten = name => (written ??= new Set([...all(t, "net"), ...t.filter(isL).flatMap(k => [one(k, "net"), ...all(k, "pad").map(pad => one(pad, "net"))])]
-      .map(n => String(n?.at(-1))))).has(name);
+    const isWritten = name => {
+      if (!written) {
+        written = new Set([...all(t, "net"), ...t.filter(isL).flatMap(k => [one(k, "net"), ...all(k, "pad").map(pad => one(pad, "net"))])]
+          .map(n => String(n?.at(-1))));
+        if (pools) KF.addFastWrittenNets(pools, written);
+      }
+      return written.has(name);
+    };
     // Names are unescaped like label text. KiCad gives isolated single pads an
     // "unconnected-(U1-Pad3)" net; strip only truly single-pad unrouted nets so routed fanouts
     // and multi-pin unconnected-(...) nets keep distinct net identity and DRC clearance checks.
@@ -464,21 +496,23 @@ globalThis.WaffleKiCadImport = (() => {
       if (/^unconnected-\(/.test(net) && !keepUnconnected(id, own)) return "";
       // Two nets can differ in an escape alone, "/A{slash}B" and "/A/B": the escaped one keeps its stored name.
       if (net !== own && (stored.has(net) ? stored.get(net) !== own : isWritten(net))) {
-        notes.add("Net " + JSON.stringify(own) + " keeps its name as KiCad stores it: " + JSON.stringify(net) + " is another net");
+        if (!notedCollisions.has(own)) {
+          notedCollisions.add(own);
+          notes.add("Net " + JSON.stringify(own) + " keeps its name as KiCad stores it: " + JSON.stringify(net) + " is another net");
+        }
         net = own;
       }
       if (!stored.has(net)) stored.set(net, own);
       return net;
     };
     for (const n of all(t, "net")) byId.set(String(n[1]), name(n[2] ?? "", String(n[1])));
-    return Object.assign(n => {
-      if (!n) return "";
-      if (n.length >= 3) return name(n[2] ?? "", n[1] != null ? String(n[1]) : null);
-      const v = n[1];
-      if (v == null) return "";
+    const pair = (a, b) => {
+      if (b != null) return name(b, a);
+      if (a == null) return "";
       // Digits are a number only in a file with a net table; KiCad 10 writes names alone.
-      return byId.has(String(v)) ? byId.get(String(v)) : byId.size && /^\d+$/.test(v) ? "" : name(v, String(v));
-    }, {stored});
+      return byId.has(a) ? byId.get(a) : byId.size && /^\d+$/.test(a) ? "" : name(a, a);
+    };
+    return Object.assign(n => !n ? "" : n.length >= 3 ? pair(n[1] != null ? String(n[1]) : null, n[2] ?? "") : pair(n[1] != null ? String(n[1]) : null, null), {stored, pair});
   }
   const PAD_SHAPES = KR.PAD_SHAPES_FROM_KICAD;
   const PAD_FILMS = new Map(Object.entries(KR.PAD_FILMS_FROM_KICAD));
@@ -734,14 +768,15 @@ globalThis.WaffleKiCadImport = (() => {
       return [name, record ? read(record, base) : base];
     }));
   }
-  // text: the file, or an already parsed tree (library-import-kicad.js wraps a .kicad_mod footprint).
+  // text: the file (string or Uint8Array), or an already parsed tree (library-import-kicad.js wraps a .kicad_mod footprint).
   function readBoard(name, text, sink, libraryFootprint = false, audit = observations(sink, name)) {
-    const t = typeof text === "string" ? WaffleSexpr.parse(text) : text;
+    const t = isRawSource(text) ? WaffleSexpr.parse(text, {pts: true, pcb: true}) : text;
+    const pools = t._kPools;
     leadingLocks(t);
     if (t[0] !== "kicad_pcb") throw Error("This is not a KiCad board (kicad_pcb).");
     requireRecords(t);
     audit?.children(t);
-    const version = num(val(t, "version"), 0), notes = F().notebook(), defs = F().definitions();
+    const version = num(val(t, "version"), 0), notes = F().notebook(), defs = KF.footprintDefinitions(G().r6);
     if (version && version < 20211014) notes.add("This board predates KiCad 6 (format " + version + "). It was read with the KiCad 6 rules; check the result.");
     noteUnknown(t, head => BOARD_META.has(head) || BOARD_KINDS.has(head) || BOARD_GRAPHIC.test(head), version, notes);
     // The drawings whose mask opening is not exactly their shape inset by their margin.
@@ -761,6 +796,7 @@ globalThis.WaffleKiCadImport = (() => {
     if (stack) doc.stackup = stack;
     if (!saved && doc.thickness) notes.add("The file gives the board thickness (" + thickness + " mm) but no layer stack, so the thickness of each layer is assumed. Set them in the Layer stack manager");
     const {margins, fields: marginFields} = setupMargins(t), viaDefaults = boardViaProtection(t);
+    const viaProto = pools?.viasU32 ? KF.prepareViaProtection(viaDefaults, applyViaProtection) : null;
     // The pads of each net, as joinPads reads them, and the clearances of each part's pads (padClearanceRules).
     const padsOf = new Map(), clearances = new Map(), zoneConnect = node => { const v = val(node, "zone_connect"); return v == null ? undefined : num(v); };
     // Vias and placed footprints that request remove_unused_layers wait until board copper and zones are read.
@@ -769,9 +805,9 @@ globalThis.WaffleKiCadImport = (() => {
       const zlc = one(node, "zone_layer_connections");
       return zlc ? new Set(zlc.slice(1).flatMap(l => KR.expandLayerWildcard(String(l), L.copperNames)).map(L.key).filter(isCopper)) : null;
     };
-    function commitFootprint({fp, item, fpName, fpId, about, footprint, attrs, children, pads}) {
+    function commitFootprint({fp, item, fpName, fpId, about, footprint, attrs, children, pads, shapeEntries, shapeTotal, side}) {
       const shared = defs.add({id: A.id(), name: fpName, category: "KiCad footprints", prefix: item.ref.match(/^[A-Za-z#]+/)?.[0] || "U",
-        value: fpName, footprint, layerConvention: "kicad", sourceName: name, ...about}, JSON.stringify([libraryFootprint ? fpName : fpId, about, footprint]));
+        value: fpName, footprint, layerConvention: "kicad", sourceName: name, ...about}, libraryFootprint ? fpName : fpId, about, footprint, shapeEntries, shapeTotal, pools, side, L);
       item.def = shared.id;
       if (audit) {
         // What a footprint says that the model does not hold, named on its own record.
@@ -792,6 +828,10 @@ globalThis.WaffleKiCadImport = (() => {
         // A large board has several hundred thousand footprint drawings: those kept as they are share their footprint's address.
         const kept = {label: [], graphic: []};
         for (const child of children) {
+          if (child.fastShapeCount) {
+            for (let i = child.fastShapeStart, end = i + child.fastShapeCount; i < end; i++) kept.graphic.push(shared.footprint.shapes[i]);
+            continue;
+          }
           const {k} = child;
           if (k[0] === "pad") {
             const pad = shared.footprint.pads[child.padIndex];
@@ -842,6 +882,7 @@ globalThis.WaffleKiCadImport = (() => {
       /** @type {Record<string, any> & {x: number, y: number}} */
       const item = {id: A.id(), kind: "part", def: "", ref: "", value: "", x, y, angle, layer: side, link: "", pinNets: {}, ...lockFields(fp), ...identity};
       const fpName = nameOf(fp[1]) || "Footprint", shapes = [], pads = [], unusedPads = [], fpMargins = localMargins(fp, version), fpConnect = zoneConnect(fp), ownClearances = F().dict();
+      let shapeTotal = 0;
       const toLocal = p => A.rotate([p[0] - x, p[1] - y], -angle);
       item.link = pathV ? linkOf(String(pathV).split("/").filter(Boolean).pop()) : identity.kicadSourceId ? "kicad-footprint-" + identity.kicadSourceId : A.id();
       if (pathV) item.kicadPath = String(pathV);
@@ -895,7 +936,7 @@ globalThis.WaffleKiCadImport = (() => {
           if (!prim) return;
           if (ln === "Edge.Cuts") { edge(prim, p => A.world(p, item)); return; }
           if (!l) { notes.add("Footprint graphics on unsupported layer " + ln + " omitted"); return; }
-          const width = prim.dot ? 0 : strokeWidth(k), style = l === (side === "Bottom" ? "Mechanical 14" : "Mechanical 13") ? "package" : l === "Silk" || l === "Bottom silk" ? "silk" : "body";
+          const width = prim.dot ? 0 : strokeWidth(k), style = KF.fpShapeStyle(l, side);
           const layer = style === "package" ? {} : {layer: l};
           shapes.push(...openMask(prim.circle ? {kind: "circle", x: r4(prim.circle.c[0]), y: r4(prim.circle.c[1]), r: r4(prim.circle.r), width, style, ...layer, ...(prim.fill ? {fill: true} : {})} :
             {kind: "path", points: prim.points.map(P), ...drawnArc(prim.arc), ...("bezier" in prim && prim.bezier ? {bezier: prim.bezier} : {}), style, width, ...layer, closed: !!prim.closed, fill: !!prim.fill,
@@ -916,21 +957,31 @@ globalThis.WaffleKiCadImport = (() => {
       }
       const models = KR.readModels(all(fp, "model"));
       for (const k of fp) {
-        if (!isL(k)) continue;
-        const padIndex = pads.length, shapeIndex = shapes.length, first = audit && doc.items.length, beforeEdge = audit && edges.length;
+        if (!isL(k)) {
+          if (pools && k?._kRun === "fp_line") {
+            const added = KF.touchFastFpLayers(k, pools, L);
+            shapes.push({_fpRun: k});
+            if (children && added) children.push({fastShapeStart: shapeTotal, fastShapeCount: added});
+            shapeTotal += added;
+          }
+          continue;
+        }
+        const padIndex = pads.length, beforeEntries = shapes.length, shapeIndex = shapeTotal, first = audit && doc.items.length, beforeEdge = audit && edges.length;
         let padIssues;
         F().guard(notes, () => readFootprintItem(k, audit && k[0] === "pad" ? {add: message => {
           (padIssues ||= []).push(message);
           notes.add(message);
         }} : notes));
+        const addedShapes = shapes.length - beforeEntries;
+        shapeTotal += addedShapes;
         // A pad, drawing, text or field of the footprint keeps no lock (each record says so); a footprint zone
         // becomes a board item and keeps its own.
         const fieldNode = k[0] === "fp_text" || k[0] === "property";
-        if ((pads.length > padIndex || shapes.length > shapeIndex || fieldNode) && lockedOf(k)) notes.add(CHILD_LOCK);
+        if ((pads.length > padIndex || addedShapes > 0 || fieldNode) && lockedOf(k)) notes.add(CHILD_LOCK);
         if (audit) {
           if (edges.length > beforeEdge) edgeSources.push(...Array(edges.length - beforeEdge).fill(k));
           else if (k[0] === "pad") children.push({k, padIndex: pads.length > padIndex ? padIndex : -1, padIssues});
-          else if (shapes.length > shapeIndex) children.push({k, shapeIndex});
+          else if (addedShapes > 0) children.push({k, shapeIndex});
           else if (k[0] === "zone") {
             // A library footprint keeps its rule areas as its own keep-outs (library-import-kicad.js), not its copper zones.
             observeZone(audit, k, doc, first, storedFills, !libraryFootprint, libraryFootprint && !one(k, "keepout"));
@@ -962,7 +1013,7 @@ globalThis.WaffleKiCadImport = (() => {
       // Unwrap Waffle's synthetic standalone-pad wrapper footprints (Waffle:BoardPad / ATR_PAD*) back into free board pads,
       // unless a per-pad clearance override needs the wrapper designator scope.
       if (!libraryFootprint && fpId === "Waffle:BoardPad" && /^ATR_PAD\d+$/.test(item.ref) && attrs.includes("exclude_from_bom") && attrs.includes("exclude_from_pos_files") &&
-          !shapes.length && !models.kept.model3d && !models.kept.bodyModels && pads.length === 1 && all(fp, "pad").length === 1 &&
+          !shapeTotal && !models.kept.model3d && !models.kept.bodyModels && pads.length === 1 && all(fp, "pad").length === 1 &&
           !Object.values(ownClearances).some(gap => gap !== 0)) {
         const [p0] = pads, [wx, wy] = A.world([p0.x, p0.y], item), wAngle = norm((p0.angle || 0) + (item.angle || 0));
         const rows = p0.padStack && Object.fromEntries(Object.entries(p0.padStack).map(([lk, row]) => {
@@ -981,15 +1032,18 @@ globalThis.WaffleKiCadImport = (() => {
         ...(typeof tags === "string" && tags.trim() ? {parameters: {Keywords: tags.trim()}} : {}),
         ...(fpId ? {source: {kind: "kicad-footprint", file: name, entry: fpId}} : {})};
       // Pad nets live on the placement; identical footprints share one definition.
-      const footprint = {name: fpName, pads: pads.map(p => { const {net, ...own} = p; return p.number ? own : p; }), shapes, ...netTieOf(fp), ...models.kept,
+      const deferred = unusedPads.length > 0;
+      const footprint = {name: fpName, pads: pads.map(p => { const {net, ...own} = p; return p.number ? own : p; }),
+        shapes: deferred ? KF.materializeFpEntries(shapes, pools, side, L, G().r6) : shapes, ...netTieOf(fp), ...models.kept,
         ...(libraryFootprint && fpMargins.clearance !== undefined ? {clearance: fpMargins.clearance} : {}),
         ...(libraryFootprint && fpConnect !== undefined ? {zoneConnect: fpConnect} : {})};
       doc.items.push(item);
       if (Object.values(ownClearances).some(gap => gap !== 0)) clearances.set(item, ownClearances);
-      const entry = {fp, item, fpName, fpId, about, footprint, attrs, children, pads, unusedPads};
-      if (unusedPads.length) { deferredFootprints.push(entry); pendingFootprints.set(item, footprint); }
+      const entry = {fp, item, fpName, fpId, about, footprint, attrs, children, pads, unusedPads, shapeEntries: deferred ? null : shapes, shapeTotal, side};
+      if (deferred) { deferredFootprints.push(entry); pendingFootprints.set(item, footprint); }
       else commitFootprint(entry);
     }
+    if (pools) { pools.fpLinesF64 = null; pools.fpLinesU32 = null; }
 
     // Board-level objects.
     function readBoardItem(k) {
@@ -1037,10 +1091,16 @@ globalThis.WaffleKiCadImport = (() => {
       } else if (head === "zone") readZone(k, doc, L, netOf, notes, storedFills);
       else if (["dimension", "gr_text_box", "image", "target", "table", "group", "generated"].includes(head)) notes.add("Board " + head.replace(/^gr_/, "") + " objects omitted");
     }
+    const viaHelpers = pools?.viasU32 ? {nextId: A.id, isCopper, outcome} : null;
     for (const k of t) {
-      if (!isL(k)) continue;
+      if (!isL(k)) {
+        if (pools && k?._kRun === "segment") KF.readFastSegments(k, pools, L, netOf, doc, audit, A.id);
+        else if (pools && k?._kRun === "via") KF.readFastVias(k, pools, L, netOf, viaProto, doc, audit, viaHelpers);
+        continue;
+      }
       const first = audit && doc.items.length, beforeEdge = audit && edges.length;
       const loss = F().guard(notes, () => readBoardItem(k));
+      if (!audit && !libraryFootprint && k[0] === "zone") k.length = 1;
       if (audit && !BOARD_META.has(k[0])) {
         const head = k[0], item = doc.items[first];
         if (edges.length > beforeEdge) edgeSources.push(...Array(edges.length - beforeEdge).fill(k));
@@ -1053,6 +1113,7 @@ globalThis.WaffleKiCadImport = (() => {
         }
       }
     }
+    if (pools) delete t._kPools;
     // A drawing of several edges has one outcome: the worst of its edges'.
     const outcomes = new Map(), worse = ["kept", "approximated", "dropped"];
     const edgeOutcome = audit && ((index, status, reason) => {
@@ -1485,7 +1546,7 @@ globalThis.WaffleKiCadImport = (() => {
   // KiCad's rule-area restrictions as the editor's keep-out kinds (model.js keepoutBits).
   const KEEPOUT_KINDS = {vias: ["via"], tracks: ["track"], copperpour: ["copper"], pads: ["smdPad", "throughPad"]};
   function readZone(k, doc, L, netOf, notes, storedFills, libraryFootprint = false) {
-    const [outline, ...cutouts] = all(k, "polygon").map(p => pts(p).map(P)).filter(p => p.length >= 3);
+    const [outline, ...cutouts] = all(k, "polygon").map(p => pts(p, true)).filter(p => p.length >= 3);
     if (!outline) return;
     // The outlines after the first are cut out of it, for this zone alone. A cutout across the edge can divide it.
     const outlines = cutouts.length ? areaOf([outline], cutouts) : [outline];
@@ -1521,7 +1582,7 @@ globalThis.WaffleKiCadImport = (() => {
     // of KiCad 5 omits the layer): kept as the zone's current copper, linked
     // to the copper it touches when the board is first inspected
     // (WafflePolygonPour.adopt). Refilling (Repour) regenerates it.
-    const fills = all(k, "filled_polygon").map(f => ({layer: L.layer(val(f, "layer") ?? layers[0]), ring: pts(f).map(P), ...(storedFills ? {source: f} : {})})).filter(f => f.ring.length >= 3);
+    const fills = all(k, "filled_polygon").map(f => ({layer: L.layer(val(f, "layer") ?? layers[0]), ring: pts(f, true), ...(storedFills ? {source: f} : {})})).filter(f => f.ring.length >= 3);
     const fillsByLayer = new Map();
     for (const f of fills) listAt(fillsByLayer, f.layer).push(f);
     const outlineBoxes = outlines.length > 1 ? outlines.map(A.bounds) : null;
@@ -1861,7 +1922,7 @@ globalThis.WaffleKiCadImport = (() => {
   }
 
   function readSheet(name, text, sink) {
-    const t = typeof text === "string" ? WaffleSexpr.parse(text) : text;
+    const t = isRawSource(text) ? WaffleSexpr.parse(text, {pts: true}) : text;
     if (t[0] !== "kicad_sch") throw Error("This is not a KiCad schematic (kicad_sch).");
     requireRecords(t);
     const audit = observations(sink, name);
@@ -2736,7 +2797,7 @@ globalThis.WaffleKiCadImport = (() => {
     if (e.endsWith(".kicad_pro")) return readProject(name, io.utf8(bytes), io.fidelity);
     if (e.endsWith(".kicad_dru")) return readCustomRules(name,io.utf8(bytes),io.fidelity);
     // Only the parser holds the text.
-    const parsed = () => WaffleSexpr.parse(io.utf8(bytes)), tree = parsed();
+    const tree = WaffleSexpr.parse(bytes, {pts: true, pcb: true});
     return (e.endsWith(".kicad_pcb") || tree[0] === "kicad_pcb" ? readBoard : readSheet)(name, tree, io.fidelity);
   }
   // KiCad reads a Sheetfile from the folder of the sheet that names it. Only when the selection does not show the

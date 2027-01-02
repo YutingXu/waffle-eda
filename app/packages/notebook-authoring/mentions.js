@@ -503,7 +503,7 @@ globalThis.WaffleMentions = (() => {
         project.documents?.find(d => d.items?.some(i => i.net === target.net || i.text === target.net || i.name === target.net));
       if (doc) {
         const defs = defsMap(project, host);
-        const netBox = G.WaffleCrossProbe?.netObjects?.(doc, defs, target.net)?.box;
+        const netBox = G.WaffleCounterparts?.netObjects?.(doc, defs, target.net, undefined, project)?.box;
         if (doc.id !== host.currentId?.()) await host.selectDocument?.(doc.id);
         if (!current() || host.doc() !== doc) return false;
         host.setHighlight?.(target.net);
@@ -575,7 +575,7 @@ globalThis.WaffleMentions = (() => {
         pulseBox ||= item && nav?.itemBox?.(doc, defs, item);
       } else if (netHighlight) {
         const netItem = doc.items?.find(i => i.net === netHighlight || i.text === netHighlight || i.name === netHighlight);
-        pulseBox = G.WaffleCrossProbe?.netObjects?.(doc, defs, netHighlight)?.box || (netItem && nav?.itemBox?.(doc, defs, netItem));
+        pulseBox = G.WaffleCounterparts?.netObjects?.(doc, defs, netHighlight, undefined, project)?.box || (netItem && nav?.itemBox?.(doc, defs, netItem));
       } else {
         pulseBox = G.Waffle?.docBounds?.(doc, defs);
       }

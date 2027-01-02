@@ -538,7 +538,7 @@ KIT_FAMILIES = {
         "packages/import-export-altium/pcb-import.js": 2, "packages/insights/insights.js": 2, "packages/insights/net-intent-index.js": 4,
         "packages/library/generic-definitions.js": 2, "packages/library/library-panel.js": 3, "packages/mcad-dxf/mcad-step.js": 3,
         "packages/mcad-dxf/mcad.js": 2, "packages/pcb-editing/via-fence.js": 2,
-        "kernel/geometry/pcb-pours.js": 12, "packages/pcb-pours/polygon-pour.js": 23, "packages/pcb-routing/length-tuning.js": 2,
+        "kernel/geometry/pcb-pours.js": 10, "packages/pcb-pours/polygon-pour.js": 23, "packages/pcb-routing/length-tuning.js": 2,
         "packages/si/si.js": 4, "packages/thermal/ipc2152.js": 2, "shared/geometry-graphics/geometry.js": 7,
         "shared/parsers/altium-records.js": 1, "shared/pdf-fonts/pdf.js": 3, "shell/canvas-host/canvas.js": 5, "shell/navigation/sync-status.js": 7,
     }),
@@ -1113,7 +1113,7 @@ DOCUMENT_NAME_READS = {
     # Did this document's name change since it was read or drawn?
     "app/kernel/model/signals.js": ("hit.items === sheet.items && hit.name === sheet.name",),
     "app/shell/palette-search/search-index.js": ("ds.name !== d.name + SEP + d.kind",),
-    "app/shell/navigation/navigator-panel.js": ("c.doc !== d || c.name !== d.name",),
+    "app/packages/editor-tools/navigator-panel.js": ("c.doc !== d || c.name !== d.name",),
     "app/shell/workbench/workbench.js": ("if(label.textContent!==doc.name)",),
     # Sheets that are not documents: a drawing's own and a spreadsheet's.
     "app/packages/drawings/drawing.js": ("D.sheets.find(s => s.id === ref || s.name === ref)",),

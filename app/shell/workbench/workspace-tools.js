@@ -84,15 +84,15 @@ globalThis.WaffleIntelUI = (() => {
       return {status:"missing-document"};
     }
     if (h.currentId() !== doc.id) await h.selectDocument(doc.id);
-    if (!G.WaffleSplitFollow) await L.need("WaffleSplitFollow"); // with WaffleCrossProbe
-    const ready = G.WaffleCrossProbe, key = qualifiedKey(target);
+    if (!G.WaffleSplitFollow) await L.need("WaffleSplitFollow"); // with WaffleCounterparts and WaffleCrossProbe
+    const ready = G.WaffleCounterparts, key = qualifiedKey(target);
     const occurrence = target.instanceId ?? key.instanceId;
     const preview = activateOccurrence && occurrence && (G.WaffleConnectionPreview ?? await L.need("WaffleConnectionPreview"));
     if (stale()) return {status:"stale"};
     if (focusMoved?.()) focus = false;
     if (h.doc() !== doc) return {status:"missing-document"};
     if (preview) preview.activateInstance(doc.id, occurrence);
-    const hit = ready.resolveLocal(h.doc(), h.defs(), key);
+    const hit = ready.resolveLocal(h.doc(), h.defs(), key, {project: h.project(), revisionHost: h});
     if (!hit) {
       if (!status) h.info("This object is no longer in " + doc.name + ".");
       return {status:"missing-object"};

@@ -439,7 +439,7 @@ globalThis.WaffleAssemblyJobs = (() => {
 
   // ------------------------------------------------------------------ on the page
   const worker = Object.freeze({file: "packages/translator-worker/import-worker.js",
-    source: () => (G.WaffleEngine?.workerSource?.() || "") + "\n" + G.WaffleImportWorkerSource});
+    source: () => G.WaffleImportWorkerSource, engine: true});
   const names = {"assembly.child": "reading of the boards", "assembly.release": "release", "assembly.clearance": "clearance check", "assembly.files": "reading of the 3D models", "assembly.step": "STEP export"};
   for (const id of Object.keys(WORKS)) {
     J.work({id, owner: "assembly", compute: (input, tell) => compute(id, input, tell)});

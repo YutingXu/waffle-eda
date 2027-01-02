@@ -191,7 +191,7 @@ async function setup({demo=true,coldScripts=[]}={}) {
     // Supply this capability only to the job host's translator. Other modules keep their
     // existing LinkeDOM host environment.
     else if(src==="shell/loader-workers/job-host.js")vm.compileFunction(fs.readFileSync(file,"utf8"),["WaffleWorkerPool"],{filename:file})({
-      blobWorker(source){if(source===globalThis.WaffleImportWorkerSource)return new ImportWorker(source);},script(){}});
+      blobWorker(source){if(source && globalThis.WaffleImportWorkerSource && source.endsWith(globalThis.WaffleImportWorkerSource))return new ImportWorker(source);},script(){}});
     else vm.runInThisContext(fs.readFileSync(file,"utf8"),{filename:file});
   };
   // LinkeDOM parses the page but does not execute its scripts or emit normal loading events.

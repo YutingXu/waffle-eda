@@ -702,7 +702,7 @@ globalThis.WaffleAgentOverlay = (() => {
     if (!mark || !doc) return null;
     const own = !mark.docId || mark.docId === doc.id, sheet = doc.kind === "schematic";
     if (own && !(mark.net && sheet)) return {itemIds: mark.net ? [] : mark.itemIds, nets: mark.net ? [mark.net] : [], bounds: mark.bounds};
-    const X = G.WaffleCrossProbe, project = host?.project?.(), from = own ? doc : project?.documents.find(d => d.id === mark.docId);
+    const X = G.WaffleCounterparts, project = host?.project?.(), from = own ? doc : project?.documents.find(d => d.id === mark.docId);
     if (!X || !from || !sheet && doc.kind !== "pcb") return null;
     const revision = host.revision?.();
     if (mark.net) readNets(mark, revision);

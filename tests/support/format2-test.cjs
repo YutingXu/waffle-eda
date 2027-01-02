@@ -9,7 +9,7 @@ let _fs, _path, _vm;
 const fs = () => _fs || (_fs = require("node:fs")), path = () => _path || (_path = require("node:path")), vm = () => _vm || (_vm = require("node:vm"));
 const load = (...names) => { for (const n of names.flat()) require(appFile(n.endsWith(".js") ? n : n + ".js")); };
 function loadFormat2(...extra) {
-  load("model", "source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", ...extra);
+  load("model", "source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-quantize", "format-2-model", ...extra);
   const g = globalThis;
   return {A: g.Waffle, F: g.WaffleFormat2, M: g.WaffleFormat2Model, U: g.WaffleFormat2Units, V: g.WaffleFormat2Values,
     C: g.WaffleFormat2Closure, E: g.WaffleFolderProjectEngine, I: g.WaffleImportSidecars, T: g.WaffleTableData, R: g.WaffleTableFormulas, Z: g.WaffleProjectArchive};
@@ -52,6 +52,11 @@ function loadSchema() {
   return {schema, checkSchema, nativeRowSchema, def,
     ok: (row, name, hint = row?.kind) => assert.deepEqual(checkSchema(row, def(name)), [], hint),
     bad: (row, name, hint = row?.kind) => assert.ok(checkSchema(row, def(name)).length > 0, hint)};
+}
+function reopenFromEditor(model, options) {
+  const F = globalThis.WaffleFormat2, M = globalThis.WaffleFormat2Model, saved = M.fromEditor(model, options);
+  const files = new Map(saved.files.map(f => [f.path, F.serialize(f.file)]));
+  return {saved, reopened: M.projectOfFiles(files, saved.manifestPath)};
 }
 function roundTripMemory(model) {
   const F = globalThis.WaffleFormat2, M = globalThis.WaffleFormat2Model, storage = M.fromEditor(model), recovered = M.manifest(storage.manifest).project;
@@ -134,6 +139,6 @@ function crdtPair(project, leftId = "alice", rightId = "bob", opts = {}) {
 module.exports = {
   assert, eq, deq, ok, match, throwsAll, rejectsAll, appFile, appFileFrom, load, loadFormat2, loadCalc, loadPrint,
   utf8, str, clone, errCode, hex, PNG_1X1, STEP_MIN, fileText, physText, docRoundTrip, makeRec, applySplices, applySplicesBytes,
-  fixturePath, readFixture, readFixtureBytes, jsonLines, loadSchema, roundTripMemory, openFolder, spyParse, withGlobals,
+  fixturePath, readFixture, readFixtureBytes, jsonLines, loadSchema, roundTripMemory, reopenFromEditor, openFolder, spyParse, withGlobals,
   near, approx, mockCanvasCtx, makeStorage, loadInContext, calcBench, tableSeq, tableLit, tableBatch, crdtPair,
 };
