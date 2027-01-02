@@ -280,7 +280,7 @@ function checkQuantizeParity() {
     const schId = "01900000-0000-7000-8000-000000000003", tblSchId = "01900000-0000-7000-8000-000000000004";
     const polyId = "01900000-0000-7000-8000-000000000010", partId = "01900000-0000-7000-8000-000000000011";
     const def = {id: defId, name: "Part\ud800A", source: {credit: "Auth\ud800or", path: "/keep-local"},
-      layerSpellings: {staleKey: "OldLayer", "footprint/pads/0": {layer: "F.Cu"}},
+      layerSpellings: {staleKey: ["OldLayer"], "F.Cu": ["footprint/pads/0"]},
       symbol: {pins: [{number: "1", x: -2.5400004, y: -0, nativeId: "01900000-0000-7000-8000-000000000021", nativeIdOwner: defId}],
         shapes: [{kind: "line", points: [[0.1234567, 0], [1, 1]], width: 0.15}]},
       footprint: {name: "FP", model3d: {file: "C:\\dir\ud800\\box.step", offset: [0.00000254, -0, 0], rotation: [-90, 0, 0]},
@@ -343,7 +343,7 @@ function checkQuantizeParity() {
     deq([exactQ, repQ, clone(a.proj), M.fromEditor(a.proj).residuals], [exactF, repF, clone(expectedProj), []]);
     const qBoard = a.proj.documents.find(d => d.id === a.boardId), qDefs = new Map(a.proj.library.map(d => [d.id, d]));
     ok(!Object.hasOwn(qBoard, "layerSpellings"), "must not leak layerSpellings onto board without it");
-    deq([a.proj.library[0].layerSpellings.staleKey, P.inspectCopper(qBoard, qDefs, {project: a.proj}).state, R.matchesSignature(qBoard, qDefs, a.proj)], ["OldLayer", "current", true]);
+    deq([a.proj.library[0].layerSpellings.staleKey, P.inspectCopper(qBoard, qDefs, {project: a.proj}).state, R.matchesSignature(qBoard, qDefs, a.proj)], [["OldLayer"], "current", true]);
   }
   { // quantizeCertify parity: omitted outline, sourceClasses, out-of-order item.order, own undefined keys, pre-existing sourceFill links, empty-ids verifyCustom
     const proj = Waffle.project("CertifyEdges"), board = proj.documents.find(d => d.kind === "pcb");
@@ -395,16 +395,22 @@ function checkQuantizeParity() {
     eq(rQ, rF);
   }
   { // Atomic rollback: zero in-place mutation of caller doc, layerSpellings, def footprint arrays, and textRepairs on throw
-    const badDef = {id: "01900000-0000-7000-8000-000000000070", name: "D", layerSpellings: {"footprint/pads/0": {layer: "F.Cu"}},
-      symbol: {pins: [], shapes: []}, footprint: {pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}], shapes: []}};
-    const badProj = Waffle.project("RollbackOrder", [badDef]), badDoc = badProj.documents.find(d => d.kind === "pcb");
-    const badItem = {id: "01900000-0000-7000-8000-000000000077", kind: "track", layer: "Top", net: "A\ud800B", width: 0.2500004, points: [[1.1111116, -0], [2, 0]], zBad: 1n};
-    badDoc.layerSpellings = {"stackup/layers/0": {key: "F.Cu"}};
-    badDoc.items = [badItem];
-    const origPads = badDef.footprint.pads, origPad0 = origPads[0], origDocSpellings = clone(badDoc.layerSpellings), repBefore = F.textRepairs();
-    assert.throws(() => M.quantize(badProj));
-    deq([badItem.net, badItem.width, Object.is(badItem.points[0][1], -0), F.textRepairs(), badDef.footprint.pads, badDef.footprint.pads[0], badDoc.layerSpellings],
-      ["A\ud800B", 0.2500004, true, repBefore, origPads, origPad0, origDocSpellings]);
+    const cleanPcb = Waffle.project("RollbackSettings"), pDoc = cleanPcb.documents.find(d => d.kind === "pcb");
+    pDoc.stackup = {layers: [{key: "Top Layer", type: "Signal", thickness: 0.035}]};
+    const throwingDoc = {...Waffle.sheet("schematic", "Bad"), items: [{id: "01900000-0000-7000-8000-000000000077", kind: "wire", points: [[1.1111116, -0], [2, 0]], net: "A\ud800B", zBad: 1n}]};
+    cleanPcb.documents.push(throwingDoc);
+    const badItem = throwingDoc.items[0], repBefore = F.textRepairs();
+    assert.throws(() => M.quantize(cleanPcb));
+    deq([pDoc.stackup.layers[0].key, Object.hasOwn(pDoc, "layerSpellings"), badItem.net, Object.is(badItem.points[0][1], -0), F.textRepairs()],
+      ["Top Layer", false, "A\ud800B", true, repBefore]);
+    const cleanDef = {id: "01900000-0000-7000-8000-000000000070", name: "D",
+      symbol: {pins: [], shapes: []}, footprint: {pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "F.Cu"}], shapes: []}};
+    const throwingDef = {id: "01900000-0000-7000-8000-000000000071", name: undefined, symbol: {pins: [], shapes: []}, footprint: {pads: [], shapes: []}};
+    const libProj = Waffle.project("RollbackLib", [cleanDef, throwingDef]);
+    const origPads = cleanDef.footprint.pads, origPad0 = origPads[0];
+    assert.throws(() => M.quantize(libProj));
+    deq([cleanDef.footprint.pads, cleanDef.footprint.pads[0], cleanDef.footprint.pads[0].layer, Object.hasOwn(cleanDef, "layerSpellings")],
+      [origPads, origPad0, "F.Cu", false]);
   }
 }
 require("../support/async-suite.cjs")(async () => {
