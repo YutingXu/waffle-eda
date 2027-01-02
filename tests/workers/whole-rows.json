@@ -141,6 +141,10 @@
    "count": 1,
    "why": "Search options, not a row."
   },
+  "packages/editor-tools/navigator-panel.js": {
+   "count": 3,
+   "why": "Net members and list rows, not a board's rows."
+  },
   "packages/editor-tools/variants.js": {
    "count": 5,
    "why": "own() and parameter tables: a part's parameters, not its row. carryChoices copies the rows of a product, which are settings of the project."
@@ -348,10 +352,6 @@
   "shell/loader-workers/design-worker.js": {
    "count": 4,
    "why": "A sheet's rows, edited in place; a board's go through replace()."
-  },
-  "packages/editor-tools/navigator-panel.js": {
-   "count": 3,
-   "why": "Net members and list rows, not a board's rows."
   },
   "shell/prefs-theme-i18n/i18n-core.js": {
    "count": 2,

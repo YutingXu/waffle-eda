@@ -1,5 +1,11 @@
 {
  "comment": "Silent fallbacks per app file and rule (dependency, catch, .catch). May only shrink, and may not grow since origin/main (tests/support/ratchet.cjs): call a loaded module directly, rethrow or report the error, or give a // silent: reason, then lower the counts (node tests/core/silent-fallbacks.cjs --update). view3d.js and worker-pool.js were counted when the release worker, which ran them without the page, was deleted: their tests are as old as that worker.",
+ "moved": {
+  "packages/connectivity/nets-panel.js": "shell/navigation/nets-panel.js",
+  "packages/connectivity/nets-table.js": "shell/navigation/nets-table.js",
+  "packages/editor-tools/navigator-panel.js": "shell/navigation/navigator-panel.js",
+  "packages/editor-tools/palette-actions.js": "shell/palette-search/palette-actions.js"
+ },
  "counts": {
   "index.html|.catch": 4,
   "index.html|catch": 2,
@@ -764,11 +770,5 @@
   "shell/workbench/workspace.js|.catch": 2,
   "shell/workbench/workspace.js|catch": 2,
   "shell/workbench/workspace.js|dependency": 2
- },
- "moved": {
-  "packages/connectivity/nets-panel.js": "shell/navigation/nets-panel.js",
-  "packages/connectivity/nets-table.js": "shell/navigation/nets-table.js",
-  "packages/editor-tools/navigator-panel.js": "shell/navigation/navigator-panel.js",
-  "packages/editor-tools/palette-actions.js": "shell/palette-search/palette-actions.js"
  }
 }

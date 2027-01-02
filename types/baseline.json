@@ -151,6 +151,8 @@
     "app/sexpr.js": "app/shared/parsers/sexpr.js",
     "app/sheet-inspector.js": "app/packages/schematic-authoring/sheet-inspector.js",
     "app/shell/commands-keymap/commands-headless.js": "app/packages/automation/commands-headless.js",
+    "app/shell/navigation/nets-panel.js": "app/packages/connectivity/nets-panel.js",
+    "app/shell/navigation/nets-table.js": "app/packages/connectivity/nets-table.js",
     "app/signals-panel.js": "app/packages/editor-tools/signals-panel.js",
     "app/signals.js": "app/kernel/model/signals.js",
     "app/sim-menu.js": "app/packages/spice/sim-menu.js",

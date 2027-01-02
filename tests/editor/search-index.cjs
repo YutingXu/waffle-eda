@@ -763,9 +763,7 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
     // and delegates surface, context and actions through registered providers.
     delete globalThis.WafflePaletteActions;
     const savedForAction = globalThis.WaffleLazy.forAction;
-    let shownActions = null, actionModules = null;
-    const prevResultTitle = globalThis.WafflePaletteView.resultTitle;
-    globalThis.WafflePaletteView.resultTitle = e => e.label;
+    let actionModules = null;
     globalThis.WaffleLazy.forAction = a => a === "insert-palette" ? actionModules : null;
     // Ensure a library entry is present and leave-out (no insert provider) still opens & searches.
     const libDef = p.library.find(d => d.symbol && d.footprint);
@@ -796,9 +794,6 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
     offHooks();
     delete globalThis.WaffleInsertProviderStub;
     globalThis.WaffleLazy.forAction = savedForAction;
-    if (prevResultTitle !== undefined) globalThis.WafflePaletteView.resultTitle = prevResultTitle;
-    else delete globalThis.WafflePaletteView.resultTitle;
-    void shownActions;
 
     ix.setGroup = origSetGroup;
   } finally {

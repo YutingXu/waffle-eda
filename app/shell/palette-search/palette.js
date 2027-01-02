@@ -584,7 +584,7 @@ globalThis.WafflePalette = (() => {
   }
   function insertProviderModules(docKind) {
     const L = globalThis.WaffleLazy;
-    return L.forAction?.("insert-palette", docKind) || [];
+    return L?.forAction?.("insert-palette", docKind) || [];
   }
   function providerSurface(target) {
     for (const p of providers.values()) {
@@ -1433,7 +1433,7 @@ globalThis.WafflePalette = (() => {
       const verb = section(e) === "Insert" ? "palette.insert_item" : e.kind === "command" ? "palette.run_item" : "palette.open_item";
       list.push({id:"primary",label:t(verb,{name:label}),hint:"Enter",keepOpen:true,run:() => run(i)});
     }
-    for (const p of providers.values()) if (p.actions) list.push(...(p.actions(e,req) || []));
+    for (const p of providers.values()) if (typeof p.actions === "function") list.push(...(p.actions(e,req) || []));
     list.push(...e.actions || [], ...globalThis.WafflePalettePersonal?.actions?.(e,req) || []);
     const rec = e.kind === "library" && IX?.get(e.key);
     if (rec?.def) list.push({id:"show-in-library-tab",label:t("palette.open_library_tab"),hint:"Mod+L",run:() => libraryTab(rec)});
