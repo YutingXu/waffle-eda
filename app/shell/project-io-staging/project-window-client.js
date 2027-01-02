@@ -602,7 +602,7 @@ globalThis.WaffleProjectWindowClient = (() => {
       // (Its own dialogs and messages are here: what it returns can wait for them. A panel already open comes to the
       // front: its command, a switch, would close it.)
       const command = K.command(action);
-      if (param?.row) (await G.WaffleLazy.need("WaffleContextMenu")).runRow(editor, action);
+      if (param?.row) { const [menu] = await G.WaffleLazy.need(["WaffleContextMenu", "WaffleCounterparts"]); menu.runRow(editor, action); }
       else if (command?.run && !command.keysFrom) editor.executeKey(K.target(command), param);
       else if (action !== "history-panel" || !G.WaffleWorkbench.revealPanel("history")) editor.act(action);
       return true;

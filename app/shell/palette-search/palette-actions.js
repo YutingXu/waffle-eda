@@ -431,7 +431,7 @@ globalThis.WafflePaletteActions = (() => {
       h.act("library"); G.WaffleLibraryPanelUI.reveal(def, rec?.library);
     });
     const M = G.WaffleCounterparts, X = G.WaffleCrossProbe, target = item && M?.targetAt(doc, defs, item, null, {project});
-    if (target && M.resolve(project, defs, doc.id, target)) include("crossprobe", doc.kind === "pcb" ? "Show in schematic" : "Show on board", () => X?.probe(target));
+    if (target && X && M.resolve(project, defs, doc.id, target)) include("crossprobe", doc.kind === "pcb" ? "Show in schematic" : "Show on board", () => X.probe(target));
     const mpn = P.fieldOf(parameters).mpn || item?.mpn || def.mpn;
     if (mpn && G.navigator?.clipboard?.writeText) include("mpn", "Copy MPN", async () => {await G.navigator.clipboard.writeText(mpn); h.info("Copied " + mpn);});
     return out;

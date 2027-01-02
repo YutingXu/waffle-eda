@@ -578,7 +578,7 @@
   "shell/navigation/doc-views.js|dependency": 5,
   "shell/navigation/document-inspector.js|dependency": 4,
   "shell/navigation/navigator-panel.js|catch": 5,
-  "shell/navigation/navigator-panel.js|dependency": 22,
+  "shell/navigation/navigator-panel.js|dependency": 23,
   "shell/navigation/nets-panel.js|catch": 2,
   "shell/navigation/nets-table.js|catch": 2,
   "shell/navigation/nets-table.js|dependency": 3,

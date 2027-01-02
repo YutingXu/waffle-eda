@@ -75,7 +75,7 @@ globalThis.WaffleCounterparts = (() => {
   }
   function schematicNets(doc, defs, opts) {
     const isString = typeof opts === "string";
-    const project = projectFor(doc, isString ? undefined : opts?.project);
+    const project = projectFor(doc, isString ? undefined : opts?.project ?? opts?.revisionHost?.project?.());
     const instanceId = isString ? opts : opts?.instanceId;
     const useCompiled = !isString && opts?.compiled;
     const revisionHost = isString ? undefined : opts?.revisionHost;
@@ -281,22 +281,22 @@ globalThis.WaffleCounterparts = (() => {
     }
   }
   const netMemo = new WeakMap();
-  function rememberedNets(doc, defs, project, cacheKey) {
-    if (cacheKey == null) return null;
-    const owner = projectFor(doc, project);
+  function rememberedNets(doc, defs, project, cacheKey, revisionHost) {
+    if (cacheKey == null || globalThis.WaffleJournal?.dragging?.(doc, revisionHost)) return null;
+    const owner = projectFor(doc, project ?? revisionHost?.project?.());
     const version = globalThis.WaffleJournal?.documentVersions?.(doc, owner);
     if (!owner || !version) return null;
     const extra = Array.isArray(cacheKey) ? cacheKey : [cacheKey];
     const key = [owner, defs, doc.kind, doc.items, doc.items.length, doc.sourceName,
       version.floor, version.items, version.outer, version.library,
-      Host.version("schObjects"), Host.version("pcbDraw"), ...extra];
+      Host.version("schObjects"), Host.version("harness"), Host.version("pcbDraw"), ...extra];
     const old = netMemo.get(doc);
     if (old?.key.length === key.length && old.key.every((value, i) => value === key[i])) return old.rows;
     const rows = new Map(); netMemo.set(doc, {key, rows}); return rows;
   }
   function netObjectsBatch(doc, defs, nets, options = {}) {
     const result = new Map(), missing = new Map();
-    const saved = options.instanceId || options.terminals || options.idsOnly || options.compiled ? null : rememberedNets(doc, defs, options.project, options.cacheKey);
+    const saved = options.instanceId || options.terminals || options.idsOnly || options.compiled ? null : rememberedNets(doc, defs, options.project, options.cacheKey, options.revisionHost);
     for (const net of nets) {
       if (result.has(net)) continue;
       const old = saved?.get(net);
@@ -315,7 +315,7 @@ globalThis.WaffleCounterparts = (() => {
     return result;
   }
   function netObjects(doc, defs, net, instanceId, project, opts) {
-    const extra = opts && typeof opts === "object" ? opts : opts != null ? {cacheKey: opts} : null;
+    const extra = opts && typeof opts === "object" && !Array.isArray(opts) ? opts : opts != null ? {cacheKey: opts} : null;
     return netObjectsBatch(doc, defs, [net], {instanceId, ...(project !== undefined && {project}), ...extra}).get(net);
   }
   function terminalReference(doc, part, pin, slot, number, occurrence) {

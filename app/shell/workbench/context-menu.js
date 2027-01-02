@@ -55,7 +55,7 @@ globalThis.WaffleContextMenu = (() => {
   const net = ctx => !!ctx.net;
   const PROPERTIES = ["Properties", "toggle-right", {borrowed:true, run:showProperties}];
   const SIMILAR = ["find-similar"];
-  const PROBE = ["Cross probe", "cross-probe", {enabled:ctx => !!ctx.target, label:ctx => ctx.kind === "pcb" ? "Show in schematic" : "Show on board", run:ctx => XP() ? XP().probe(ctx.target) : G.WaffleLazy.need("WaffleCrossProbe").then(X => X.probe(ctx.target), ctx.host.info)}];
+  const PROBE = ["Cross probe", "cross-probe", {enabled:ctx => !!ctx.target, label:ctx => ctx.kind === "pcb" ? "Show in schematic" : "Show on board", run:ctx => XP() ? XP().probe(ctx.target) : G.WaffleLazy.need("WaffleCrossProbe").then(X => { if (ctx.isCurrent()) X.probe(ctx.target); }, e => { if (ctx.isCurrent()) ctx.host.info(e?.message || String(e)); })}];
   const CROSS_SELECT = ["cross-select", {check:() => XP() ? XP().crossSelect() : NC().crossSelectEnabled()}];
   const COMMENT = ["comment-add", {run:addComment}];
   const ASK_AGENT = ["Ask agent…", "agent-toggle", {borrowed:true, when:ctx => !!(ctx.item || ctx.net), label:ctx => { const shown = ctx.item && NC().asShown(ctx.host, ctx.doc, ctx.item); return t("ctx.ask_agent", {target:shown?.ref || shown?.net || ctx.net || "selection"}); }, run:askAgent}];

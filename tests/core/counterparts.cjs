@@ -145,9 +145,11 @@ function buildMultiChannelMultiBoardProject() {
   require(appFile("undo-store.js"));
   const U = WaffleUndoStore, J = WaffleJournal;
   const p = A.project("CacheVersion", [resDef]);
-  const board = p.documents[1];
+  const sheet = p.documents[0], board = p.documents[1];
   const dim = {id: "d1", kind: "graphic", dimension: true, net: "N1", x: 0, y: 0};
+  const sw = {id: "sw1", kind: "wire", points: [[0, 0], [4, 0]]};
   board.items.push(dim);
+  sheet.items.push(sw, {id: "snl1", kind: "netlabel", text: "S1", x: 0, y: 0});
   const defs = defsOf(p);
   U.reset(p); U.mark(p);
   // Without pcbDraw provided, dimension falls back to [item.x, item.y] = [0, 0, 0, 0].
@@ -164,7 +166,26 @@ function buildMultiChannelMultiBoardProject() {
     assert.deepEqual(M.netObjectsBatch(board, defs, ["N1"], {project: p, cacheKey: 1}).get("N1").box, [99, 0, 100, 1], "cacheKey keeps cached box for committed revision");
     assert.deepEqual(M.netObjectsBatch(board, defs, ["N1"], {project: p, cacheKey: null}).get("N1").box, [120, 0, 121, 1], "null cacheKey bypasses cache");
     assert.deepEqual(M.netObjectsBatch(board, defs, ["N1"], {project: p}).get("N1").box, [120, 0, 121, 1], "omitted cacheKey is uncached");
+    // WaffleJournal.dragging suppresses rememberedNets even when a non-null cacheKey is passed.
+    let draggingState = null;
+    const dragHost = {project: () => p, doc: () => board, defs: () => defs, drag: () => draggingState, revision: () => 1};
+    assert.deepEqual(M.netObjectsBatch(board, defs, ["N1"], {project: p, cacheKey: 1, revisionHost: dragHost}).get("N1").box, [99, 0, 100, 1], "non-dragging host hits committed cache");
+    draggingState = {before: true};
+    assert.equal(J.dragging(board, dragHost), true);
+    assert.deepEqual(M.netObjectsBatch(board, defs, ["N1"], {project: p, cacheKey: 1, revisionHost: dragHost}).get("N1").box, [120, 0, 121, 1], "WaffleJournal.dragging bypasses rememberedNets");
+    draggingState = null;
+
+    // Array cacheKey passed directly to netObjects caches & invalidates, and Host.version("harness") invalidates cached schematic nets.
+    assert.deepEqual(M.netObjects(sheet, defs, "S1", undefined, p, ["sch", 1]).box, [0, 0, 4, 0]);
+    sw.points[1] = [8, 0];
+    assert.deepEqual(M.netObjects(sheet, defs, "S1", undefined, p, ["sch", 1]).box, [0, 0, 4, 0], "array cacheKey directly in netObjects caches per key");
+    assert.deepEqual(M.netObjects(sheet, defs, "S1", undefined, p, ["sch", 2]).box, [0, 0, 8, 0], "changed array cacheKey invalidates");
+    sw.points[1] = [12, 0];
+    assert.deepEqual(M.netObjects(sheet, defs, "S1", undefined, p, ["sch", 2]).box, [0, 0, 8, 0], "still cached before harness load");
+    Host.provide("harness", {});
+    assert.deepEqual(M.netObjects(sheet, defs, "S1", undefined, p, ["sch", 2]).box, [0, 0, 12, 0], "Host.version(\"harness\") invalidates cached schematic nets");
   } finally {
+    Host.provide("harness", null);
     Host.provide("pcbDraw", null);
     U.reset();
   }

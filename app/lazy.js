@@ -304,7 +304,7 @@ globalThis.WaffleLazy = (() => {
     // The Filter panel, the filter applied to the canvas and the rule scope field (query-view.js) on the query language.
     WaffleQueryView: {scripts: ["packages/query/query-view.js"], css: ["packages/query/query.css"], deps: ["WaffleQuery", "WaffleQueryComplete"]},
     WaffleQueryBuilder: {scripts: ["packages/query/query-builder.js"], css: ["packages/query/query-builder.css"], deps: ["WaffleDesignQueryParser", "WaffleQueryFields"]},
-    WaffleNavigatorPanel: {scripts: ["shell/navigation/navigator-panel.js"], css: ["packages/query/query.css"], deps: ["WaffleQueryView", "WaffleCounterparts", "WaffleLiveSchematic"]},
+    WaffleNavigatorPanel: {scripts: ["shell/navigation/navigator-panel.js"], css: ["packages/query/query.css"], deps: ["WaffleQueryView", "WaffleNetsPanel", "WaffleCounterparts", "WaffleLiveSchematic"]},
     WafflePCBLayerBar: {scripts: ["packages/pcb-editing/pcb-layer-bar.js"]},
     WaffleLayerSets: {scripts: ["packages/pcb-editing/layer-sets.js"], css: ["packages/query/query.css"], deps: ["WaffleStackup"]},
     WaffleNetIntent: {scripts: ["packages/insights/net-intent.js", "packages/insights/net-intent-index.js"]},

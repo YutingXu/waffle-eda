@@ -755,7 +755,7 @@ globalThis.WafflePalette = (() => {
     } else if (target.type === "net" && target.net) {
       badge = isPcb ? t("palette.badge_board_net") : t("palette.badge_schematic_net");
       const cacheKey = !host.drag?.()?.before && host.defs?.() === defs ? host.revision?.() : null;
-      const found = globalThis.WaffleCounterparts?.netObjects?.(doc, defs, target.net, undefined, project, cacheKey);
+      const found = globalThis.WaffleCounterparts?.netObjects?.(doc, defs, target.net, undefined, project, {cacheKey, revisionHost: host});
       netBox = found?.box || null;
       rows.push({label:t("palette.meta_net"), value:target.net, swatch:netColor(target.net), dot:true});
       rows.push({label:t("palette.meta_document"), value:doc.name});

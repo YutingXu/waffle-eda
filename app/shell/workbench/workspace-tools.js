@@ -92,7 +92,7 @@ globalThis.WaffleIntelUI = (() => {
     if (focusMoved?.()) focus = false;
     if (h.doc() !== doc) return {status:"missing-document"};
     if (preview) preview.activateInstance(doc.id, occurrence);
-    const hit = ready.resolveLocal(h.doc(), h.defs(), key);
+    const hit = ready.resolveLocal(h.doc(), h.defs(), key, {project: h.project(), revisionHost: h});
     if (!hit) {
       if (!status) h.info("This object is no longer in " + doc.name + ".");
       return {status:"missing-object"};
