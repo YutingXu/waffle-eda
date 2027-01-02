@@ -9,7 +9,7 @@ if (!globalThis.WaffleSchCurves && typeof require === "function") require("../sc
 // universal-netlist (Apache-2.0, Copyright 2024-2026 Valentino Zegna; ./universal-netlist-LICENSE):
 // the .DSN and .OLB record layouts and net rules were rewritten and adapted in JavaScript for Waffle EDA. See THIRD_PARTY_NOTICES.md.
 globalThis.WaffleOrcadImport = (() => {
-  const A = Waffle, F = () => WaffleImportFormats, R = () => WaffleOrcadRecords;
+  const A = Waffle, F = () => WaffleImportFormats, R = () => WaffleOrcadRecords, C = () => globalThis.WaffleOrcadCis;
   const UNIT = .254, r6 = v => Math.round(v * 1e6) / 1e6 + 0, mm = p => [r6(p[0] * UNIT), r6(p[1] * UNIT)];
 
   // ------------------------------------------------------------ placement
@@ -1196,8 +1196,9 @@ globalThis.WaffleOrcadImport = (() => {
   // sheet that is placed several times each other one that is not the same.
   function annotate(tops) {
     const uses = new Map(), places = [], topFolders = [], docParts = new Map(), docOf = new Map(), folderOf = new Map(), linked = new Set();
-    for (const {design, tree} of tops) {
-      const folders = [...reach(design.root)], records = new Map();
+    for (const cx of tops) {
+      const {design, tree} = cx, folders = [...reach(design.root)], records = new Map();
+      cx.occIdToRef = new Map();
       for (const f of folders) f.docs.forEach((d, n) => {
         const list = f.sheets[n].parts; docParts.set(d, list); folderOf.set(d, f);
         for (const q of list) { docOf.set(q, d); records.set(q.item, q); }
@@ -1205,7 +1206,7 @@ globalThis.WaffleOrcadImport = (() => {
       const documents = [...new Set(folders.flatMap(f => f.top ? [f.top, ...f.docs] : f.docs))], byId = list => new Map(list.map(o => [o.of, o])), rootById = byId(tree.children), inside = new Map();
       for (const i of WaffleHierarchy.instances({documents}).instances) {
         const above = i.parent ? inside.get(i.parent) : rootById, block = records.get(i.symbol), here = block ? byId(above.get(block.id)?.children || []) : above;
-        inside.set(i, here); uses.set(i.doc, (uses.get(i.doc) || 0) + 1); places.push({i, here});
+        inside.set(i, here); uses.set(i.doc, (uses.get(i.doc) || 0) + 1); places.push({cx, i, here});
       }
       topFolders.push(folders);
     }
@@ -1222,6 +1223,10 @@ globalThis.WaffleOrcadImport = (() => {
       }
       if (list.some(p => p.ref !== q.item.ref || (p.ref && !p.ref.includes("?"))))
         for (const {i, ref} of list) F().put(q.item.instanceRefs ||= {}, i.id, ref);
+    }
+    for (const {cx, i, here} of places) for (const q of docParts.get(i.doc) || []) if (!q.block) {
+      const o = here.get(q.id);
+      if (o?.id != null) cx.occIdToRef.set(o.id, {ref: q.item.instanceRefs?.[i.id] || q.item.ref, partId: o.of});
     }
     const folderIds = new Map(), folderId = f => { if (!folderIds.has(f)) folderIds.set(f, folderIds.size); return folderIds.get(f); };
     function keyOf(f, q) {
@@ -1280,7 +1285,17 @@ globalThis.WaffleOrcadImport = (() => {
     return out;
   }
 
-  const designs = new WeakMap(); // what `link` needs of a result
+  const designs = new WeakMap(), variantFiles = new WeakMap(); // what `link` needs of a result
+  const STANDALONE_LST = "Open Variants.lst together with its OrCAD .DSN schematic to import assembly variants.";
+  function collectRefs(docs) {
+    const refs = new Set();
+    for (const d of docs) for (const i of d.items) if (i.kind === "part") {
+      if (i.ref) refs.add(i.ref);
+      if (i.instanceRefs) for (const r of Object.values(i.instanceRefs)) if (r) refs.add(r);
+    }
+    return refs;
+  }
+  const mergeVariants = (result, vs) => { if (vs?.length) result.variants = [...(result.variants || []), ...vs]; };
   // Reads an OrCAD Capture symbol library (.OLB) into draft Waffle library definitions.
   function readLibrary(name, bytes, io = {}) {
     const {fidelity: sink = null} = io;
@@ -1393,6 +1408,14 @@ globalThis.WaffleOrcadImport = (() => {
   function read(name, bytes, io = {}) {
     const {fidelity: sink = null, file = {name, bytes}, files = [file]} = io;
     const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (/\.lst$/i.test(name)) {
+      if (!C()?.isVariantsLst(raw)) throw Error("This is not an OrCAD Capture Variants.lst file.");
+      const notes = F().notebook(), parsed = C().parseVariantsLst(name, raw, {fidelity: sink, notes}), alone = !files.some(f => /\.dsn$/i.test(f.name));
+      if (alone) { notes.add(STANDALONE_LST); sink?.add("Assembly variant", "dropped", {file: name}, STANDALONE_LST); }
+      const result = {documents: [], library: [], notes: notes.list()};
+      if (!alone) variantFiles.set(result, {parsed, name, sink});
+      return result;
+    }
     if (/\.olb$/i.test(name) || (!/\.dsn$/i.test(name) && R().peekKind?.(raw) === "library")) return readLibrary(name, raw, io);
     let cx = opened(files).get(file);
     if (!cx) { cx = prepare(file, files); settle(cx.design.root, cx.tree, cx.notes, null, null, cx); seedBuses(cx); }
@@ -1405,7 +1428,8 @@ globalThis.WaffleOrcadImport = (() => {
       documents.push(...f !== design.root || usedAsChild.has(f) ? cover(f, name, f === design.root ? F().stem(name) : f.name, sink) : [], ...f.docs);
     }
     for (const f of folders) for (const q of f.parts.values()) if (q.child) q.item.sheet = q.child.top.id;
-    if (!cx.joined) annotate([cx]);
+    let variants;
+    if (!cx.joined) { annotate([cx]); variants = C()?.fromDesign(design, cx.occIdToRef, collectRefs(documents), {fidelity: sink, file: name, notes}); }
     const namedByKey = new Map();
     for (const n of cx.named || []) {
       const props = propertiesOf({placed: n});
@@ -1424,8 +1448,8 @@ globalThis.WaffleOrcadImport = (() => {
       sink?.add("Record", "dropped", {file: name, object: title || "Symbols"}, "The record cannot be read.", n);
     }
     if (design.version[0] > R().NEWEST) notes.add("This design has a newer file format (" + design.version.join(".") + ") than Waffle knows. Check its nets");
-    const result = {documents, library: defs.list, notes: notes.list()};
-    if (cx.joined) { cx.sink = sink; designs.set(documents, cx); }
+    const result = {documents, library: defs.list, notes: notes.list(), ...(variants?.length && {variants})};
+    cx.sink = sink; designs.set(documents, cx);
     return result;
   }
   // Blocks whose sheets are in another of the files that were opened. Only then is it known where each sheet is placed.
@@ -1443,9 +1467,30 @@ globalThis.WaffleOrcadImport = (() => {
         q.child = child; q.item.sheet = child.top.id; linked.push(child);
       }
       for (const child of linked) reach(child, below);
-      if (below.size || known.some(d => d.joined)) annotate(known.filter(d => !below.has(d.design.root)));
+      const tops = known.filter(d => !below.has(d.design.root));
+      if (below.size || known.some(d => d.joined)) {
+        annotate(tops);
+        for (const cx of tops) {
+          const tr = resultOf.get(cx.design), vNotes = F().notebook(), docs = [...reach(cx.design.root)].flatMap(f => f.docs || []);
+          delete tr.variants;
+          mergeVariants(tr, C()?.fromDesign(cx.design, cx.occIdToRef, collectRefs(docs), {fidelity: cx.sink, file: cx.name, notes: vNotes}));
+          append(tr.notes, vNotes.list());
+        }
+      }
+      const lsts = results.map(r => [r, variantFiles.get(r)]).filter(([, v]) => v);
+      if (lsts.length) {
+        if (!known.length) for (const [r, {name, sink}] of lsts) { r.notes.push(STANDALONE_LST); sink?.add("Assembly variant", "dropped", {file: name}, STANDALONE_LST); }
+        else {
+          const allRefs = collectRefs(known.flatMap(d => resultOf.get(d.design)?.documents || [])), topResult = resultOf.get((tops[0] || known[0]).design);
+          for (const [r, {parsed, sink}] of lsts) {
+            const vNotes = F().notebook();
+            mergeVariants(topResult, C()?.resolveVariantsLst(parsed, allRefs, {fidelity: sink, notes: vNotes}));
+            append(r.notes, vNotes.list());
+          }
+        }
+      }
     } finally {
-      for (const r of results) if (r?.documents) designs.delete(r.documents);
+      for (const r of results) { if (r?.documents) designs.delete(r.documents); if (r) variantFiles.delete(r); }
     }
   }
   return {read, readLibrary, link};

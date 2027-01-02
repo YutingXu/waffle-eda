@@ -14,7 +14,7 @@ if (!globalThis.WaffleKiCadRecords && typeof require === "function") require("..
 //                               linking (KiCad project settings, sheet references)
 // Everything is written from the publicly documented file formats.
 globalThis.WaffleImportFormats = (() => {
-  const EXT = /\.(kicad_pro|kicad_sch|kicad_pcb|kicad_dru|kicad_sym|kicad_mod|sch|brd|lbr|json|epro|esch|epcb|epro2|eprj3|esch2|epcb2|eprj|eprj2|dsn|olb)$/i;
+  const EXT = /\.(kicad_pro|kicad_sch|kicad_pcb|kicad_dru|kicad_sym|kicad_mod|sch|brd|lbr|json|epro|esch|epcb|epro2|eprj3|esch2|epcb2|eprj|eprj2|dsn|olb|lst)$/i;
   const handles = name => EXT.test(String(name || ""));
   const utf8 = bytes => new TextDecoder("utf-8").decode(bytes).replace(/^\uFEFF/, "");
   const ext = name => (/\.([^.\\/]+)$/.exec(name || "")?.[1] || "").toLowerCase();
@@ -365,6 +365,10 @@ globalThis.WaffleImportFormats = (() => {
     }
     if (e === "json" || /^(epro2?|esch2?|epcb2?|eprj[23]?)$/.test(e)) return Y || missing("EasyEDA");
     if (e === "dsn" || e === "olb") return globalThis.WaffleOrcadImport || missing("OrCAD");
+    if (e === "lst") {
+      if (globalThis.WaffleOrcadCis?.isVariantsLst?.(bytes)) return globalThis.WaffleOrcadImport || missing("OrCAD");
+      throw Error("This is not an OrCAD Capture Variants.lst file.");
+    }
     throw Error("Unsupported file type ." + e + ".");
   }
   function read(name, bytes) {
@@ -414,6 +418,7 @@ globalThis.WaffleImportFormats = (() => {
     const docs = results.flatMap(r => r.documents || []), libs = results.flatMap(r => r.library || []);
     if (!docs.length && !libs.length && !results.some(r=>r.pairing?.skipped)) {
       if (files.some(f => ext(f.name)==="kicad_dru")) throw Error("Select the .kicad_dru with its matching .kicad_pcb board.");
+      if (files.some(f => ext(f.name)==="lst")) throw Error("Open Variants.lst together with its OrCAD .DSN schematic to import assembly variants.");
       if (results.some(r => r.kicadProject)) throw Error("Select the .kicad_pro together with its .kicad_sch and .kicad_pcb files.");
       if (results.some(r => r.easyedaProject)) throw Error("Select the .eprj3 together with the .esch2 and .epcb2 files in its sch and pcb folders, or open the project as an .epro2.");
       throw Error("No supported documents were found.");
