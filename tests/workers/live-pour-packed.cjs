@@ -167,9 +167,9 @@ async function session(name, project, steps) {
   if (!board.items.some(i => i.kind === "polygon" && !i.cutout)) board.items.push(P.make((board.outline?.length > 2 ? board.outline : rect(0, 0, 60, 40)).map(p => [...p]), {id: "gnd", net: "GND", layer: "Top"}));
   if (!board.pcbDrawing?.pourSignatures) P.apply(board, defs, {project, reuse: false});
   let revision = 0, fresh = 0;
-  let turn = 0, hand = null;
+  let turn = 0, hand = null, other = null; // (other: a document shown in place of the board)
   const listeners = new Set(), previous = [], future = [], emit = source => { revision++; for (const fn of listeners) fn({source}); };
-  const host = {project: () => project, doc: () => board, defs: () => defs, revision: () => revision, drag: () => hand, on(event, fn) { if (event === "change") listeners.add(fn); }, info() {},
+  const host = {project: () => project, doc: () => other ?? board, defs: () => defs, revision: () => revision, drag: () => hand, on(event, fn) { if (event === "change") listeners.add(fn); }, onEdit(fn) { listeners.add(fn); }, info() {},
     edit(fn) { U.checkpoint(previous, future, U.mark(project)); fn(); J.record(project); emit(); }, derive(fn) { fn(); J.record(project); emit("pours"); }};
   // A drag's pause, and what is solved ahead at it (WaffleAdaptive, WaffleAdaptiveSensors).
   let pause = null, ahead = null;
@@ -269,15 +269,34 @@ async function session(name, project, steps) {
       assert.equal(shown.has(id), !marked.includes(id), name + ", " + what + ": " + id + (shown.has(id) ? " is drawn and not verified" : " is verified and not drawn"));
   };
   const idle = async (what = "a refill") => { P.live.schedule(); do { seen(what); await new Promise(setImmediate); } while (P.live.busy || P.tiles.busy); seen(what + ", at rest"); };
+  // Whether a point is on the copper a list draws: a tile that is shown stands for what is stored under it.
+  const inside = (x, y, rings) => rings.reduce((on, ring) => P._internal.pointInRing(x, y, ring) === 1 ? !on : on, false);
+  const covers = (list, id, x, y) => {
+    const own = list.filter(q => q.polygon === id), patch = own.find(q => q.patch)?.patch, {grid: g} = patch ?? {};
+    const t = g && Math.floor(((y - g.oy) * g.S - g.gy0) / g.TS) * g.cols + Math.floor(((x - g.ox) * g.S - g.gx0) / g.TS);
+    return patch?.shown.has(t) ? inside(x, y, patch.tiles.get(t) ?? []) : own.some(q => !q.patch && inside(x, y, P.rings(q)));
+  };
+  // Round an object in the hand, and where it was, each pour that is drawn has the copper of a full repour of the board
+  // as it is now. (Not asked within .05 mm of an edge: the tiles and the whole pour round a curve each their own way.)
+  const follows = (what, spots) => {
+    const shown = drawn(), {full} = repoured(), wrong = [];
+    for (const {id} of live()) if (shown.some(q => q.polygon === id)) for (const [X, Y] of spots) for (let k = 0; k < 16; k++) {
+      const x = X + k % 4 * .3 - .45, y = Y + (k >> 2) * .3 - .45, truth = covers(full.pcbDrawing.pours, id, x, y);
+      if ([[.05, 0], [-.05, 0], [0, .05], [0, -.05]].some(([a, b]) => covers(full.pcbDrawing.pours, id, x + a, y + b) !== truth)) continue;
+      if (covers(shown, id, x, y) !== truth) wrong.push([id, +x.toFixed(2), +y.toFixed(2), truth]);
+    }
+    assert.deepEqual(wrong, [], name + ", " + what + ": the copper round the object in the hand");
+  };
   // An object is dragged: the canvas keeps the pours, and those that are drawn follow it.
-  const dragged = async what => {
+  // (near: other places to look at; own: not the object's, as tiles built during a drag start from where it is by then.)
+  const dragged = async (what, item = one(["track", "via"]), near = [], own = true) => {
     if (!drawn().length) return;
-    const item = one(["track", "via"]), was = structuredClone(item);
+    const spot = () => item.points ? item.points[0] : [item.x, item.y], from = [...spot()], was = structuredClone(item);
     for (let k = 0; k < 400 && !P.tiles.state; k++) await new Promise(ok => setTimeout(ok, 5));
     hand = {kind: "move", before: U.mark(project), items: [item], lastDelta: [1, 0]};
     for (let k = 0; k < 3; k++) {
       assert.ok(P.tiles.dragVisible(board), name + ", " + what + ": the canvas keeps the pours");
-      shift(item); P.tiles.schedule([item.id]); seen(what); while (P.tiles.busy) await new Promise(setImmediate); seen(what);
+      shift(item); P.tiles.schedule([item.id]); seen(what); while (P.tiles.busy) await new Promise(setImmediate); seen(what); follows(what, [...own ? [from, spot()] : [], ...near]);
     }
     const to = structuredClone(item); for (const k of Object.keys(item)) delete item[k]; Object.assign(item, was);
     hand = null; host.edit(() => Object.assign(item, to));
@@ -304,6 +323,35 @@ async function session(name, project, steps) {
     if (quick.state === "current") assert.equal(shown.length, full.pcbDrawing.pours.filter(x => x.polygon != null).length, name + ", " + what + ": all of it is drawn");
     return quick.state;
   };
+  // This edit pours the whole board, the core fails once in it, at this solve, and the run goes on.
+  const fails = (calls, edit = () => shift(one(copper))) => {
+    const core = P._internal.core, {solve} = core; let result;
+    core.solve = task => { if (!calls--) throw Error("a fault of its own"); return solve(task); };
+    try { host.edit(() => { edit(); result = P.apply(board, defs, {project, reuse: false}); }); } finally { core.solve = solve; }
+    if (calls < 0) assert.ok(result.failed.some(f => f.reason.includes("a fault of its own")));
+  };
+  const repour = () => P.repour(board, defs, {project}, fn => host.edit(fn), () => {});
+  // However a pour that failed is drawn again, the first drag after it finds its copper as it is: the tiles leave it out
+  // while it is hidden, and lack what moved in the edit that failed.
+  const recovered = async where => {
+    const {id, ...home} = structuredClone(board.items.find(i => i.kind === "via" && i.net === "A"));
+    const undo = async (n = -1) => { await idle(); go(n); }, back = (away, home) => async () => { host.edit(away); await idle(); await home(); };
+    const ways = {
+      "an edit": () => host.edit(() => shift(row(id))), "Repour All": repour, "that pour filled alone": () => host.edit(() => P.apply(board, defs, {project, only: ["top"]})),
+      undo: () => undo(), "undo, redo and Repour All": async () => { await undo(); await undo(1); await idle(); await repour(); },
+      "shelving, back and Repour All": back(() => { row("top").shelved = true; }, async () => { host.edit(() => { delete row("top").shelved; }); await idle(); await repour(); }),
+      "deleting, and undo of it all": back(() => { board.items.splice(board.items.indexOf(row("top")), 1); }, async () => { await undo(); await undo(); }),
+      "Repour All with another document shown": async () => { other = {id: "other", kind: "schematic", items: []}; emit(); await repour(); other = null; emit(); }
+    };
+    if (!row("beside")) host.edit(() => board.items.push({...home, id: "beside", net: "BESIDE", y: home.y + .9}));
+    for (const way of Object.keys(ways)) for (const built of ["before the failure", "while it was hidden", "before the failure, at once"]) {
+      const what = "a drag after " + way + ", " + where + ", tiles built " + built, hidden = () => !drawn().some(x => x.polygon === "top"), spot = () => [row("beside").x, row("beside").y + .2], at = spot();
+      host.edit(() => Object.assign(row(id), home)); await idle(); await repour(); await idle(); fails(0, () => { row("beside").x += at[0] > home.x ? -.3 : .3; }); await idle(); assert.ok(hidden(), what + ": the pour failed");
+      if (built === "while it was hidden") { P.tiles.enable(false); P.tiles.enable(true); P.tiles.rebuild(); await idle(); assert.deepEqual(P.tiles.state.left, ["top"], what); }
+      await ways[way](); if (!built.endsWith("at once")) { await idle(); assert.ok(!hidden(), what + ": it is drawn"); } // (at once: before the refill of that edit)
+      await dragged(what, row(id), [at, spot()], !built.endsWith("at once")); await idle();
+    }
+  };
   // Random edits between refills that fail as a whole, pours that fail alone, pours filled alone and a rule that cannot
   // be asked. Nothing waits for the copper in between (P.settle), which would repour all.
   const faulty = async rounds => {
@@ -312,13 +360,8 @@ async function session(name, project, steps) {
     const ways = {
       edit: some, drag: () => dragged("a drag between faults"), broken: () => broken(edits.several), lost: () => broken(edits.several, true),
       "rule off": () => host.edit(() => { twin.ref = "U1"; }), "rule on": () => host.edit(() => { twin.ref = ref; }),
-      // (the core fails once, and the run goes on)
-      "one fails": () => {
-        const core = P._internal.core, {solve} = core; let calls = Math.floor(r() * 4), result;
-        core.solve = task => { if (!calls--) throw Error("a fault of its own"); return solve(task); };
-        try { host.edit(() => { shift(one(copper)); result = P.apply(board, defs, {project, reuse: false}); }); } finally { core.solve = solve; }
-        if (calls < 0) assert.ok(result.failed.some(f => f.reason.includes("a fault of its own")));
-      },
+      "one fails": () => fails(Math.floor(r() * 4)),
+      "repour all, drag": async () => { await repour(); await idle(); await dragged("a drag after Repour All"); },
       "one filled": () => {
         const hidden = new Set(live().map(p => p.id)); for (const x of drawn()) hidden.delete(x.polygon);
         const {id} = pick(live()); let filled; host.edit(() => { filled = P.apply(board, defs, {project, only: [id]}); });
@@ -374,6 +417,7 @@ async function session(name, project, steps) {
       if (k === 8) { const seen = await faulty(rounds); if (process.argv.includes("--rounds")) console.log(seen); }
     }
   }
+  if (name === "edge") { await recovered("with workers"); P.live.useWorker(false); await recovered("in the page"); }
   P.live.reset(); delete G.WaffleAdaptive; G.WaffleKernelHost?.provide?.("adaptive", null); delete G.WaffleAdaptiveSensors; prefer(true);
   return {sent, answers, told, rows: board.items.length};
 }

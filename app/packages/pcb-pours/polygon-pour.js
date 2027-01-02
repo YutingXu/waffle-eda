@@ -12200,6 +12200,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(copper.store())return WaffleFollow.again({asked:true});
       markWaiting(H,doc);
       syncRefillFault(doc,true);
+      tilesAfterRefill(H,doc);
       if(live.asked===doc)live.asked=null;
       return true;
     }catch(e){
@@ -12314,7 +12315,6 @@ globalThis.WafflePolygonPour=(()=>{
         tileSettled(doc,committedRev);
         // Sessions built before a refill loaded the engine are built again: their worker's source has none.
         if(tiles.bare&&!tiles.busy&&!tiles.building&&globalThis.WaffleEngine?.available)dropTileWorker();
-        tilesAfterRefill(H,doc);
         wakeVerifying(doc);
       }
       if(r.ids.length)live.last={ids:r.ids,ms:now()-t0,main:r.transport.ms+commit,
@@ -12405,7 +12405,7 @@ globalThis.WafflePolygonPour=(()=>{
         const next=runnableStale(doc,defs,{project:H.project()},staleAfter,result.signatures,failures(doc),id=>eligible.has(id));
         const committedRev=revisionOf(H);
         live.cache={doc,rev:committedRev,defs,all:staleAfter,ids:next,runnable:true};
-        if(!next.length){tileSettled(doc,committedRev);tilesAfterRefill(H,doc);wakeVerifying(doc);}
+        if(!next.length){tileSettled(doc,committedRev);wakeVerifying(doc);}
         live.last={ids:result.only,ms:now()-t0,main,longest:steps,commit:now()-tc,polygons:result.stats.polygons,at:Date.now(),slices};
         return next.length>0;
       }};
@@ -13075,6 +13075,9 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // The items that changed since the sessions were last told, and the diff for each session.
   function tileDiff(doc,defs,st,options,only,itemsById){const g=tileDiffSteps(doc,defs,st,options,only,false,itemsById);let r=g.next();while(!r.done)r=g.next();return r.value;}
+  // Whether a pour that the sessions left out while it was not drawn (st.left) is drawn again, however that came: no
+  // session holds its copper as the board is now, and they are built anew.
+  const lacksPour=(st,withheld)=>st.left.some(id=>!withheld.has(id));
   // tileDiff in steps: yields every DIFF_CHUNK items of the scan (live pours run it in short tasks).
   const DIFF_CHUNK=3000;
   // The old and new role of a component can affect pads anywhere on one of its nets.
@@ -13117,7 +13120,8 @@ globalThis.WafflePolygonPour=(()=>{
       }
       if(seen.size!==st.prints.size)for(const [id,p] of st.prints)if(!seen.has(id))update(id,null,p);
     }
-    if(relink)return null;
+    const withheld=withheldPours(doc);
+    if(relink||lacksPour(st,withheld))return null;
     if(!changed.length&&!removed.length)return {diffs:[],changed,removed};
     const remove=[...changed.map(i=>i.id),...removed],diffs=[];
     const byId=options.tileEdit?.byPolygon||new Map((doc.items||[]).filter(i=>i.kind==="polygon").map(i=>[i.id,i]));
@@ -13132,10 +13136,9 @@ globalThis.WafflePolygonPour=(()=>{
     const connect=changed.length?(baseConnect||st.connect.cx):null;
     // Once for all the pours: it looks through the whole board.
     if(changed.length)options={...options,ruleReach:ruleReach(doc,pourRules(doc,options),options)};
-    const withheld=withheldPours(doc);
     for(const spec of st.specs){
       const p=byId.get(spec.id);if(!p)return null;
-      if(withheld.has(p.id)){if(!st.left.includes(p.id))st.left.push(p.id);continue;} // (tilesAfterRefill)
+      if(withheld.has(p.id)){if(!st.left.includes(p.id))st.left.push(p.id);continue;}
       const job=changed.length?prepare(doc,defs,p,{...options,connect,keyed:true,arcs:false,poured:[],items:changed,noGlobals:true,frame:{S:spec.S,ox:spec.ox,oy:spec.oy,extent:LIMIT/spec.S}}):{task:null};
       if(job.frameOverflow)return null;
       diffs.push({id:spec.id,remove,pack:packJob(job)});
@@ -13491,11 +13494,11 @@ globalThis.WafflePolygonPour=(()=>{
     const drawing=doc.pcbDrawing;
     return !!drawing?.pours?.length&&!drawing.pours.some(r=>r.source!=null||r.polygon==null)&&!queryPending(doc,{project});
   }
-  // After a refill: where a pour that the sessions left out is filled again they are built anew, and so are those that
-  // ended with a rule that cannot be asked.
+  // After a refill, which follows every edit, sessions that lack a pour are built anew, and so are those that ended with
+  // a rule that cannot be asked: before a drag, whose first frames would show no pour meanwhile.
   function tilesAfterRefill(H,doc){
     if(H.doc?.()!==doc)return;
-    const withheld=tiles.state?.left.length?withheldPours(doc):null,late=!!withheld&&tiles.state.left.some(id=>!withheld.has(id));
+    const late=!!tiles.state?.left.length&&lacksPour(tiles.state,withheldPours(doc));
     if(late)forgetTilePreview();
     if(canMirrorBoard(doc,H.project?.()))warmMirrorTiles(H);
     else if(late||!tiles.state&&hasFailures(doc))tileSchedule();
