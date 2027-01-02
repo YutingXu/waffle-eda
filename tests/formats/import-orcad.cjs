@@ -2260,9 +2260,174 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     const v2 = buildOlb(encLibraryStream({major: 2, minor: 0}));
     assert.throws(() => readLib("OLD.OLB", v2), /old version of OrCAD Capture \(file format 2\.0\)/);
     const trunc = buildOlb(encLibraryStream({}).subarray(0, 60));
-    assert.throws(() => readLib("TRUNC.OLB", trunc), /damaged/);
+    assert.throws(() => readLib("TRUNC.OLB", trunc), /OrCAD library is damaged/);
     assert.throws(() => readLib("NOT.OLB", new Uint8Array([1, 2, 3, 4])), /not an OrCAD Capture library/);
-    assert.throws(() => readLib("BADCFB.OLB", synthOlb.subarray(0, 512)), /damaged/);
+    assert.throws(() => readLib("BADCFB.OLB", synthOlb.subarray(0, 512)), /OrCAD library is damaged/);
+
+    // Review regressions (OLB-R1..R4)
+    // 1. .OLB renamed to .dsn throws library-not-design error via read()
+    assert.throws(() => readLib("RENAMED.dsn", fixture("power", "POWER.OLB")), /This is an OrCAD library \(\.olb\), not a design\./);
+
+    // 2. Non-ASCII .OLB filename does not trigger false Text/approximated warning
+    {
+      const {rows: r2, sink: s2} = makeSink();
+      const pwr = readLib("caf\u00e9_POWER.OLB", fixture("power", "POWER.OLB"), s2);
+      assert.equal(pwr.library.length, 2);
+      assert.ok(!r2.some(r => r.kind === "Text" && r.status === "approximated"), "non-ASCII .OLB filename does not trigger false Text warning");
+    }
+
+    // 3. Wrong record types in Packages/* and Symbols/* are counted in lost (never silently accepted)
+    {
+      const badPkg = Buffer.concat([u16(0), encSymbol({type: R.VIEW, name: "NOT_A_PKG"})]);
+      const badCell = Buffer.concat([u16(1), encSymbol({type: R.VIEW, name: "NOT_A_CELL"}), u16(0), encPackage({name: "BAD_CELL_PKG"})]);
+      const badView = Buffer.concat([u16(1), encPartCell({name: "V", views: ["V.Normal"]}), u16(1), encPackage({name: "NOT_A_VIEW"}), encPackage({name: "BAD_VIEW_PKG", devices: [{unit: "A", cell: "V", pins: []}]})]);
+      const badSym = encPackage({name: "NOT_A_SYM"});
+      const badOlb = buildOlb(encLibraryStream({strings: [""]}), {
+        "Packages/WRONG_PKG": badPkg, "Packages/WRONG_CELL": badCell, "Packages/WRONG_VIEW": badView, "Symbols/WRONG_SYM": badSym
+      });
+      const {rows: rb, sink: sb} = makeSink();
+      const resBad = readLibDirect("WRONG.OLB", badOlb, sb);
+      assert.equal(resBad.library.length, 0, "misaligned record types do not emit bogus definitions");
+      for (const p of ["Packages/WRONG_PKG", "Packages/WRONG_CELL", "Packages/WRONG_VIEW", "Symbols/WRONG_SYM"])
+        assert.ok(rb.some(r => r.kind === "Record" && r.status === "dropped" && r.ref.object === p), p + " counted in lost");
+    }
+
+    // 4. Out-of-range i32 coordinate scrubbed by readLibrary() directly and passes validateDef()
+    {
+      const hugePkg = encPkgStream({
+        cells: [{name: "HUGE_COORD", views: [{
+          name: "HUGE_COORD.Normal",
+          primitives: [encRect(0, 0, 40, 40), encRect(0, 0, 0x40000000, 40)],
+          pins: [
+            {name: "OK", start: [0, 10], hot: [-20, 10]},
+            {name: "FAR", start: [0, 20], hot: [0x40000000, 20]}
+          ]
+        }]}],
+        pkg: {name: "HUGE_COORD", prefix: "U", devices: [{unit: "A", cell: "HUGE_COORD", pins: [{number: "1"}, {number: "2"}]}]}
+      });
+      const resHuge = readLibDirect("HUGE.OLB", buildOlb(encLibraryStream({strings: [""]}), {"Packages/HUGE_COORD": hugePkg}));
+      assertAllValid(resHuge.library, "HUGE.OLB");
+      assert.deepEqual(resHuge.library[0].symbol.pins.map(p => p.number), ["1"], "out-of-range pin scrubbed");
+      assert.ok(resHuge.notes.some(n => /invalid coordinates/.test(n)), "scrub note recorded");
+    }
+
+    // 5. Collisions across Packages/*, Aliases, and Symbols/* + approximated alias inheritance + dedupPins + cleanups
+    {
+      const s = ["", "PACK_SHORT", "(GND,GND2)", "Value", "10k_PROP", "   ", "BLANK_VAL"];
+      const gndPkg = name => encPkgStream({
+        cells: [{name: "G", views: [{name: "G.Normal", pins: [{name: "P", start: [0, 10], hot: [-20, 10]}]}]}],
+        pkg: {name, prefix: "U", devices: [{unit: "A", cell: "G", pins: [{number: "1"}]}]}
+      });
+      // PACK_SHORT hidden pin before visible pin with same number "1" -> schDrawing.pins stays synchronized
+      const shortDupPkg = encPkgStream({
+        cells: [{name: "SD", views: [{
+          name: "SD.Normal", pairs: [[1, 2], [3, 4], [5, 6]],
+          pins: [
+            {name: "GND2", start: [0, 20], hot: [-20, 20]},
+            {name: "GND", start: [0, 10], hot: [-20, 10]}
+          ]
+        }]}],
+        pkg: {name: "   ", prefix: "U", devices: [{unit: "A", cell: "SD", pins: [{number: "1", ignored: true}, {number: "1"}]}]}
+      });
+      // Multi-section .Normal + .Convert with duplicate pin "1" in Gate A and shared power pin "1_2"
+      const multiNorm = {
+        name: "M.Normal",
+        pins: [
+          {name: "A", start: [0, 10], hot: [-20, 10]},
+          {name: "B", start: [0, 30], hot: [-20, 30]},
+          {name: "VCC", start: [20, 0], hot: [20, 0], shape: GLOBAL, type: POWER}
+        ]
+      };
+      const multiConv = {...multiNorm, name: "M.Convert"};
+      const multiDupPkg = encPkgStream({
+        cells: [{name: "M", views: [multiNorm, multiConv]}],
+        pkg: {
+          name: "MULTI_DUP", prefix: "U",
+          devices: [
+            {unit: "A", cell: "M", pins: [{number: "1"}, {number: "1"}, {number: "1_2"}]},
+            {unit: "B", cell: "M", pins: [{number: "2"}, {number: "3"}, {number: "1_2"}]}
+          ]
+        }
+      });
+      // Heterogeneous package where section A has only .Normal and section B has only .Convert -> hasAlt must be false
+      const splitAltPkg = encPkgStream({
+        cells: [
+          {name: "SA", views: [{name: "SA.Normal", pins: [{name: "A", start: [0, 10], hot: [-20, 10]}]}]},
+          {name: "SB", views: [{name: "SB.Convert", pins: [{name: "B", start: [0, 10], hot: [-20, 10]}]}]}
+        ],
+        pkg: {name: "SPLIT_ALT", prefix: "U", devices: [{unit: "A", cell: "SA", pins: [{number: "1"}]}, {unit: "B", cell: "SB", pins: [{number: "2"}]}]}
+      });
+      const colOlb = buildOlb(
+        encLibraryStream({
+          strings: s,
+          aliases: [
+            ["MULTI_ALIAS", "MULTI_DUP"],
+            ["GND", "SPLIT_ALT"] // collides with Packages/GND
+          ]
+        }),
+        {
+          "Packages/GND": gndPkg("GND"),
+          "Packages/GND_DUP": gndPkg("gnd"),
+          "Packages/SHORT_DUP": shortDupPkg,
+          "Packages/MULTI_DUP": multiDupPkg,
+          "Packages/SPLIT_ALT": splitAltPkg,
+          "Symbols/GND": encSymbol({type: R.GLOBAL, name: "GND", pins: [{name: "GND", start: [0, 10], hot: [0, 0]}]})
+        }
+      );
+      const {rows: rc, sink: sc} = makeSink();
+      const resCol = readLibDirect("COLLIDE.OLB", colOlb, sc);
+      assertAllValid(resCol.library, "COLLIDE.OLB");
+      const entries = resCol.library.map(d => d.source.entry.toUpperCase());
+      assert.equal(new Set(entries).size, entries.length, "all source.entry values are case-insensitively unique");
+      const pwrGnd = resCol.library.find(d => d.category === "Power");
+      assert.equal(pwrGnd.name, "GND (Power)", "colliding Symbols/GND disambiguated cleanly");
+      assert.equal(pwrGnd.source.entry, "GND (Power)");
+      assert.equal(pwrGnd.symbol.pins[0].connectTo, "GND", "disambiguated power symbol keeps original net name");
+
+      // PACK_SHORT duplicate pin keeps schDrawing.pins synchronized + whitespace name/param/value cleanups
+      const sd = resCol.library.find(d => d.name === "SHORT_DUP");
+      assert.ok(sd, "whitespace-only pack.name falls back to streamName");
+      assert.equal(sd.value, "10k_PROP", "inherits Value property when view.value is empty");
+      assert.equal(Object.keys(sd.parameters).some(k => !k.trim()), false, "blank property keys skipped");
+      const visPin = sd.symbol.pins.find(p => !p.hidden);
+      assert.equal(visPin.number, "1_2", "visible pin renamed to 1_2");
+      assert.deepEqual(sd.schDrawing.pins.map(t => t.number), ["1_2"], "schDrawing.pins stays synchronized with visible pin");
+
+      // Multi-section duplicate avoids shared pin "1_2" and stays identical across .Normal and .Convert
+      const md = resCol.library.find(d => d.name === "MULTI_DUP");
+      const gateANorm = md.symbol.pins.filter(p => p.part === 1 && p.alt === false).map(p => p.number);
+      const gateAConv = md.symbol.pins.filter(p => p.part === 1 && p.alt === true).map(p => p.number);
+      assert.deepEqual(gateANorm, ["1", "1_3"], "gate-local duplicate skips shared power pin 1_2");
+      assert.deepEqual(gateAConv, ["1", "1_3"], ".Convert matches .Normal duplicate numbering");
+
+      // Alias inherits approximated status & reason; colliding alias adds to notes
+      const aliasRow = rc.find(r => r.kind === "Part alias" && r.ref.object === "MULTI_ALIAS");
+      assert.equal(aliasRow?.status, "approximated", "alias of approximated package inherits approximated status");
+      assert.match(aliasRow?.reason || "", /Duplicate pin number 1 was renamed to 1_3/);
+      assert.ok(resCol.notes.some(n => /Part aliases skipped.*GND/.test(n)), "colliding alias recorded in notes");
+
+      // Split .Normal/.Convert across different sections does not set alternate
+      const sa = resCol.library.find(d => d.name === "SPLIT_ALT");
+      assert.equal(sa.symbol.alternate, undefined, "hasAlt requires same section to have both .Normal and .Convert");
+    }
+
+    // 6. Alias budget enforcement stops extreme alias amplification
+    {
+      const manyPins = Array.from({length: 500}, (_, i) => ({name: "P" + i, start: [0, i * 10], hot: [-20, i * 10]}));
+      const manyRects = Array.from({length: 500}, (_, i) => encRect(0, i * 10, 40, i * 10 + 5));
+      const bigPkg = encPkgStream({
+        cells: [{name: "BIG", views: [{name: "BIG.Normal", primitives: manyRects, pins: manyPins}]}],
+        pkg: {name: "BIG", prefix: "U", devices: [{unit: "A", cell: "BIG", pins: manyPins.map((_, i) => ({number: String(i + 1)}))}]}
+      });
+      const aliases = Array.from({length: 750}, (_, i) => ["BIG_A_" + i, "BIG"]);
+      const bombOlb = buildOlb(encLibraryStream({strings: [""], aliases}), {"Packages/BIG": bigPkg});
+      WaffleImportFormats.resetBudget();
+      try {
+        assert.throws(() => readLibDirect("BOMB.OLB", bombOlb), /more geometry than Waffle imports/);
+      } finally {
+        WaffleImportFormats.resetBudget();
+      }
+    }
   }
 }
 console.log("OrCAD import: nets match Capture's own netlist");

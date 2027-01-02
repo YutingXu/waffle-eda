@@ -4,7 +4,7 @@
 //
 // Derived from universal-netlist (Apache-2.0, Copyright 2024-2026 Valentino Zegna; docs/cadence-dsn-format.md at a02ddfd0,
 // app/packages/import-export-orcad/universal-netlist-LICENSE) and OpenOrCadParser (MIT, Copyright (c) 2021 Dominik Wernberger;
-// app/packages/import-export-orcad/OpenOrCadParser-LICENSE): the .DSN record layouts were rewritten and adapted in JavaScript
+// app/packages/import-export-orcad/OpenOrCadParser-LICENSE): the .DSN and .OLB record layouts were rewritten and adapted in JavaScript
 // for Waffle EDA (see THIRD_PARTY_NOTICES.md). Nothing is skipped: each read names a field, each stream must end at its last
 // byte, and each record at the boundary its prefix gives. Unknown bytes start with "unknown", zero words with "reserved".
 const CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
@@ -34,7 +34,7 @@ class Bytes {
 // ------------------------------------------------------------------ record frame
 // How many 9-byte prefixes a record of each type has, and which types have no property list.
 const PREFIXES = {2: 3, 4: 1, 6: 3, 9: 1, 10: 2, 12: 3, 13: 4, 16: 2, 17: 2, 20: 2, 21: 2, 23: 3, 24: 5, 26: 2, 27: 2, 29: 2, 31: 3, 32: 2, 33: 4, 34: 4, 35: 4, 37: 2, 38: 2, 39: 2,
-  48: 2, 49: 2, 52: 1, 53: 1, 55: 2, 56: 2, 57: 2, 58: 2, 59: 2, 60: 2, 61: 2, 62: 2, 64: 4, 65: 3, 66: 1, 67: 1, 68: 1, 69: 1, 75: 4, 76: 4, 77: 3, 82: 1, 88: 2, 89: 2, 91: 1};
+  48: 2, 49: 2, 52: 1, 53: 1, 55: 2, 56: 2, 57: 2, 58: 2, 59: 2, 60: 2, 61: 2, 62: 2, 64: 4, 65: 3, 66: 1, 67: 1, 68: 1, 69: 1, 75: 4, 76: 4, 77: 3, 82: 1, 88: 2, 89: 2, 91: 1, 98: 4};
 // -> {type, stops: outermost first, pairs: [[name, value]] as text numbers, extension: bytes}
 function frame(c, {bare = false} = {}) {
   const type = c.b[c.at], stops = [];
@@ -56,7 +56,7 @@ function wrapper(c) { if (c.get("u32") !== MARK) c.fail("no preamble"); return c
 
 // ------------------------------------------------------------------ the design
 const PRIMITIVE = {40: "rectangle", 41: "line", 42: "arc", 43: "ellipse", 44: "polygon", 45: "polyline", 46: "text", 47: "picture", 87: "bezier", 90: "embedded object"};
-const SYMBOL = {24: "part view", 33: "power symbol", 34: "port symbol", 35: "off-page symbol", 64: "title block symbol", 75: "check mark symbol", 76: "bookmark symbol"};
+const SYMBOL = {24: "part view", 33: "power symbol", 34: "port symbol", 35: "off-page symbol", 64: "title block symbol", 75: "check mark symbol", 76: "bookmark symbol", 98: "pin shape symbol"};
 const ERROR = "Unread stream";
 
 // -> entries: [{kind, id, fields, extra: {stream, parent, children..., raw facts}}]; parent is another entry.
@@ -192,7 +192,10 @@ function readDesign(bytes, file) {
     e.extra.devices = c.list("u16", n => {
       const df = frame(c), d = add(kind + "/section", e, c.read("str unit cell"), {index: n});
       properties(d, df);
-      d.extra.pins = c.list("u16", k => { const p = add(kind + "/section/pin", d, c.read("str number u8 flag"), {position: k + 1}); p.fields.group = p.fields.flag & 0x7f; p.fields.ignored = p.fields.flag >> 7; delete p.fields.flag; return p; });
+      d.extra.pins = c.list("u16", k => {
+        if (c.at + 2 <= c.b.length && c.view.getInt16(c.at, true) === -1) { c.at += 2; return add(kind + "/section/pin", d, {number: "", group: 0x7f, ignored: 1}, {position: k + 1}); }
+        const p = add(kind + "/section/pin", d, c.read("str number u8 flag"), {position: k + 1}); p.fields.group = p.fields.flag & 0x7f; p.fields.ignored = p.fields.flag >> 7; delete p.fields.flag; return p;
+      });
       c.stop(df.stops[0], "a section");
       return d;
     });
@@ -295,6 +298,7 @@ function readDesign(bytes, file) {
     [/^(Views|Symbols|Packages|Cells|Parts|ExportBlocks|Graphics) Directory$/, c => directory(c.name)(c)],
     [/^(Symbols|Graphics)\/\$Types\$$/, c => typeList(c.name)(c)],
     [/^Symbols\/[^/]+$/, c => symbol(c, null, "Symbols/" + (SYMBOL[c.b[0]] || c.fail("a symbol of the unknown type " + c.b[0])))],
+    [/^Packages\/.*_pDboPackage_Copy_/i, c => add("Packages/copy", null, {stream: c.name, bytes: c.raw(c.b.length)})],
     [/^Packages\/[^/]+$/, c => {
       const e = add("Packages", null, {stream: c.name});
       c.list("u16", () => { cell(c, {copy: true}, "Packages/part cell", e); c.list("u16", () => symbol(c, e, "Packages/part view")); });

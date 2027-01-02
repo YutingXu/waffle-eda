@@ -47,6 +47,9 @@ assert.equal(detect("short.olb",Uint8Array.of(0xd0,0xcf,0x11,0xe0)),undefined,"t
 assert.match(R.unrecognised("board.dsn").message,/not an OrCAD Capture design.*Specctra.*board\.dsn/);
 assert.throws(()=>WaffleTranslators.import([{name:"board.dsn",bytes:new TextEncoder().encode('(pcb "board.dsn" (parser))')}]),
   /not an OrCAD Capture design.*Specctra/);
+assert.match(R.unrecognised("not-cfb.olb").message,/not an OrCAD Capture library.*not-cfb\.olb/);
+assert.throws(()=>WaffleTranslators.import([{name:"not-cfb.olb",bytes:new TextEncoder().encode("plain text")}]),
+  /not an OrCAD Capture library/);
 assert.equal(R.forName("SHEET.SCHDOC").id,"altium");
 assert.ok(R.isLibrary("parts.KICAD_SYM") && R.isProject("power.PrjPcb"));
 assert.equal(R.get("odb").import,false);

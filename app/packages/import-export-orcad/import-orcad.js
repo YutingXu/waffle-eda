@@ -371,6 +371,7 @@ globalThis.WaffleOrcadImport = (() => {
   // `shorts` are groups of pin names that the package joins inside. A section leaves a pin that it ignores out, but one
   // of a group is on the net of the group's drawn pin, and so at its place.
   function section(view, slots, tag, font, net, free, shorts, own, shared = null, emittedShared = null, modeTag = {}) {
+    if (view.pins.length) F().spend(view.pins.length);
     const out = {shapes: view.primitives.flatMap(p => shapes(p, font)).map(s => ({...s, style: "body", ...tag})), pins: [], text: []};
     const shortTarget = pin => {
       const group = shorts.find(g => g.includes(pin.name.toUpperCase()));
@@ -429,7 +430,10 @@ globalThis.WaffleOrcadImport = (() => {
   const propVal = (pairs, keyUp) => { let found; for (const [k, v] of pairs || []) if (k.toUpperCase() === keyUp) found = String(v ?? "").trim(); return found; };
   const parametersOf = (properties, canonical = null) => {
     const out = {};
-    for (const [u, [k, v]] of properties) if (!FIXED.has(u)) F().put(out, canonical?.get(u)?.[0] || k, v);
+    for (const [u, [k, v]] of properties) {
+      const key = canonical?.get(u)?.[0] || k;
+      if (!FIXED.has(u) && key && key.trim()) F().put(out, key, v);
+    }
     return out;
   };
   function applyPartDisplays(q, out, def, placed, inherited, reasons, text, font) {
@@ -519,15 +523,16 @@ globalThis.WaffleOrcadImport = (() => {
     if (several) symbol.parts = devices.length;
     const dedupReasons = [];
     if (dedupPins) {
-      const seenPins = new Map(), usedByBucket = new Map(), textByBucket = new Map(), claimed = new Set();
-      const bucketOf = p => (p.part || 0) + "|" + (p.alt === true ? 1 : 0);
-      for (const p of symbol.pins) { const b = bucketOf(p); (usedByBucket.get(b) || usedByBucket.set(b, new Set()).get(b)).add(String(p.number)); }
-      for (const t of pins) { const k = bucketOf(t) + "|" + t.number; (textByBucket.get(k) || textByBucket.set(k, []).get(k)).push(t); }
+      const seenPins = new Map(), allExisting = new Set(symbol.pins.map(p => String(p.number))), usedByMode = new Map(), sharedByMode = new Map(), textByBucket = new Map(), claimed = new Set();
+      const modeOf = p => p.alt === true ? 1 : 0, bucketOf = p => (p.part || 0) + "|" + modeOf(p);
+      for (const p of symbol.pins) if (!p.part) { const m = modeOf(p); (sharedByMode.get(m) || sharedByMode.set(m, new Set()).get(m)).add(String(p.number)); }
+      for (const t of pins) if (t.number) { const k = bucketOf(t) + "|" + t.number; (textByBucket.get(k) || textByBucket.set(k, []).get(k)).push(t); }
       for (const p of symbol.pins) {
-        const b = bucketOf(p), num = String(p.number), k = b + "|" + num;
-        const hit = textByBucket.get(k)?.find(t => !claimed.has(t) && t.end[0] === p.x && t.end[1] === p.y);
-        if (!seenPins.has(k)) { seenPins.set(k, p); if (hit) claimed.add(hit); continue; }
-        const used = usedByBucket.get(b); let n = 2, next = num + "_" + n;
+        const m = modeOf(p), b = bucketOf(p), num = String(p.number), k = b + "|" + num;
+        const hit = !p.hidden && !p.hideNumber ? textByBucket.get(k)?.find(t => !claimed.has(t) && t.end[0] === p.x && t.end[1] === p.y) : null;
+        if (!seenPins.has(k) && !(p.part && sharedByMode.get(m)?.has(num))) { seenPins.set(k, p); if (hit) claimed.add(hit); continue; }
+        const used = usedByMode.get(m) || usedByMode.set(m, new Set(allExisting)).get(m);
+        let n = 2, next = num + "_" + n;
         while (used.has(next)) next = num + "_" + (++n);
         used.add(next); p.number = next; seenPins.set(b + "|" + next, p);
         if (hit) { claimed.add(hit); hit.number = next; }
@@ -1262,10 +1267,17 @@ globalThis.WaffleOrcadImport = (() => {
       if (typeof v === "string") { if (/[^\0-\x7f]/.test(v)) return true; }
       else if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) stack.push(v[i]); }
       else if (v && typeof v === "object") {
-        for (const k of Object.keys(v)) if (k !== "sourceName" && k !== "src") stack.push(k, v[k]);
+        for (const k of Object.keys(v)) if (k !== "sourceName" && k !== "src" && k !== "source") stack.push(k, v[k]);
       }
     }
     return false;
+  }
+  function clonePlain(v) {
+    if (!v || typeof v !== "object") return v;
+    if (Array.isArray(v)) return v.map(clonePlain);
+    const out = {};
+    for (const k of Object.keys(v)) if (v[k] !== undefined) F().put(out, k, clonePlain(v[k]));
+    return out;
   }
 
   const designs = new WeakMap(); // what `link` needs of a result
@@ -1275,38 +1287,50 @@ globalThis.WaffleOrcadImport = (() => {
     const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), notes = F().notebook(), lost = new Map();
     const lib = R().openLibrary(raw, where => { const k = where || ""; lost.set(k, (lost.get(k) || 0) + 1); }), text = lib.text;
     const font = makeFont(lib.fonts, lib.slots), net = netNormalizer(new Map()), omit = what => notes.add(what + " omitted"), {propertiesOf} = makeProperties(text);
-    const fileLabel = F().baseName(name), category = F().stem(name) || "Imported symbols", library = [], pkgByName = new Map(), emittedNames = new Set();
+    const fileLabel = F().baseName(name), category = F().stem(name) || "Imported symbols", library = [], pkgByName = new Map(), emittedNames = new Set(), usedEntries = new Set();
     const sha256 = io.sha256 || globalThis.WaffleSourceFile?.sha256?.(raw) || null;
     const sourceOf = entry => ({kind: "orcad-olb", file: fileLabel, ...(sha256 ? {sha256} : {}), entry: String(entry || "")});
+    const takenName = s => { const u = s.toUpperCase(); return emittedNames.has(u) || usedEntries.has(u); };
+    function uniqueName(base, tag = "") {
+      let out = base;
+      if (takenName(out)) {
+        if (tag && !takenName(base + " (" + tag + ")")) out = base + " (" + tag + ")";
+        else { let n = 2, pfx = tag ? base + " (" + tag + " " : base + " ("; while (takenName(pfx + n + ")")) n++; out = pfx + n + ")"; }
+      }
+      emittedNames.add(out.toUpperCase()); usedEntries.add(out.toUpperCase());
+      return out;
+    }
     const trackDef = (kind, status, objName, def, reason) => {
       const ref = {file: name, object: objName};
       if (def && sink?.track) sink.track(kind, status, ref, def, reason); else sink?.add?.(kind, status, ref, reason);
     };
     for (const pkgEntry of lib.packages) {
       F().spend(1);
-      const pack = pkgEntry.package, defName = (pack.name || pkgEntry.streamName || "").trim() || "Package";
-      let rawDevices = pack.devices.length ? pack.devices : [{unit: "", cell: defName, pins: []}];
-      if (rawDevices.length > MAX_SECTIONS) { notes.add("Package " + defName + " has more than " + MAX_SECTIONS + " sections; extra sections were omitted"); rawDevices = rawDevices.slice(0, MAX_SECTIONS); }
+      const pack = pkgEntry.package, rawName = String(pack.name || "").trim() || String(pkgEntry.streamName || "").trim() || "Package";
+      let rawDevices = pack.devices.length ? pack.devices : [{unit: "", cell: rawName, pins: []}];
+      if (rawDevices.length > MAX_SECTIONS) { notes.add("Package " + rawName + " has more than " + MAX_SECTIONS + " sections; extra sections were omitted"); rawDevices = rawDevices.slice(0, MAX_SECTIONS); }
       const normViews = [], convViews = [], missingViews = [];
       for (const d of rawDevices) {
-        const base = (d.cell || defName || "").trim(), up = base.toUpperCase();
+        const base = (d.cell || rawName || "").trim(), up = base.toUpperCase();
         const norm = pkgEntry.symbols.get(up + ".NORMAL") || pkgEntry.symbols.get(up) || null, conv = pkgEntry.symbols.get(up + ".CONVERT") || null;
         normViews.push(norm); convViews.push(conv);
         if (!norm && !conv) missingViews.push(base || "(unnamed)");
       }
       const primaryViews = rawDevices.map((_, i) => normViews[i] || convViews[i]);
-      if (!primaryViews.some(Boolean)) { notes.add("Packages without symbol views omitted: " + defName); sink?.add?.("Package", "dropped", {file: name, object: defName}, "Its symbol views are missing from the library."); continue; }
-      const hasAlt = rawDevices.some((_, i) => !!normViews[i]) && rawDevices.some((_, i) => !!convViews[i]), altViews = hasAlt ? rawDevices.map((_, i) => convViews[i] || normViews[i]) : null;
+      if (!primaryViews.some(Boolean)) { notes.add("Packages without symbol views omitted: " + rawName); sink?.add?.("Package", "dropped", {file: name, object: rawName}, "Its symbol views are missing from the library."); continue; }
+      const defName = uniqueName(rawName);
+      if (defName !== rawName) notes.add("Duplicate package name " + rawName + " was renamed to " + defName);
+      const hasAlt = rawDevices.some((_, i) => !!normViews[i] && !!convViews[i]), altViews = hasAlt ? rawDevices.map((_, i) => convViews[i] || normViews[i]) : null;
       const inherited = new Map();
       for (const v of [...primaryViews, ...(altViews || []), pack]) if (v) for (const [u, entry] of propertiesOf(v)) if (!inherited.has(u)) inherited.set(u, entry);
       const footprint = inherited.get(FOOTPRINT_KEY)?.[1] || (pack.footprint || "").trim(), packShort = (inherited.get("PACK_SHORT")?.[1] || "").trim(), description = inherited.get("DESCRIPTION")?.[1] || "";
       const {symbol, pins, seenViews, dedupReasons} = buildPackageDef({devices: rawDevices, primaryViews, altViews, hasAlt, packShort, font, net, text, notes, omit, label: defName, dedupPins: true});
       const libPrefix = primaryViews.find(v => v?.prefix)?.prefix, libValue = primaryViews.find(v => v?.value?.trim())?.value?.trim();
-      const def = {id: A.id(), name: defName, ...(description && {description}), category, prefix: sanitizePrefix(pack.prefix || libPrefix), value: libValue || defName,
+      const def = {id: A.id(), name: defName, ...(description && {description}), category, prefix: sanitizePrefix(pack.prefix || libPrefix), value: libValue || inherited.get("VALUE")?.[1] || defName,
         symbol, schDrawing: {pins}, footprintName: footprint, parameters: parametersOf(inherited), state: "draft", source: sourceOf(defName), sourceName: name};
       library.push(def);
-      const keyUp = defName.toUpperCase(); if (!pkgByName.has(keyUp)) pkgByName.set(keyUp, def); emittedNames.add(keyUp);
       const reason = reasonOf(symbolLossesOf(seenViews, rawDevices, font, propertiesOf, [...missingViews.map(c => "Its view for cell " + c + " is missing from the library."), ...dedupReasons]));
+      const origKey = rawName.toUpperCase(); if (!pkgByName.has(origKey)) pkgByName.set(origKey, {def, reason});
       trackDef("Package", reason ? "approximated" : "kept", defName, def, reason);
     }
     for (const [rawAlias, rawTarget] of lib.aliases || []) {
@@ -1315,10 +1339,15 @@ globalThis.WaffleOrcadImport = (() => {
       F().spend(1);
       const target = pkgByName.get(targetName.toUpperCase());
       if (!target) { notes.add("Part aliases whose target package is missing: " + aliasName + " (" + targetName + ")"); sink?.add?.("Part alias", "dropped", {file: name, object: aliasName}, "Its target package " + targetName + " is missing from the library."); continue; }
-      if (emittedNames.has(aliasName.toUpperCase())) { sink?.add?.("Part alias", "dropped", {file: name, object: aliasName}, "A definition named " + aliasName + " already exists in the library."); continue; }
-      const cloned = Object.assign(JSON.parse(JSON.stringify(target)), {id: A.id(), name: aliasName, value: target.value === target.name ? aliasName : target.value, source: sourceOf(aliasName)});
-      library.push(cloned); emittedNames.add(aliasName.toUpperCase());
-      trackDef("Part alias", "kept", aliasName, cloned);
+      if (takenName(aliasName)) {
+        notes.add("Part aliases skipped because a definition with the same name already exists: " + aliasName);
+        sink?.add?.("Part alias", "dropped", {file: name, object: aliasName}, "A definition named " + aliasName + " already exists in the library."); continue;
+      }
+      F().spend(1 + target.def.symbol.pins.length + target.def.symbol.shapes.reduce((n, s) => n + (s.points?.length || 1), 0));
+      const entryName = uniqueName(aliasName);
+      const cloned = Object.assign(clonePlain(target.def), {id: A.id(), name: entryName, value: target.def.value === target.def.name ? entryName : target.def.value, source: sourceOf(entryName)});
+      library.push(cloned);
+      trackDef("Part alias", target.reason ? "approximated" : "kept", entryName, cloned, target.reason);
     }
     const NON_POWER = {
       [R().PORT]: ["Port symbol", "Waffle draws hierarchical ports with its own port symbol."],
@@ -1330,11 +1359,14 @@ globalThis.WaffleOrcadImport = (() => {
     };
     for (const sym of lib.symbols || []) {
       F().spend(1);
-      const symName = (sym.name || sym.streamName || "").trim() || "Symbol";
+      const rawSymName = String(sym.name || "").trim() || String(sym.streamName || "").trim() || "Symbol";
       if (sym.type !== R().GLOBAL) {
         const [kindLabel, why] = NON_POWER[sym.type] || ["Library symbol", "This OrCAD symbol type (" + sym.type + ") is not imported into the component library."];
-        sink?.add?.(kindLabel, "notApplicable", {file: name, object: symName}, why); continue;
+        sink?.add?.(kindLabel, "notApplicable", {file: name, object: rawSymName}, why); continue;
       }
+      if (sym.pins.length) F().spend(sym.pins.length);
+      const symName = uniqueName(rawSymName, "Power");
+      if (symName !== rawSymName) notes.add("Power symbol " + rawSymName + " was renamed to " + symName + " because a definition with the same name already exists");
       const symShapes = sym.primitives.flatMap(p => shapes(p, font)).map(s => ({...s, style: "body"})), symPins = [], usedNums = new Set();
       for (const p of sym.primitives) if (UNDRAWN[p.kind]) omit(UNDRAWN[p.kind] + " in symbols");
       sym.pins.forEach((pin, idx) => {
@@ -1342,26 +1374,26 @@ globalThis.WaffleOrcadImport = (() => {
         let n = idx + 1; while (usedNums.has(String(n))) n++;
         const num = String(n); usedNums.add(num);
         const [x, y] = mm(pin.hot), start = mm(pin.start), length = r6(Math.hypot(x - start[0], y - start[1]));
-        const orientation = side(length ? pin.start : middle(sym.box), pin.hot), made = {x, y, number: num, name: pin.name || symName, electrical: 7, connectTo: symName, orientation, length, hideName: true, hideNumber: true};
+        const orientation = side(length ? pin.start : middle(sym.box), pin.hot), made = {x, y, number: num, name: pin.name || rawSymName, electrical: 7, connectTo: rawSymName, orientation, length, hideName: true, hideNumber: true};
         symPins.push(made); if (length) append(symShapes, A.pinArt(made, A.PIN_DIR[orientation], length, {}));
       });
       const inherited = propertiesOf(sym), description = inherited.get("DESCRIPTION")?.[1] || "";
-      const def = {id: A.id(), name: symName, ...(description && {description}), category: "Power", prefix: "PWR", value: symName, symbol: {shapes: symShapes, pins: symPins}, schDrawing: {pins: []},
+      const def = {id: A.id(), name: symName, ...(description && {description}), category: "Power", prefix: "PWR", value: rawSymName, symbol: {shapes: symShapes, pins: symPins}, schDrawing: {pins: []},
         footprintName: "", parameters: parametersOf(inherited), state: "draft", source: sourceOf(symName), sourceName: name};
-      library.push(def); emittedNames.add(symName.toUpperCase());
+      library.push(def);
       const reason = reasonOf(symbolLossesOf([sym], [], font, propertiesOf));
       trackDef("Power symbol", reason ? "approximated" : "kept", symName, def, reason);
     }
-    if (sink && hasNonAscii(library)) sink.add("Text", "approximated", {file: name, object: "Texts"}, "Letters beyond ASCII are read as Western European ones. Texts in another alphabet, such as Chinese, come out wrong.");
+    if (sink && hasNonAscii(library.map(({category: _, ...rest}) => rest))) sink.add("Text", "approximated", {file: name, object: "Texts"}, "Letters beyond ASCII are read as Western European ones. Texts in another alphabet, such as Chinese, come out wrong.");
     for (const [where, n] of lost) { notes.add(where ? "Unreadable records left out in " + where : "Unreadable records left out", n); sink?.add?.("Record", "dropped", {file: name, object: where || "Library"}, "The record cannot be read.", n); }
     if (lib.version[0] > R().NEWEST) notes.add("This library has a newer file format (" + lib.version.join(".") + ") than Waffle knows. Check its symbols");
-    return {documents: [], library, notes: notes.list()};
+    return F().scrub({documents: [], library, notes: notes.list()}, sink?.reject ? sink : null);
   }
 
   function read(name, bytes, io = {}) {
     const {fidelity: sink = null, file = {name, bytes}, files = [file]} = io;
     const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-    if (/\.olb$/i.test(name) || R().peekKind?.(raw) === "library") return readLibrary(name, raw, io);
+    if (/\.olb$/i.test(name) || (!/\.dsn$/i.test(name) && R().peekKind?.(raw) === "library")) return readLibrary(name, raw, io);
     let cx = opened(files).get(file);
     if (!cx) { cx = prepare(file, files); settle(cx.design.root, cx.tree, cx.notes, null, null, cx); seedBuses(cx); }
     if (cx.error) throw cx.error;

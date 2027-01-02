@@ -134,6 +134,7 @@ const CASES = [
   ["Symbols/power symbol/line", m => { for (const s of shapes(m)) if (s.points) s.points[0][0] += .5; }, "orcad-power-olb"],
   ["Symbols/power symbol/pin.hotX", m => { for (const p of pins(m)) p.x += .5; }, "orcad-power-olb"],
   ["Symbols/power symbol/pin.name", m => { for (const p of pins(m)) p.connectTo = "OTHER"; }, "orcad-power-olb"],
+  ["Symbols/power symbol/pin.name", m => { for (const d of m.library) for (const p of d.symbol.pins) p.name = d.name; }, "orcad-power-olb"],
   ["Symbols/power symbol/pin.type", m => { for (const p of pins(m)) p.electrical = 4; }, "orcad-power-olb"]
 ];
 function silence(imported, reason) { for (const k of imported.report.kinds) for (const r of k.references || []) if (reason.test(r.reason)) { r.status = "kept"; delete r.reason; } }
@@ -459,6 +460,76 @@ for (const mirror of [0, 1]) for (const turns of [0, 1, 2, 3]) {
   const withPort = clone(imported);
   withPort.report.kinds.push({kind: "Port symbol", status: "notApplicable", reason: "Port symbols are not library parts.", references: [{source: {file: design.extra.file, object: "SYN_PORT"}, status: "notApplicable", reason: "Port symbols are not library parts."}]});
   assert.deepEqual(failing({entries: [...entries, portSym, portLine], imported: withPort}), [], "notApplicable non-power OLB symbol passes census");
+
+  // Report-row kind isolation: a Port symbol notApplicable row for PORT_IN must not mask a missing Package named PORT_IN.
+  const portPkgStream = {kind: "Packages", id: "Packages#portin", fields: {stream: "Packages/PORT_IN"}, extra: {file: design.extra.file, parent: null, kids: []}};
+  const portPkg = {kind: "Packages/package", id: "Packages/package#portin", fields: {name: "PORT_IN", library: "", prefix: "U", pcbLibrary: "", footprint: ""}, extra: {file: design.extra.file, parent: portPkgStream, kids: [], devices: [], props: new Map()}};
+  portPkgStream.extra.kids.push(portPkg);
+  const portInSym = {kind: "Symbols/port symbol", id: "Symbols/port symbol#portin", fields: {name: "PORT_IN", library: "", color: 48, x1: 0, y1: 0, x2: 10, y2: 10}, extra: {file: design.extra.file, parent: null, kids: []}};
+  const withPortInReport = clone(imported);
+  withPortInReport.report.kinds.push({kind: "Port symbol", status: "notApplicable", reason: "Port symbols are not library parts.", references: [{source: {file: design.extra.file, object: "PORT_IN"}, status: "notApplicable", reason: "Port symbols are not library parts."}]});
+  assert.ok(failing({entries: [...entries, portPkgStream, portPkg, portInSym], imported: withPortInReport}).includes("Packages/package"), "Port symbol notApplicable row must not mask missing Package of same name");
+
+  // Case-insensitive alias target lookup and Packages/copy outside rule.
+  const lowerAlias = {kind: "Part alias", id: "Part alias#lower", fields: {alias: "SYN_ALIAS_LC", package: targetPkg.toLowerCase()}, extra: {file: design.extra.file, parent: design, kids: []}};
+  const withLower = clone(imported), lcDef = {...clone(baseDef), id: "syn-alias-lc", name: "SYN_ALIAS_LC"};
+  withLower.model.library.push(lcDef);
+  (withLower.provenance.fields ||= []).push({type: "library", id: lcDef.id, values: {source: {kind: "orcad-olb", file: design.extra.file, entry: "SYN_ALIAS_LC"}}});
+  const copyEntry = {kind: "Packages/copy", id: "Packages/copy#syn", fields: {stream: "Packages/FOO_pDboPackage_Copy_1", bytes: new Uint8Array(4)}, extra: {file: design.extra.file, parent: null, kids: []}};
+  assert.deepEqual(failing({entries: [...entries, lowerAlias, copyEntry], imported: withLower}), [], "case-insensitive alias target and Packages/copy pass census");
+}
+
+// Strict multi-section .OLB part tagging: body shapes and section-specific pins require exact part tags, while shared pins may omit part.
+{
+  const {entries, imported} = boards["orcad-clay-olb"], file = entries.find(e => e.kind === "Design").extra.file;
+  const extraEntries = [];
+  const add = (kind, parent, fields, extra = {}) => {
+    const e = {kind, id: kind + "#ms" + extraEntries.length, fields, extra: {file, parent, kids: [], props: new Map(), ...extra}};
+    parent?.extra.kids.push(e); extraEntries.push(e);
+    return e;
+  };
+  const stream = add("Packages", null, {stream: "Packages/DUAL_OPAMP"});
+  add("Packages/part cell", stream, {name: "DUAL_OPAMP", library: "", views: ["DUAL_OPAMP.Normal"]});
+  const view = add("Packages/part view", stream, {name: "DUAL_OPAMP.Normal", library: "", color: 48, x1: 0, y1: 0, x2: 20, y2: 20, contentsLibrary: "", contentsView: "", prefix: "U?", value: "", flags: 3, unknownFlags: 0});
+  add("Packages/part view/line", view, {x1: 0, y1: 0, x2: 20, y2: 0, style: 0, width: 0}, {drawing: "line"});
+  view.extra.pins = [
+    add("Packages/part view/pin", view, {name: "IN", startX: 0, startY: 10, hotX: -10, hotY: 10, shape: 0x20, unknownWord: 0, type: 0, typeEcho: 0, unknownA: 0, unknownB: 0, unknownC: 0, bus: 0}, {position: 1}),
+    add("Packages/part view/pin", view, {name: "VCC", startX: 10, startY: 0, hotX: 10, hotY: -10, shape: 0x20, unknownWord: 0, type: 7, typeEcho: 7, unknownA: 0, unknownB: 0, unknownC: 0, bus: 0}, {position: 2})
+  ];
+  const pkg = add("Packages/package", stream, {name: "DUAL_OPAMP", library: "", prefix: "U?", pcbLibrary: "", footprint: ""});
+  pkg.extra.devices = [["A", "1"], ["B", "2"]].map(([unit, num], index) => {
+    const sec = add("Packages/package/section", pkg, {unit, cell: "DUAL_OPAMP"}, {index});
+    sec.extra.pins = [
+      add("Packages/package/section/pin", sec, {number: num, group: 0, ignored: 0}, {position: 1}),
+      add("Packages/package/section/pin", sec, {number: "8", group: 0, ignored: 0}, {position: 2})
+    ];
+    return sec;
+  });
+  const base = clone(imported), msDef = {
+    id: "syn-dual-opamp", name: "DUAL_OPAMP", category: "SYMLIB", prefix: "U", value: "DUAL_OPAMP", footprintName: "", parameters: {}, state: "draft", sourceName: file,
+    symbol: {
+      parts: 2,
+      shapes: [
+        {points: [[0, 0], [20 * .254, 0]], closed: false, width: .1524, style: "body", part: 1},
+        {points: [[0, 0], [20 * .254, 0]], closed: false, width: .1524, style: "body", part: 2}
+      ],
+      pins: [
+        {x: -10 * .254, y: 10 * .254, number: "1", name: "IN", hidden: false, electrical: 0, length: 10 * .254, part: 1},
+        {x: -10 * .254, y: 10 * .254, number: "2", name: "IN", hidden: false, electrical: 0, length: 10 * .254, part: 2},
+        {x: 10 * .254, y: -10 * .254, number: "8", name: "VCC", hidden: false, electrical: 7, length: 10 * .254}
+      ]
+    }
+  };
+  base.model.library.push(msDef);
+  (base.provenance.fields ||= []).push({type: "library", id: msDef.id, values: {source: {kind: "orcad-olb", file, entry: "DUAL_OPAMP"}}});
+  const allEntries = [...entries, ...extraEntries];
+  assert.deepEqual(failing({entries: allEntries, imported: base}), [], "strict multi-section OLB package with U? prefix and shared pin passes census");
+  const untaggedShape = clone(base); delete untaggedShape.model.library.at(-1).symbol.shapes[0].part;
+  assert.ok(failing({entries: allEntries, imported: untaggedShape}).includes("Packages/part view/line"), "omitting part on multi-section body shape fails Packages/part view/line");
+  const untaggedPin = clone(base); delete untaggedPin.model.library.at(-1).symbol.pins[0].part;
+  const pinFails = failing({entries: allEntries, imported: untaggedPin});
+  assert.ok(pinFails.includes("Packages/part view/pin"), "omitting part on section-specific pin fails Packages/part view/pin");
+  assert.ok(pinFails.includes("Packages/package/section/pin"), "omitting part on section-specific pin fails Packages/package/section/pin");
 }
 
 // A record that the reader finds and no rule knows is not passed over.

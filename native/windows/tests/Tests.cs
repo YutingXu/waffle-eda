@@ -483,6 +483,7 @@ namespace Waffle.Windows.Tests
                 (Dictionary<string, object>)((List<object>)Result("libraryFolderRead", "grant", grant, "paths", new List<object> { path })).Single();
 
             File.WriteAllText(Path.Combine(work, "Part.kicad_sym"), "symbol");
+            File.WriteAllText(Path.Combine(work, "Parts.OLB"), "orcad");
             File.WriteAllText(Path.Combine(work, "notes.txt"), "not a library file");
             File.WriteAllText(Path.Combine(work, "library.json"), "{}");
             File.WriteAllText(Path.Combine(outside, "Secret.kicad_sym"), "outside");
@@ -503,11 +504,11 @@ namespace Waffle.Windows.Tests
             Check(Error("libraryFolderList", "grant", "unchecked").Contains("Choose this library folder again"), "an unknown grant is refused");
             var listing = (Dictionary<string, object>)Result("libraryFolderList", "grant", read);
             var rows = ((List<object>)listing["entries"]).Cast<Dictionary<string, object>>().ToDictionary(r => (string)r["path"]);
-            Check((string)listing["root"] == fs.Canonical(work) && rows.Keys.OrderBy(k => k, StringComparer.Ordinal).SequenceEqual(new[] { "Part.kicad_sym", "Power.pretty/SOT23.kicad_mod", "library.json" }),
+            Check((string)listing["root"] == fs.Canonical(work) && rows.Keys.OrderBy(k => k, StringComparer.Ordinal).SequenceEqual(new[] { "Part.kicad_sym", "Parts.OLB", "Power.pretty/SOT23.kicad_mod", "library.json" }),
                 "only library files inside the folder are listed: " + string.Join(", ", rows.Keys));
             Check((double)rows["Part.kicad_sym"]["size"] == 6 && Math.Abs((double)rows["Part.kicad_sym"]["mtime"] -
                 (File.GetLastWriteTimeUtc(Path.Combine(work, "Part.kicad_sym")) - DateTime.UnixEpoch).TotalMilliseconds) < 1, "a listed file has its size and time in milliseconds");
-            Check((string)ReadOne(read, "Part.kicad_sym")["data"] == "c3ltYm9s" && (string)ReadOne(read, "Power.pretty/SOT23.kicad_mod")["data"] == "bGFuZA==", "listed files are read");
+            Check((string)ReadOne(read, "Part.kicad_sym")["data"] == "c3ltYm9s" && (string)ReadOne(read, "Parts.OLB")["data"] == "b3JjYWQ=" && (string)ReadOne(read, "Power.pretty/SOT23.kicad_mod")["data"] == "bGFuZA==", "listed files are read");
             foreach (var bad in new[] { "../folders-outside/Secret.kicad_sym", "/Part.kicad_sym", "Power.pretty\\SOT23.kicad_mod", ".git/Hidden.kicad_sym", "notes.txt", "models/Part.3dshapes/Test.step",
                                         "C:/Part.kicad_sym", "Part.kicad_sym:x.kicad_sym", "NUL.kicad_sym", "Power.pretty./SOT23.kicad_mod", "Part.kicad_sym ", "Power.pretty//SOT23.kicad_mod", "" })
                 Check((string)ReadOne(read, bad).GetValueOrDefault("error") == "Invalid library file path.", "refused path " + bad);

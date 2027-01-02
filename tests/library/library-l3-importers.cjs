@@ -359,11 +359,16 @@ async function run() {
     const xmlOut = ex.files.find(f => f.name.endsWith(".sch")).text;
     assert.ok(/pad="2 3 4"/.test(xmlOut), "exported Eagle schematic preserves space-separated multi-pad connect");
 
-    // Folder indexing for .lbr
+    // Folder indexing for .lbr (deterministic IDs and remapped componentFamilies across rescans)
     const fMap = new Map([["Parts.lbr", {data: lbrXml, mtime: 5}]]);
     const scan = await WaffleLibrarySources.refresh({id: "eag-f", name: "EagleLib"}, WaffleLibrarySources.providers.memory(fMap), {});
     assert.equal(scan.library.defs.length, 3);
     assert.equal(scan.library.componentFamilies.length, 1);
+    const lbrDefIds = new Set(scan.library.defs.map(d => d.id));
+    assert.ok(scan.library.componentFamilies[0].members.every(m => lbrDefIds.has(m.defId)), "Eagle .lbr family member defIds match deterministic stub IDs");
+    const scanAgain = await WaffleLibrarySources.refresh({id: "eag-f", name: "EagleLib"}, WaffleLibrarySources.providers.memory(fMap), {});
+    assert.deepEqual(scanAgain.library.defs.map(d => d.id), scan.library.defs.map(d => d.id), "Eagle .lbr re-scan preserves deterministic stub IDs");
+    assert.deepEqual(scanAgain.library.componentFamilies, scan.library.componentFamilies, "Eagle .lbr re-scan preserves componentFamilies");
     const mat = await WaffleLibrarySources.materialise(scan.library.defs.find(d => d.name === "AMP100-S"), new Map([["Parts.lbr", enc(lbrXml)]]), {}, scan.library);
     assert.deepEqual(mat.pinMap, {"2": ["2", "3", "4"]});
     console.log("PASS 3: EAGLE .lbr import, packageFootprint, connect->pinMap, componentFamilies, Eagle export round-trip");
@@ -588,22 +593,28 @@ async function run() {
   {
     const S = WaffleLibrarySources, D = WaffleLibraryImportDbLib;
 
-    // 6a. Browser folder load() lazy-load for .intlib and .lbr stubs
+    // 6a. Browser folder load() lazy-load for .intlib, .lbr, and .olb stubs
     const schLibInt = schBinLib([["LZ_PART", [
       "|RECORD=1|LIBREFERENCE=LZ_PART|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1",
       binaryPinFrame({part: 1, mode: 0, x: -20, y: 0, name: "A", number: "1"})
     ]]]);
     const intBytes = altiumBinary([["Version.Txt", enc("\x00\x02\x00\x00\x00")], ["SchLib/0.schlib", zlib02(schLibInt)]]);
     const lbrXml = '<?xml version="1.0"?><eagle version="9.6"><drawing><library><packages><package name="P1"><smd name="1" x="0" y="0" dx="1" dy="1" layer="1"/></package></packages><symbols><symbol name="S1"><pin name="A" x="0" y="0" length="middle"/></symbol></symbols><devicesets><deviceset name="D1" prefix="U"><gates><gate name="G$1" symbol="S1" x="0" y="0"/></gates><devices><device name="" package="P1"><connects><connect gate="G$1" pin="A" pad="1"/></connects></device></devices></deviceset></devicesets></library></drawing></eagle>';
-    const prov = S.providers.memory(new Map([["Lazy.IntLib", {data: intBytes, mtime: 1}], ["Lazy.lbr", {data: enc(lbrXml), mtime: 1}]]));
+    const olbLazyBytes = new Uint8Array(fs.readFileSync(path.join(__dirname, "../fixtures/orcad/beesafe/GU-MICROPROCESSOR.OLB")));
+    const prov = S.providers.memory(new Map([
+      ["Lazy.IntLib", {data: intBytes, mtime: 1}],
+      ["Lazy.lbr", {data: enc(lbrXml), mtime: 1}],
+      ["Lazy.OLB", {data: olbLazyBytes, mtime: 1}]
+    ]));
     S.addFolder({id: "lazy-test-folder", name: "LazyFolder"});
     try {
       const scanRes = await S.scan({id: "lazy-test-folder", name: "LazyFolder"}, {provider: prov});
       const intStub = scanRes.library.defs.find(d => d.stub?.kind === "intlib");
       const lbrStub = scanRes.library.defs.find(d => d.stub?.kind === "lbr");
-      assert.ok(intStub && lbrStub);
+      const olbStub = scanRes.library.defs.find(d => d.stub?.kind === "olb");
+      assert.ok(intStub && lbrStub && olbStub);
       const savedAltium = globalThis.WaffleLibraryImportAltium, savedIORead = globalThis.WaffleAltiumIO.read;
-      const savedEagle = globalThis.WaffleEagleImport, savedLazy = globalThis.WaffleLazy;
+      const savedEagle = globalThis.WaffleEagleImport, savedOrcad = globalThis.WaffleOrcadImport, savedLazy = globalThis.WaffleLazy;
       const lazyCalls = [];
       try {
         globalThis.WaffleLibraryImportAltium = undefined;
@@ -613,19 +624,24 @@ async function run() {
           async need(name) {
             lazyCalls.push(name);
             if (name === "WaffleImport") { globalThis.WaffleLibraryImportAltium = savedAltium; globalThis.WaffleAltiumIO.read = savedIORead; return savedAltium; }
-            if (name === "WaffleImportFormats") { globalThis.WaffleEagleImport = savedEagle; return globalThis.WaffleImportFormats; }
+            if (name === "WaffleImportFormats") { globalThis.WaffleEagleImport = savedEagle; globalThis.WaffleOrcadImport = savedOrcad; return globalThis.WaffleImportFormats; }
             throw Error("Unexpected lazy request: " + name);
           }
         };
         const intLoaded = await S.load(scanRes.library, intStub.id);
         const lbrLoaded = await S.load(scanRes.library, lbrStub.id);
-        assert.deepEqual(lazyCalls, ["WaffleImport", "WaffleImportFormats"]);
+        globalThis.WaffleOrcadImport = undefined;
+        const olbLoaded = await S.load(scanRes.library, olbStub.id);
+        assert.deepEqual(lazyCalls, ["WaffleImport", "WaffleImportFormats", "WaffleImportFormats"]);
         assert.ok(intLoaded.symbol.shapes.length > 0);
         assert.ok(lbrLoaded.footprint.pads.length === 1);
+        assert.equal(olbLoaded.source?.kind, "orcad-olb");
+        assert.ok(olbLoaded.symbol.shapes.length > 0 || olbLoaded.symbol.pins.length > 0);
       } finally {
         globalThis.WaffleLibraryImportAltium = savedAltium;
         globalThis.WaffleAltiumIO.read = savedIORead;
         globalThis.WaffleEagleImport = savedEagle;
+        globalThis.WaffleOrcadImport = savedOrcad;
         globalThis.WaffleLazy = savedLazy;
       }
     } finally {
@@ -862,6 +878,42 @@ async function run() {
     assert.equal(matFrdm.symbol?.alternate, true, "materialised FRDM-KL25Z-Arduino preserves .Convert alternate view");
     assert.ok(WaffleLibrarySources.matchesProvenance(scan.library, frdm, frdmStub), "matchesProvenance matches FRDM-KL25Z-Arduino");
 
+    // Re-index stability: scanning SYMLIB.OLB twice from scratch produces identical deterministic stub IDs,
+    // keeping libraryStatus() "current" and addFromLibrary() deduplicated.
+    const scan2 = await WaffleLibrarySources.refresh({id: "olb-f", name: "OrcadFolder"}, WaffleLibrarySources.providers.memory(olbMap), {});
+    assert.deepEqual(scan2.library.defs.map(d => d.id), scan.library.defs.map(d => d.id),
+      "re-scanning .OLB from scratch produces identical deterministic stub IDs");
+    const olbProj = A.project("OlbStatus");
+    const linkedSym = WaffleLibrary.addFromLibrary(scan.library, matSym, olbProj);
+    assert.equal(WaffleLibrary.libraryStatus(linkedSym, [scan2.library], olbProj).state, "current",
+      "libraryStatus stays current after fresh .OLB re-scan");
+    assert.equal(WaffleLibrary.addFromLibrary(scan2.library, matSym, olbProj), linkedSym,
+      "addFromLibrary deduplicates after fresh .OLB re-scan");
+
+    // Duplicate entry guard in integrated libraries: neither definition silently overwrites the other
+    const origOrcadRead = WaffleOrcadImport.read;
+    try {
+      const dupBytes = enc("dup-olb");
+      WaffleOrcadImport.read = name => ({
+        documents: [],
+        library: [
+          {id: A.id(), name: "DUP_PART", prefix: "U", value: "V1", state: "draft", symbol: {pins: [{number: "1", name: "A", x: 0, y: 0}], shapes: []}, source: {kind: "orcad-olb", file: name, entry: "DUP_PART"}},
+          {id: A.id(), name: "DUP_PART", prefix: "U", value: "V2", state: "draft", symbol: {pins: [{number: "1", name: "A", x: 0, y: 0}, {number: "2", name: "B", x: 0, y: 2.54}], shapes: []}, source: {kind: "orcad-olb", file: name, entry: "DUP_PART"}}
+        ]
+      });
+      const dupMap = new Map([["Dup.OLB", {data: dupBytes, mtime: 1}]]);
+      const dScan1 = await WaffleLibrarySources.refresh({id: "dup-olb-f", name: "DupFolder"}, WaffleLibrarySources.providers.memory(dupMap), {});
+      const dScan2 = await WaffleLibrarySources.refresh({id: "dup-olb-f", name: "DupFolder"}, WaffleLibrarySources.providers.memory(dupMap), {});
+      assert.equal(dScan1.library.defs.length, 2);
+      assert.equal(new Set(dScan1.library.defs.map(d => d.id)).size, 2, "duplicate entries receive distinct deterministic IDs");
+      assert.deepEqual(dScan2.library.defs.map(d => d.id), dScan1.library.defs.map(d => d.id), "duplicate entry IDs are stable across rescans");
+      const dupMat0 = WaffleLibrarySources.materialise(dScan1.library.defs[0], new Map([["Dup.OLB", dupBytes]]), {}, dScan1.library);
+      const dupMat1 = WaffleLibrarySources.materialise(dScan1.library.defs[1], new Map([["Dup.OLB", dupBytes]]), {}, dScan1.library);
+      assert.deepEqual([dupMat0.value, dupMat1.value], ["V1", "V2"], "duplicate entries materialise to their own definitions");
+    } finally {
+      WaffleOrcadImport.read = origOrcadRead;
+    }
+
     // File > Open selection (WaffleDesignReader.read)
     const makeFile = (name, bytes) => ({
       name, size: bytes.length,
@@ -883,7 +935,7 @@ async function run() {
       assert.equal(readBee.model.library.length, 7, "WaffleDesignReader.read imports GU-MICROPROCESSOR.OLB");
       await assert.rejects(
         WaffleDesignReader.read([makeFile("bad.olb", enc("not a compound file"))], work, () => {}),
-        /Choose a Waffle project|OrCAD/i
+        /not an OrCAD Capture library/i
       );
     } finally {
       globalThis.WaffleTranslatorClient = prevClient;

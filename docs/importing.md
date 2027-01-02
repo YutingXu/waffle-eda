@@ -134,7 +134,7 @@ The same native PCB check preserved PiDP-11’s two polygons, five stored copper
 
 ## Automation
 
-The MCP server imports headlessly with `import_design` (Altium, KiCad, Eagle, EasyEDA and OrCAD files), in a sandboxed child process with time and memory limits ([mcp-and-cli.md](mcp-and-cli.md)). For example: `python3 mcp/server.py --project Board.waffle --cli import_design --args '{"paths": ["Board.PrjPcb", "Board.SchDoc", "Board.PcbDoc"]}'`. The paths are relative to the project folder, and the converted project is written to `<project>-outputs/import/`. For multi-file OrCAD designs, include every referenced `.dsn` file in `paths` (or pass repeatable `--source-file` arguments when binding a `.dsn` with `--project`). To import library files (KiCad, Altium and OrCAD `.olb`) into a project as draft components, use `library_import`.
+The MCP server imports headlessly with `import_design` (Altium, KiCad, Eagle, EasyEDA and OrCAD files), in a sandboxed child process with time and memory limits ([mcp-and-cli.md](mcp-and-cli.md)). For example: `python3 mcp/server.py --project Board.waffle --cli import_design --args '{"paths": ["Board.PrjPcb", "Board.SchDoc", "Board.PcbDoc"]}'`. The paths are relative to the project folder, and the converted project is written to `<project>-outputs/import/`. For multi-file OrCAD designs, include every referenced `.dsn` file in `paths` (or pass repeatable `--source-file` arguments when binding a `.dsn` with `--project`). To import library files (KiCad, Altium, Eagle `.lbr` and OrCAD `.olb`) into a project as draft components, use `library_import`.
 
 ## What is not imported yet
 
