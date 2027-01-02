@@ -65,6 +65,7 @@ namespace Waffle.Windows.Tests
             {""id"":""legacy"",""import"":true,""extensions"":["".waffle"","".atrium""]},
             {""id"":""altium"",""import"":true,""extensions"":["".prjpcb"","".schdoc"","".pcbdoc"","".schlib"","".pcblib""],""libraryExtensions"":["".schlib"","".pcblib""]},
             {""id"":""kicad"",""import"":true,""extensions"":["".kicad_pro"","".kicad_sch"","".kicad_pcb"","".kicad_sym"","".kicad_mod""],""libraryExtensions"":["".kicad_sym"","".kicad_mod""]},
+            {""id"":""orcad"",""import"":true,""extensions"":["".dsn"","".olb"","".lst""],""libraryExtensions"":["".olb""],""companionExtensions"":["".lst""]},
             {""id"":""gerber"",""import"":false,""export"":true,""extensions"":["".gbr""]}
         ]");
 
@@ -346,6 +347,7 @@ namespace Waffle.Windows.Tests
             Check(Policy.Extensions(new List<object> { 3 }) == null && Policy.Extensions("x") == null, "malformed extension lists");
             Check(Policy.ExportTypes.Contains("g30") && Policy.ExportTypes.Contains("dxf") && !Policy.ExportTypes.Contains("atrium") && !Policy.ExportTypes.Contains("exe"), "outputs");
             Check(!Policy.ImportTypes.Contains("exe") && Policy.ImportTypes.Contains("atrlib") && Policy.ImportTypes.Contains("net"), "inputs");
+            Check(testTranslators.Accepts("Variants.lst") && testTranslators.Companion("lst") && !testTranslators.Library("lst"), "companion extensions are parsed separately from libraries");
             Check(Policy.IsFullCommit(new string('a', 40)) && Policy.IsFullCommit(new string('0', 64)) && !Policy.IsFullCommit("HEAD") && !Policy.IsFullCommit(new string('A', 40)), "commits");
         }
 
@@ -707,6 +709,17 @@ namespace Waffle.Windows.Tests
             importUi.Opens.Enqueue(new[] { parts });
             importHost.Receive(page, Msg("id", 7, "action", "open"));
             Check(importUi.OpenWindows.Count == 2 && ((List<object>)importUi.Last["result"]).Count == 1, "a library joins the active project");
+            var orcadDesign = Path.Combine(fixtures, "board.dsn");
+            var orcadVariants = Path.Combine(fixtures, "Variants.lst");
+            File.WriteAllText(orcadDesign, "orcad design");
+            File.WriteAllText(orcadVariants, "orcad variants");
+            importUi.Opens.Enqueue(new[] { orcadVariants });
+            importHost.Receive(page, Msg("id", 8, "action", "open"));
+            Check(importUi.OpenWindows.Count == 2 && ((List<object>)importUi.Last["result"]).Count == 1, "a standalone companion stays in the active window");
+            importUi.Opens.Enqueue(new[] { orcadDesign, orcadVariants });
+            importHost.Receive(page, Msg("id", 9, "action", "open"));
+            Check(importUi.OpenWindows.Count == 3 && importUi.OpenWindows.Last().SequenceEqual(new[] { fs.Canonical(orcadDesign), fs.Canonical(orcadVariants) }) &&
+                ((List<object>)importUi.Last["result"]).Count == 0, "a design and its companion open together in a new window");
 
             // Exports: the listed types only, text or base64.
             var csv = Path.Combine(work, "bom.csv");

@@ -22,14 +22,18 @@ globalThis.WaffleImportLink=(()=>{
   }
   // The Altium project's [Design] section owns this setting. A standalone sheet
   // has no project-wide scope to contribute to an existing project.
-  // The file that names a project without a manifest: the first one, or the one with the top sheet when the first has only a sheet inside a block.
+  // The file that names a project without a manifest: a file matching a top-level document's sourceName,
+  // else the first non-companion file, else the first file.
+  const COMPANION_EXT = /\.(?:lst|kicad_dru)$/i;
   function namingFile(documents, files) {
     const norm = s => String(s || "").replace(/\\/g, "/").trim().toUpperCase();
     const below = new Set(documents.flatMap(d => (d.items || []).filter(i => i.kind === "sheetsymbol").map(i => i.sheet)));
     const top = documents.filter(d => !below.has(d.id)), belowNorm = new Set(documents.filter(d => below.has(d.id)).map(d => norm(d.sourceName)).filter(Boolean));
-    return below.has(documents[0]?.id) && (files.find(f => f.name && top.some(d => d.sourceName === f.name)) ||
-      files.find(f => { const nf = norm(f.name); return !!nf && top.some(d => norm(d.sourceName) === nf); }) ||
-      files.find(f => { const bn = base(f.name); return !!bn && !belowNorm.has(norm(f.name)) && top.some(d => base(d.sourceName) === bn); })) || files[0];
+    return files.find(f => { const p = f.path || f.name; return !!p && top.some(d => d.sourceName === p); }) ||
+      files.find(f => { const nf = norm(f.path || f.name); return !!nf && top.some(d => norm(d.sourceName) === nf); }) ||
+      files.find(f => { const bn = base(f.name); return !!bn && !belowNorm.has(norm(f.path || f.name)) && top.some(d => base(d.sourceName) === bn); }) ||
+      files.find(f => f.name && !COMPANION_EXT.test(f.name)) ||
+      files[0];
   }
   function manifestScope(parsed, bytes, record) {
     if (!parsed?.manifest || !bytes || parsed.manifest.netScope) return parsed;
@@ -484,7 +488,7 @@ globalThis.WaffleImportLink=(()=>{
             const pk=cleanParamKey(pv.name);
             if(!pk)continue;
             const val=cleanParamVal(pv.value);
-            if(pk.toLowerCase()==="comment"){commentVal=val;continue;}
+            if(sv.commentAsValue!==false&&pk.toLowerCase()==="comment"){commentVal=val;continue;}
             if(Object.keys(altParams).length<VARIANT_LIMIT.params||altParamsCI.has(pk.toLowerCase())){
               altParams[pk]=val;
               altParamsCI.set(pk.toLowerCase(),val);

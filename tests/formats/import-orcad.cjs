@@ -9,7 +9,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 for (const mod of [
   "model", "sch-semantics", "sch-objects", "sch-appearance", "hierarchy", "multichannel",
-  "import-link", "spatial", "net-intent", "signals", "variants",
+  "import-link", "spatial", "net-intent", "signals", "variants", "bom",
   "altium-ids", "pcb-draw", "pcb-pours", "pcb-import", "rules",
   "zip", "source-file", "import-formats", "sch-curves", "orcad-records", "orcad-cis", "import-orcad",
   "library-pairing", "library-panel",
@@ -2484,9 +2484,14 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     assert.equal(clayImp.model.variants?.length || 0, 0, "CLAYR6 empty 0xFB CIS store produces no assembly variants");
   }
 
-  // 2. Populated CIS/VariantStore/* (matching j401/j2032 binary layouts: Common + DNP + stale occId + UpdateStorageGroupDataStream + SchematicInfoStorage)
+  // 2. Populated CIS/VariantStore/* (matching j401/j2032 binary layouts: Common + DNP + stale occId + independent UpdateStorageGroupDataStream & SchematicInfoStorage paths)
   {
-    // On BEESAFE.DSN: occId 27 = R14 (partId 66526), occId 57 = U3, occId 379 = C4 (partId 81231); 999999 = stale deleted occId.
+    // On BEESAFE.DSN (page SARA-G3):
+    //   occId 27  = R14 (partId 66526) -> Section 0 DNP
+    //   occId 57  = U3  (partId 66770) -> Common (fitted)
+    //   occId 379 = C4  (partId 81231) -> Section 1 covered ONLY by UpdateStorageGroupDataStream (with UNDEFINED sentinels)
+    //   occId 45  = R5  (partId 66546) -> Section 1 covered ONLY by SchematicInfoStorage
+    //   occId 999999                   -> stale deleted occId
     const cisDsn = withStreams(beeBytes, {
       "CIS/VariantStore/VariantNames": Buffer.concat([u32(900), u32(2), pstr("Base_BOM"), pstr("Lite_BOM"), pstr("Lite_BOM")]),
       "CIS/VariantStore/BOM/BOMDataStream": lenPayload("2\xf9Base_BOM\xf9Lite_BOM"),
@@ -2498,14 +2503,14 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
       "CIS/VariantStore/BOM/Lite_BOM/BOMPartData": lenPayload("1\xf957"),
       "CIS/VariantStore/Groups/GroupsDataStream": lenPayload("Common\xb00\xb0\xb0DNP_Opt\xb00\xb0\xb0"),
       "CIS/VariantStore/Groups/Common/Common": lenPayload("0\xb0\xb057~0\xb0"),
-      "CIS/VariantStore/Groups/DNP_Opt/DNP_Opt": lenPayload("1\xb027~0\xb0999999~0\xb0\xb0379~0\xb0"),
-      "CIS/VariantStore/Groups/DNP_Opt/UpdateStorageGroupDataStream": lenPayload("379\xb0Value^Tolerance\xc01uF^5%~"),
+      "CIS/VariantStore/Groups/DNP_Opt/DNP_Opt": lenPayload("1\xb027~0\xb0999999~0\xb0\xb0379~0\xb045~0\xb0"),
+      "CIS/VariantStore/Groups/DNP_Opt/UpdateStorageGroupDataStream": lenPayload("379\xb0Value^Tolerance^MPN^Description\xc01uF^5%^UNDEFINED^UNDEFINED~"),
       "CIS/CISSchematicStore/CISSchematicStream": Buffer.concat([u32(1), pstr("RaspberryPi_Hat")]),
       "Views/RaspberryPi_Hat/CISSchematic/VariantOCCStorage/VariantOCCStream": Buffer.concat([u32(0), u32(0)]),
       "Views/RaspberryPi_Hat/CISSchematic/SchematicInfoStorage/SchematicInfoStream": Buffer.concat([u32(1), pstr("SARA-G3")]),
       "Views/RaspberryPi_Hat/CISSchematic/SchematicInfoStorage/SARA-G3": Buffer.concat([
-        u32(1), u32(81231), u32(1), pstr("DNP_Opt"), u32(1), pstr("2"),
-        u32(1), u32(2), pstr("Value"), pstr("Tolerance"), u32(2), pstr("1uF"), pstr("5%"), u32(1)
+        u32(1), u32(66546), u32(1), pstr("DNP_Opt"), u32(1), pstr("2"),
+        u32(1), u32(3), pstr("Value"), pstr("Manufacturer"), pstr("Note"), u32(3), pstr("4.7k"), pstr("Vishay"), pstr("UNDEFINED"), u32(1)
       ])
     });
 
@@ -2516,20 +2521,31 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     const liteVar = m.variants.find(v => v.name === "Lite_BOM");
     assert.ok(baseVar && liteVar, "both Base_BOM and Lite_BOM exist");
 
-    const r14 = partByRef(m, "R14"), u3 = partByRef(m, "U3"), c4 = partByRef(m, "C4");
-    assert.ok(r14?.link && u3?.link && c4?.link, "target parts exist with links");
-    assert.equal(liteVar.parts[r14.link]?.fitted, false, "Section 0 live occId 27 (R14) is fitted=false in Lite_BOM");
-    assert.equal(liteVar.parts[u3.link]?.fitted, undefined, "Common part U3 is not marked DNP");
-    assert.equal(baseVar.parts[r14.link]?.fitted, undefined, "R14 remains fitted in Base_BOM");
+    const r14 = partByRef(m, "R14"), u3 = partByRef(m, "U3"), c4 = partByRef(m, "C4"), r5 = partByRef(m, "R5");
+    assert.ok(r14?.link && u3?.link && c4?.link && r5?.link, "target parts exist with links");
+    assert.deepEqual(baseVar.parts, {}, "Base_BOM has no part overrides");
+    assert.deepEqual(liteVar.parts[r14.link], {fitted: false}, "Section 0 live occId 27 (R14) is fitted=false in Lite_BOM");
+    assert.equal(liteVar.parts[u3.link], undefined, "Common part U3 has no override in Lite_BOM");
+    assert.deepEqual(liteVar.parts[c4.link], {alternate: {value: "1uF", params: {Tolerance: "5%"}}}, "UpdateStorageGroupDataStream-only Section 1 part C4 keeps exact alternate without UNDEFINED");
+    assert.deepEqual(liteVar.parts[r5.link], {alternate: {value: "4.7k", params: {Manufacturer: "Vishay"}}}, "SchematicInfoStorage-only Section 1 part R5 keeps exact alternate without UNDEFINED");
+    assert.ok(!JSON.stringify(liteVar).includes("UNDEFINED"), "UNDEFINED sentinels do not leak into imported variant");
+    assert.ok((m.importNotes || []).some(n => /Lite_BOM.*1 occurrence not found in the schematic/.test(n)), "stale occId 999999 note recorded in importNotes");
 
     // Verify through WaffleVariants.apply()
     const appliedLite = WaffleVariants.apply(m, "Lite_BOM");
     assert.equal(partByRef(appliedLite, "R14").dnp, true, "WaffleVariants.apply marks R14 dnp=true in Lite_BOM");
     assert.notEqual(partByRef(appliedLite, "U3").dnp, true, "WaffleVariants.apply keeps U3 fitted in Lite_BOM");
     const appliedC4 = partByRef(appliedLite, "C4");
-    assert.notEqual(appliedC4.dnp, true, "Section 1 part C4 remains fitted in Lite_BOM");
+    assert.notEqual(appliedC4.dnp, true, "UpdateStorageGroupDataStream Section 1 part C4 remains fitted in Lite_BOM");
     assert.equal(appliedC4.value, "1uF", "Section 1 alternate VALUE applied to C4");
     assert.equal(appliedC4.parameters?.Tolerance, "5%", "Section 1 alternate Tolerance parameter applied to C4");
+    assert.equal(appliedC4.parameters?.MPN, undefined, "UNDEFINED sentinel MPN not applied to C4");
+    assert.equal(appliedC4.parameters?.Description, undefined, "UNDEFINED sentinel Description not applied to C4");
+    const appliedR5 = partByRef(appliedLite, "R5");
+    assert.notEqual(appliedR5.dnp, true, "SchematicInfoStorage Section 1 part R5 remains fitted in Lite_BOM");
+    assert.equal(appliedR5.value, "4.7k", "SchematicInfoStorage alternate VALUE applied to R5");
+    assert.equal(appliedR5.parameters?.Manufacturer, "Vishay", "SchematicInfoStorage alternate Manufacturer applied to R5");
+    assert.equal(appliedR5.parameters?.Note, undefined, "UNDEFINED sentinel Note not applied to R5");
     const appliedBase = WaffleVariants.apply(m, "Base_BOM");
     assert.notEqual(partByRef(appliedBase, "R14").dnp, true, "WaffleVariants.apply keeps R14 fitted in Base_BOM");
   }
@@ -2732,18 +2748,30 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
 
   // 6. Corrupt/truncated CIS streams (isolated, schematic still imports) and malformed Variants.lst error handling
   {
-    const cleanCount = allPartsOf(WaffleTranslators.import([{name: "BEESAFE.DSN", bytes: beeBytes}], {name: "CLEAN"}).model).length;
+    const cleanImp = WaffleTranslators.import([{name: "BEESAFE.DSN", bytes: beeBytes}], {name: "CLEAN"});
+    const cleanCount = allPartsOf(cleanImp.model).length;
+    const droppedCisCount = report => WaffleTranslatorRegistry
+      .referencePage(report, {kind: "Record", status: "dropped"}).items
+      .filter(r => r.source?.object === "CIS")
+      .reduce((sum, r) => sum + (r.count || 0), 0);
+    assert.equal(droppedCisCount(cleanImp.report), 0, "clean BEESAFE.DSN has 0 dropped CIS records");
+
     const corruptCisDsn = withStreams(beeBytes, {
       "CIS/VariantStore/VariantNames": Buffer.from([1, 2]),
       "CIS/VariantStore/BOM/BOMDataStream": Buffer.from([0xff, 0xff, 0xff, 0x7f]),
+      "CIS/VariantStore/Groups/GroupsDataStream": lenPayload("Bad\xb00\xb0\xb0"),
       "CIS/VariantStore/Groups/Bad/Bad": Buffer.from([10, 0, 0, 0, 65]),
+      "CIS/CISSchematicStore/CISSchematicStream": Buffer.concat([u32(1), pstr("RaspberryPi_Hat")]),
+      "Views/RaspberryPi_Hat/CISSchematic/SchematicInfoStorage/SchematicInfoStream": Buffer.concat([u32(1), pstr("SARA-G3")]),
       "Views/RaspberryPi_Hat/CISSchematic/SchematicInfoStorage/SARA-G3": Buffer.from([5, 0, 0, 0])
     });
     const corruptImp = WaffleTranslators.import([{name: "BEESAFE_CORRUPT_CIS.DSN", bytes: corruptCisDsn}], {name: "BEESAFE_CORRUPT_CIS"});
     assert.equal(allPartsOf(corruptImp.model).length, cleanCount, "corrupt CIS streams are isolated and schematic still imports all parts");
-    const hasCisWarn = (corruptImp.model.importNotes?.length || 0) > 0 || (corruptImp.report.notes?.length || 0) > 0
-      || corruptImp.report.kinds.some(k => (k.dropped || 0) > 0 || (k.approximated || 0) > 0);
-    assert.ok(hasCisWarn, "corrupt CIS streams emit a warning or fidelity drop rather than failing silently");
+    assert.equal(corruptImp.model.variants?.length || 0, 0, "corrupt CIS streams produce 0 variants");
+    assert.equal(droppedCisCount(corruptImp.report), 4, "all 4 corrupt CIS leaf streams report dropped Record object CIS with count 4");
+    const corruptNotes = corruptImp.model.importNotes || [];
+    assert.ok(corruptNotes.some(n => /Unreadable CIS variant records left out/.test(n)), "corrupt CIS streams report CIS-specific note");
+    assert.ok(!corruptNotes.some(n => /Unreadable symbols left out/.test(n)), "corrupt CIS streams are not misreported as Symbols");
 
     assert.throws(
       () => WaffleOrcadCis.parseVariantsLst("Broken.lst", "(\r\n\t(\"Broken\"\r\n\t\t(base R14\r\n"),
@@ -2760,6 +2788,132 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
       /This is not an OrCAD Capture variant list \(\.lst\)\./,
       "non-variant .lst throws not-a-Variants.lst error"
     );
+  }
+
+  // 7. CutiePi + Variants.lst ("FullBuild" (base <all refs>)) overrides all 39 ASSY_OPT=DNP parts to fitted
+  {
+    const allCutieRefs = [...new Set(allPartsOf(model).map(p => p.ref).filter(Boolean))];
+    const fullLst = enc.encode('(\r\n\t("FullBuild"\r\n\t\t(base ' + allCutieRefs.join(" ") + ')\r\n\t)\r\n)\r\n');
+    const fullImp = WaffleTranslators.import([
+      {name: "CutiePi_V2.3-20210409.DSN", bytes: source},
+      {name: "Variants.lst", bytes: fullLst}
+    ], {name: "CutiePi_Full"});
+    const fullProj = fullImp.model;
+    assert.equal(Object.values(WaffleVariants.resolve(fullProj, null)).filter(r => !r.fitted).length, 39, "base CutiePi has 39 DNP parts in WaffleVariants.resolve");
+    assert.equal(Object.values(WaffleVariants.resolve(fullProj, "FullBuild")).filter(r => !r.fitted).length, 0, "FullBuild overrides all 39 ASSY_OPT=DNP parts to fitted in WaffleVariants.resolve");
+    assert.equal(WaffleBOM.collect(fullProj, {variant: null}).dnp.length, 39, "base CutiePi BOM reports 39 DNP parts");
+    assert.equal(WaffleBOM.collect(fullProj, {variant: "FullBuild"}).dnp.length, 0, "FullBuild BOM reports 0 DNP parts");
+  }
+
+  // 8. Companion Variants.lst: VALUE + COMMENT preservation, and [.lst, .DSN] ordering (project name & fidelity attribution)
+  {
+    const commentLst = enc.encode('(\r\n\t("LowNoise"\r\n\t\t(base R14 U3 C4)\r\n\t\t(R2 VALUE="4.7k" COMMENT="Low noise")\r\n\t)\r\n)\r\n');
+    const lstFirstImp = WaffleTranslators.import([
+      {name: "Variants.lst", bytes: commentLst},
+      {name: "BEESAFE.DSN", bytes: beeBytes}
+    ]);
+    assert.equal(lstFirstImp.model.name, "BEESAFE", "[Variants.lst, BEESAFE.DSN] names the project BEESAFE, not Variants");
+    const lnVar = lstFirstImp.model.variants?.find(v => v.name === "LowNoise");
+    assert.ok(lnVar, "LowNoise variant imported when Variants.lst precedes .DSN");
+    const r2 = partByRef(lstFirstImp.model, "R2");
+    assert.ok(r2?.link, "R2 exists with link");
+    assert.equal(lnVar.parts[r2.link]?.alternate?.value, "4.7k", "COMMENT does not clobber VALUE in Variants.lst alternate");
+    assert.equal(lnVar.parts[r2.link]?.alternate?.params?.COMMENT, "Low noise", "COMMENT is preserved in alternate.params");
+    const appliedLn = WaffleVariants.apply(lstFirstImp.model, "LowNoise");
+    assert.equal(partByRef(appliedLn, "R2").value, "4.7k", "applied R2 keeps VALUE 4.7k");
+    assert.equal(partByRef(appliedLn, "R2").parameters?.COMMENT, "Low noise", "applied R2 keeps COMMENT Low noise");
+    const avRefs = WaffleTranslatorRegistry.referencePage(lstFirstImp.report, {kind: "Assembly variant"}).items;
+    assert.ok(avRefs.length >= 1, "Assembly variant fidelity rows emitted");
+    assert.ok(avRefs.every(r => r.source?.file === "Variants.lst"), "Assembly variant fidelity rows are attributed to Variants.lst");
+  }
+
+  // 9. Direct WaffleOrcadCis.fromDesign checks and isVariantsLst vs WaffleTranslatorRegistry.detect parity
+  {
+    const runCis = (cisData, occIdToRef, allRefs) => {
+      const rows = [], notes = WaffleImportFormats.notebook();
+      const fidelity = {add(kind, status, ref, reason) { rows.push({kind, status, ref, reason}); }};
+      const variants = WaffleOrcadCis.fromDesign({cis: () => cisData}, occIdToRef, allRefs, {fidelity, file: "TEST.DSN", notes});
+      return {variants, rows, notes: notes.list()};
+    };
+
+    // Missing group warning
+    {
+      const res = runCis(
+        {boms: [{name: "V_Miss", groups: ["MissingGrp"]}], groups: new Map(), pageInfos: new Map()},
+        new Map([[1, {ref: "R1", partId: 10}]]), ["R1"]
+      );
+      assert.equal(res.variants.length, 1);
+      assert.ok(res.rows.some(r => r.kind === "Assembly variant" && r.status === "approximated" && /MissingGrp/.test(r.reason || "")), "missing group adds approximated fidelity row");
+      assert.ok(res.notes.some(n => /MissingGrp/.test(n)), "missing group adds note");
+    }
+
+    // Subgroup warning
+    {
+      const res = runCis(
+        {
+          boms: [{name: "V_Sub", groups: ["ParentGrp"]}],
+          groups: new Map([["ParentGrp", {name: "ParentGrp", subgroups: ["ChildSub"], notPresent: [], present: [], updates: []}]]),
+          pageInfos: new Map()
+        },
+        new Map([[1, {ref: "R1", partId: 10}]]), ["R1"]
+      );
+      assert.equal(res.variants.length, 1);
+      assert.ok(res.rows.some(r => r.kind === "Assembly variant" && r.status === "approximated" && /ChildSub|subgroup/i.test(r.reason || "")), "subgroup adds approximated fidelity row");
+      assert.ok(res.notes.some(n => /ChildSub|subgroup/i.test(n)), "subgroup adds note");
+    }
+
+    // Multi-group conflict warning (two groups in one BOM both target R1)
+    {
+      const g1 = {name: "GrpDnp", subgroups: [], notPresent: [{occId: 1, subIndex: 0}], present: [], updates: []};
+      const g2 = {name: "GrpAlt", subgroups: [], notPresent: [], present: [{occId: 1, subIndex: 0}],
+        updates: [{occId: 1, props: new Map([["Value", "4.7k"]])}]};
+      const res = runCis(
+        {boms: [{name: "V_Conflict", groups: ["GrpDnp", "GrpAlt"]}], groups: new Map([["GrpDnp", g1], ["GrpAlt", g2]]), pageInfos: new Map()},
+        new Map([[1, {ref: "R1", partId: 10}]]), ["R1"]
+      );
+      assert.equal(res.variants.length, 1);
+      assert.ok(res.rows.some(r => r.kind === "Assembly variant" && r.status === "approximated" && /R1/.test(r.reason || "")), "multi-group conflict adds approximated fidelity row naming R1");
+      assert.ok(res.notes.some(n => /R1/.test(n)), "multi-group conflict adds note naming R1");
+    }
+
+    // Split multi-section IC DNP keeps the IC fitted with warning while single-section R1 still becomes DNP
+    {
+      const grp = {name: "SplitOpt", subgroups: [], notPresent: [{occId: 10, subIndex: 0}, {occId: 20, subIndex: 0}], present: [], updates: []};
+      const common = {name: "Common", subgroups: [], notPresent: [], present: [{occId: 11, subIndex: 0}], updates: []};
+      const res = runCis(
+        {boms: [{name: "V_Split", groups: ["Common", "SplitOpt"]}], groups: new Map([["Common", common], ["SplitOpt", grp]]), pageInfos: new Map()},
+        new Map([[10, {ref: "U1", partId: 100}], [11, {ref: "U1", partId: 101}], [20, {ref: "R1", partId: 200}]]),
+        ["U1", "R1"]
+      );
+      assert.equal(res.variants.length, 1);
+      assert.ok(!res.variants[0].variations.some(v => v.designator === "U1" && v.kind === 1), "split multi-section IC U1 stays fitted (not marked DNP)");
+      assert.ok(res.variants[0].variations.some(v => v.designator === "R1" && v.kind === 1), "single-section R1 in same group still marked DNP");
+      assert.ok(res.rows.some(r => r.kind === "Assembly variant" && r.status === "approximated" && /U1/.test(r.reason || "")), "split multi-section IC DNP adds approximated fidelity warning naming U1");
+      assert.ok(res.notes.some(n => /U1/.test(n)), "split multi-section IC DNP adds note naming U1");
+    }
+
+    // isVariantsLst vs WaffleTranslatorRegistry.detect parity across alternate-only, all-DNP, whitespace, control-byte, and non-variant .lst inputs
+    const parityCases = [
+      ["standard (base ...)", '(\r\n\t("Prod"\r\n\t\t(base R1 R2)\r\n\t)\r\n)', true],
+      ["alternate-only", '(("AltOnly" (R1 VALUE="10k")))', true],
+      ["all-DNP empty clause", '(("AllDnp"))', true],
+      ["all-DNP empty base", '(("AllDnp" (base)))', true],
+      ["whitespace & BOM", '\uFEFF  \r\n\t(  ( "Spaced" ( base R1 ) ) )', true],
+      ["NUL control byte", '(("V"\0 (base R1)))', false],
+      ["SOH control byte", '(("V"\x01 (base R1)))', false],
+      ["base-1 without alternate", '(("V" (base-1 R1)))', false],
+      ["base-1 valid alternate", '(("V" (base-1 VALUE="10k")))', true],
+      ["plain text listing", "0000: MOV A, B\n", false],
+      ["empty", "", false]
+    ];
+    for (const [label, text, expected] of parityCases) {
+      const raw = enc.encode(text);
+      const cisOk = WaffleOrcadCis.isVariantsLst(raw);
+      const regOk = WaffleTranslatorRegistry.detect("Variants.lst", raw)?.id === "orcad";
+      assert.equal(cisOk, expected, "isVariantsLst: " + label);
+      assert.equal(regOk, expected, "WaffleTranslatorRegistry.detect: " + label);
+      assert.equal(cisOk, regOk, "isVariantsLst matches WaffleTranslatorRegistry.detect: " + label);
+    }
   }
 }
 console.log("OrCAD import: nets match Capture's own netlist");

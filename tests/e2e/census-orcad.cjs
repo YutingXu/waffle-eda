@@ -925,6 +925,26 @@ const inOrder = (s, ctx) => { const at = [...ctx.pagesOf.get(s)].sort((a, b) => 
 const SCHEMATIC = {find: (e, ctx) => ctx.reached.has(e) && allDrawn(e, ctx) ? {} : null, fields: {reserved,
   name: (v, e, ctx) => ctx.pagesOf.get(e).every(p => ctx.docOf(p).netScope === "hierarchical") ? HELD : lost("its labels would reach other sheets, or its ports not their block")}, outside: {highestId: COUNTER, objectIds: "The numbers of the objects on its pages, which the census reads one by one."}};
 
+const CIS_FOOTPRINT_KEYS = new Set(["PCB FOOTPRINT", "JEDEC_TYPE", "ALT_SYMBOLS", "FOOTPRINT"]);
+const CIS_REF_KEYS = new Set(["PART REFERENCE", "REFERENCE"]);
+const escapeRe = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const cisVariantEntry = (parts, hit) => hit.instKey && Object.hasOwn(parts, hit.instKey) ? parts[hit.instKey]
+  : Object.hasOwn(parts, hit.baseKey) ? parts[hit.baseKey] : null;
+function cisBaseProps(partEntry, o, ctx) {
+  const props = new Map();
+  const put = (k, v) => {
+    const ku = String(k || "").trim().toUpperCase(), s = String(v ?? "").trim();
+    if (ku && s) props.set(ku, s);
+  };
+  const pack = ctx.packageOf(partEntry);
+  if (pack?.fields.footprint) put("PCB Footprint", pack.fields.footprint);
+  const sym = ctx.symbolOf(partEntry);
+  if (sym?.extra.props) for (const [k, v] of sym.extra.props) put(k, v);
+  if (partEntry.fields.value) put("Value", partEntry.fields.value);
+  for (const [k, v] of partEntry.extra.props || []) put(k, v);
+  for (const [k, v] of o.extra.props || []) put(k, v);
+  return props;
+}
 function cisVariantKey(o, ctx) {
   const partEntry = ctx.objectOf.get(o);
   if (partEntry?.kind !== "Page/part") return null;
@@ -932,19 +952,70 @@ function cisVariantKey(o, ctx) {
   if (!item) return null;
   const baseKey = item.link || item.id, place = ctx.placeOf.get(o), inst = place ? ctx.instance(place, partEntry) : null;
   const instKey = inst && (item.instanceRefs || inst.suffix) ? baseKey + "@" + inst.id : null;
-  return {baseKey, instKey, ref: (place && ctx.refAt(place, partEntry)) || item.ref};
+  return {baseKey, instKey, ref: (place && ctx.refAt(place, partEntry)) || item.ref, partId: partEntry.fields.id, baseProps: cisBaseProps(partEntry, o, ctx)};
 }
-function cisLiveOccMap(file, ctx) {
-  if (!ctx.cisOccs) ctx.cisOccs = new Map();
-  if (ctx.cisOccs.has(file)) return ctx.cisOccs.get(file);
-  const map = new Map();
+function cisFileData(file, ctx) {
+  if (!ctx.cisData) ctx.cisData = new Map();
+  if (ctx.cisData.has(file)) return ctx.cisData.get(file);
+  const occs = new Map(), partIdCounts = new Map();
   for (const o of ctx.by("Occurrences/part")) {
     if (ancestors(o).at(-1).extra.file !== file || ctx.spoken.has(o)) continue;
     const target = cisVariantKey(o, ctx);
-    if (target) map.set(o.fields.id, target);
+    if (!target) continue;
+    occs.set(o.fields.id, target);
+    partIdCounts.set(target.partId, (partIdCounts.get(target.partId) || 0) + 1);
   }
-  ctx.cisOccs.set(file, map);
-  return map;
+  const groupsByUp = new Map();
+  for (const g of ctx.by("CIS/group")) if (g.extra.file === file) groupsByUp.set(g.fields.name.toUpperCase(), g);
+  const groupListByUp = new Map();
+  for (const gl of ctx.by("CIS/group list")) if (gl.extra.file === file) {
+    for (const item of gl.fields.groups || []) groupListByUp.set(String(item.name || "").trim().toUpperCase(), item);
+  }
+  const updatesByGroupOcc = new Map();
+  for (const u of ctx.by("CIS/group update")) {
+    if (u.extra.file !== file) continue;
+    const gUp = String(u.fields.group || "").trim().toUpperCase();
+    let byOcc = updatesByGroupOcc.get(gUp);
+    if (!byOcc) updatesByGroupOcc.set(gUp, byOcc = new Map());
+    for (const rec of u.fields.updates || []) {
+      const props = new Map();
+      const keys = rec.keys || [], vals = rec.values || [];
+      for (let i = 0; i < keys.length; i++) {
+        const k = String(keys[i] || "").trim();
+        if (!k) continue;
+        const v = String(vals[i] ?? "");
+        if (v.trim().toUpperCase() === "UNDEFINED") continue;
+        props.set(k, v);
+      }
+      if (props.size) byOcc.set(rec.occId, props);
+    }
+  }
+  const schInfoByPartId = new Map();
+  for (const si of ctx.by("CIS/schematic info")) {
+    if (si.extra.file !== file) continue;
+    for (const rec of si.fields.entries || []) {
+      let list = schInfoByPartId.get(rec.partId);
+      if (!list) schInfoByPartId.set(rec.partId, list = []);
+      const groups = rec.groups || [], states = rec.states || [], propSets = rec.properties || [];
+      for (let i = 0; i < groups.length; i++) {
+        const ps = propSets[i], props = new Map();
+        if (ps) {
+          const keys = ps.keys || [], vals = ps.values || [];
+          for (let j = 0; j < keys.length; j++) {
+            const k = String(keys[j] || "").trim();
+            if (!k) continue;
+            const v = String(vals[j] ?? "");
+            if (v.trim().toUpperCase() === "UNDEFINED") continue;
+            props.set(k, v);
+          }
+        }
+        list.push({group: String(groups[i] || ""), state: String(states[i] ?? "").trim(), props});
+      }
+    }
+  }
+  const data = {occs, partIdCounts, groupsByUp, groupListByUp, updatesByGroupOcc, schInfoByPartId};
+  ctx.cisData.set(file, data);
+  return data;
 }
 const CIS_BOM_VARIANT = {
   find: (e, ctx) => {
@@ -955,28 +1026,115 @@ const CIS_BOM_VARIANT = {
   fields: {
     name: held,
     groups: (groupNames, e, ctx, t) => {
-      const occs = cisLiveOccMap(e.extra.file, ctx), parts = t.variant.parts || {};
-      const byName = new Map();
-      for (const g of ctx.by("CIS/group")) if (g.extra.file === e.extra.file) byName.set(g.fields.name.toUpperCase(), g);
-      for (const gName of groupNames) {
-        const g = byName.get(gName.toUpperCase());
-        if (!g) continue;
+      const file = e.extra.file, parts = t.variant.parts || {};
+      const {occs, partIdCounts, groupsByUp, groupListByUp, updatesByGroupOcc, schInfoByPartId} = cisFileData(file, ctx);
+      const excluded = [], excludedKeys = new Set(), decided = new Set(), alternates = [], approx = [];
+      for (const rawName of groupNames) {
+        const gName = String(rawName || "").trim(), gUp = gName.toUpperCase();
+        if (!gUp || gUp === "COMMON") continue;
+        const g = groupsByUp.get(gUp);
+        if (!g) {
+          approx.push({why: "CIS group " + gName + " is missing", told: new RegExp("CIS group .*" + escapeRe(gName) + ".* is missing", "i")});
+          continue;
+        }
+        const gl = groupListByUp.get(gUp);
+        if (gl?.subgroups?.length > 0) {
+          approx.push({why: "subgroups in CIS group " + gName + " are not decoded", told: new RegExp("subgroups in group .*" + escapeRe(gName) + ".* are not decoded", "i")});
+        }
         for (const {occId} of g.fields.section0 || []) {
           const hit = occs.get(occId);
           if (!hit) continue;
-          const entry = hit.instKey && Object.hasOwn(parts, hit.instKey) ? parts[hit.instKey]
-            : Object.hasOwn(parts, hit.baseKey) ? parts[hit.baseKey] : null;
-          if (entry?.fitted !== false) return lost("occurrence " + occId + " (" + hit.ref + ") in group " + gName + " is not marked fitted=false in variant " + t.variant.name);
+          const occKey = hit.instKey || hit.baseKey;
+          if (decided.has(occKey)) continue;
+          decided.add(occKey);
+          excludedKeys.add(occKey);
+          excluded.push({occId, hit, gName});
         }
+        const byOcc = updatesByGroupOcc.get(gUp);
+        for (const {occId} of g.fields.section1 || []) {
+          const hit = occs.get(occId);
+          if (!hit) continue;
+          const occKey = hit.instKey || hit.baseKey;
+          if (decided.has(occKey)) continue;
+          const updProps = byOcc?.get(occId);
+          let altProps = updProps?.size ? updProps : null;
+          if (!altProps && partIdCounts.get(hit.partId) === 1) {
+            const info = (schInfoByPartId.get(hit.partId) || []).find(p =>
+              p.group.toUpperCase() === gUp && p.state !== "1" && p.state !== "0" && !/^dnp$/i.test(p.state) && p.props.size > 0);
+            if (info) altProps = info.props;
+          }
+          if (!altProps) continue;
+          let altValue, hasFootprint = false;
+          const altParams = new Map();
+          for (const [rawKey, rawVal] of altProps) {
+            const k = String(rawKey || "").trim();
+            if (!k) continue;
+            const ku = k.toUpperCase();
+            if (CIS_REF_KEYS.has(ku)) continue;
+            const val = String(rawVal ?? ""), trimmed = val.trim();
+            const baseVal = hit.baseProps.get(ku);
+            if (baseVal !== undefined && trimmed === baseVal) continue;
+            if (ku === "VALUE") {
+              if (trimmed) altValue = trimmed;
+              continue;
+            }
+            if (CIS_FOOTPRINT_KEYS.has(ku)) {
+              if (trimmed) hasFootprint = true;
+              continue;
+            }
+            if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+            altParams.set(k, val);
+          }
+          if (hasFootprint) approx.push({why: "footprint change on " + hit.ref + " not applied", told: new RegExp("Footprint change on .*" + escapeRe(hit.ref) + ".* is not applied", "i")});
+          if (altValue !== undefined || altParams.size > 0) {
+            decided.add(occKey);
+            alternates.push({occId, hit, gName, altValue, altParams});
+          }
+        }
+      }
+      // Hard checks first so no approximation report row can mask missing DNP, over-DNP, or missing alternates.
+      for (const {occId, hit, gName} of excluded) {
+        const entry = cisVariantEntry(parts, hit);
+        if (entry?.fitted !== false) return lost("occurrence " + occId + " (" + hit.ref + ") in group " + gName + " is not marked fitted=false in variant " + t.variant.name);
+      }
+      for (const [occId, hit] of occs) {
+        const occKey = hit.instKey || hit.baseKey;
+        if (excludedKeys.has(occKey)) continue;
+        const entry = cisVariantEntry(parts, hit);
+        if (entry?.fitted === false) return lost("occurrence " + occId + " (" + hit.ref + ") is unexpectedly marked fitted=false in variant " + t.variant.name);
+      }
+      for (const {occId, hit, gName, altValue, altParams} of alternates) {
+        const entry = cisVariantEntry(parts, hit);
+        if (entry?.fitted === false) return lost("occurrence " + occId + " (" + hit.ref + ") in section 1 of group " + gName + " is marked fitted=false in variant " + t.variant.name);
+        if (altValue !== undefined && (entry?.alternate?.value ?? "") !== altValue) {
+          return lost("occurrence " + occId + " (" + hit.ref + ") in group " + gName + " alternate value is " + JSON.stringify(entry?.alternate?.value) + ", source " + JSON.stringify(altValue));
+        }
+        const actualParams = entry?.alternate?.params || null;
+        for (const [pk, pv] of altParams) {
+          if (!actualParams || !Object.hasOwn(actualParams, pk) || String(actualParams[pk]).trim() !== pv.trim()) {
+            return lost("occurrence " + occId + " (" + hit.ref + ") in group " + gName + " alternate parameter " + pk + " is " + JSON.stringify(actualParams?.[pk]) + ", source " + JSON.stringify(pv));
+          }
+        }
+      }
+      if (approx.length) {
+        const rep = ctx.rowKind(file, "Assembly variant", e.fields.name);
+        const unreported = approx.find(a => !(rep && (rep.status === "dropped" || rep.status === "approximated" && a.told.test(rep.reason))));
+        const item = unreported || approx[0];
+        return {...lost(item.why), told: item.told};
       }
       return HELD;
     }
   }
 };
+const CIS_GROUP = {
+  find: e => ({missing: "CIS group " + e.fields.name + " has no BOM variant and was not reported as dropped"}),
+  fields: {name: held, hasUpdate: held, section0: () => lost("not imported without a BOM variant"), section1: () => lost("not imported without a BOM variant")}
+};
 const openedAbove = (e, ctx) => ancestors(e).slice(1).every(p => p.kind !== "Occurrences/part" || ctx.placeOf.get(p)?.inside.has(ctx.objectOf.get(p)) && !!ctx.item(ctx.objectOf.get(p))?.sheet);
 const ALPHABET = /Letters beyond ASCII are read as Western European/;
 const RULES = {
   "CIS/BOM variant": CIS_BOM_VARIANT,
+  "CIS/group": CIS_GROUP,
   Text: {find: () => ({missing: "its letters beyond ASCII can be of another alphabet"}), toldKind: ALPHABET, told: () => ALPHABET, fields: {text: () => lost("its letters beyond ASCII can be of another alphabet")}},
   Design: DESIGN, Font: FONT, "Default font": DEFAULT_FONT, Schematic: SCHEMATIC, Page: PAGE, "Schematic/page": {find: (e, ctx) => ctx.pagesOf.get(e.extra.parent).some(p => p.fields.name === e.fields.name && ctx.docOf(p)) ? {} : null, fields: {name: held, position: (v, e, ctx) => inOrder(e.extra.parent, ctx) ? HELD : lost("its sheets are in another order")}},
   "Design properties/property": {find: e => e.fields.name === "Library guid" ? {} : {missing: "a property of the design"}, outside: {name: IDENTITY, value: IDENTITY}},
@@ -1050,7 +1208,6 @@ const OUTSIDE = {
   "CIS/BOM ambiguity": "Cached CIS BOM ambiguity diagnostic payload written by Capture.",
   "CIS/BOM part data": "Cached CIS BOM occurrence list; live part exclusions are verified at CIS/BOM variant.",
   "CIS/group list": "Index of CIS variant group streams; group exclusions are checked through each CIS BOM variant.",
-  "CIS/group": "CIS variant group membership table; live Section 0 exclusions are verified at each CIS BOM variant that references the group.",
   "CIS/group update": "Cached CIS part-database property-update snapshot for a variant group.",
   "CIS/schematic store": "Index of schematics with cached CIS variant state.",
   "CIS/variant occ": "Cached per-schematic CIS variant occurrence counts.",
@@ -1078,6 +1235,14 @@ function outsideOf(e, ctx) {
   if (!ctx.isLibraryFile(e.extra.file) && /^(Packages|Symbols)(\/[^$]|$)/.test(e.kind)) return COPY;
   if (ctx.isLibraryFile(e.extra.file) && e.kind === "Packages") return "The stream of one library package, whose cell, views and package records are each checked.";
   if (/ Directory(\/|$)|\$Types\$$/.test(e.kind)) return LISTING;
+  if (e.kind === "CIS/group") {
+    const hasBom = ctx.by("CIS/BOM variant").some(b => b.extra.file === e.extra.file);
+    const hasItems = (e.fields.section0?.length || 0) > 0 || (e.fields.section1?.length || 0) > 0;
+    if (hasBom || e.fields.name.toUpperCase() === "COMMON" || !hasItems) {
+      return "CIS variant group membership table; live exclusions and alternates are verified at each CIS BOM variant that references the group.";
+    }
+    return null;
+  }
   if (e.kind === "AdminData" || e.kind === "HSObjects") return Object.values(e.fields).every(v => v === 0) || e.kind === "AdminData" ? UNKNOWN : null;
   if (e.kind === "Font" && !ctx.texts.includes(e.fields)) return "No text uses this row.";
   if (e.kind === "Cache/part view/pin" || e.kind === "Packages/part view/pin" || e.kind === "Page/part/pin") { const why = leftOut(e, ctx); if (why) return why; }
@@ -1125,7 +1290,7 @@ function reportOf(ctx, e, field) {
   if (why && UNLINKED.test(why) && !ctx.objectOf.has(e) && !ancestors(e).some(p => p.kind.startsWith("Occurrences/part/") && p.extra.parent === block)) return {status: "dropped", reason: why};
   const owner = ctx.owner(e), definition = ctx.definition(e), {file} = e.extra, page = ancestors(e).at(-1), unused = ctx.schematicOf.get(page) || page, net = ancestors(e).find(p => /^Occurrences\/(net|port)$/.test(p.kind));
   const word = e.kind === "Text" ? "Texts" : net ? (net.kind.endsWith("net") ? "Net " : "Port ") + net.fields.name : unused.kind === "Schematic" && !ctx.reached.has(unused) ? unused.fields.name : null;
-  const raw = e.kind === "CIS/BOM variant" ? [ctx.rowKind(file, "Assembly variant", e.fields.name)]
+  const raw = e.kind === "CIS/BOM variant" || e.kind === "CIS/group" ? [ctx.rowKind(file, "Assembly variant", e.fields.name)]
     : word ? [ctx.row(file, word)] : (owner ? [owner] : definition ? ctx.usersOf(definition) : []).map(o => ctx.rows.get(ctx.names.get(o)));
   if (!raw.length || raw.some(r => !r)) return null;
   if (raw.every(r => r.status === "dropped")) return {status: "dropped", reason: raw[0].reason};
@@ -1141,6 +1306,6 @@ function account(entries, imported) {
   ctx.texts = entries.filter(e => e.fields.font !== undefined && e.kind !== "Default font" && e.fields.mode !== 0
     && (ctx.isLibraryFile(e.extra.file) ? e.extra.drawing === "text" && /^(?:Packages\/part view|Symbols\/power symbol)\//.test(e.kind) : !/^(Packages|Symbols)/.test(e.kind) && (!ctx.definition(e) || ctx.usersOf(ctx.definition(e)).length)))
     .map(e => ctx.fontOf(e, e.fields.font, slotOf(e)));
-  return accountRows(entries, ctx, {ruleOf, outside: OUTSIDE, outsideOf: e => outsideOf(e, ctx), reportOf: (e, field) => reportOf(ctx, e, field), parentReportOf: () => null, notesOf: () => ctx.notes});
+  return accountRows(entries, ctx, {ruleOf, outside: OUTSIDE, outsideOf: e => outsideOf(e, ctx), reportOf: (e, field) => reportOf(ctx, e, field), parentReportOf: () => null, notesOf: e => /^CIS\//.test(e.kind) ? [] : ctx.notes});
 }
 module.exports = {FIXTURES, census, account};

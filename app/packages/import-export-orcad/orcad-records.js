@@ -6,6 +6,7 @@ if (!globalThis.WaffleSourceFile && typeof require === "function") require("../.
 // Derived from OpenOrCadParser (MIT, Copyright (c) 2021 Dominik Wernberger; ./OpenOrCadParser-LICENSE) and
 // universal-netlist (Apache-2.0, Copyright 2024-2026 Valentino Zegna; ./universal-netlist-LICENSE):
 // the .DSN and .OLB record layouts were rewritten and adapted in JavaScript for Waffle EDA. See THIRD_PARTY_NOTICES.md.
+// CIS/VariantStore and CIS/CISSchematicStore stream layouts were implemented independently against Seeed-Studio/OSHW-Jetson-Series (47824234, Apache-2.0) design files (see THIRD_PARTY_NOTICES.md).
 globalThis.WaffleOrcadRecords = (() => {
   const PREAMBLE = 0x395ce4ff, WINDOWS_1252 = new TextDecoder("windows-1252");
   const damaged = (what, kind = "design") => Error("This OrCAD " + kind + " is damaged: " + what + ". Open it in OrCAD Capture, save it again, and import the new file.");
@@ -304,7 +305,6 @@ globalThis.WaffleOrcadRecords = (() => {
     if (n > c.end - c.at) throw damaged("a CIS stream ends too early");
     return c.bytes.subarray(c.at, c.at + n);
   }
-  const readBlob = bytes => WINDOWS_1252.decode(readBlobBytes(bytes));
   function splitF9List(payload) {
     if (payload.length === 0 || (payload.length === 1 && payload[0] === 0xfb)) return [];
     const parts = WINDOWS_1252.decode(payload).split("\xF9");
@@ -318,6 +318,7 @@ globalThis.WaffleOrcadRecords = (() => {
   function parseGroupsData(payload) {
     if (payload.length === 0 || (payload.length === 1 && payload[0] === 0xfb)) return [];
     const text = WINDOWS_1252.decode(payload), out = [];
+    if (text === "0") return out;
     let at = 0;
     while (at < text.length) {
       const start = at, sep1 = text.indexOf("\xB0", at);
@@ -351,6 +352,19 @@ globalThis.WaffleOrcadRecords = (() => {
     if (parts.length > 2 || !/^\d+$/.test(a) || (b !== undefined && !/^\d+$/.test(b))) throw damaged("a CIS occurrence entry is invalid");
     return {occId: Number(a), subIndex: Number(b || 0)};
   }
+  function parseGroupStream(raw) {
+    if (raw.length === 0 || (raw.length === 1 && raw[0] === 0xfb)) return {hasUpdate: false, notPresent: [], present: []};
+    const tokens = WINDOWS_1252.decode(raw).split("\xB0");
+    if (tokens[0] !== "0" && tokens[0] !== "1") throw damaged("a CIS group update flag is invalid");
+    const hasUpdate = tokens[0] === "1", notPresent = [], present = [];
+    let inPresent = false;
+    for (let i = 1; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (!tok) { inPresent = true; continue; }
+      (inPresent ? present : notPresent).push(parseOccToken(tok));
+    }
+    return {hasUpdate, notPresent, present};
+  }
   function parseUpdateStorage(payload) {
     if (payload.length === 0 || (payload.length === 1 && payload[0] === 0xfb)) return [];
     const text = WINDOWS_1252.decode(payload), out = [];
@@ -370,9 +384,47 @@ globalThis.WaffleOrcadRecords = (() => {
     }
     return out;
   }
+  function parsePageInfoStream(bytes) {
+    const c = new Cursor(bytes);
+    const entryCount = c.u32();
+    if (entryCount > (c.end - c.at) / 16) throw damaged("the CIS page info list is too long");
+    const entries = [];
+    for (let e = 0; e < entryCount; e++) {
+      const partId = c.u32();
+      const gCount = c.u32();
+      if (gCount > (c.end - c.at) / 3) throw damaged("a CIS group list is too long");
+      const gNames = c.times(gCount, q => q.text());
+      const sCount = c.u32();
+      if (sCount !== gCount) throw damaged("a CIS state list count does not match its group list");
+      if (sCount > (c.end - c.at) / 3) throw damaged("a CIS state list is too long");
+      const states = c.times(sCount, q => q.text());
+      const pCount = c.u32();
+      if (pCount !== 0 && pCount !== gCount) throw damaged("a CIS property set count does not match its group list");
+      if (pCount > (c.end - c.at) / 12) throw damaged("a CIS property set list is too long");
+      const propSets = [];
+      for (let p = 0; p < pCount; p++) {
+        const kCount = c.u32();
+        if (kCount > (c.end - c.at) / 3) throw damaged("a CIS property key list is too long");
+        const keys = c.times(kCount, q => q.text());
+        const vCount = c.u32();
+        if (vCount !== kCount) throw damaged("a CIS property value count does not match its key list");
+        if (vCount > (c.end - c.at) / 3) throw damaged("a CIS property value list is too long");
+        const vals = c.times(vCount, q => q.text());
+        const linked = c.u32();
+        propSets.push({keys, vals, linked});
+      }
+      entries.push({partId, gNames, states, propSets});
+    }
+    return entries;
+  }
   function cis(file, lost) {
-    const paths = file.paths();
-    if (!paths.some(p => /^cis\//i.test(p))) return null;
+    const lowerPaths = file.paths().map(p => p.toLowerCase());
+    if (!lowerPaths.some(p => p.startsWith("cis/"))) return null;
+    const bomPartDirs = new Set();
+    for (const lp of lowerPaths) {
+      const m = /^cis\/variantstore\/bom\/([^/]+)\/bompartdata(?:\/|$)/.exec(lp);
+      if (m) bomPartDirs.add(m[1]);
+    }
     const tryCis = fn => {
       try { return fn(); }
       catch (error) {
@@ -386,13 +438,15 @@ globalThis.WaffleOrcadRecords = (() => {
     const vnPath = "CIS/VariantStore/VariantNames";
     if (file.has(vnPath)) tryCis(() => {
       const c = new Cursor(file.read(vnPath));
-      c.u32();
+      if (c.u32() !== 900) throw damaged("unexpected CIS VariantNames header");
       const count = c.u32();
       if (count > (c.end - c.at) / 3) throw damaged("the CIS variant list is too long");
-      variantNames = c.times(count, q => q.text());
-      activeVariant = c.at < c.end ? c.text() : "";
+      const names = c.times(count, q => q.text());
+      const active = c.at < c.end ? c.text() : "";
+      variantNames = names;
+      activeVariant = active;
     });
-    const boms = [];
+    const boms = [], seenBoms = new Set();
     const bomListPath = "CIS/VariantStore/BOM/BOMDataStream";
     let bomNames = [];
     if (file.has(bomListPath)) {
@@ -400,14 +454,16 @@ globalThis.WaffleOrcadRecords = (() => {
       if (parsed) bomNames = parsed;
     }
     for (const bomName of bomNames) {
-      const esc = streamName(bomName), dir = "CIS/VariantStore/BOM/" + esc + "/";
-      const bPath = dir + esc, partPrefix = (dir + "BOMPartData").toLowerCase();
-      const hasPartData = file.has(dir + "BOMPartData") || paths.some(p => p.toLowerCase().startsWith(partPrefix + "/"));
+      const esc = streamName(bomName), escLow = esc.toLowerCase();
+      if (seenBoms.has(escLow)) continue;
+      seenBoms.add(escLow);
+      const dir = "CIS/VariantStore/BOM/" + esc + "/", bPath = dir + esc;
+      const hasPartData = file.has(dir + "BOMPartData") || bomPartDirs.has(escLow);
       if (!file.has(bPath)) { lost?.("CIS"); continue; }
       const groupsList = tryCis(() => splitF9List(readBlobBytes(file.read(bPath))));
       if (groupsList) boms.push({name: bomName, groups: groupsList, hasPartData});
     }
-    const groups = new Map();
+    const groups = new Map(), seenGroups = new Set();
     const groupsListPath = "CIS/VariantStore/Groups/GroupsDataStream";
     let groupEntries = [];
     if (file.has(groupsListPath)) {
@@ -415,20 +471,13 @@ globalThis.WaffleOrcadRecords = (() => {
       if (parsed) groupEntries = parsed;
     }
     for (const {name: gName, subgroups} of groupEntries) {
-      const esc = streamName(gName), gDir = "CIS/VariantStore/Groups/" + esc + "/";
-      const gPath = gDir + esc;
+      const esc = streamName(gName), escLow = esc.toLowerCase();
+      if (seenGroups.has(escLow)) continue;
+      seenGroups.add(escLow);
+      const gDir = "CIS/VariantStore/Groups/" + esc + "/", gPath = gDir + esc;
       if (!file.has(gPath)) { lost?.("CIS"); continue; }
       const parsed = tryCis(() => {
-        const blob = readBlob(file.read(gPath));
-        const [sec0Raw = "", sec1Raw = ""] = blob.split("\xB0\xB0");
-        const sec0Tokens = sec0Raw.split("\xB0").filter(Boolean);
-        let hasUpdate = false;
-        if (sec0Tokens.length) {
-          if (sec0Tokens[0] !== "0" && sec0Tokens[0] !== "1") throw damaged("a CIS group update flag is invalid");
-          hasUpdate = sec0Tokens[0] === "1";
-        }
-        const notPresent = sec0Tokens.slice(1).map(parseOccToken);
-        const present = sec1Raw ? sec1Raw.split("\xB0").filter(Boolean).map(parseOccToken) : [];
+        const {hasUpdate, notPresent, present} = parseGroupStream(readBlobBytes(file.read(gPath)));
         let updates = [];
         const uPath = file.has(gDir + "UpdateStorageGroupDataStream") ? gDir + "UpdateStorageGroupDataStream"
           : file.has(gDir + "UpdateStorage/UpdateStorageGroupDataStream") ? gDir + "UpdateStorage/UpdateStorageGroupDataStream" : null;
@@ -440,7 +489,7 @@ globalThis.WaffleOrcadRecords = (() => {
       });
       if (parsed) groups.set(gName, parsed);
     }
-    const pageInfos = new Map();
+    const pageInfos = new Map(), seenSch = new Set(), seenPages = new Set();
     const schListPath = "CIS/CISSchematicStore/CISSchematicStream";
     let schematicNames = [];
     if (file.has(schListPath)) tryCis(() => {
@@ -450,8 +499,10 @@ globalThis.WaffleOrcadRecords = (() => {
       schematicNames = c.times(count, q => q.text());
     });
     for (const sch of schematicNames) {
-      const dir = "Views/" + streamName(sch) + "/CISSchematic/SchematicInfoStorage/";
-      const infoPath = dir + "SchematicInfoStream";
+      const schEsc = streamName(sch), schLow = schEsc.toLowerCase();
+      if (seenSch.has(schLow)) continue;
+      seenSch.add(schLow);
+      const dir = "Views/" + schEsc + "/CISSchematic/SchematicInfoStorage/", infoPath = dir + "SchematicInfoStream";
       if (!file.has(infoPath)) continue;
       let pageNames = [];
       tryCis(() => {
@@ -461,42 +512,20 @@ globalThis.WaffleOrcadRecords = (() => {
         pageNames = c.times(count, q => q.text());
       });
       for (const pName of pageNames) {
-        const pPath = dir + streamName(pName);
-        if (!file.has(pPath)) continue;
-        tryCis(() => {
-          const c = new Cursor(file.read(pPath));
-          const entryCount = c.u32();
-          if (entryCount > (c.end - c.at) / 16) throw damaged("the CIS page info list is too long");
-          for (let e = 0; e < entryCount; e++) {
-            const partId = c.u32();
-            const gCount = c.u32();
-            if (gCount > (c.end - c.at) / 3) throw damaged("a CIS group list is too long");
-            const gNames = c.times(gCount, q => q.text());
-            const sCount = c.u32();
-            if (sCount > (c.end - c.at) / 3) throw damaged("a CIS state list is too long");
-            const states = c.times(sCount, q => q.text());
-            const pCount = c.u32();
-            if (pCount > (c.end - c.at) / 12) throw damaged("a CIS property set list is too long");
-            const propSets = [];
-            for (let p = 0; p < pCount; p++) {
-              const kCount = c.u32();
-              if (kCount > (c.end - c.at) / 3) throw damaged("a CIS property key list is too long");
-              const keys = c.times(kCount, q => q.text());
-              const vCount = c.u32();
-              if (vCount > (c.end - c.at) / 3) throw damaged("a CIS property value list is too long");
-              const vals = c.times(vCount, q => q.text());
-              const linked = c.u32();
-              propSets.push({keys, vals, linked});
-            }
-            let list = pageInfos.get(partId);
-            if (!list) pageInfos.set(partId, list = []);
-            for (let i = 0; i < gNames.length; i++) {
-              const ps = propSets[i], props = new Map();
-              if (ps) for (let j = 0; j < ps.keys.length; j++) if (ps.keys[j]) props.set(ps.keys[j], ps.vals[j] ?? "");
-              list.push({group: gNames[i], state: states[i] ?? "", props, linked: ps?.linked ?? 0});
-            }
+        const pPath = dir + streamName(pName), pLow = pPath.toLowerCase();
+        if (seenPages.has(pLow) || !file.has(pPath)) continue;
+        seenPages.add(pLow);
+        const entries = tryCis(() => parsePageInfoStream(file.read(pPath)));
+        if (!entries) continue;
+        for (const {partId, gNames, states, propSets} of entries) {
+          let list = pageInfos.get(partId);
+          if (!list) pageInfos.set(partId, list = []);
+          for (let i = 0; i < gNames.length; i++) {
+            const ps = propSets[i], props = new Map();
+            if (ps) for (let j = 0; j < ps.keys.length; j++) if (ps.keys[j]) props.set(ps.keys[j], ps.vals[j] ?? "");
+            list.push({group: gNames[i], state: states[i] ?? "", props, linked: ps?.linked ?? 0});
           }
-        });
+        }
       }
     }
     return {variantNames, activeVariant, boms, groups, pageInfos};

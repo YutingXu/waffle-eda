@@ -384,9 +384,11 @@ globalThis.WaffleTranslatorAdapters = (() => {
       provenance.notes = provenance.absent.map(notOpened);
       return {model:parts, provenance};
     }
-    // KiCad and OrCAD keep their variants on the read results rather than a project manifest.
-    const variantSources = manifest ? [[manifest, designs[manifestIndex]]]
-      : all.map((r, i) => r.variants?.length ? [r, designs[i]] : null).filter(Boolean);
+    // Altium keeps variants on the project manifest; KiCad and OrCAD keep theirs on read results.
+    const variantSources = [
+      ...(manifest?.variants?.length ? [[manifest, designs[manifestIndex]]] : []),
+      ...all.map((r, i) => r.variants?.length ? [r, designs[i]] : null).filter(Boolean)
+    ];
     for (const [src, file] of variantSources) {
       const appliedVariants = WaffleImportLink.applyVariants(p, src, sink, file && fileName(file));
       for (const note of appliedVariants?.notes || []) { notes.push(note); sink.note(note); }

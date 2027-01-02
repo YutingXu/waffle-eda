@@ -111,7 +111,7 @@ namespace Waffle.Windows
     /// Design selection policy from the bundled app/translators.json.
     public sealed class TranslatorFiles
     {
-        readonly HashSet<string> types = new HashSet<string>(Policy.NativeDocumentKinds.Keys), libraries = new HashSet<string>();
+        readonly HashSet<string> types = new HashSet<string>(Policy.NativeDocumentKinds.Keys), libraries = new HashSet<string>(), companions = new HashSet<string>();
         static readonly Regex Dotted = new Regex(@"\A\.[a-zA-Z0-9_-]{1,30}\z", RegexOptions.CultureInvariant);
 
         static List<string> Extensions(object value)
@@ -151,6 +151,11 @@ namespace Waffle.Windows
                     var supported = Extensions(list);
                     if (supported != null) foreach (var ext in supported) if (extensions.Contains(ext)) registry.libraries.Add(ext);
                 }
+                if (row.TryGetValue("companionExtensions", out var companionList))
+                {
+                    var supported = Extensions(companionList);
+                    if (supported != null) foreach (var ext in supported) if (extensions.Contains(ext)) registry.companions.Add(ext);
+                }
             }
             return registry;
         }
@@ -163,6 +168,7 @@ namespace Waffle.Windows
             return System.IO.Directory.Exists(path) || ((Policy.ProjectName(path) || Accepts(path)) && System.IO.File.Exists(path));
         }
         internal bool Library(string ext) => libraries.Contains(ext);
+        internal bool Companion(string ext) => companions.Contains(ext);
 
         internal List<string> OpenTypes(object requested)
         {

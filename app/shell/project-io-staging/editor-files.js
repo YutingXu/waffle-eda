@@ -212,7 +212,9 @@ globalThis.WaffleEditorFiles = (() => {
     const previous = host.fileSession(), revision = host.revision(), anchor = {};
     const sourceFiles = [...read.files], owned = sourceFiles.filter(retains), candidates = owned.length ? owned : sourceFiles;
     const extension = f => /\.[^./\\]+$/.exec(f.name.toLowerCase())?.[0];
-    const sourceFile = candidates.find(file => format.projectExtensions?.includes(extension(file))) || candidates[0];
+    const isCompanion = file => globalThis.WaffleTranslatorRegistry?.isCompanion?.(file.name) === true;
+    const sourceFile = candidates.find(file => format.projectExtensions?.includes(extension(file))) ||
+      candidates.find(file => !isCompanion(file)) || candidates[0];
     const entry = reports.remember(anchor,read,plan.ids,names);
     const index = await WaffleLazy.need("WaffleImportSidecars");
     const inputs = (entry.provenance?.files || []).map(({name,path,sha256,byteLength,bytes}) =>

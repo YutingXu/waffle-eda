@@ -171,9 +171,34 @@ function build(format, mode, seed, round) {
       {files: ["CLAYR6.DSN", "ESP8266EX.DSN", "PIEZO.DSN"].map(n => [n, "orcad/clay/" + n]), token: "10k", next: () => 11 + rand(89) + "k"}
     ];
     const chosen = sets[round % sets.length], loaded = chosen.files.map(([name, rel]) => [name, bytes(rel)]);
-    if (mode === "original") return loaded.map(([name, data]) => file(name, data));
+    const withVariantsLst = round % sets.length === 1;
+    // End directly at ')' so every strict prefix in truncated mode is guaranteed malformed or unrecognised.
+    const makeLst = val => Buffer.from(
+      '(\r\n\t("Base_Build"\r\n\t\t(base R14 U3 C4 R2 R5)\r\n\t)\r\n\t("Alt_Build"\r\n\t\t(base R14 U3 C4)\r\n\t\t(R2 VALUE="' + val + '")\r\n\t)\r\n)',
+      "utf8"
+    );
+    const malformedLst = () => {
+      const bad = [
+        '(\r\n\t("Alt_Build"\r\n\t\t(base R14 U3 C4)\r\n\t\t(R2 VALUE="4.7k)\r\n\t)\r\n)',
+        '(\r\n\t("Alt_Build"\r\n\t\t(base R14 U3 C4)\r\n\t\t(R2 VALUE "4.7k")\r\n\t)\r\n)',
+        '(\r\n\t("Alt_Build"\r\n\t\t(base R14 U3 C4)\r\n\t\t(R2 VALUE="4.7k")\r\n\t)',
+        '(\r\n\t("Alt_Build"\r\n\t\t(base R14 U3 C4)\r\n\t)\r\n) trailing'
+      ];
+      return Buffer.from(bad[rand(bad.length)], "utf8");
+    };
+    if (mode === "original") {
+      const out = loaded.map(([name, data]) => file(name, data));
+      if (withVariantsLst) out.push(file("Variants.lst", makeLst("4.7k")));
+      return out;
+    }
     const pick = mode === "variation" ? 0 : rand(loaded.length);
-    if (mode === "truncated") return loaded.map(([name, data], i) => file(name, i === pick ? prefix(data, rand) : data));
+    if (mode === "truncated") {
+      if (withVariantsLst) return [...loaded.map(([name, data]) => file(name, data)), file("Variants.lst", prefix(makeLst("4.7k"), rand))];
+      return loaded.map(([name, data], i) => file(name, i === pick ? prefix(data, rand) : data));
+    }
+    if (mode === "missing" && withVariantsLst && Math.floor(round / sets.length) % 2 === 0) {
+      return [...loaded.map(([name, data]) => file(name, data)), file("Variants.lst", malformedLst())];
+    }
     const c = CFB.read(loaded[pick][1], {type: "buffer"});
     if (mode === "variation") {
       replaceStream(c, "Library", b => {
@@ -191,7 +216,9 @@ function build(format, mode, seed, round) {
       replaceStream(c, target, b => { if (rand(2)) return prefix(b, rand); b[rand(b.length)] ^= 1 + rand(255); return b; });
     }
     const mutated = Buffer.from(CFB.write(c, {type: "buffer"}));
-    return loaded.map(([name, data], i) => file(name, i === pick ? mutated : data));
+    const out = loaded.map(([name, data], i) => file(name, i === pick ? mutated : data));
+    if (withVariantsLst) out.push(file("Variants.lst", makeLst(mode === "variation" ? n + "k" : "4.7k")));
+    return out;
   }
   if (format === "orcad-olb") {
     // Fixtures: Clay R6 SYMLIB.OLB (github.com/ah-cog/Clay, commit 31a84237, MIT), BeeSafe

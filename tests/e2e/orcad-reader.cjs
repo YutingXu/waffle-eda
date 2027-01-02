@@ -5,8 +5,10 @@
 // Derived from universal-netlist (Apache-2.0, Copyright 2024-2026 Valentino Zegna; docs/cadence-dsn-format.md at a02ddfd0,
 // app/packages/import-export-orcad/universal-netlist-LICENSE) and OpenOrCadParser (MIT, Copyright (c) 2021 Dominik Wernberger;
 // app/packages/import-export-orcad/OpenOrCadParser-LICENSE): the .DSN and .OLB record layouts were rewritten and adapted in JavaScript
-// for Waffle EDA (see THIRD_PARTY_NOTICES.md). Nothing is skipped: each read names a field, each stream must end at its last
-// byte, and each record at the boundary its prefix gives. Unknown bytes start with "unknown", zero words with "reserved".
+// for Waffle EDA (see THIRD_PARTY_NOTICES.md). The CIS/VariantStore and CIS/CISSchematicStore stream layouts were implemented
+// independently against Seeed-Studio/OSHW-Jetson-Series (47824234, Apache-2.0) design files (see THIRD_PARTY_NOTICES.md). Nothing
+// is skipped: each read names a field, each stream must end at its last byte, and each record at the boundary its prefix gives.
+// Unknown bytes start with "unknown", zero words with "reserved".
 const CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 const text1252 = new TextDecoder("windows-1252"), MARK = 0x395ce4ff;
 
@@ -291,6 +293,13 @@ function readDesign(bytes, file) {
 
   // ---------------------------------------------------------------- CIS variant store
   const unescapeStream = s => s.replaceAll("\x02", "/").replaceAll("\x03", ":");
+  const unescapePath = s => s.split("/").map(unescapeStream).join("/");
+  function cisUint(s, c, why) {
+    if (!/^\d+$/.test(s)) c.fail(why);
+    const n = Number(s);
+    if (!Number.isSafeInteger(n)) c.fail(why);
+    return n;
+  }
   function splitBytes(buf, sep) {
     const out = [];
     let start = 0;
@@ -303,8 +312,8 @@ function readDesign(bytes, file) {
     if (!raw.length || raw.length === 1 && raw[0] === 0xfb) return [];
     const parts = splitBytes(raw, 0xf9).map(b => text1252.decode(b));
     if (parts.length > 1 && parts.at(-1) === "") parts.pop();
-    const count = Number(parts[0]);
-    if (!Number.isInteger(count) || count < 0 || parts.length !== count + 1) c.fail("malformed CIS 0xF9 list");
+    const count = cisUint(parts[0], c, "malformed CIS 0xF9 list");
+    if (parts.length !== count + 1) c.fail("malformed CIS 0xF9 list");
     return parts.slice(1);
   }
   function cisGroupList(c) {
@@ -318,8 +327,8 @@ function readDesign(bytes, file) {
       if (tokens[i] === "") { i++; continue; }
       const name = tokens[i++];
       if (i >= tokens.length) c.fail("CIS group list missing subgroup count for " + name);
-      const subCount = Number(tokens[i++]);
-      if (!Number.isInteger(subCount) || subCount < 0 || i + subCount > tokens.length) c.fail("CIS group list bad subgroup count for " + name);
+      const subCount = cisUint(tokens[i++], c, "CIS group list bad subgroup count for " + name);
+      if (i + subCount > tokens.length) c.fail("CIS group list bad subgroup count for " + name);
       groups.push({name, subgroups: tokens.slice(i, i + subCount)});
       i += subCount;
     }
@@ -327,10 +336,10 @@ function readDesign(bytes, file) {
   }
   function cisGroup(c) {
     const raw = c.raw(c.get("u32"));
-    if (!raw.length) return {hasUpdate: 0, section0: [], section1: []};
+    if (!raw.length || raw.length === 1 && raw[0] === 0xfb) return {hasUpdate: 0, section0: [], section1: []};
     const tokens = splitBytes(raw, 0xb0).map(b => text1252.decode(b));
+    if (tokens[0] !== "0" && tokens[0] !== "1") c.fail("CIS group invalid update flag: " + tokens[0]);
     const hasUpdate = Number(tokens[0]);
-    if (!Number.isInteger(hasUpdate)) c.fail("CIS group missing update flag");
     const sections = [[], []];
     let sec = 0;
     for (let i = 1; i < tokens.length; i++) {
@@ -341,22 +350,21 @@ function readDesign(bytes, file) {
       }
       const tilde = tok.indexOf("~");
       if (tilde < 0) c.fail("CIS group entry missing ~: " + tok);
-      const occId = Number(tok.slice(0, tilde)), subIndex = Number(tok.slice(tilde + 1));
-      if (!Number.isInteger(occId) || !Number.isInteger(subIndex)) c.fail("CIS group entry not numeric: " + tok);
+      const occId = cisUint(tok.slice(0, tilde), c, "CIS group entry not numeric: " + tok);
+      const subIndex = cisUint(tok.slice(tilde + 1), c, "CIS group entry not numeric: " + tok);
       sections[sec].push({occId, subIndex});
     }
     return {hasUpdate, section0: sections[0], section1: sections[1]};
   }
   function cisGroupUpdates(c) {
     const raw = c.raw(c.get("u32"));
-    if (!raw.length) return [];
+    if (!raw.length || raw.length === 1 && raw[0] === 0xfb) return [];
     const out = [];
     for (const chunk of splitBytes(raw, 0x7e)) {
       if (!chunk.length) continue;
       const b0 = chunk.indexOf(0xb0);
       if (b0 < 0) c.fail("CIS group update missing 0xB0 separator");
-      const occId = Number(text1252.decode(chunk.subarray(0, b0)));
-      if (!Number.isInteger(occId)) c.fail("CIS group update occId not numeric");
+      const occId = cisUint(text1252.decode(chunk.subarray(0, b0)), c, "CIS group update occId not numeric");
       const rest = chunk.subarray(b0 + 1), c0 = rest.indexOf(0xc0);
       if (c0 < 0) c.fail("CIS group update missing 0xC0 separator");
       const keys = splitBytes(rest.subarray(0, c0), 0x5e).map(b => text1252.decode(b));
@@ -404,10 +412,17 @@ function readDesign(bytes, file) {
     [/^CIS\/VariantStore\/BOM\/BOMDataStream$/, c => add("CIS/BOM list", null, {boms: cisF9List(c)}, {stream: c.name})],
     [/^CIS\/VariantStore\/BOM\/([^/]+)\/BOMAmbug(?:i|ui)ty$/, (c, name) => add("CIS/BOM ambiguity", null, {variant: unescapeStream(name), data: c.raw(c.get("u32"))}, {stream: c.name})],
     [/^CIS\/VariantStore\/BOM\/([^/]+)\/BOMPartData$/, (c, name) => add("CIS/BOM part data", null, {variant: unescapeStream(name), occIds: cisF9List(c).map(s => /^\d+$/.test(s) ? Number(s) : s)}, {stream: c.name})],
-    [/^CIS\/VariantStore\/BOM\/([^/]+)\/([^/]+)$/, (c, name) => add("CIS/BOM variant", null, {name: unescapeStream(name), groups: cisF9List(c)}, {stream: c.name})],
+    [/^CIS\/VariantStore\/BOM\/([^/]+)\/([^/]+)$/, (c, dir, leaf) => {
+      if (dir.toLowerCase() !== leaf.toLowerCase()) c.fail("unknown CIS BOM stream " + leaf);
+      return add("CIS/BOM variant", null, {name: unescapeStream(dir), groups: cisF9List(c)}, {stream: c.name});
+    }],
     [/^CIS\/VariantStore\/Groups\/GroupsDataStream$/, c => add("CIS/group list", null, {groups: cisGroupList(c)}, {stream: c.name})],
-    [/^CIS\/VariantStore\/Groups\/(.+)\/UpdateStorageGroupDataStream$/, (c, name) => add("CIS/group update", null, {group: unescapeStream(name), updates: cisGroupUpdates(c)}, {stream: c.name})],
-    [/^CIS\/VariantStore\/Groups\/(.+)\/([^/]+)$/, (c, name) => add("CIS/group", null, {name: unescapeStream(name), ...cisGroup(c)}, {stream: c.name})],
+    [/^CIS\/VariantStore\/Groups\/(.+?)(?:\/UpdateStorage)?\/UpdateStorageGroupDataStream$/, (c, dir) => add("CIS/group update", null, {group: unescapePath(dir), updates: cisGroupUpdates(c)}, {stream: c.name})],
+    [/^CIS\/VariantStore\/Groups\/(.+)\/([^/]+)$/, (c, dir, leaf) => {
+      const segs = dir.split("/");
+      if (segs.at(-1).toLowerCase() !== leaf.toLowerCase()) c.fail("unknown CIS group stream " + leaf);
+      return add("CIS/group", null, {name: segs.map(unescapeStream).join("/"), ...cisGroup(c)}, {stream: c.name});
+    }],
     [/^CIS\/CISSchematicStore\/CISSchematicStream$/, c => add("CIS/schematic store", null, {schematics: c.list("u32", () => c.get("str"))}, {stream: c.name})],
     [/^NetBundleMapData$/, c => { const e = add("Net bundles", null, {version: c.get("u16"), count: c.get("u16")}); if (e.fields.count) c.fail("net bundles are not read by the census"); }]
   ];

@@ -51,14 +51,21 @@ assert.match(R.unrecognised("not-cfb.olb").message,/not an OrCAD Capture library
 assert.throws(()=>WaffleTranslators.import([{name:"not-cfb.olb",bytes:new TextEncoder().encode("plain text")}]),
   /not an OrCAD Capture library/);
 const variantLst='(\n\t("Prod"\n\t\t(base R1 R2)\n\t)\n)';
+assert.equal(R.forName("Variants.lst").id,"orcad",".lst maps to OrCAD translator");
+assert.ok(!R.isLibrary("Variants.lst"),".lst is not a library extension");
+assert.equal(R.isCompanion("Variants.lst"),true,".lst is recognised as a companion extension");
 assert.equal(detect("Variants.lst",variantLst),"orcad","Cadence Variants.lst S-expression detects as OrCAD");
+assert.equal(detect("Variants.lst",'(("AltOnly" (R1 VALUE="10k")))'),"orcad","alternate-only Variants.lst detects as OrCAD");
+assert.equal(detect("Variants.lst",'(("V"\0 (base R1)))'),undefined,"binary NUL .lst is rejected");
+assert.equal(detect("Variants.lst",'(("V" (base-1 R1)))'),undefined,"non-base clause without alternate is rejected");
+assert.equal(detect("Variants.lst",'(("V" (base-1 VALUE="10k")))'),"orcad","base-1 with KEY=VALUE is accepted only as a valid alternate");
 assert.equal(R.detect("listing.lst",new TextEncoder().encode("0000: MOV A, B\n")),null,"unrelated .lst text file is not misclassified as OrCAD");
 assert.equal(R.detect("empty.lst",new Uint8Array()),null,"empty .lst is not misclassified as OrCAD");
 const unrecognisedLst=R.unrecognised("notes.lst");
 assert.ok(unrecognisedLst instanceof Error,"unrecognised .lst returns an Error");
-assert.match(unrecognisedLst.message,/Unrecognised input: notes\.lst/,"unrecognised .lst gives a clean message naming the file");
+assert.match(unrecognisedLst.message,/not an OrCAD Capture variant list \(\.lst\)\. Unrecognised input: notes\.lst/,"unrecognised .lst gives a clean message naming the file");
 assert.throws(()=>WaffleTranslators.import([{name:"notes.lst",bytes:new TextEncoder().encode("0000: MOV A, B\n")}]),
-  /Unrecognised input: notes\.lst/);
+  /not an OrCAD Capture variant list \(\.lst\)\. Unrecognised input: notes\.lst/);
 assert.equal(R.forName("SHEET.SCHDOC").id,"altium");
 assert.ok(R.isLibrary("parts.KICAD_SYM") && R.isProject("power.PrjPcb"));
 assert.equal(R.get("odb").import,false);
