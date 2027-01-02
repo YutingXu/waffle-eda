@@ -62,6 +62,9 @@
     }
     self.postMessage({type, hasLibrary: !!library, stats, reuse, cachedOK});
   }
+  const loadOrCAD = () => {
+    if (!globalThis.WaffleOrcadImport) importScripts("../../packages/import-export-orcad/orcad-records.js", "../../packages/import-export-orcad/import-orcad.js");
+  };
   self.onmessage = async ({data: m}) => {
     if (m.type === "reply") {
       const job = pending.get(m.request);
@@ -70,7 +73,7 @@
       if (m.error) job.reject(Error(m.error)); else job.resolve(m.value);
     } else if (m.type === "scan") {
       try {
-        const r = await WaffleLibrarySources.refresh(m.folder, providerOf(m.provider), {worker: true, reuse: m.reuse, index: m.index, cache,
+        const r = await WaffleLibrarySources.refresh(m.folder, providerOf(m.provider), {worker: true, reuse: m.reuse, index: m.index, cache, loadOrCAD,
           progress: value => self.postMessage({type: "progress", value}), partial: lib => send("partial", lib)});
         send("done", r.library, r.stats, r.reuse, r.cachedOK);
       } catch (e) {
