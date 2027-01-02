@@ -1,22 +1,24 @@
 "use strict";
 if (!globalThis.WaffleSourceFile && typeof require === "function") require("../../kernel/format2/source-file.js");
-// The records of an OrCAD Capture design (.DSN): a compound file of streams, each a chain of framed records.
+// The records of an OrCAD Capture design (.DSN) or symbol library (.OLB): a compound file of streams, each a chain of framed records.
 // Coordinates are in 1/100 inch with y down the page.
 //
 // Derived from OpenOrCadParser (MIT, Copyright (c) 2021 Dominik Wernberger; ./OpenOrCadParser-LICENSE) and
 // universal-netlist (Apache-2.0, Copyright 2024-2026 Valentino Zegna; ./universal-netlist-LICENSE):
-// the .DSN record layouts were rewritten and adapted in JavaScript for Waffle EDA. See THIRD_PARTY_NOTICES.md.
+// the .DSN and .OLB record layouts were rewritten and adapted in JavaScript for Waffle EDA. See THIRD_PARTY_NOTICES.md.
 globalThis.WaffleOrcadRecords = (() => {
-  const PREAMBLE = 0x395ce4ff, WINDOWS_1252 = new TextDecoder("windows-1252");
-  const damaged = what => Error("This OrCAD design is damaged: " + what + ". Open it in OrCAD Capture, save it again, and import the new file.");
+  const PREAMBLE = 0x395ce4ff, WINDOWS_1252 = new TextDecoder("windows-1252"), LATIN1 = new TextDecoder("latin1");
+  const EMPTY_PAIRS = /** @type {any} */ (Object.freeze(Object.assign([], {marked: false, hold: 0})));
+  const damaged = (what, kind = "design") => Error("This OrCAD " + kind + " is damaged: " + what + ". Open it in OrCAD Capture, save it again, and import the new file.");
 
   // ------------------------------------------------------------ bytes
   class Cursor {
-    constructor(bytes, at = 0, end = bytes.length) {
-      this.bytes = bytes; this.at = at; this.end = end;
-      this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    constructor(bytes, at = 0, end = bytes.length, kind = "design", view = null) {
+      this.bytes = bytes; this.at = at; this.end = end; this.kind = kind;
+      this.view = view || new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     }
-    take(n) { const at = this.at; if (n < 0 || at + n > this.end) throw damaged("a record ends too early"); this.at = at + n; return at; }
+    sub(at, end) { return new Cursor(this.bytes, at, end, this.kind, this.view); }
+    take(n) { const at = this.at; if (n < 0 || at + n > this.end) throw damaged("a record ends too early", this.kind); this.at = at + n; return at; }
     skip(n) { this.take(n); return this; }
     u8() { return this.view.getUint8(this.take(1)); }
     u16() { return this.view.getUint16(this.take(2), true); }
@@ -25,9 +27,15 @@ globalThis.WaffleOrcadRecords = (() => {
     i32() { return this.view.getInt32(this.take(4), true); }
     peek() { return this.at < this.end ? this.bytes[this.at] : -1; }
     text() {
-      const n = this.u16(), at = this.take(n + 1);
-      if (this.bytes[at + n]) throw damaged("a text has no end mark");
-      return WINDOWS_1252.decode(this.bytes.subarray(at, at + n));
+      const n = this.u16(), at = this.take(n + 1), b = this.bytes;
+      if (b[at + n]) throw damaged("a text has no end mark", this.kind);
+      if (!n) return "";
+      if (n <= 64) {
+        let s = "", i = 0;
+        for (; i < n; i++) { const ch = b[at + i]; if (ch >= 0x80) break; s += String.fromCharCode(ch); }
+        if (i === n) return s;
+      }
+      return WINDOWS_1252.decode(b.subarray(at, at + n));
     }
     times(n, read) { const out = []; for (let i = 0; i < n; i++) out.push(read(this)); return out; }
     point16() { const x = this.i16(); return [x, this.i16()]; }
@@ -39,6 +47,7 @@ globalThis.WaffleOrcadRecords = (() => {
   // A record opens with one 9-byte prefix per layer (type, length, zero), outermost first; then its properties
   // as string-table pairs and a preamble. The first prefix's length bounds the record.
   const NET = 52, NET_BUS = 53, VIEW = 24, PACKAGE = 31, CELL = 6, BLOCK = 12, BUS = 21, BUS_PIN = 27, UNFRAMED = new Set([NET, NET_BUS]);
+  const GLOBAL = 33, PORT = 34, OFFPAGE = 35, TITLEBLOCK = 64, ERC = 75, BOOKMARK = 76, PINSHAPE = 98;
   function record(c, read) {
     const type = c.peek(); let stop = c.end, end = 0;
     while (c.peek() === type && c.end - c.at >= 9) {
@@ -49,20 +58,28 @@ globalThis.WaffleOrcadRecords = (() => {
       c.at += 9; stop = to; end ||= to;
       if (UNFRAMED.has(type)) break;
     }
-    if (!end) throw damaged("a record has no length");
-    const body = new Cursor(c.bytes, c.at, end), pairs = [];
+    if (!end) throw damaged("a record has no length", c.kind);
+    const body = c.sub(c.at, end);
     c.at = end;
+    let pairs = EMPTY_PAIRS;
     if (!UNFRAMED.has(type)) {
-      if (body.u8() !== type) throw damaged("a record's type changes inside it");
-      for (let n = body.i16(); n > 0; n--) { const name = body.u32(); pairs.push([name, body.u32()]); }
-      if (body.u32() !== PREAMBLE) throw damaged("a record has no preamble");
-      Object.assign(pairs, extension(body));
+      if (body.u8() !== type) throw damaged("a record's type changes inside it", c.kind);
+      const n = body.i16();
+      if (n > 0) {
+        pairs = [];
+        for (let i = 0; i < n; i++) { const name = body.u32(); pairs.push([name, body.u32()]); }
+      }
+      if (body.u32() !== PREAMBLE) throw damaged("a record has no preamble", c.kind);
+      const ext = extension(body);
+      if (ext) pairs = pairs === EMPTY_PAIRS ? Object.assign([], ext) : Object.assign(pairs, ext);
     }
     return read(body, type, pairs);
   }
   // What a record says besides its properties: a mark on its designator, and the point of a text's box that holds it (1 is its top left corner).
   function extension(c) {
-    const out = {marked: false, hold: 0}, len = c.u32(), start = c.take(len), ext = new Cursor(c.bytes, start, start + len);
+    const len = c.u32();
+    if (!len) return null;
+    const out = {marked: false, hold: 0}, start = c.take(len), ext = c.sub(start, start + len);
     while (ext.at < ext.end) {
       const size = ext.u32(), kind = ext.u32(); ext.skip(4);
       const at = ext.take(size - 12), text = WINDOWS_1252.decode(ext.bytes.subarray(at, ext.at));
@@ -92,7 +109,7 @@ globalThis.WaffleOrcadRecords = (() => {
     if (kind === "text") { const a = c.point32(), b = c.point32(), at = c.point32(), font = c.u32() & 0xffff; return {kind, a, b, at, font, text: c.text()}; }
     if (kind === "bitmap") {
       const a = c.point32(), b = c.point32(); c.skip(16);
-      const n = c.u32(), at = c.take(n); return {kind, a, b, data: c.bytes.subarray(at, at + n)};
+      const n = c.u32(), at = c.take(n); return {kind, a, b, data: c.bytes.slice(at, at + n)};
     }
     const boxed = kind === "rect" || kind === "ellipse" || kind === "line" || kind === "arc", out = {kind};
     if (boxed) { out.a = c.point32(); out.b = c.point32(); }
@@ -116,8 +133,8 @@ globalThis.WaffleOrcadRecords = (() => {
     }
     c.skip(lead + 1);
     const start = c.at, end = start + 8 + c.u32(); c.skip(4);
-    if (end > c.end) throw damaged("a drawing runs past its symbol");
-    out.push(Object.hasOwn(KINDS, kind) ? primitiveBody(new Cursor(c.bytes, c.at, end), KINDS[kind]) : {kind: "unknown"});
+    if (end > c.end) throw damaged("a drawing runs past its symbol", c.kind);
+    out.push(Object.hasOwn(KINDS, kind) ? primitiveBody(c.sub(c.at, end), KINDS[kind]) : {kind: "unknown"});
     c.at = end;
   }
   const primitives = c => { const out = []; for (let n = c.u16(); n > 0; n--) primitive(c, out); return out; };
@@ -129,13 +146,13 @@ globalThis.WaffleOrcadRecords = (() => {
   }
 
   // ------------------------------------------------------------ library definitions
-  const display = (c, type, {hold}) => ({name: c.u32(), at: c.point16(), ...fontWord(c.u16()), colour: c.u8(), mode: c.skip(1).u16(), hold});
+  const display = (c, type, {hold = 0}) => ({name: c.u32(), at: c.point16(), ...fontWord(c.u16()), colour: c.u8(), mode: c.skip(1).u16(), hold});
   const fontWord = w => ({font: w & 0x3fff, turn: w >> 14});
   const displays = c => c.times(c.u16(), q => record(q, display));
   const pinDefinition = (c, type, pairs) => ({pairs, bus: type === BUS_PIN, name: c.text(), start: c.point32(), hot: c.point32(), shape: c.u16(), type: c.skip(2).u32(), displays: displays(c.skip(4))});
-  // Types 24 (part view), 33 (power), 34 (port), 35 (off-page connector), 64 (title block) and 75 (check marker).
+  // Types 24 (part view), 33 (power), 34 (port), 35 (off-page connector), 64 (title block), 75 (check marker), 76 (bookmark), 98 (pin shape).
   function symbol(c, type, pairs) {
-    const out = {name: c.text(), library: c.text(), pairs, colour: c.u32()};
+    const out = {type, name: c.text(), library: c.text(), pairs, colour: c.u32()};
     out.primitives = primitives(c);
     out.box = [...c.point16(), ...c.point16()];
     // An empty slot is a zero byte. It keeps its position, which a placed pin refers to.
@@ -145,9 +162,36 @@ globalThis.WaffleOrcadRecords = (() => {
     return out;
   }
   const NO_GROUP = 0x7f;
-  const device = c => ({unit: c.text(), cell: c.text(), pins: c.times(c.u16(), q => { const number = q.text(), word = q.u8(); return {number, ignored: !!(word & 0x80), group: word & NO_GROUP}; })});
-  const packageOf = c => { const out = {name: c.text(), library: c.text(), prefix: c.text()}; c.text(); out.footprint = c.text();
-    out.devices = c.times(c.u16(), q => record(q, device)); return out; };
+  const device = c => ({unit: c.text(), cell: c.text(), pins: c.times(c.u16(), q => {
+    if (q.at + 2 <= q.end && q.view.getInt16(q.at, true) === -1) { q.skip(2); return {number: "", ignored: true, group: NO_GROUP}; }
+    const number = q.text(), word = q.u8();
+    return {number, ignored: !!(word & 0x80), group: word & NO_GROUP};
+  })});
+  const packageOf = (c, type, pairs) => {
+    if (type !== PACKAGE) throw damaged("a package record has the wrong type", c.kind);
+    const out = {name: c.text(), library: c.text(), prefix: c.text(), pairs}; c.text(); out.footprint = c.text();
+    out.devices = c.times(c.u16(), q => record(q, device)); return out;
+  };
+  const partCell = (c, type) => {
+    if (type !== CELL) throw damaged("a part cell record has the wrong type", c.kind);
+  };
+  function packageStream(bytes, lost) {
+    const c = new Cursor(bytes, 0, bytes.length, "library"), symbols = new Map();
+    for (let n = c.u16(); n > 0; n--) {
+      attempt(c, lost, partCell);
+      for (let m = c.u16(); m > 0; m--) {
+        const view = attempt(c, lost, (q, type, pairs) => {
+          if (type !== VIEW) throw damaged("a part view record has the wrong type", q.kind);
+          return symbol(q, type, pairs);
+        });
+        if (view) {
+          const key = view.name.toUpperCase();
+          if (!symbols.has(key)) symbols.set(key, view);
+        }
+      }
+    }
+    return {symbols, package: attempt(c, lost, packageOf)};
+  }
   const definitionKey = (library, name) => library.toUpperCase() + "\0" + name.toUpperCase();
   // The Cache is five tables of definitions: one variant of a name for each library that supplied it.
   function cache(bytes, lost) {
@@ -168,7 +212,7 @@ globalThis.WaffleOrcadRecords = (() => {
   // Bits 8-9 are quarter turns counterclockwise, applied after the mirror in bit 10.
   const transform = w => ({colour: w & 0xff, turns: w >> 8 & 3, mirror: !!(w & 0x400)});
   function base(c, type, pairs) {
-    const out = /** @type {any} */ ({pairs, marked: pairs.marked, name: c.u32(), library: c.u32(), symbol: c.text(), id: c.u32()}), y1 = c.i16(), x1 = c.i16(), y2 = c.i16(), x2 = c.i16();
+    const out = /** @type {any} */ ({pairs, marked: !!pairs.marked, name: c.u32(), library: c.u32(), symbol: c.text(), id: c.u32()}), y1 = c.i16(), x1 = c.i16(), y2 = c.i16(), x2 = c.i16();
     Object.assign(out, {box: [x1, y1, x2, y2], at: c.point16()}, transform(c.u16())); c.skip(2);
     out.displays = displays(c);
     return out;
@@ -278,53 +322,77 @@ globalThis.WaffleOrcadRecords = (() => {
     const out = {size, family: face || "Arial", bold: c.i32() >= 600, italic: !!c.u8(), underline: !!c.u8(), struck: !!c.u8()}; c.skip(37);
     return out;
   }
-  function library(bytes) {
-    const c = new Cursor(bytes), head = new TextDecoder("latin1").decode(bytes.subarray(0, 32));
-    if (head.startsWith("FILE_FMT_SYENCRYPT") || head.slice(22).startsWith("FILE_FMT_S")) throw Error("This OrCAD design is protected by a password. Remove the password in OrCAD Capture, save the design, and import it again.");
-    if (!head.startsWith(INTRODUCTION)) throw Error("This is not an OrCAD Capture design.");
-    if (!head.startsWith(INTRODUCTION + "Design")) throw Error("This is an OrCAD library, not a design. Waffle reads OrCAD designs (.dsn).");
+  const headerKind = head => head.startsWith(INTRODUCTION + "Design") ? "design" : head.startsWith(INTRODUCTION + "Library") ? "library" : "";
+  function library(bytes, wantKind = "design") {
+    const wantLabel = wantKind === "library" ? "library" : "design";
+    const c = new Cursor(bytes, 0, bytes.length, wantLabel), head = LATIN1.decode(bytes.subarray(0, 32));
+    if (head.startsWith("FILE_FMT_SYENCRYPT") || head.slice(22).startsWith("FILE_FMT_S")) throw Error("This OrCAD " + wantLabel + " is protected by a password. Remove the password in OrCAD Capture, save the " + wantLabel + ", and import it again.");
+    const kind = headerKind(head);
+    if (!kind) throw Error("This is not an OrCAD Capture " + wantLabel + ".");
+    if (wantKind === "design" && kind === "library") throw Error("This is an OrCAD library (.olb), not a design.");
+    if (wantKind === "library" && kind === "design") throw Error("This is an OrCAD design (.dsn), not a library.");
     c.skip(32);
-    const out = {version: [c.u16(), c.u16()], created: 0, fonts: [], slots: [], strings: [], root: ""};
-    if (out.version[0] < 3) throw Error("This design was saved by an old version of OrCAD Capture (file format " + out.version.join(".") + "). Open it in OrCAD Capture 10 or later, save it, and import it again.");
+    const out = {kind, version: [c.u16(), c.u16()], created: 0, fonts: [], slots: [], strings: [], aliases: [], root: ""};
+    if (out.version[0] < 3) throw Error("This " + kind + " was saved by an old version of OrCAD Capture (file format " + out.version.join(".") + "). Open it in OrCAD Capture 10 or later, save it, and import it again.");
     if (out.version[0] > 3) c.skip(2);
     out.created = c.u32(); c.skip(8);
     out.fonts = c.times(Math.max(0, c.u16() - 1), font);
     out.slots = c.times(c.u16(), q => q.u16()); c.skip(8);
     c.times(8, q => q.text());
     c.skip(156);
-    const count = c.u32(); if (count > (c.end - c.at) / 3) throw damaged("its text table is too long");
+    const count = c.u32(); if (count > (c.end - c.at) / 3) throw damaged("its text table is too long", kind);
     out.strings = c.times(count, q => q.text());
-    c.times(c.u16() * 2, q => q.text()); c.skip(8); out.root = c.text();
+    const aliasCount = c.u16(); if (aliasCount > (c.end - c.at) / 6) throw damaged("its alias table is too long", kind);
+    out.aliases = c.times(aliasCount, q => [q.text(), q.text()]);
+    if (kind === "design") { c.skip(8); out.root = c.text(); }
     return out;
   }
   // A folder's stream lists its pages in their order.
   const folder = bytes => { const c = new Cursor(bytes); record(c, () => null); const name = c.text(); c.skip(4); return {name, pages: c.times(c.u16(), q => q.text())}; };
   // Stream names hold "/" and ":" as control characters.
   const streamName = s => s.replaceAll("/", "\x02").replaceAll(":", "\x03");
-  const CFB_SIG = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+  const unescapeStreamName = s => s.replaceAll("\x02", "/").replaceAll("\x03", ":");
   const NOT_ORCAD = "This is not an OrCAD Capture design. Other programs, such as Specctra autorouters, also write files named .dsn.";
+  const NOT_ORCAD_LIB = "This is not an OrCAD Capture library (.olb).";
 
-  // Opens a design. Pages and occurrences are read when asked for. `lost` is called for each record that cannot be read.
-  function open(bytes, lost) {
-    if (bytes.length < 8 || !CFB_SIG.every((b, i) => bytes[i] === b)) throw Error(NOT_ORCAD);
+  function openHeader(bytes, kind = "design") {
+    const notOrcad = kind === "library" ? NOT_ORCAD_LIB : NOT_ORCAD;
+    if (!globalThis.WaffleSourceFile.isCompound(bytes)) throw Error(notOrcad);
     let file;
     try { file = globalThis.WaffleSourceFile.open(bytes); }
     catch (error) {
       const msg = error?.message || "";
-      if (msg === "Invalid compound file: signature") throw Error(NOT_ORCAD);
-      if (msg.startsWith("Invalid compound file:")) throw damaged(msg.slice("Invalid compound file: ".length));
+      if (msg === "Invalid compound file: signature") throw Error(notOrcad);
+      if (msg.startsWith("Invalid compound file:")) throw damaged(msg.slice("Invalid compound file: ".length), kind);
       throw error;
     }
-    if (!file.has("Library")) throw Error("This is not an OrCAD Capture design.");
-    const head = library(file.read("Library"));
-    const text = index => head.strings[index] ?? "", folders = new Map();
+    if (!file.has("Library")) throw Error("This is not an OrCAD Capture " + kind + ".");
+    const head = library(file.read("Library", true), kind);
+    return {file, head, text: index => head.strings[index] ?? ""};
+  }
+
+  function peekKind(bytes) {
+    if (!globalThis.WaffleSourceFile.isCompound(bytes)) return null;
+    try {
+      const file = globalThis.WaffleSourceFile.open(bytes);
+      return file.has("Library") ? headerKind(LATIN1.decode(file.read("Library", true).subarray(0, 32))) || null : null;
+    } catch (error) {
+      /* silent: probe (caller reports the real open error on unreadable containers) */
+      if (error instanceof RangeError || error?.fatal) throw error;
+      return null;
+    }
+  }
+
+  // Opens a design. Pages and occurrences are read when asked for. `lost` is called for each record that cannot be read.
+  function open(bytes, lost = () => {}) {
+    const {file, head, text} = openHeader(bytes, "design"), folders = new Map();
     for (const path of file.paths()) {
       const m = /^Views\/([^/]+)\/Schematic$/i.exec(path);
-      if (m) { const f = folder(file.read(path)); folders.set(f.name.toUpperCase(), {...f, path: "Views/" + m[1] + "/"}); }
+      if (m) { const f = folder(file.read(path, true)); folders.set(f.name.toUpperCase(), {...f, path: "Views/" + m[1] + "/"}); }
     }
     const root = folders.get(head.root.toUpperCase()) || [...folders.values()][0];
     if (!root) throw damaged("it has no schematic");
-    const defs = file.has("Cache") && file.size("Cache") ? cache(file.read("Cache"), lost) : {symbols: new Map(), packages: new Map()};
+    const defs = file.has("Cache") && file.size("Cache") ? cache(file.read("Cache", true), lost) : {symbols: new Map(), packages: new Map()};
     const pageIndex = new Map();
     function pagePath(f, name) {
       const prefix = f.path + "Pages/", expected = prefix + streamName(name);
@@ -335,7 +403,7 @@ globalThis.WaffleOrcadRecords = (() => {
         const low = prefix.toLowerCase();
         for (const p of file.paths()) {
           if (!p.toLowerCase().startsWith(low) || p.indexOf("/", prefix.length) >= 0) continue;
-          try { const logical = record(new Cursor(file.read(p)), c => c.text()); byName.set(logical.toUpperCase(), p); }
+          try { const logical = record(new Cursor(file.read(p, true)), c => c.text()); byName.set(logical.toUpperCase(), p); }
           catch (error) { /* silent: probe (corrupt sibling page stream is skipped during fallback lookup) */ if (error instanceof RangeError || error?.fatal) throw error; }
         }
       }
@@ -343,10 +411,59 @@ globalThis.WaffleOrcadRecords = (() => {
       if (!found) throw damaged("a page is missing: " + name);
       return found;
     }
-    return {version: head.version, created: head.created, fonts: head.fonts, slots: head.slots, text, root, folders, page: (f, name, lost) => page(file.read(pagePath(f, name)), lost),
-      occurrences: () => occurrences(file.read(root.path + "Hierarchy/Hierarchy"), text),
+    return {version: head.version, created: head.created, fonts: head.fonts, slots: head.slots, text, root, folders, page: (f, name, lost) => page(file.read(pagePath(f, name), true), lost),
+      occurrences: () => occurrences(file.read(root.path + "Hierarchy/Hierarchy", true), text),
       symbol: (index, name) => defs.symbols.get(definitionKey(text(index), name)) || null,
       package: (index, name) => defs.packages.get(definitionKey(text(index), name)) || null};
   }
-  return {open, NEWEST: 4, TOUCHED, NO_GROUP, colour};
+
+  // Opens an OrCAD Capture symbol library (.OLB). `lost` is called for each unreadable record or stream.
+  // Pass `{lazy: true}` to stream entries via `eachPackage`/`eachSymbol` without holding all ASTs in memory at once.
+  function openLibrary(bytes, lostOrOpts = (_where = "") => {}, maybeOpts = null) {
+    const opts = typeof lostOrOpts === "function" ? (maybeOpts || {}) : (lostOrOpts || {});
+    const lost = typeof lostOrOpts === "function" ? lostOrOpts : (opts.lost || ((_where = "") => {}));
+    const {file, head, text} = openHeader(bytes, "library");
+    const pkgPaths = [], symPaths = [];
+    for (const path of file.paths()) {
+      let m = /^Packages\/([^/]+)$/i.exec(path);
+      if (m) { if (!/_pDboPackage_Copy_/i.test(m[1])) pkgPaths.push([path, unescapeStreamName(m[1])]); continue; }
+      m = /^Symbols\/([^/]+)$/i.exec(path);
+      if (m && m[1].toUpperCase() !== "$TYPES$") symPaths.push([path, unescapeStreamName(m[1])]);
+    }
+    const byStream = (a, b) => a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0;
+    pkgPaths.sort(byStream); symPaths.sort(byStream);
+    function readStream(path, parse) {
+      const lose = () => lost(path);
+      try { return parse(file.read(path, true), lose); }
+      catch (error) {
+        /* silent: probe (counted in lost, and the import report names it) */
+        if (error instanceof RangeError || error?.fatal) throw error;
+        lose(); return null;
+      }
+    }
+    const eachPackage = cb => {
+      for (const [path, stream] of pkgPaths) {
+        const parsed = readStream(path, packageStream);
+        if (parsed?.package) cb({streamName: stream, name: parsed.package.name || stream, ...parsed});
+      }
+    };
+    const eachSymbol = cb => {
+      for (const [path, stream] of symPaths) {
+        const sym = readStream(path, data => record(new Cursor(data, 0, data.length, "library"), (q, type, pairs) => {
+          if (UNFRAMED.has(type) || type === PACKAGE || type === CELL) throw damaged("a symbol record has the wrong type", q.kind);
+          return symbol(q, type, pairs);
+        }));
+        if (sym) cb({streamName: stream, ...sym, name: sym.name || stream});
+      }
+    };
+    const base = {kind: "library", version: head.version, created: head.created, fonts: head.fonts, slots: head.slots, text, aliases: head.aliases, eachPackage, eachSymbol};
+    if (opts.lazy) return base;
+    const byName = (a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : a.streamName < b.streamName ? -1 : a.streamName > b.streamName ? 1 : 0;
+    const packages = [], symbols = [];
+    eachPackage(p => packages.push(p));
+    eachSymbol(s => symbols.push(s));
+    packages.sort(byName); symbols.sort(byName);
+    return {...base, packages, symbols};
+  }
+  return {open, openLibrary, peekKind, unescapeStreamName, NEWEST: 4, TOUCHED, NO_GROUP, colour, VIEW, GLOBAL, PORT, OFFPAGE, TITLEBLOCK, ERC, BOOKMARK, PINSHAPE};
 })();

@@ -364,6 +364,7 @@ def linux_tests(tmp):
     assert keep.read_text() == "old" and [p for p in work.iterdir() if p.name.startswith(".keep")] == []
     allowed = work / "Part.kicad_sym"
     allowed.write_text("symbol")
+    (work / "Parts.OLB").write_bytes(b"orcad")
     (outside / "Secret.kicad_sym").write_text("outside")
     target = work / "models"
     target.mkdir()
@@ -372,8 +373,9 @@ def linux_tests(tmp):
     read_grant = f.remember(work, "read")["grant"]
     f = app.LibraryFolders(support)
     expect_error(lambda: f.list("unchecked"), "Choose this library folder again")
-    assert "Part.kicad_sym" in {row["path"] for row in f.list(read_grant)["entries"]}
-    assert f.read(read_grant, ["Part.kicad_sym"]) == [{"data": "c3ltYm9s"}]
+    listed = {row["path"] for row in f.list(read_grant)["entries"]}
+    assert "Part.kicad_sym" in listed and "Parts.OLB" in listed
+    assert f.read(read_grant, ["Part.kicad_sym", "Parts.OLB"]) == [{"data": "c3ltYm9s"}, {"data": "b3JjYWQ="}]
     for path in ("../outside/Secret.kicad_sym", "linked/Secret.kicad_sym", "models/Test.step"):
         assert "error" in f.read(read_grant, [path])[0], path
     expect_error(lambda: f.write(read_grant, "components/part.json", "{}"), "Choose a library folder to save to")
@@ -567,6 +569,7 @@ catch { expect(error.localizedDescription.contains("symbolic link"), "readRegula
 
 let allowed = work.appendingPathComponent("Part.kicad_sym")
 try! Data("symbol".utf8).write(to: allowed)
+try! Data("orcad".utf8).write(to: work.appendingPathComponent("Parts.OLB"))
 try! Data("outside".utf8).write(to: outside.appendingPathComponent("Secret.kicad_sym"))
 let modelFolder = work.appendingPathComponent("models")
 try! fm.createDirectory(at: modelFolder, withIntermediateDirectories: false)
@@ -574,8 +577,8 @@ try! Data("ISO-10303-21;".utf8).write(to: modelFolder.appendingPathComponent("Te
 let readGrant = try! LibraryFolders.remember(work, purpose: "read")["grant"]!
 fails("ungranted folder", "Choose this library folder again") { _ = try LibraryFolders.list("unchecked") }
 let entries = try! LibraryFolders.list(readGrant)["entries"] as! [[String: Any]]
-expect(entries.contains { $0["path"] as? String == "Part.kicad_sym" }, "granted folder lists relative names")
-expect((try! LibraryFolders.read(readGrant, ["Part.kicad_sym"])).first?["data"] == "c3ltYm9s", "granted library bytes")
+expect(entries.contains { $0["path"] as? String == "Part.kicad_sym" } && entries.contains { $0["path"] as? String == "Parts.OLB" }, "granted folder lists relative names")
+expect((try! LibraryFolders.read(readGrant, ["Part.kicad_sym", "Parts.OLB"])).map { $0["data"] } == ["c3ltYm9s", "b3JjYWQ="], "granted library bytes")
 for bad in ["../outside/Secret.kicad_sym", "linked/Secret.kicad_sym", "models/Test.step"] {
     expect((try! LibraryFolders.read(readGrant, [bad])).first?["error"] != nil, "blocked library path " + bad)
 }

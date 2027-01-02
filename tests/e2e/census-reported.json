@@ -6927,6 +6927,23 @@
    "Page/power symbol/display.rotation": 5,
    "Page/power symbol/display.x": 5,
    "Page/power symbol/display.y": 5
+  },
+  "orcad/orcad-clay-olb": {
+   "Packages/part view/ellipse.fill": 168,
+   "Packages/part view/pin/display.color": 7,
+   "Packages/part view/pin/display.font": 7,
+   "Packages/part view/pin/display.rotation": 7,
+   "Packages/part view/pin/display.x": 7,
+   "Packages/part view/pin/display.y": 7,
+   "Packages/part view/polygon.fill": 134,
+   "Packages/part view/polygon.hatch": 65
+  },
+  "orcad/orcad-beesafe-olb": {
+   "Packages/part view/pin/display.color": 173,
+   "Packages/part view/pin/display.font": 173,
+   "Packages/part view/pin/display.rotation": 173,
+   "Packages/part view/pin/display.x": 173,
+   "Packages/part view/pin/display.y": 173
   }
  }
 }

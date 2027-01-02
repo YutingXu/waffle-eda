@@ -14,7 +14,7 @@ if (!globalThis.WaffleKiCadRecords && typeof require === "function") require("..
 //                               linking (KiCad project settings, sheet references)
 // Everything is written from the publicly documented file formats.
 globalThis.WaffleImportFormats = (() => {
-  const EXT = /\.(kicad_pro|kicad_sch|kicad_pcb|kicad_dru|kicad_sym|kicad_mod|sch|brd|lbr|json|epro|esch|epcb|epro2|eprj3|esch2|epcb2|eprj|eprj2|dsn)$/i;
+  const EXT = /\.(kicad_pro|kicad_sch|kicad_pcb|kicad_dru|kicad_sym|kicad_mod|sch|brd|lbr|json|epro|esch|epcb|epro2|eprj3|esch2|epcb2|eprj|eprj2|dsn|olb)$/i;
   const handles = name => EXT.test(String(name || ""));
   const utf8 = bytes => new TextDecoder("utf-8").decode(bytes).replace(/^\uFEFF/, "");
   const ext = name => (/\.([^.\\/]+)$/.exec(name || "")?.[1] || "").toLowerCase();
@@ -364,7 +364,7 @@ globalThis.WaffleImportFormats = (() => {
       throw Error(`Unrecognised .${e} file. Waffle reads Eagle 6+ XML designs.`);
     }
     if (e === "json" || /^(epro2?|esch2?|epcb2?|eprj[23]?)$/.test(e)) return Y || missing("EasyEDA");
-    if (e === "dsn") return globalThis.WaffleOrcadImport || missing("OrCAD");
+    if (e === "dsn" || e === "olb") return globalThis.WaffleOrcadImport || missing("OrCAD");
     throw Error("Unsupported file type ." + e + ".");
   }
   function read(name, bytes) {
@@ -398,7 +398,7 @@ globalThis.WaffleImportFormats = (() => {
       }
       const importer = importerFor(f.name, bytes, format);
       try {
-        const r = importer.read(baseName(f.name), bytes, {utf8, unzip, base64, fidelity, file: f, files: together});
+        const r = importer.read(baseName(f.name), bytes, {utf8, unzip, base64, fidelity, file: f, files: together, scrub: false});
         results.push(scrub(r, fidelity));
         if ("link" in importer && !hooks.includes(importer)) hooks.push(importer);
       } catch (error) {
@@ -421,6 +421,6 @@ globalThis.WaffleImportFormats = (() => {
     return results;
   }
   const decodeText = bytes => globalThis.WaffleZip.decodeText(bytes);
-  return {handles, read, readSet, decodeText, base64, inflate, inflateZlib, inflateStepBytes, stepBytes, stepText, stepZlib, unzip, utf8, stem, baseName, dict, put, wildcard, scrub, fatal, spend, resetBudget, explain, guard,
+  return {handles, read, readSet, decodeText, base64, inflate, inflateZlib, inflateStepBytes, stepBytes, stepText, stepZlib, unzip, utf8, stem, baseName, dict, forbiddenKey, put, wildcard, scrub, fatal, spend, resetBudget, explain, guard,
     geom: {circle3, through3, arcPoints: projectArc, arc3, arcFrom3, arcFromChord, chordCircle, arcByAngle, circlePoints, area, setOutline, padOutline, hull, P, r6}, notebook, ownLayers, spareLayers, definitions, rulesFrom, setClassRules, classRuleEvidence, importerRules, sourceClassDefaults};
 })();

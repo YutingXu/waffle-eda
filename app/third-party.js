@@ -4,7 +4,7 @@
 globalThis.WaffleThirdParty = [
   ["Mozilla PDF.js", "6.5.438", "Apache License 2.0", "app/packages/datasheets/pdfjs/LICENSE", "Mozilla Foundation and contributors"],
   ["SheetJS js-cfb", "1.2.2", "Apache License 2.0", "app/shared/encoding-crypto/vendor/CFB-LICENSE", "Copyright (C) 2013-present SheetJS LLC"],
-  ["OpenOrCadParser (OrCAD® design layouts)", "commit be0a83ac", "MIT License", "app/packages/import-export-orcad/OpenOrCadParser-LICENSE", "Copyright (c) 2021 Dominik Wernberger. Record layouts rewritten and adapted in JavaScript for Waffle EDA."],
+  ["OpenOrCadParser (OrCAD® design and library layouts)", "commit be0a83ac", "MIT License", "app/packages/import-export-orcad/OpenOrCadParser-LICENSE", "Copyright (c) 2021 Dominik Wernberger. Record layouts rewritten and adapted in JavaScript for Waffle EDA."],
   ["universal-netlist (OrCAD design layouts and net rules)", "commit a02ddfd0", "Apache License 2.0", "app/packages/import-export-orcad/universal-netlist-LICENSE", "Universal Netlist — Copyright 2024-2026 Valentino Zegna. Includes software developed by Valentino Zegna and code derived from OpenOrCadParser (Copyright (c) 2021 Dominik Wernberger, MIT). Record layouts and net rules rewritten and adapted in JavaScript for Waffle EDA."],
   ["zip.js DEFLATE encoder", "2.7.73", "BSD 3-Clause", "app/shared/encoding-crypto/vendor/ZIPJS-DEFLATE-LICENSE", "Copyright (c) 2023 Gildas Lormeau"],
   ["noble cryptography (post-quantum, curves, hashes)", "0.8.2, 2.5.2, 2.5.1", "MIT License", "app/shared/encoding-crypto/vendor/NOBLE-LICENSE", "Copyright (c) 2024 Paul Miller for @noble/post-quantum; Copyright (c) 2022 Paul Miller for @noble/curves and @noble/hashes"],

@@ -12,6 +12,7 @@ globalThis.WaffleSHA256 = (() => {
     0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
     0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2);
   const words = new Int32Array(64), padded = new Uint8Array(128); // Every digest's own scratch, cleared before use.
+  const utf8Encoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
   const nodeProcess = /** @type {any} */ (globalThis).process;
   let nodeHash = null;
   if (typeof require === "function" && nodeProcess?.versions?.node) {
@@ -62,7 +63,7 @@ globalThis.WaffleSHA256 = (() => {
   }
 
   function utf8(s) {
-    if (typeof TextEncoder === "function") return new TextEncoder().encode(s);
+    if (utf8Encoder) return utf8Encoder.encode(s);
     // Standalone JavaScriptCore historically hashes unpaired code units as
     // written. TextEncoder runtimes continue to use its replacement behavior.
     const out = new Uint8Array(s.length * 3);

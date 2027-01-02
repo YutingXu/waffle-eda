@@ -38,9 +38,18 @@ assert.equal(detect("board.dsn",'(pcb "board.dsn" (parser))'),undefined,"Specctr
 assert.equal(detect("empty.dsn",new Uint8Array()),undefined,"empty .dsn is not misclassified as OrCAD");
 assert.equal(detect("short.dsn",Uint8Array.of(0xd0,0xcf,0x11,0xe0)),undefined,"truncated .dsn header is not misclassified as OrCAD");
 assert.equal(detect("DESIGN.DSN",Uint8Array.of(0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1,0,0)),"orcad","CFB .dsn detects as OrCAD");
+assert.equal(R.forName("PARTS.OLB").id,"orcad",".olb maps to OrCAD translator");
+assert.ok(R.isLibrary("PARTS.OLB"),".olb is recognised as a library extension");
+assert.equal(detect("PARTS.OLB",Uint8Array.of(0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1,0,0)),"orcad","CFB .olb detects as OrCAD");
+assert.equal(detect("not-cfb.olb","plain text"),undefined,"non-CFB .olb is not misclassified as OrCAD");
+assert.equal(detect("empty.olb",new Uint8Array()),undefined,"empty .olb is not misclassified as OrCAD");
+assert.equal(detect("short.olb",Uint8Array.of(0xd0,0xcf,0x11,0xe0)),undefined,"truncated .olb header is not misclassified as OrCAD");
 assert.match(R.unrecognised("board.dsn").message,/not an OrCAD Capture design.*Specctra.*board\.dsn/);
 assert.throws(()=>WaffleTranslators.import([{name:"board.dsn",bytes:new TextEncoder().encode('(pcb "board.dsn" (parser))')}]),
   /not an OrCAD Capture design.*Specctra/);
+assert.match(R.unrecognised("not-cfb.olb").message,/not an OrCAD Capture library.*not-cfb\.olb/);
+assert.throws(()=>WaffleTranslators.import([{name:"not-cfb.olb",bytes:new TextEncoder().encode("plain text")}]),
+  /not an OrCAD Capture library/);
 assert.equal(R.forName("SHEET.SCHDOC").id,"altium");
 assert.ok(R.isLibrary("parts.KICAD_SYM") && R.isProject("power.PrjPcb"));
 assert.equal(R.get("odb").import,false);

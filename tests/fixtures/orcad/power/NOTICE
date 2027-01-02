@@ -1,0 +1,14 @@
+OrCAD Capture power symbol library used as an import test fixture.
+
+Source:   https://github.com/17doee/Orcad-Allegro-Library
+Commit:   3a4f336b85611aec7fec1acd863be7dd28e98c02
+Licence:  MIT, Copyright (c) 2026 17doee; the full text is in LICENSE.txt.
+
+Files (unmodified, byte-for-byte copy from Capture/):
+
+  POWER.OLB   sha256 189029ddf5a730048b2087687d6bc4351de43d6f9d0defd7b69a65a7bfa8341d
+
+Used by tests/formats/import-orcad.cjs, tests/importer-robustness/corpus.cjs,
+tests/e2e/census-orcad.cjs, and tests/formats/census-orcad-rules.cjs.
+Waffle is not affiliated with the author or with Cadence Design Systems, Inc. Cadence®, OrCAD® and
+Allegro® are registered trademarks of Cadence Design Systems, Inc.
